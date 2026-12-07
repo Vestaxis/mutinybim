@@ -24,6 +24,7 @@ import {
 } from 'lucide-react'
 import { Badge } from '../../ui/badge'
 import { Button } from '../../ui/button'
+import { Slider } from '../../ui/slider'
 import { useDrawingZoom } from '../views-sheets/drawing-zoom'
 
 export type SheetDiffMode = 'overlay' | 'swipe' | 'side-by-side' | 'before' | 'after'
@@ -99,7 +100,6 @@ export function SheetDiffViewer({
   const paperRef = useRef<HTMLDivElement | null>(null)
   const afterClipRef = useRef<HTMLDivElement | null>(null)
   const handleRef = useRef<HTMLDivElement | null>(null)
-  const sliderRef = useRef<HTMLInputElement | null>(null)
   const pctLabelRef = useRef<HTMLSpanElement | null>(null)
   const swipePctRef = useRef(50)
   const swipeRafRef = useRef<number | null>(null)
@@ -112,7 +112,6 @@ export function SheetDiffViewer({
       handleRef.current.style.left = formatted
       handleRef.current.setAttribute('aria-valuenow', String(Math.round(pct)))
     }
-    if (sliderRef.current) sliderRef.current.value = String(pct)
     if (pctLabelRef.current) pctLabelRef.current.textContent = `${Math.round(pct)}%`
   }, [])
 
@@ -425,37 +424,34 @@ export function SheetDiffViewer({
             <span className="inline-block size-2.5 rounded-xs bg-zinc-400" /> Unchanged (halftone)
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="inline-block size-2.5 rounded-xs bg-red-600" /> Before / Removed ({baseLabel})
+            <span className="inline-block size-2.5 rounded-xs bg-danger-600" /> Before / Removed ({baseLabel})
           </span>
           <span className="inline-flex items-center gap-1">
-            <span className="inline-block size-2.5 rounded-xs bg-green-700" /> After / Added ({targetLabel})
+            <span className="inline-block size-2.5 rounded-xs bg-success-700" /> After / Added ({targetLabel})
           </span>
           <span className="hidden truncate text-muted-foreground/80 lg:inline">· {sheet.reasons.join(' · ')}</span>
         </div>
         {mode === 'swipe' ? (
-          <label className="flex items-center gap-2 text-foreground">
+          <div className="flex items-center gap-2 text-foreground">
             <span>{baseLabel}</span>
-            <input
-              ref={sliderRef}
-              type="range"
+            <Slider
               min={0}
               max={100}
               step={0.1}
-              defaultValue={swipePct}
-              onInput={(e) => applySwipeToDom(Number((e.target as HTMLInputElement).value))}
-              onChange={(e) => {
-                const v = Number(e.target.value)
+              value={[swipePct]}
+              onValueChange={(values) => {
+                const v = values[0] ?? 50
                 applySwipeToDom(v)
                 setSwipePct(v)
               }}
-              className="w-40 accent-primary"
+              className="w-40"
               aria-label="Swipe between base and target sheet"
               data-testid="sheet-diff-swipe-slider"
             />
             <span>
               {targetLabel} (<span ref={pctLabelRef}>{Math.round(swipePct)}%</span>)
             </span>
-          </label>
+          </div>
         ) : null}
       </div>
 
@@ -470,7 +466,7 @@ export function SheetDiffViewer({
             {mode === 'side-by-side' ? (
               <div className="grid h-full w-full grid-cols-2 gap-3">
                 <div className="relative h-full w-full overflow-hidden rounded-xs border border-border bg-white shadow-md">
-                  <div className="pointer-events-none absolute left-2 top-2 z-10 rounded bg-red-600/90 px-1.5 py-0.5 text-[10px] font-medium text-white shadow-xs">
+                  <div className="pointer-events-none absolute left-2 top-2 z-10 rounded bg-danger-600/90 px-1.5 py-0.5 text-[10px] font-medium text-white shadow-xs">
                     Before: {baseLabel}
                   </div>
                   {beforeDisplaySvg ? (
@@ -481,7 +477,7 @@ export function SheetDiffViewer({
                   {calloutOverlay}
                 </div>
                 <div className="relative h-full w-full overflow-hidden rounded-xs border border-border bg-white shadow-md">
-                  <div className="pointer-events-none absolute left-2 top-2 z-10 rounded bg-green-700/90 px-1.5 py-0.5 text-[10px] font-medium text-white shadow-xs">
+                  <div className="pointer-events-none absolute left-2 top-2 z-10 rounded bg-success-700/90 px-1.5 py-0.5 text-[10px] font-medium text-white shadow-xs">
                     After: {targetLabel}
                   </div>
                   {afterDisplaySvg ? (

@@ -501,10 +501,10 @@ export function VisualBranchDiff({
               </div>
               <div className="flex items-center gap-3 text-[11px] text-muted-foreground">
                 <span className="inline-flex items-center gap-1">
-                  <span className="inline-block size-2 rounded-xs bg-red-600" /> Base
+                  <span className="inline-block size-2 rounded-xs bg-danger-600" /> Base
                 </span>
                 <span className="inline-flex items-center gap-1">
-                  <span className="inline-block size-2 rounded-xs bg-green-600" /> Target
+                  <span className="inline-block size-2 rounded-xs bg-success-600" /> Target
                 </span>
                 <span className="ml-auto text-[10px]">3D overlays · Click a sheet below for sheet diff</span>
               </div>
