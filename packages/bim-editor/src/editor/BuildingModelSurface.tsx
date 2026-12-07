@@ -772,13 +772,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
   /** A 3D camera (the free model, a 3D view or a section's live model) fills the canvas. */
   const live3dOpen = open.kind !== 'hub' && !showDrawing && !planOpen && !(open.kind === 'model' && open.mode === 'plan')
   const authorityModelId = config?.authority?.modelId ?? null
-  const [reviewPanel, setReviewPanel] = useState<'none' | 'branch_diff' | 'proposals'>('none')
+  const [reviewDrawer, setReviewDrawer] = useState<'none' | 'branch_diff' | 'proposals'>('none')
   const [reviewRailExpandNonce, setReviewRailExpandNonce] = useState(0)
   const [sheetDiffHost, setSheetDiffHost] = useState<HTMLDivElement | null>(null)
   const [knownBranches, setKnownBranches] = useState<readonly BranchRef[]>([])
   const [compareBranchSeed, setCompareBranchSeed] = useState<string | null>(null)
   const proposalQueue = useAgentProposalQueue(authorityModelId)
-  const reviewRailActive = !redlineReview && (reviewPanel === 'branch_diff' || (reviewPanel === 'proposals' && proposalQueue.available))
+  const reviewRailActive = !redlineReview && (reviewDrawer === 'branch_diff' || (reviewDrawer === 'proposals' && proposalQueue.available))
   const canShowRunMeasure = live3dOpen && !scheduleGridOpen
   const propertiesOpen = reviewRailActive || selection !== null || (!showDrawing && openView !== null) || (canShowRunMeasure && runEndPins !== null)
   const livePlanOpen = !showDrawing && (planOpen || (open.kind === 'model' && open.mode === 'plan'))
@@ -3803,9 +3803,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                 <>
                   <Button
                     size="sm"
-                    variant={reviewPanel === 'branch_diff' ? 'secondary' : 'outline'}
+                    variant={reviewDrawer === 'branch_diff' ? 'secondary' : 'outline'}
                     onClick={() => {
-                      setReviewPanel((cur) => {
+                      setReviewDrawer((cur) => {
                         const next = cur === 'branch_diff' ? 'none' : 'branch_diff'
                         if (next !== 'none') setReviewRailExpandNonce((n) => n + 1)
                         return next
@@ -3819,9 +3819,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                   {proposalQueue.available ? (
                     <Button
                       size="sm"
-                      variant={reviewPanel === 'proposals' ? 'secondary' : 'outline'}
+                      variant={reviewDrawer === 'proposals' ? 'secondary' : 'outline'}
                       onClick={() => {
-                        setReviewPanel((cur) => {
+                        setReviewDrawer((cur) => {
                           const next = cur === 'proposals' ? 'none' : 'proposals'
                           if (next !== 'none') setReviewRailExpandNonce((n) => n + 1)
                           return next
@@ -4526,7 +4526,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     branchChannel={syncChannel}
                     connected={socketLive}
                     branches={knownBranches}
-                    currentBranch={syncChannel?.branch() ?? null}
+                    currentBranch={onBranch}
                     versions={(versionEntries ?? []).flatMap((e) =>
                       e.kind === 'saved'
                         ? [e.version]
@@ -4549,7 +4549,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                     onCompareBranch={(branchId) => {
                       setCompareBranchSeed(branchId)
                       openItem({ kind: 'model', mode: '3d' })
-                      setReviewPanel('branch_diff')
+                      setReviewDrawer('branch_diff')
                       setReviewRailExpandNonce((n) => n + 1)
                     }}
                     onCreateBranchFrom={(revision) => {
@@ -4720,15 +4720,15 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
           )}
           {workflows.overlays}
           {propertiesOpen && (
-            // Opaque over a drawing, schedule pane, or docked review panel: what sits underneath must not show through.
+            // Opaque over a drawing, schedule pane, or docked review drawer: what sits underneath must not show through.
             <ResizableSideRail
               ref={propertiesRef}
               side="right"
               surface={PROPERTIES_SURFACE}
               title={
-                !redlineReview && reviewPanel === 'branch_diff'
+                !redlineReview && reviewDrawer === 'branch_diff'
                   ? 'Compare branches'
-                  : !redlineReview && reviewPanel === 'proposals' && proposalQueue.available
+                  : !redlineReview && reviewDrawer === 'proposals' && proposalQueue.available
                     ? 'Agent review queue'
                     : 'Properties'
               }
@@ -4740,7 +4740,7 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
               className={`absolute inset-y-0 right-0 z-30 border-l shadow-sm ${propertiesSurfaceClass(showDrawing, scheduleGridOpen || reviewRailActive)}`}
               bodyClassName="gap-3 p-3"
             >
-              {!redlineReview && reviewPanel === 'branch_diff' ? (
+              {!redlineReview && reviewDrawer === 'branch_diff' ? (
                 <ModelFromStore store={modelStore}>
                   {(shown) => (
                     <VisualBranchDiff
@@ -4750,14 +4750,14 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                       channel={syncChannel}
                       connected={socketLive}
                       model={shown}
-                      currentBranch={syncChannel?.branch() ?? null}
+                      currentBranch={onBranch}
                       branches={knownBranches}
                       initialCompareBranchId={compareBranchSeed}
                       viewer={viewer}
                       open
                       onOpenChange={(isOpen) => {
                         if (!isOpen) {
-                          setReviewPanel('none')
+                          setReviewDrawer('none')
                           setCompareBranchSeed(null)
                         }
                       }}
@@ -4766,13 +4766,13 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                         focusElementsIn3d(ids, label)
                       }}
                       onOpenSheet={(sheetId) => {
-                        setReviewPanel('none')
+                        setReviewDrawer('none')
                         openItem({ kind: 'sheet', id: sheetId }, 'drawing', false)
                       }}
                     />
                   )}
                 </ModelFromStore>
-              ) : !redlineReview && reviewPanel === 'proposals' && proposalQueue.available ? (
+              ) : !redlineReview && reviewDrawer === 'proposals' && proposalQueue.available ? (
                 <ModelFromStore store={modelStore}>
                   {(shown) => (
                     <AgentProposalQueueDrawer
@@ -4785,14 +4785,14 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
                       selectedIds={selectedIds}
                       open
                       onOpenChange={(isOpen) => {
-                        if (!isOpen) setReviewPanel('none')
+                        if (!isOpen) setReviewDrawer('none')
                       }}
                       onShowInModel={(ids, label) => {
                         openItem({ kind: 'model', mode: '3d' })
                         focusElementsIn3d(ids, label)
                       }}
                       onOpenSheet={(sheetId) => {
-                        setReviewPanel('none')
+                        setReviewDrawer('none')
                         openItem({ kind: 'sheet', id: sheetId }, 'drawing', false)
                       }}
                     />
