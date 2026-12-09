@@ -1463,10 +1463,10 @@ export default defineScript({
   },
   {
     name: "documents.ceilingView",
-    summary: "A reflected ceiling plan of one level; returns the view's id. Takes the same fields as a floor plan, including hideDrafting.",
-    signature: "ceilingView(ctx: ScriptContext, spec: PlanViewSpec): string",
-    example: layout(`    documents.ceilingView(ctx, { level: "L1", name: "Level 1 - RCP", scale: 48 });`),
-    topics: ["view", "ceiling", "rcp"],
+    summary: "A reflected ceiling plan of one level; returns the view's id. Takes the same fields as a floor plan, including `cutHeight`, `viewTopRef`, below-cut floor-plan screening, and `hideDrafting`.",
+    signature: "ceilingView(ctx: ScriptContext, spec: CeilingViewSpec): string",
+    example: layout(`    documents.ceilingView(ctx, { level: "L1", name: "Level 1 - RCP", scale: 48, showFloorUnderlay: true });`),
+    topics: ["view", "ceiling", "rcp", "lighting plan", "doors", "below cut"],
   },
   {
     name: "documents.sectionView",
@@ -2396,11 +2396,19 @@ export default defineScript({
   },
   {
     name: "checks.historyGraph",
-    summary: "Build a deterministic Git-style branch, commit and saved-version DAG (`lanes`, `nodes`, `edges`, ahead/behind counts) from Main and branch commits.",
+    summary: "Build a deterministic Git-style branch, commit and saved-version DAG (`lanes`, `nodes`, `edges` including fork and full/partial merge curves, ahead/behind counts) from Main and branch commits.",
     signature:
       'historyGraph(ctx: ScriptContext, spec: { mainModelId: string; mainHead: number; mainCommits: readonly Record<string, unknown>[]; branches: readonly Record<string, unknown>[]; branchCommits: Record<string, readonly Record<string, unknown>[]>; versions: readonly Record<string, unknown>[]; activeLineageId?: string }): { lanes: readonly Record<string, unknown>[]; nodes: readonly Record<string, unknown>[]; edges: readonly Record<string, unknown>[]; mainHead: number; totalCommits: number }',
     example: layout(`    const graph = checks.historyGraph(ctx, { mainModelId: "showcase-demo", mainHead: 1920, mainCommits: [], branches: [], branchCommits: {}, versions: [] });\n    ctx.report("graph", { lanes: graph.lanes.length, nodes: graph.nodes.length });`),
-    topics: ["history graph", "branch graph", "commit graph", "git graph", "versions"],
+    topics: ["history graph", "branch graph", "commit graph", "git graph", "versions", "merge curve"],
+  },
+  {
+    name: "checks.collapseHistoryRows",
+    summary: "Collapse consecutive repetitive micro-commits on the same lane and actor into expandable groups while preserving branch tips, tags, fork points, and merge endpoints.",
+    signature:
+      'collapseHistoryRows(ctx: ScriptContext, spec: { nodes: readonly Record<string, unknown>[]; edges: readonly Record<string, unknown>[]; minRunLength?: number; expandedGroupIds?: readonly string[] }): { rows: readonly Record<string, unknown>[]; rowIndexByNodeId: Record<string, number> }',
+    example: layout(`    const graph = checks.historyGraph(ctx, { mainModelId: "showcase-demo", mainHead: 1920, mainCommits: [], branches: [], branchCommits: {}, versions: [] });\n    const collapsed = checks.collapseHistoryRows(ctx, { nodes: graph.nodes, edges: graph.edges });\n    ctx.report("rows", { count: collapsed.rows.length });`),
+    topics: ["history graph", "collapse commits", "commit groups", "branch history"],
   },
   {
     name: "documents.scheduleRows",

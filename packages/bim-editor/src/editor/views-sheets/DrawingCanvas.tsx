@@ -1199,12 +1199,27 @@ export function DrawingCanvas({ target, model, privatePartPositionPreview, histo
         }
       }
       const plainKey = !e.metaKey && !e.ctrlKey && !e.altKey
-      if (plainKey && !e.repeat && target.kind === 'sheet' && !active && canEdit && !drag && !markupSessionRef.current) {
+      if (plainKey && !e.repeat && canEdit && !drag && !markupSessionRef.current) {
         const markupNext = applyMarkupShortcut(e.key, tool === 'markup', markupBrush)
         if (markupNext) {
           e.preventDefault()
-          setMarkupBrush(markupNext.brush)
-          setTool(markupNext.nextTool)
+          if (target.kind === 'sheet' && !active) {
+            setMarkupBrush(markupNext.brush)
+            setTool(markupNext.nextTool)
+          } else if (active) {
+            toast.info('Markups live on the sheet. Press Esc or double-click outside the viewport to exit in-place editing first.')
+          } else {
+            const viewId = target.kind === 'detail' ? target.viewId : null
+            const hostViewport = viewId ? documentIndex(model).viewportByView.get(viewId) : undefined
+            const hostSheet = hostViewport ? model.elements[hostViewport.sheetId] : undefined
+            if (hostSheet?.kind === 'sheet' && !hostSheet.deleted && onOpenSheet) {
+              toast.info(`Markups live on sheets — open ${hostSheet.number} to redline this view.`, {
+                action: { label: `Open ${hostSheet.number}`, onClick: () => onOpenSheet(hostSheet.id) },
+              })
+            } else {
+              toast.info('Markups live on sheets — open a sheet from the Project Browser to redline this view.')
+            }
+          }
           return
         }
       }
