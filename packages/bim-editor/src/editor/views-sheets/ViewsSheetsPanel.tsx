@@ -634,9 +634,11 @@ function Group({
   children: React.ReactNode
 }) {
   const [open, setOpen] = useState(true)
+  const controlNonce = control?.nonce ?? 0
+  const controlOpen = control?.open
   useEffect(() => {
-    if (control && control.nonce > 0) setOpen(control.open)
-  }, [control?.nonce, control?.open])
+    if (controlNonce > 0 && controlOpen !== undefined) setOpen(controlOpen)
+  }, [controlNonce, controlOpen])
   return (
     <Collapsible open={open} onOpenChange={setOpen} className="min-w-0">
       <CollapsibleTrigger asChild>
