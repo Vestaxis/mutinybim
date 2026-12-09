@@ -422,7 +422,7 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
                                   key={view.id}
                                   view={view}
                                   levelName={viewLevelLabel(model, view)}
-                                  boundPanelName={viewBoundPanelLabel(model, view)}
+                                  boundElementName={viewBoundElementLabel(model, view)}
                                   groupedByLevel={viewGroupBy === 'level'}
                                   onSheet={sheetNumberOf.get(view.id) ?? null}
                                   staleReason={staleDetailReasons.get(view.id) ?? null}
@@ -441,7 +441,7 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
                               key={view.id}
                               view={view}
                               levelName={viewLevelLabel(model, view)}
-                              boundPanelName={viewBoundPanelLabel(model, view)}
+                              boundElementName={viewBoundElementLabel(model, view)}
                               groupedByLevel={viewGroupBy === 'level'}
                               onSheet={sheetNumberOf.get(view.id) ?? null}
                               staleReason={staleDetailReasons.get(view.id) ?? null}
@@ -465,7 +465,7 @@ export function ViewsSheetsPanel({ model, canEdit, blockedReason, open, onOpen, 
                             key={view.id}
                             view={view}
                             levelName={viewLevelLabel(model, view)}
-                            boundPanelName={viewBoundPanelLabel(model, view)}
+                            boundElementName={viewBoundElementLabel(model, view)}
                             groupedByLevel={false}
                             onSheet={sheetNumberOf.get(view.id) ?? null}
                             staleReason={staleDetailReasons.get(view.id) ?? null}
@@ -568,12 +568,11 @@ export function viewLevelLabel(model: ModelState | null, view: ViewElement): str
 }
 
 /**
- * Current name of the bound panel for a native panel schedule view, resolved by
- * `formSchedule.elementId` through the same `fieldText(..., 'name', ...)` path
- * the live panel schedule form uses. Returns null for non-panel schedules or
- * deleted/missing panels.
+ * Current label of the bound element for a native form schedule view, resolved
+ * by `formSchedule.elementId` through the same `formScheduleSupport` path the
+ * live schedule form uses. Returns null when unbound or missing.
  */
-export function viewBoundPanelLabel(model: ModelState | null, view: ViewElement): string | null {
+export function viewBoundElementLabel(model: ModelState | null, view: ViewElement): string | null {
   if (!model || view.viewType !== 'schedule') return null
   const fs = view.props?.formSchedule
   if (!fs) return null
@@ -632,7 +631,7 @@ function OpenRow({ label, description, active, onOpen, testId }: { label: string
 function ViewRow({
   view,
   levelName,
-  boundPanelName,
+  boundElementName,
   groupedByLevel,
   onSheet,
   staleReason,
@@ -645,7 +644,7 @@ function ViewRow({
 }: {
   view: ViewElement
   levelName: string | null
-  boundPanelName?: string | null
+  boundElementName?: string | null
   groupedByLevel: boolean
   onSheet: string | null
   staleReason: string | null
@@ -661,8 +660,8 @@ function ViewRow({
   const draggable = canEdit && onSheet === null && !renaming
   const viewTypeLabel = view.viewType === 'profile' ? 'Profile' : VIEW_TYPE_LABEL[view.viewType]
   const levelSuffix = viewRowLevelSuffix(view.name, levelName, groupedByLevel)
-  const panelSuffix = boundPanelName?.trim() || null
-  const metaParts = [panelSuffix, levelSuffix].filter((part): part is string => Boolean(part))
+  const boundElementSuffix = boundElementName?.trim() || null
+  const metaParts = [boundElementSuffix, levelSuffix].filter((part): part is string => Boolean(part))
   const tooltipHeading = metaParts.length > 0 ? `${view.name} (${metaParts.join(' · ')})` : view.name
 
   const beginInlineRename = () => {
@@ -722,9 +721,9 @@ function ViewRow({
               }}
             >
               <span className="min-w-0 flex-1 truncate text-left">{view.name}</span>
-              {panelSuffix && (
-                <span className="min-w-0 max-w-[35%] shrink truncate text-[11px] text-muted-foreground" data-testid={`view-panel-${view.id}`}>
-                  {panelSuffix}
+              {boundElementSuffix && (
+                <span className="min-w-0 max-w-[35%] shrink truncate text-[11px] text-muted-foreground" data-testid={`view-bound-element-${view.id}`}>
+                  {boundElementSuffix}
                 </span>
               )}
               {levelSuffix && (

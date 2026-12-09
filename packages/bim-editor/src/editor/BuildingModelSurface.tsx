@@ -18,7 +18,7 @@ import { Avatar, AvatarFallback } from '../ui/avatar'
 import { Badge } from '../ui/badge'
 import { Button } from '../ui/button'
 import { GitCompare, Inbox } from 'lucide-react'
-import { useAgentProposalQueue } from './proposals/AgentProposalQueue'
+import { useAgentProposalQueue } from './proposals/use-agent-proposal-queue'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { undrawnLoadHint } from './schedules/loads-list'
@@ -188,7 +188,6 @@ import { addOns, loadAddOns } from '../contracts/building-model/add-ons'
 
 import { MemoRibbon, useStableCommands, useStableRibbonTabs } from './ribbon/stable-ribbon'
 import { useModelPacks } from './state/use-model-packs'
-import { getStandardNoteSet, standardNoteParagraphs } from '@permitzip/bim-library'
 import { buildingModelQuickCommands, buildingModelRibbon, PROJECTION_SHORTCUT, type BoxCategory, type BuildingModelTool, type RibbonSelection } from './building-model-ribbon'
 import { OrientationControls } from './orientation/OrientationControls'
 import { OrbitPointMarker } from './orientation/OrbitPointMarker'
@@ -3244,23 +3243,27 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     ? {
         disabledReason: editBlocked,
         run: (setId: string) => {
-          const set = getStandardNoteSet(setId)
-          if (!set) return
           const isSheet = drawingOpen === 'sheet'
-          const at = isSheet ? { x: 45, y: 55 } : { x: 0, y: 0 }
-          const refusal = submitWithUndo(
-            {
-              type: 'create_text_note',
-              itemId: newId('note'),
-              ownerId: standardNotesOwnerId,
-              at,
-              width: isSheet ? 170 : 120,
-              paragraphs: standardNoteParagraphs(setId),
-            },
-            `place ${set.title.toLowerCase()}`,
-          )
-          if (refusal) toast.error(refusal)
-          else toast(`Placed ${set.title} (${set.notes.length} notes) — drag it into position.`)
+          const ownerId = standardNotesOwnerId
+          // Dynamic import keeps @permitzip/bim-library (~252 KB) off the editor's first chunk.
+          void import('@permitzip/bim-library').then(({ getStandardNoteSet, standardNoteParagraphs }) => {
+            const set = getStandardNoteSet(setId)
+            if (!set) return
+            const at = isSheet ? { x: 45, y: 55 } : { x: 0, y: 0 }
+            const refusal = submitWithUndo(
+              {
+                type: 'create_text_note',
+                itemId: newId('note'),
+                ownerId,
+                at,
+                width: isSheet ? 170 : 120,
+                paragraphs: standardNoteParagraphs(setId),
+              },
+              `place ${set.title.toLowerCase()}`,
+            )
+            if (refusal) toast.error(refusal)
+            else toast(`Placed ${set.title} (${set.notes.length} notes) — drag it into position.`)
+          })
         },
       }
     : null
