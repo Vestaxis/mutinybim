@@ -92,10 +92,30 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["conduit", "duct bank", "ductbank", "emt", "pvc", "rmc", "raceway", "bend radius", "stub-up", "site electric", "underground", "below grade"],
   },
   {
+    name: "campus-discipline-handoff",
+    title: "Campus disciplines",
+    builds: "Read-only studio and data hall handoff. Separates exact native scopes, missing zone evidence and routes outside a building footprint.",
+    fixture: "showcase",
+    topics: ["campus", "scope", "zones", "handoff"],
+  },
+  {
+    name: "campus-footprint-handoff",
+    title: "Campus footprints",
+    builds: "Reads the Showcase studio and data hall footprints, ready for a separate scaffold with building-scoped levels.",
+    fixture: "showcase",
+    topics: ["campus", "footprint", "building identity", "handoff"],
+  },
+  {
     name: "data-hall-route-review",
     title: "Check data hall route continuity",
     builds: "Independent native cooling supply and return systems and a review sheet. The report distinguishes selected route continuity from approved clearance, capacity or fabrication.",
     topics: ["data hall", "routing", "system", "fittings", "continuity", "pipe"],
+  },
+  {
+    name: "phase-readiness",
+    title: "Phase readiness and exact handoff",
+    builds: "Shows a shared basis with two reviewers, a matching receipt for one consultant, and a pending handoff for another.",
+    topics: ["phase readiness", "prerequisite", "handoff", "blocked", "freeze"],
   },
   {
     name: "deliverable-matrix",
@@ -204,6 +224,18 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Export 3D",
     builds: "Air handler in a room with fine GLB/OBJ exports (isolated unit + room).",
     topics: ["export", "export 3d", "3d export", "exportmodel", "3d", "glb", "gltf", "obj", "stl", "sketchup", "blender", "rhino", "cad", "mesh", "part"],
+  },
+  {
+    name: "native-equipment-interface",
+    title: "Equipment mounts and joins",
+    builds: "Places mounted equipment on two synthetic levels. Compares the same facing ports before and after a native join, reports a different opening as incompatible, and leaves a missing route unresolved.",
+    topics: ["subsystem", "native equipment", "connector", "mount", "pose", "reciprocal link"],
+  },
+  {
+    name: "native-subsystem-layout",
+    title: "Native subsystem routes",
+    builds: "Places two synthetic assemblies on different levels. The greenhouse has hydronic and gutter routes, a screen and climate connector reference, and an unresolved fertigation route. A separate mechanical room uses the same contract for supply air.",
+    topics: ["subsystem", "native equipment", "connector", "service zone", "reference", "route evidence"],
   },
   {
     name: "sheet-table-graphics",

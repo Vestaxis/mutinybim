@@ -380,6 +380,7 @@ describe("createShowcaseDemoModel", () => {
       "G-439",
       "G-700",
       "G-706",
+      "G-058",
       "G-721",
       "G-901",
       "G-902",
@@ -420,7 +421,9 @@ describe("createShowcaseDemoModel", () => {
 
     for (const sh of sheets) {
       const scene = buildSheetSceneFor(model, sh.id, { projectName: "MutinyBIM Showcase" });
-      if (sh.number === "E-001") {
+      if (sh.number === "G-058") {
+        expect(scene.textBlocks?.length ?? 0).toBeGreaterThan(0);
+      } else if (sh.number === "E-001") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(2);
       } else if (sh.number === "M-152" || sh.number === "A-151" || sh.number === "S-151" || sh.number === "E-152") {
         expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
@@ -528,6 +531,14 @@ describe("createShowcaseDemoModel", () => {
         const plainSvg = svg.replace(/\u00a0/g, " ");
         expect(plainSvg).toContain("The IFC export is excluded");
         expect(plainSvg).toContain("ordinary approval gate");
+      }
+      if (sh.number === "G-058") {
+        const plainSvg = svg.replace(/\u00a0/g, " ");
+        expect(plainSvg).toContain("NATIVE SUBSYSTEM REVIEW");
+        expect(plainSvg).toContain("ASSEMBLY BOUNDARIES");
+        expect(plainSvg).toContain("Verified geometry and reciprocal joins are reported separately.");
+        expect(plainSvg).toContain("fertigation route is unresolved");
+        expect(plainSvg).toContain("Aligned references are not connections");
       }
       if (sh.number === "C-100") {
         const plainSvg = svg.replace(/\u00a0/g, " ");
