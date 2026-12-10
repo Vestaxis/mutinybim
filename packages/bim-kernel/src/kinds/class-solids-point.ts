@@ -22,7 +22,7 @@ import type { BimElement } from "../types";
  */
 
 /** How one part of a class body looks in 3D. Absent: `solid`. */
-export const SOLID_LOOKS = ["solid", "glazing"] as const;
+export const SOLID_LOOKS = ["solid", "glazing", "translucent"] as const;
 export type SolidLook = (typeof SOLID_LOOKS)[number];
 
 export interface ClassSolidPart {

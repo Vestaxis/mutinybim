@@ -1,0 +1,231 @@
+/**
+ * @jest-environment node
+ *
+ * Tests for the trade-neutral 3D swept-disk geometry engine and translucent solid look:
+ * analytical arc lengths, watertight manifoldness, signed volume accuracy, Bishop frame
+ * stability on 3D non-planar paths, rigid-body invariance, and 250-case fuzzing including
+ * oversized fillets and degenerate inputs.
+ */
+import {
+  sampleSweptDiskCenterline,
+  SOLID_LOOKS,
+  sweptDiskBoundsMm,
+  sweptDiskPathLengthMm,
+  tessellateSweptDisk,
+  type SweptDiskPath,
+} from "../index";
+
+function signedMeshVolume(positions: Float64Array, indices: Uint32Array): number {
+  let vol6 = 0;
+  for (let i = 0; i + 2 < indices.length; i += 3) {
+    const i0 = (indices[i] ?? 0) * 3;
+    const i1 = (indices[i + 1] ?? 0) * 3;
+    const i2 = (indices[i + 2] ?? 0) * 3;
+    const x0 = positions[i0] ?? 0;
+    const y0 = positions[i0 + 1] ?? 0;
+    const z0 = positions[i0 + 2] ?? 0;
+    const x1 = positions[i1] ?? 0;
+    const y1 = positions[i1 + 1] ?? 0;
+    const z1 = positions[i1 + 2] ?? 0;
+    const x2 = positions[i2] ?? 0;
+    const y2 = positions[i2 + 1] ?? 0;
+    const z2 = positions[i2 + 2] ?? 0;
+    vol6 += x0 * (y1 * z2 - z1 * y2) - y0 * (x1 * z2 - z1 * x2) + z0 * (x1 * y2 - y1 * x2);
+  }
+  return vol6 / 6;
+}
+
+function assertWatertightManifold(positions: Float64Array, indices: Uint32Array): void {
+  const vertexCount = positions.length / 3;
+  expect(vertexCount).toBeGreaterThanOrEqual(6);
+  expect(indices.length % 3).toBe(0);
+  for (let i = 0; i < positions.length; i++) {
+    expect(Number.isFinite(positions[i])).toBe(true);
+  }
+  const directed = new Map<string, number>();
+  for (let i = 0; i + 2 < indices.length; i += 3) {
+    const a = indices[i]!;
+    const b = indices[i + 1]!;
+    const c = indices[i + 2]!;
+    expect(a).toBeGreaterThanOrEqual(0);
+    expect(a).toBeLessThan(vertexCount);
+    expect(b).toBeGreaterThanOrEqual(0);
+    expect(b).toBeLessThan(vertexCount);
+    expect(c).toBeGreaterThanOrEqual(0);
+    expect(c).toBeLessThan(vertexCount);
+    expect(a).not.toBe(b);
+    expect(b).not.toBe(c);
+    expect(c).not.toBe(a);
+    for (const [u, v] of [
+      [a, b],
+      [b, c],
+      [c, a],
+    ] as const) {
+      const key = `${u}:${v}`;
+      directed.set(key, (directed.get(key) ?? 0) + 1);
+    }
+  }
+  for (const [key, count] of directed) {
+    expect(count).toBe(1);
+    const [u, v] = key.split(":");
+    expect(directed.get(`${v}:${u}`)).toBe(1);
+  }
+}
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+describe("swept-disk kernel primitive", () => {
+  it("computes exact analytical lengths for straight, 90-degree L-bend, and U-bend paths", () => {
+    const straight: SweptDiskPath = {
+      pointsMm: [
+        { x: 0, y: 0, z: 0 },
+        { x: 1000, y: 0, z: 0 },
+      ],
+      radiusMm: 8,
+    };
+    expect(sweptDiskPathLengthMm(straight)).toBeCloseTo(1000, 6);
+
+    const r = 40;
+    const lBend: SweptDiskPath = {
+      pointsMm: [
+        { x: 0, y: 0, z: 0 },
+        { x: 500, y: 0, z: 0 },
+        { x: 500, y: 300, z: 0 },
+      ],
+      radiusMm: 8,
+      filletRadiusMm: r,
+    };
+    // Exact: (500 - 40) + (300 - 40) + (pi/2)*40 = 720 + 20*pi
+    expect(sweptDiskPathLengthMm(lBend)).toBeCloseTo(720 + (Math.PI / 2) * r, 4);
+
+    const uBend: SweptDiskPath = {
+      pointsMm: [
+        { x: 0, y: 0, z: 0 },
+        { x: 0, y: 400, z: 0 },
+        { x: 300, y: 400, z: 0 },
+        { x: 300, y: 0, z: 0 },
+      ],
+      radiusMm: 8,
+      filletRadiusMm: 40,
+    };
+    expect(sweptDiskPathLengthMm(uBend)).toBeCloseTo(1100 - 4 * 40 + Math.PI * 40, 4);
+  });
+
+  it("produces watertight outward-oriented manifold mesh with accurate signed volume", () => {
+    const path: SweptDiskPath = {
+      pointsMm: [
+        { x: 0, y: 0, z: 0 },
+        { x: 800, y: 0, z: 0 },
+        { x: 800, y: 400, z: 0 },
+        { x: 800, y: 400, z: 500 },
+      ],
+      radiusMm: 10,
+      filletRadiusMm: 40,
+    };
+    const mesh = tessellateSweptDisk([path], { radialSegments: 24, arcSegmentsPerQuarter: 8 });
+    assertWatertightManifold(mesh.positionsMm, mesh.indices);
+
+    const exactVol = Math.PI * 10 * 10 * sweptDiskPathLengthMm(path);
+    const meshVol = signedMeshVolume(mesh.positionsMm, mesh.indices);
+    expect(meshVol).toBeGreaterThan(0);
+    // 24-gon polygon area factor is sin(2pi/24)/(2pi/24) = 0.9886 -> within 2% of exact circle.
+    expect(Math.abs(meshVol - exactVol) / exactVol).toBeLessThan(0.025);
+    expect(mesh.boundsMm).not.toBeNull();
+    expect(sweptDiskBoundsMm([path])).not.toBeNull();
+  });
+
+  it("safely clamps oversized fillet radii and handles collinear / duplicate vertices without NaN", () => {
+    const oversized: SweptDiskPath = {
+      pointsMm: [
+        { x: 0, y: 0, z: 0 },
+        { x: 50, y: 0, z: 0 },
+        { x: 100, y: 0, z: 0 }, // collinear interior point
+        { x: 100, y: 0, z: 0 }, // duplicate vertex
+        { x: 100, y: 80, z: 0 },
+        { x: 200, y: 80, z: 0 },
+      ],
+      radiusMm: 8,
+      filletRadiusMm: 5000, // far larger than any segment!
+    };
+    const pts = sampleSweptDiskCenterline(oversized, 4);
+    expect(pts.length).toBeGreaterThan(4);
+    for (const p of pts) {
+      expect(Number.isFinite(p.x)).toBe(true);
+      expect(Number.isFinite(p.y)).toBe(true);
+      expect(Number.isFinite(p.z)).toBe(true);
+    }
+    const mesh = tessellateSweptDisk([oversized], { radialSegments: 8 });
+    assertWatertightManifold(mesh.positionsMm, mesh.indices);
+    expect(signedMeshVolume(mesh.positionsMm, mesh.indices)).toBeGreaterThan(0);
+  });
+
+  it("preserves length and volume under arbitrary 3D rigid-body translation and rotation", () => {
+    const base: SweptDiskPath = {
+      pointsMm: [
+        { x: 0, y: 0, z: 0 },
+        { x: 600, y: 0, z: 0 },
+        { x: 600, y: 350, z: 200 },
+        { x: 200, y: 350, z: 500 },
+      ],
+      radiusMm: 8,
+      filletRadiusMm: 32,
+    };
+    const angle = 1.17;
+    const cos = Math.cos(angle);
+    const sin = Math.sin(angle);
+    const moved: SweptDiskPath = {
+      ...base,
+      pointsMm: base.pointsMm.map((p) => ({
+        x: p.x * cos - p.y * sin + 14250,
+        y: p.x * sin + p.y * cos - 8310,
+        z: p.z + 2450,
+      })),
+    };
+    expect(sweptDiskPathLengthMm(moved)).toBeCloseTo(sweptDiskPathLengthMm(base), 4);
+    const m1 = tessellateSweptDisk([base], { radialSegments: 12 });
+    const m2 = tessellateSweptDisk([moved], { radialSegments: 12 });
+    const v1 = signedMeshVolume(m1.positionsMm, m1.indices);
+    const v2 = signedMeshVolume(m2.positionsMm, m2.indices);
+    expect(Math.abs(v1 - v2) / v1).toBeLessThan(1e-4);
+  });
+
+  it("fuzzes 250 randomized 3D paths (including closed loops and extreme fillets) with zero NaN and watertight meshes", () => {
+    const rand = mulberry32(20261210);
+    for (let trial = 0; trial < 250; trial++) {
+      const count = 2 + Math.floor(rand() * 7);
+      const pts = [{ x: (rand() - 0.5) * 1000, y: (rand() - 0.5) * 1000, z: (rand() - 0.5) * 1000 }];
+      for (let i = 1; i < count; i++) {
+        const prev = pts[i - 1]!;
+        const step = 40 + rand() * 500;
+        const theta = rand() * Math.PI * 2;
+        const phi = (rand() - 0.5) * Math.PI;
+        pts.push({
+          x: prev.x + Math.cos(theta) * Math.cos(phi) * step,
+          y: prev.y + Math.sin(theta) * Math.cos(phi) * step,
+          z: prev.z + Math.sin(phi) * step,
+        });
+      }
+      const radiusMm = 4 + rand() * 20;
+      const filletRadiusMm = rand() < 0.2 ? 0 : rand() < 0.7 ? radiusMm * (2 + rand() * 4) : 10000;
+      const closed = count >= 4 && rand() < 0.25;
+      const path: SweptDiskPath = { pointsMm: pts, radiusMm, filletRadiusMm, closed };
+      const mesh = tessellateSweptDisk([path], { radialSegments: 8, arcSegmentsPerQuarter: 3 });
+      if (mesh.indices.length > 0) {
+        assertWatertightManifold(mesh.positionsMm, mesh.indices);
+      }
+      expect(Number.isFinite(sweptDiskPathLengthMm(path))).toBe(true);
+    }
+  });
+
+  it("exposes translucent in SOLID_LOOKS", () => {
+    expect(SOLID_LOOKS).toContain("translucent");
+  });
+});

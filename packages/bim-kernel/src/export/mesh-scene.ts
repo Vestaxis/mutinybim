@@ -6,6 +6,7 @@ import { kindRowOf } from "../kinds/rows";
 import { loadPointPosition } from "../load-points/model";
 import { materialOf, parseHexColor, resolveElementMaterial } from "../materials/registry";
 import { partGeometryReady, partMesh } from "../part-model/engine";
+import { withModelPacks } from "../packs/scope";
 import type { DetailLevel } from "../part-model/schema";
 import { mountedPositions } from "../part-mount";
 import { placedGeometry, placedIntakePrimitives } from "../part-placed";
@@ -13,6 +14,7 @@ import { localBounds, partToWorld, resolveGeometry, type ResolvedPrimitive } fro
 import { wallBodyProfile } from "../placement/surface-bind";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { activeClassRegistry } from "../registry";
+import { tessellateSweptDisk } from "../math/swept-disk";
 import type { KindSolidShape } from "../registry/kind-row-faces";
 import { fittingBody, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
 import { flexRings } from "../routing/flex";
@@ -698,6 +700,14 @@ function appendKindSolidShape(builder: MeshBuilder, shape: KindSolidShape, radia
     appendTriMeshWithCreaseNormals(builder, pos, idx, creaseAngleDeg);
     return;
   }
+  if (shape.form === "swept_disk") {
+    const segs = shape.radialSegments ?? Math.max(8, Math.min(radialSegments, 16));
+    const built = tessellateSweptDisk(shape.paths, { radialSegments: segs });
+    if (built.positionsMm.length >= 9 && built.indices.length >= 3) {
+      appendTriMeshWithCreaseNormals(builder, built.positionsMm, built.indices, creaseAngleDeg);
+    }
+    return;
+  }
   const along = sub3(shape.b, shape.a);
   if (len3(along) < 1e-6) return;
   appendLoft(builder, sizeRing(shape.a, along, shape.size), sizeRing(shape.b, along, shape.size), radialSegments, true, true);
@@ -1184,6 +1194,10 @@ function selectElementsForScope(model: ModelState, scope: ExportScope, warn: (ms
  * Every position is in millimetres (right-handed Z-up) with outward normals.
  */
 export function extractExportScene(model: ModelState, scope: ExportScope, options: ExportMeshOptions = {}): CollectedExportMeshScene {
+  return withModelPacks(model.modelId, () => extractExportSceneInScope(model, scope, options));
+}
+
+function extractExportSceneInScope(model: ModelState, scope: ExportScope, options: ExportMeshOptions = {}): CollectedExportMeshScene {
   const detail: ExportDetail = options.detail === "coarse" || options.detail === "medium" ? options.detail : "fine";
   const radialSegments = radialSegmentsFor(detail);
   const creaseAngleDeg = typeof options.creaseAngleDeg === "number" && Number.isFinite(options.creaseAngleDeg) ? options.creaseAngleDeg : 38;

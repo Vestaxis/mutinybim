@@ -245,4 +245,11 @@ export {
   type Table2DColumn,
   type TableLookupOptions,
   type TableOutOfRange,
+  sampleSweptDiskCenterline,
+  sweptDiskPathLengthMm,
+  sweptDiskBoundsMm,
+  tessellateSweptDisk,
+  type SweptDiskPath,
+  type SweptDiskMesh,
+  type SweptDiskTessellationOptions,
 } from "@permitzip/bim-kernel";

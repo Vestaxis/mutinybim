@@ -271,6 +271,8 @@ export * from "./annotation/survey-primitives";
 export * from "./analysis";
 // Generic 1D/2D piecewise-linear lookup tables (`TableLookup`).
 export * from "./math/table-lookup";
+// Generic 3D swept-disk geometry (filleted 3D polylines -> watertight tube meshes).
+export * from "./math/swept-disk";
 export * from "./drawing/reviewed-title-block";
 export * from "./drawing/audience-issue";
 export * from "./drawing/external-plot";

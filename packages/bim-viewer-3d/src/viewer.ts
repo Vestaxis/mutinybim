@@ -150,6 +150,7 @@ const GROUP_STYLE: Record<RenderGroup, { color: number; roughness: number; metal
   mounting_plane: { color: 0x8fb3d9, roughness: 0.9, metalness: 0, opacity: 0.25 },
   filler: { color: 0x3c3a37, roughness: 0.42, metalness: 0.32 },
   glazing: { color: 0x7ba9c4, roughness: 0.06, metalness: 0.28, opacity: 0.36 },
+  translucent: { color: 0xb8c0c8, roughness: 0.78, metalness: 0.05, opacity: 0.28 },
 };
 
 /** Plan symbols sit this far under the cut, so the cut never clips them. */
@@ -1457,7 +1458,7 @@ export class ModelViewer3D {
       ensureBoxUVs(geometry);
     }
     const mesh = new THREE.Mesh(geometry, material);
-    mesh.castShadow = s.group !== "glazing" && s.group !== "mounting_plane";
+    mesh.castShadow = s.group !== "glazing" && s.group !== "translucent" && s.group !== "mounting_plane";
     mesh.receiveShadow = true;
     placeSolid(mesh, s);
     mesh.userData.elementId = s.elementId;

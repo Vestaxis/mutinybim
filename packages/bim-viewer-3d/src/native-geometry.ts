@@ -57,6 +57,7 @@ import {
   hasClassSolids,
   materialOf,
   resolveElementMaterial,
+  tessellateSweptDisk,
   type ClassSolidPart,
   type KindSolidShape,
   type Vec2,
@@ -88,7 +89,9 @@ export type RenderGroup =
   /** What fills a host's void by its class body (frames, leaves, sills, louvre blades). */
   | "filler"
   /** A class body's `glazing` parts: see-through. */
-  | "glazing";
+  | "glazing"
+  /** A class body's `translucent` parts: semi-transparent envelope over embedded solids. */
+  | "translucent";
 
 export interface Solid {
   readonly elementId: ElementId;
@@ -431,7 +434,7 @@ export function elementSolids(el: BimElement, rules: ElevationRules = DEFAULT_EL
     if (raw.length === 0) return raw;
     const mat = resolveElementMaterial(model, el);
     if (!mat) return raw;
-    return raw.map((s) => (s.group === "glazing" || s.materialId ? s : { ...s, materialId: mat.id }));
+    return raw.map((s) => (s.group === "glazing" || s.group === "translucent" || s.materialId ? s : { ...s, materialId: mat.id }));
   });
 }
 
@@ -1101,18 +1104,19 @@ function groupOfKindShape(shape: KindSolidShape): RenderGroup {
 
 function groupOfClassPart(part: ClassSolidPart): RenderGroup {
   if (part.look === "glazing") return "glazing";
+  if (part.look === "translucent") return "translucent";
   if (part.shape.role === "architecture") return part.shape.category === "walls" ? "wall" : "filler";
   return part.shape.role === "equipment" ? "equipment" : "pipe";
 }
 
-/** A class body as solids: its prisms merged into one mesh per look and role (a frame, its leaf, its glass), runs with their section along their own direction, meshes directly. */
+/** A class body as solids: its prisms merged into one mesh per look and role (a frame, its leaf, its glass), runs with their section along their own direction, meshes and swept disks directly. */
 export function classBodySolids(el: BimElement, parts: readonly ClassSolidPart[]): Solid[] {
   const blocks = new Map<RenderGroup, PrismBlock[]>();
   const out: Solid[] = [];
   for (const part of parts) {
     const group = groupOfClassPart(part);
     const shape = part.shape;
-    if (shape.form === "run" || shape.form === "mesh") {
+    if (shape.form === "run" || shape.form === "mesh" || shape.form === "swept_disk") {
       out.push(...kindShapeSolids(el, shape, group));
       continue;
     }
@@ -1131,7 +1135,7 @@ export function classBodySolids(el: BimElement, parts: readonly ClassSolidPart[]
 /** A `KindSolidShape` of form `"mesh"` (world mm) as one mesh solid in scene metres around its centre. */
 function kindMeshSolid(
   el: BimElement,
-  shape: Extract<KindSolidShape, { readonly form: "mesh" }>,
+  shape: { readonly positionsMm: ArrayLike<number>; readonly indices: ArrayLike<number> },
   group: RenderGroup,
 ): Solid | null {
   const vertexCount = Math.floor(shape.positionsMm.length / 3);
@@ -1199,6 +1203,12 @@ function kindShapeSolids(el: BimElement, shape: KindSolidShape, group: RenderGro
   if (shape.form === "run") return runShapeSolids(el, shape, group);
   if (shape.form === "mesh") {
     const solid = kindMeshSolid(el, shape, group);
+    return solid ? [solid] : [];
+  }
+  if (shape.form === "swept_disk") {
+    const built = tessellateSweptDisk(shape.paths, { radialSegments: shape.radialSegments ?? 8 });
+    if (built.positionsMm.length < 9 || built.indices.length < 3) return [];
+    const solid = kindMeshSolid(el, built, group);
     return solid ? [solid] : [];
   }
   const blocks = shape.form === "prism" ? [{ outline: shape.outline, z0: shape.z0, z1: shape.z1 }] : shape.blocks;

@@ -2,6 +2,7 @@ import type { UnitSystem } from "../display-units";
 import type { ViewCategory } from "../documents";
 import type { SolidRole } from "../drawing/solids";
 import type { Tilt } from "../geometry";
+import type { SweptDiskPath } from "../math/swept-disk";
 import type { RunPoint, RunSize } from "../routing/types";
 import type { BimElement, ConnectorRef, ElementId, Vec2 } from "../types";
 
@@ -152,7 +153,9 @@ export type KindSolidShape =
   /** Several upright prisms as one body (a wall left in blocks round its openings, a stepped footing). A tilted bottom or top is a sloped plane through `z0` / `z1` (a pitched roof). */
   | { readonly form: "prisms"; readonly blocks: readonly { readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number; readonly tilt0?: Tilt; readonly tilt1?: Tilt }[]; readonly category: ViewCategory; readonly role: KindSolidRole }
   /** An indexed triangle mesh in world millimetres (`positionsMm`: flat `[x0, y0, z0, ...]`, `indices`: triangle triples). */
-  | { readonly form: "mesh"; readonly positionsMm: readonly number[]; readonly indices: readonly number[]; readonly category: ViewCategory; readonly role: KindSolidRole };
+  | { readonly form: "mesh"; readonly positionsMm: readonly number[]; readonly indices: readonly number[]; readonly category: ViewCategory; readonly role: KindSolidRole }
+  /** One or more circular-section 3D paths with optional corner fillets, in world millimetres. */
+  | { readonly form: "swept_disk"; readonly paths: readonly SweptDiskPath[]; readonly radialSegments?: number; readonly category: ViewCategory; readonly role: KindSolidRole };
 
 /** Plan bounding box of a queryable surface, in model millimetres. */
 export interface SurfaceBoundsMm {
