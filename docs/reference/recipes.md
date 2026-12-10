@@ -547,6 +547,19 @@ Link CAD/PDF in 3D & check alignment.
 
 Uses: `documents.linkCad`, `documents.editUnderlay`, `documents.underlays`, `documents.checkUnderlayAlignment`
 
+## Reinforced concrete structures, 3D rebar & greenline edits
+
+Task: rc
+
+Author cast-in-place RC assemblies, construction joints, penetrations, BS 8666 rebar cages, and BBS takeoffs.
+
+1. Create the concrete host assembly (`rc.concreteStructure`), construction joint (`rc.constructionJoint`), and any circular/rectangular penetrations (`rc.penetration`).
+2. Place 3D BS 8666 / ISO 3766 rebar sets (`rc.rebarSet`) with optional linearly stepped bar lengths (`dims` + `dimsEnd`).
+3. Apply structural field/greenline revisions deterministically (`rc.moveConstructionJoint`, `rc.updatePenetration`, `rc.invertRebarLayout`, `rc.extendRebarSet`, `rc.moveRebarBars`, `rc.addRebarBars`).
+4. Verify zero RC lint findings (`rc.min_cover`, `rc.bar_outside_concrete`, `rc.penetration_clash`, `rc.bar_clash_congestion`, `rc.min_bend_radius`, `rc.lap_length`) and inspect `rc.bbsSchedule` and `rc.structureSummary`.
+
+Uses: `rc.concreteStructure`, `rc.constructionJoint`, `rc.moveConstructionJoint`, `rc.penetration`, `rc.updatePenetration`, `rc.rebarSet`, `rc.extendRebarSet`, `rc.moveRebarBars`, `rc.addRebarBars`, `rc.invertRebarLayout`, `rc.bbsSchedule`, `rc.structureSummary`
+
 ## Connector end types
 
 Task: connector end types

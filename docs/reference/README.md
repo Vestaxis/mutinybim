@@ -6,9 +6,9 @@ Generated from the code on every change, for people and for agents. For guides a
 
 ## Writing scripts
 
-- [Example scripts](examples.md): 32 whole scripts to copy
-- [Recipes](recipes.md): 48 worked tasks
-- Script kit: 381 functions
+- [Example scripts](examples.md): 33 whole scripts to copy
+- [Recipes](recipes.md): 49 worked tasks
+- Script kit: 397 functions
   - [ctx: the script context](script-kit/ctx.md): 26 functions
   - [units](script-kit/units.md): 10 functions
   - [building](script-kit/building.md): 46 functions
@@ -26,13 +26,14 @@ Generated from the code on every change, for people and for agents. For guides a
   - [plumbing](script-kit/plumbing.md): 12 functions
   - [mechanical](script-kit/mechanical.md): 11 functions
   - [civil](script-kit/civil.md): 27 functions
+  - [rc](script-kit/rc.md): 16 functions
   - [defineScript](script-kit/define-script.md): 2 functions
-- [Edit commands](commands.md): 227 commands `ctx.edit` takes
-- [Calcs](calcs.md): 55 calculations `ctx.calc` runs
-- [Pack reads](reads.md): 23 reads `ctx.read` runs
+- [Edit commands](commands.md): 239 commands `ctx.edit` takes
+- [Calcs](calcs.md): 57 calculations `ctx.calc` runs
+- [Pack reads](reads.md): 25 reads `ctx.read` runs
 - TypeScript declarations: the whole kit as one `script-kit.d.ts`, for an agent or editor that type-checks scripts. The docs site builds it; `kitDeclarations()` in `@permitzip/bim-script` returns it.
 
 ## The platform
 
-- [Add-ons](add-ons.md): 10 add-ons and what each contributes
+- [Add-ons](add-ons.md): 11 add-ons and what each contributes
 - [Tool server tools](mcp-tools.md): core MCP server (at most 10 tools) + 168 total tools across 12 families (non-core MCP servers/families deprecated in favor of scripting)

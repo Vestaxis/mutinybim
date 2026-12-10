@@ -62,6 +62,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Provenance, locked decisions and detail staleness": { stage: "check" },
   "Export 3D/DWG": { stage: "exchange" },
   "CAD link": { stage: "exchange" },
+  "Reinforced concrete structures, 3D rebar & greenline edits": { stage: "model", packs: ["rc"] },
 };
 
 /** Leave unclassified recipes available through exact topic search. Coverage is enforced by a catalogue test. */

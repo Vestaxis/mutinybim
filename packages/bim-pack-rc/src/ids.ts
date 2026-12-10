@@ -1,14 +1,8 @@
-import type { PackManifest } from "@permitzip/bim-pack/runtime";
+import { RC_MANIFEST } from "@permitzip/bim-kernel/packs";
 
 export const RC_PACK_ID = "rc" as const;
 
-export const RC_MANIFEST: PackManifest = {
-  id: RC_PACK_ID,
-  name: "Reinforced Concrete & Rebar",
-  version: "0.2.0",
-  kernel: "^1.14.0",
-  description: "Cast-in-place reinforced concrete structures, construction joints (kickers), penetrations, BS 8666 / ISO 3766 3D reinforcement cages, cover/clash/lap checks, and Bar Bending Schedules.",
-};
+export { RC_MANIFEST };
 
 export const RC_KIND = {
   concreteStructure: "rc.concrete_structure",

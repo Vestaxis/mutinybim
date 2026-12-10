@@ -23,6 +23,7 @@ export * from "./kit-electrical";
 export * from "./kit-plumbing";
 export * from "./kit-mechanical";
 export * from "./kit-civil";
+export * from "./kit-rc";
 export * from "./self-clash";
 export * from "./lint";
 export * from "./reference";

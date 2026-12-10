@@ -37,6 +37,7 @@
     "@permitzip/bim-kernel": "*",
     "@permitzip/bim-library": "*",
     "@permitzip/bim-pack-civil": "*",
+    "@permitzip/bim-pack-rc": "*",
     "@permitzip/bim-script": "*",
     "esbuild": "*",
     "zod": "^4.0.0"

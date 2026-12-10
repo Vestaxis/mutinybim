@@ -9,7 +9,7 @@
 import type { PackManifest } from "../contract";
 import { PACK_CONTRACT_VERSION } from "../version";
 
-export type FirstPartyPackId = "electrical" | "plumbing_gas" | "mechanical" | "fire_protection" | "architecture" | "struct" | "civil";
+export type FirstPartyPackId = "electrical" | "plumbing_gas" | "mechanical" | "fire_protection" | "architecture" | "struct" | "civil" | "rc";
 
 const KERNEL_RANGE = `^${PACK_CONTRACT_VERSION}`;
 
@@ -31,8 +31,11 @@ export const STRUCTURAL_MANIFEST: PackManifest = { id: "struct", name: "Structur
 /** Civil, always installed alongside the other first-party trades. Id and version unchanged, so its classes, rows and stored switches keep theirs. */
 export const CIVIL_MANIFEST: PackManifest = { id: "civil", name: "Civil", version: "0.1.0", kernel: KERNEL_RANGE, firstParty: true, description: "Storm catchments, inlets, manholes, outfalls and alignments; rational-method runoff on a gravity network; existing and proposed TIN surfaces from LandXML with prismoidal cut and fill." };
 
+/** Reinforced concrete and 3D reinforcement cages, always installed alongside the other first-party trades. */
+export const RC_MANIFEST: PackManifest = { id: "rc", name: "Reinforced concrete", version: "0.1.0", kernel: KERNEL_RANGE, firstParty: true, description: "Cast-in-place concrete assemblies, construction joints, penetrations, 3D bar cages, bar-bending schedules, and cover/clash/lap checks." };
+
 /** In the order Settings lists them, which is also the order their rows join every point. */
-export const FIRST_PARTY_MANIFESTS: readonly PackManifest[] = [ELECTRICAL_MANIFEST, PLUMBING_GAS_MANIFEST, MECHANICAL_MANIFEST, FIRE_PROTECTION_MANIFEST, ARCHITECTURE_MANIFEST, STRUCTURAL_MANIFEST, CIVIL_MANIFEST];
+export const FIRST_PARTY_MANIFESTS: readonly PackManifest[] = [ELECTRICAL_MANIFEST, PLUMBING_GAS_MANIFEST, MECHANICAL_MANIFEST, FIRE_PROTECTION_MANIFEST, ARCHITECTURE_MANIFEST, STRUCTURAL_MANIFEST, CIVIL_MANIFEST, RC_MANIFEST];
 
 /** The reserved first-party ids: only a `firstParty` pack with one of these may contribute bare ids. */
 export const FIRST_PARTY_PACK_IDS: readonly string[] = FIRST_PARTY_MANIFESTS.map((m) => m.id);

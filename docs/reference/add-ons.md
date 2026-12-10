@@ -232,6 +232,24 @@ Storm catchments, inlets, manholes, outfalls and alignments; rational-method run
 | View graphics | 1 |
 | Zone purposes | 11 |
 
+### Reinforced concrete
+
+Id `rc`, version 0.1.0, written for kernel contract ^1.14.0.
+
+Cast-in-place concrete assemblies, construction joints, penetrations, 3D bar cages, bar-bending schedules, and cover/clash/lap checks.
+
+| What it contributes | Items |
+| --- | --- |
+| Bodies by class | 1 |
+| Calculations | 2 |
+| Commands | 12 |
+| Element classes | 4 |
+| Element kinds | 4 |
+| IFC import rules | 1 |
+| IFC relationships | 1 |
+| Lint rules | 6 |
+| Pack reads | 2 |
+
 ## Other add-ons
 
 ### Site

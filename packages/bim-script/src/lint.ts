@@ -4,6 +4,7 @@ import { scriptSourceFindings, type ScriptReads, type ScriptSourceFinding } from
 import { units } from "./define";
 import { building, equipment } from "./kit-building";
 import { civil } from "./kit-civil";
+import { rc } from "./kit-rc";
 import { checks } from "./kit-checks";
 import { documents } from "./kit-documents";
 import { markups } from "./kit-markups";
@@ -83,7 +84,7 @@ export interface ScriptKitWarning {
   readonly message: string;
 }
 
-const KIT_NAMESPACES: Readonly<Record<string, object>> = { units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil };
+const KIT_NAMESPACES: Readonly<Record<string, object>> = { units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rc };
 const KIT_IMPORT = /\bimport\s*\{([^}]*)\}\s*from\s*["']@permitzip\/bim-script["'];?/;
 
 /** Up to four real names close to a wrong one: those that contain it or are contained in it first, then those that start the same. */

@@ -68,7 +68,7 @@ describe("k14-stand-ins-gone", () => {
   });
 
   it("with the first-party add-ons on, every model reads round 13's service rows byte for byte, in round 13's order", () => {
-    expect(installedFirstPartyPacks().map((p) => p.manifest.id)).toEqual(["electrical", "plumbing_gas", "mechanical", "fire_protection", "architecture", "struct", "civil"]);
+    expect(installedFirstPartyPacks().map((p) => p.manifest.id)).toEqual(["electrical", "plumbing_gas", "mechanical", "fire_protection", "architecture", "struct", "civil", "rc"]);
     const base = firstPartyServiceRegistry();
     expect(activeServiceRegistry()).toBe(base);
     const want = FROZEN.services.map((json) => {

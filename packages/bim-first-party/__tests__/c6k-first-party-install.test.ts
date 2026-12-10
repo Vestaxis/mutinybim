@@ -22,7 +22,7 @@ const WIDGET_POINT = defineExtensionPoint<{ readonly id: string }>({ id: "test.w
 
 describe("c6k first-party add-ons are the base of every set", () => {
   it("the kernel entry installs the seven first-party packs in order (Structural since round 14, Civil always installed), and an explicit install of the same packs changes nothing", () => {
-    expect(installedFirstPartyPacks().map((p) => p.manifest.id)).toEqual(["electrical", "plumbing_gas", "mechanical", "fire_protection", "architecture", "struct", "civil"]);
+    expect(installedFirstPartyPacks().map((p) => p.manifest.id)).toEqual(["electrical", "plumbing_gas", "mechanical", "fire_protection", "architecture", "struct", "civil", "rc"]);
     const before = installedFirstPartyPacks();
     installFirstPartyPacks([...FIRST_PARTY_PACKS].reverse());
     installFirstPartyPacks(FIRST_PARTY_PACKS);

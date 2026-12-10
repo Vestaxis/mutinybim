@@ -2,7 +2,7 @@
 
 # Calcs (ctx.calc)
 
-The calculations a script runs with `ctx.calc({ calc: "<id>", inputs })`: 55 calcs. Each returns its values with their units. `ctx.calcs()` lists them from inside a script.
+The calculations a script runs with `ctx.calc({ calc: "<id>", inputs })`: 57 calcs. Each returns its values with their units. `ctx.calcs()` lists them from inside a script.
 
 | Calc | Title | Domain | What it does |
 | --- | --- | --- | --- |
@@ -60,4 +60,6 @@ The calculations a script runs with `ctx.calc({ calc: "<id>", inputs })`: 55 cal
 | `plumbing.water_friction` | Water pipe friction (Hazen–Williams) | plumbing | Friction loss per 100 ft and velocity for a water flow in a pipe of a given inside diameter and C factor. The same equation the pipe hydraulics report uses. |
 | `plumbing.water_heater` | Water heater capacity check | plumbing | Hot water demand (gal/h, from fixtures × the firm's per-fixture gph × demand factor) against a tank heater's recovery at the rise, or peak hot gpm against a gas or electric tankless heater's flow at the rise. Reports required capacity and pass/fail; never names a product. |
 | `plumbing.water_meter` | Water meter pressure loss | plumbing | Pressure loss through a water meter at the design flow, from its loss curve or by the square law from its rated maximum flow and loss there (manufacturer / AWWA data the engineer gives). Feeds plumbing.pressure_report. |
+| `rc.lap_length_check` | Reinforcement tension lap-length check | rc | Compares provided bar lap length against minimum tension lap length (EN 1992-1-1 §8.7.3, default 40d, minimum 300 mm). |
+| `rc.steel_concrete_ratio` | Reinforcement ratio (kg steel per m³ concrete) | rc | Computes total reinforcing steel mass per cubic metre of net cast-in-place concrete. |
 | `struct.simple_beam` | Simple beam | struct | End reactions, the largest bending moment and its utilisation for a simply supported beam under a uniform load and point loads (one service-level case); given E and I, also the largest elastic deflection and where it is. |

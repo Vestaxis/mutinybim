@@ -2,7 +2,7 @@
 
 # Edit commands (ctx.edit)
 
-Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 227 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
+Every single edit a script may send with `ctx.edit`, read from the kernel's own schemas and those of the add-ons in force: 239 commands. The kit functions build these for you; reach for a command directly only when no kit function fits.
 
 | Command | From |
 | --- | --- |
@@ -129,6 +129,18 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`place_underlay`](#place_underlay) | kernel |
 | [`place_viewport`](#place_viewport) | kernel |
 | [`plan_part`](#plan_part) | kernel |
+| [`rc.add_rebar_bars`](#rcadd_rebar_bars) | add-on |
+| [`rc.create_concrete_structure`](#rccreate_concrete_structure) | add-on |
+| [`rc.extend_rebar_set`](#rcextend_rebar_set) | add-on |
+| [`rc.invert_rebar_layout`](#rcinvert_rebar_layout) | add-on |
+| [`rc.move_construction_joint`](#rcmove_construction_joint) | add-on |
+| [`rc.move_rebar_bars`](#rcmove_rebar_bars) | add-on |
+| [`rc.place_construction_joint`](#rcplace_construction_joint) | add-on |
+| [`rc.place_penetration`](#rcplace_penetration) | add-on |
+| [`rc.place_rebar_set`](#rcplace_rebar_set) | add-on |
+| [`rc.update_concrete_structure`](#rcupdate_concrete_structure) | add-on |
+| [`rc.update_penetration`](#rcupdate_penetration) | add-on |
+| [`rc.update_rebar_set`](#rcupdate_rebar_set) | add-on |
 | [`record_determination`](#record_determination) | kernel |
 | [`record_divergence`](#record_divergence) | kernel |
 | [`record_finding_disposition`](#record_finding_disposition) | kernel |
@@ -1213,6 +1225,155 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - levelHint?: string
 - spaceHint?: string
 - discipline?: string
+- note?: string
+
+## rc.add_rebar_bars
+
+- id: string
+- bars: { id: string; offsetMm?: { x: number; y: number; z: number }; absoluteOriginMm?: { x: number; y: number; z: number }; layer?: "T1"|"T2"|"B1"|"B2"|"NF1"|"NF2"|"NF3"|"FF1"|"FF2"|"FF3"|"SF"|"EF"|"LINK"|"TRIMMER"|"HAUNCH"|"CORNER"; dimsOverride?: { A?: number; B?: number; C?: number; D?: number; E?: number; angleDeg?: number; pointsMm?: {…}[]; closed?: boolean } }[]
+- lapWithMark?: string
+- note?: string
+
+## rc.create_concrete_structure
+
+- id: string
+- levelId: string
+- name: string
+- concreteGrade?: string
+- nominalCoverMm?: number
+- translucent?: boolean
+- regions: { id: string; name: string; role: "apron_slab"|"cutoff_toe"|"back_wall"|"wingwall"|"haunch"|"footing"|"pier"|"abutment"|"culvert_wall"|"culvert_roof"|"generic"; minXMm: number; maxXMm: number; minYMm: number; maxYMm: number; baseZMm: number; topZMm: number; topSlope?: { axis: "x"|"y"; startZMm: number; endZMm: number } }[]
+- note?: string
+
+## rc.extend_rebar_set
+
+- id: string
+- count: number
+- spacingMm?: number
+- startOffsetMm?: number
+- dimsEnd?: { A?: number; B?: number; C?: number; D?: number; E?: number; angleDeg?: number; pointsMm?: { x: number; y: number; z: number }[]; closed?: boolean }
+- markRange?: string
+- note?: string
+
+## rc.invert_rebar_layout
+
+- id: string
+- inverted?: boolean
+- originShiftMm?: { x: number; y: number; z: number }
+- note?: string
+
+## rc.move_construction_joint
+
+- id: string
+- deltaZMm?: number
+- elevationMm?: number
+- kickerHeightMm?: number
+- note?: string
+
+## rc.move_rebar_bars
+
+- id: string
+- moves: { index: number; deltaMm: { x: number; y: number; z: number }; layer?: "T1"|"T2"|"B1"|"B2"|"NF1"|"NF2"|"NF3"|"FF1"|"FF2"|"FF3"|"SF"|"EF"|"LINK"|"TRIMMER"|"HAUNCH"|"CORNER" }[]
+- note?: string
+
+## rc.place_construction_joint
+
+- id: string
+- levelId: string
+- hostId: string
+- label?: string
+- elevationMm: number
+- baseSlabTopZMm: number
+- regionIds?: string[]
+- note?: string
+
+## rc.place_penetration
+
+- id: string
+- levelId: string
+- hostId: string
+- regionId: string
+- name: string
+- shape: "circle"|"rectangle"
+- throughAxis: "x"|"y"
+- centerUMm: number
+- centerZMm: number
+- diameterMm?: number
+- widthMm?: number
+- heightMm?: number
+- note?: string
+
+## rc.place_rebar_set
+
+- id: string
+- levelId: string
+- hostId?: string
+- regionId?: string
+- barMark: string
+- markRange?: string
+- shapeCode: "11"|"12"|"13"|"21"|"25"|"26"|"31"|"32"|"33"|"51"|"63"|"99"|"00"
+- diameterMm: number
+- steelGrade?: string
+- barSurface?: "PLAIN"|"TEXTURED"
+- layer: "T1"|"T2"|"B1"|"B2"|"NF1"|"NF2"|"NF3"|"FF1"|"FF2"|"FF3"|"SF"|"EF"|"LINK"|"TRIMMER"|"HAUNCH"|"CORNER"
+- coverMm: number
+- bendRadiusMm?: number
+- dims: { A?: number; B?: number; C?: number; D?: number; E?: number; angleDeg?: number; pointsMm?: { x: number; y: number; z: number }[]; closed?: boolean }
+- dimsEnd?: { A?: number; B?: number; C?: number; D?: number; E?: number; angleDeg?: number; pointsMm?: { x: number; y: number; z: number }[]; closed?: boolean }
+- frame: { originMm: { x: number; y: number; z: number }; uAxis: { x: number; y: number; z: number }; vAxis: { x: number; y: number; z: number }; distributionAxis?: { x: number; y: number; z: number } }
+- count: number
+- spacingMm: number
+- startOffsetMm?: number
+- inverted?: boolean
+- barOverrides?: { index: number; deltaMm?: { x: number; y: number; z: number }; layer?: "T1"|"T2"|"B1"|"B2"|"NF1"|"NF2"|"NF3"|"FF1"|"FF2"|"FF3"|"SF"|"EF"|"LINK"|"TRIMMER"|"HAUNCH"|"CORNER"; dimsOverride?: { A?: number; B?: number; C?: number; D?: number; E?: number; angleDeg?: number; pointsMm?: {…}[]; closed?: boolean }; omitted?: boolean }[]
+- extraBars?: { id: string; offsetMm?: { x: number; y: number; z: number }; absoluteOriginMm?: { x: number; y: number; z: number }; layer?: "T1"|"T2"|"B1"|"B2"|"NF1"|"NF2"|"NF3"|"FF1"|"FF2"|"FF3"|"SF"|"EF"|"LINK"|"TRIMMER"|"HAUNCH"|"CORNER"; dimsOverride?: { A?: number; B?: number; C?: number; D?: number; E?: number; angleDeg?: number; pointsMm?: {…}[]; closed?: boolean } }[]
+- lapWithMark?: string
+- note?: string
+
+## rc.update_concrete_structure
+
+- id: string
+- name?: string
+- concreteGrade?: string
+- nominalCoverMm?: number
+- translucent?: boolean
+- regions?: { id: string; name: string; role: "apron_slab"|"cutoff_toe"|"back_wall"|"wingwall"|"haunch"|"footing"|"pier"|"abutment"|"culvert_wall"|"culvert_roof"|"generic"; minXMm: number; maxXMm: number; minYMm: number; maxYMm: number; baseZMm: number; topZMm: number; topSlope?: { axis: "x"|"y"; startZMm: number; endZMm: number } }[]
+- note?: string
+
+## rc.update_penetration
+
+- id: string
+- name?: string
+- shape?: "circle"|"rectangle"
+- centerUMm?: number
+- centerZMm?: number
+- diameterMm?: number
+- widthMm?: number
+- heightMm?: number
+- note?: string
+
+## rc.update_rebar_set
+
+- id: string
+- barMark?: string
+- markRange?: string
+- shapeCode?: "11"|"12"|"13"|"21"|"25"|"26"|"31"|"32"|"33"|"51"|"63"|"99"|"00"
+- diameterMm?: number
+- steelGrade?: string
+- barSurface?: "PLAIN"|"TEXTURED"
+- layer?: "T1"|"T2"|"B1"|"B2"|"NF1"|"NF2"|"NF3"|"FF1"|"FF2"|"FF3"|"SF"|"EF"|"LINK"|"TRIMMER"|"HAUNCH"|"CORNER"
+- coverMm?: number
+- bendRadiusMm?: number
+- dims?: { A?: number; B?: number; C?: number; D?: number; E?: number; angleDeg?: number; pointsMm?: { x: number; y: number; z: number }[]; closed?: boolean }
+- dimsEnd?: { A?: number; B?: number; C?: number; D?: number; E?: number; angleDeg?: number; pointsMm?: { x: number; y: number; z: number }[]; closed?: boolean }
+- frame?: { originMm: { x: number; y: number; z: number }; uAxis: { x: number; y: number; z: number }; vAxis: { x: number; y: number; z: number }; distributionAxis?: { x: number; y: number; z: number } }
+- count?: number
+- spacingMm?: number
+- startOffsetMm?: number
+- inverted?: boolean
+- barOverrides?: { index: number; deltaMm?: { x: number; y: number; z: number }; layer?: "T1"|"T2"|"B1"|"B2"|"NF1"|"NF2"|"NF3"|"FF1"|"FF2"|"FF3"|"SF"|"EF"|"LINK"|"TRIMMER"|"HAUNCH"|"CORNER"; dimsOverride?: { A?: number; B?: number; C?: number; D?: number; E?: number; angleDeg?: number; pointsMm?: {…}[]; closed?: boolean }; omitted?: boolean }[]
+- extraBars?: { id: string; offsetMm?: { x: number; y: number; z: number }; absoluteOriginMm?: { x: number; y: number; z: number }; layer?: "T1"|"T2"|"B1"|"B2"|"NF1"|"NF2"|"NF3"|"FF1"|"FF2"|"FF3"|"SF"|"EF"|"LINK"|"TRIMMER"|"HAUNCH"|"CORNER"; dimsOverride?: { A?: number; B?: number; C?: number; D?: number; E?: number; angleDeg?: number; pointsMm?: {…}[]; closed?: boolean } }[]
+- lapWithMark?: string
 - note?: string
 
 ## record_determination
