@@ -264,8 +264,8 @@ describe("swept-disk kernel primitive", () => {
                 shape: {
                   form: "prism",
                   outline: [{ x: 100, y: 200 }, { x: 900, y: 200 }, { x: 900, y: 800 }, { x: 100, y: 800 }],
-                  baseMm: 0,
-                  topMm: 500,
+                  z0: 0,
+                  z1: 500,
                   category: "structure",
                   role: "architecture",
                 },

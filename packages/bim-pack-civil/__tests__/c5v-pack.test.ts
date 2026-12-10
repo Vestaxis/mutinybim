@@ -133,6 +133,7 @@ describe("civil pack contract", () => {
       { packId: "architecture", packName: "Architecture", version: "1.0.0", count: 10 },
       { packId: "struct", packName: "Structural", version: "0.1.0", count: 9 },
       { packId: "civil", packName: "Civil", version: "0.1.0", count: 45 },
+      { packId: "rc", packName: "Reinforced concrete", version: "0.1.0", count: 4 },
     ]);
   });
 
