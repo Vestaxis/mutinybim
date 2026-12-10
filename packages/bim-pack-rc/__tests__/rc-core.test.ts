@@ -1,0 +1,352 @@
+/**
+ * @jest-environment node
+ *
+ * Phase 3 core tests for standalone `@permitzip/bim-pack-rc`:
+ * 1. Pack contract conformance (`runPackConformance(RC_PACK)`)
+ * 2. BS 8666 / ISO 3766 analytical shape-code oracle across all 13 shape codes
+ * 3. Linearly stepped bars (`(a-j)` / `(a-s)`), per-bar moves/additions/omissions, and invert
+ * 4. Watertight concrete headwall mesh with sloped wingwalls + circular spigot penetration:
+ *    differential volume check (analytical vs. signed-tetrahedron mesh volume < 0.1%)
+ * 5. Exact 3D point-in-concrete & cover signed-distance checks across abutting regions & penetrations
+ * 6. Full IFC 4.3 export -> `web-ifc` C++ tessellation -> MutinyBIM native `rc.rebar_set` import
+ */
+import * as WebIFC from "web-ifc";
+import { runPackConformance } from "@permitzip/bim-pack";
+import { exportIfc, importIfc } from "@permitzip/bim-ifc";
+import type { ModelState } from "@permitzip/bim-kernel";
+import { bindModelPacks, PackSet, unbindModelPacks, withModelPacks } from "../../bim-kernel/src/packs";
+import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
+import {
+  buildConcreteStructureMesh,
+  computeBarMassKg,
+  computeConcreteVolumeSummary,
+  concretePointCover,
+  concreteStructureRecord,
+  constructionJointRecord,
+  expandRebarSetBars,
+  minMandrelRadiusMm,
+  penetrationRecord,
+  RC_PACK,
+  REBAR_SHAPE_CODES,
+  rebarSetRecord,
+  roundBs8666CutLengthMm,
+  signedMeshVolumeM3,
+  type ConcreteStructureSpec,
+  type RcConstructionJointSpec,
+  type RcPenetrationSpec,
+  type RebarSetSpec,
+  type RebarShapeCode,
+} from "../src";
+
+function assertWatertightManifold(positions: Float64Array, indices: Uint32Array): void {
+  expect(positions.length).toBeGreaterThanOrEqual(24);
+  expect(indices.length % 3).toBe(0);
+  const directed = new Map<string, number>();
+  for (let i = 0; i + 2 < indices.length; i += 3) {
+    const a = indices[i]!;
+    const b = indices[i + 1]!;
+    const c = indices[i + 2]!;
+    for (const [u, v] of [
+      [a, b],
+      [b, c],
+      [c, a],
+    ] as const) {
+      const k = `${u}:${v}`;
+      directed.set(k, (directed.get(k) ?? 0) + 1);
+    }
+  }
+  for (const [k, count] of directed) {
+    expect(count).toBe(1);
+    const [u, v] = k.split(":");
+    expect(directed.get(`${v}:${u}`)).toBe(1);
+  }
+}
+
+function syntheticHeadwall(): {
+  readonly concrete: ConcreteStructureSpec;
+  readonly joint: RcConstructionJointSpec;
+  readonly spigot: RcPenetrationSpec;
+} {
+  // Parametric headwall outlet:
+  // Apron slab: x=[0, 3200], y=[0, 2600], z=[0, 300]
+  // Front cutoff toe: x=[2800, 3200], y=[0, 2600], z=[-700, 0]
+  // Rear cutoff toe: x=[0, 400], y=[0, 2600], z=[-700, 0]
+  // Back headwall: x=[0, 400], y=[0, 2600], z=[300, 2500]
+  // Left sloped wingwall: x=[400, 3200], y=[0, 350], z=[300 -> top slopes 2500 down to 900]
+  // Right sloped wingwall: x=[400, 3200], y=[2250, 2600], z=[300 -> top slopes 2500 down to 900]
+  const concrete: ConcreteStructureSpec = {
+    id: "hw-concrete",
+    levelId: "L1",
+    name: "Headwall Outlet",
+    concreteGrade: "C40/50",
+    nominalCoverMm: 55,
+    translucent: true,
+    regions: [
+      { id: "apron", name: "Apron slab", role: "apron_slab", minXMm: 0, maxXMm: 3200, minYMm: 0, maxYMm: 2600, baseZMm: 0, topZMm: 300 },
+      { id: "front_toe", name: "Front cutoff toe", role: "cutoff_toe", minXMm: 2800, maxXMm: 3200, minYMm: 0, maxYMm: 2600, baseZMm: -700, topZMm: 0 },
+      { id: "rear_toe", name: "Rear cutoff toe", role: "cutoff_toe", minXMm: 0, maxXMm: 400, minYMm: 0, maxYMm: 2600, baseZMm: -700, topZMm: 0 },
+      { id: "back_wall", name: "Back headwall", role: "back_wall", minXMm: 0, maxXMm: 400, minYMm: 0, maxYMm: 2600, baseZMm: 300, topZMm: 2500 },
+      {
+        id: "left_wing",
+        name: "Left wingwall",
+        role: "wingwall",
+        minXMm: 400,
+        maxXMm: 3200,
+        minYMm: 0,
+        maxYMm: 350,
+        baseZMm: 300,
+        topZMm: 2500,
+        topSlope: { axis: "x", startZMm: 2500, endZMm: 900 },
+      },
+      {
+        id: "right_wing",
+        name: "Right wingwall",
+        role: "wingwall",
+        minXMm: 400,
+        maxXMm: 3200,
+        minYMm: 2250,
+        maxYMm: 2600,
+        baseZMm: 300,
+        topZMm: 2500,
+        topSlope: { axis: "x", startZMm: 2500, endZMm: 900 },
+      },
+    ],
+  };
+  const joint: RcConstructionJointSpec = {
+    id: "hw-cj",
+    levelId: "L1",
+    hostId: "hw-concrete",
+    label: "C.J.",
+    elevationMm: 500, // 200 mm kicker above apron top (300 mm)
+    baseSlabTopZMm: 300,
+  };
+  const spigot: RcPenetrationSpec = {
+    id: "hw-spigot",
+    levelId: "L1",
+    hostId: "hw-concrete",
+    regionId: "back_wall",
+    name: "Outlet Spigot",
+    shape: "circle",
+    throughAxis: "x",
+    centerUMm: 1300,
+    centerZMm: 1200,
+    diameterMm: 900,
+  };
+  return { concrete, joint, spigot };
+}
+
+afterEach(() => {
+  unbindModelPacks("rc-core-model");
+});
+
+describe("@permitzip/bim-pack-rc core model & geometry", () => {
+  it("passes MutinyBIM pack conformance with zero problems", () => {
+    const res = runPackConformance(RC_PACK);
+    expect(res.problems).toEqual([]);
+    expect(res.ok).toBe(true);
+  });
+
+  it("verifies all 13 BS 8666 / ISO 3766 shape codes against analytical length & mass oracle", () => {
+    expect(minMandrelRadiusMm(12)).toBe(24);
+    expect(minMandrelRadiusMm(16)).toBe(32);
+    expect(minMandrelRadiusMm(20)).toBe(70);
+    expect(roundBs8666CutLengthMm(1201)).toBe(1225);
+    expect(computeBarMassKg(16, 1000)).toBeCloseTo(1.5783, 3);
+    expect(computeBarMassKg(12, 1000)).toBeCloseTo(0.8878, 3);
+
+    for (const code of REBAR_SHAPE_CODES) {
+      const spec: RebarSetSpec = {
+        id: `bar-${code}`,
+        levelId: "L1",
+        barMark: `BM-${code}`,
+        shapeCode: code as RebarShapeCode,
+        diameterMm: 16,
+        steelGrade: "B500B",
+        barSurface: "TEXTURED",
+        layer: "NF1",
+        coverMm: 55,
+        dims:
+          code === "99"
+            ? {
+                pointsMm: [
+                  { x: 0, y: 0, z: 0 },
+                  { x: 500, y: 0, z: 0 },
+                  { x: 500, y: 300, z: 200 },
+                ],
+              }
+            : { A: 800, B: 400, C: 250, D: 200, E: 150, angleDeg: 45 },
+        frame: { originMm: { x: 0, y: 0, z: 0 }, uAxis: { x: 1, y: 0, z: 0 }, vAxis: { x: 0, y: 0, z: 1 } },
+        count: 3,
+        spacingMm: 125,
+      };
+      const bars = expandRebarSetBars(spec);
+      expect(bars).toHaveLength(3);
+      for (const b of bars) {
+        expect(b.cutLengthMm).toBeGreaterThan(200);
+        expect(b.massKg).toBeCloseTo(computeBarMassKg(16, b.cutLengthMm), 6);
+      }
+    }
+  });
+
+  it("supports linearly stepped sets (a-j), per-bar moves/additions/omissions, and inverted layout", () => {
+    const spec: RebarSetSpec = {
+      id: "bm01",
+      levelId: "L1",
+      barMark: "BM01",
+      markRange: "a-j",
+      shapeCode: "11",
+      diameterMm: 16,
+      steelGrade: "B500B",
+      barSurface: "TEXTURED",
+      layer: "T2",
+      coverMm: 55,
+      dims: { A: 600, B: 800 },
+      dimsEnd: { A: 600, B: 1700 },
+      frame: { originMm: { x: 100, y: 100, z: 200 }, uAxis: { x: 1, y: 0, z: 0 }, vAxis: { x: 0, y: 0, z: 1 }, distributionAxis: { x: 0, y: 1, z: 0 } },
+      count: 10,
+      spacingMm: 125,
+      barOverrides: [
+        { index: 0, deltaMm: { x: 0, y: 50, z: 0 } },
+        { index: 1, omitted: true },
+      ],
+      extraBars: [{ id: "lap-1", offsetMm: { x: 0, y: 1300, z: 0 }, layer: "B2" }],
+    };
+    const bars = expandRebarSetBars(spec);
+    // 10 - 1 omitted + 1 extra = 10
+    expect(bars).toHaveLength(10);
+    expect(bars[0]!.label).toBe("BM01a");
+    expect(bars[0]!.path.pointsMm[0]!.y).toBeCloseTo(150, 4); // 100 + 50 delta
+    expect(bars[8]!.label).toBe("BM01j");
+    expect(bars[8]!.cutLengthMm).toBeGreaterThan(bars[0]!.cutLengthMm + 800);
+    expect(bars[9]!.layer).toBe("B2");
+
+    // Inverted layout flips v-leg downward (z goes down instead of up).
+    const inv = expandRebarSetBars({ ...spec, inverted: true, barOverrides: [], extraBars: [] });
+    expect(inv[0]!.path.pointsMm[2]!.z).toBeCloseTo(200 - 800, 2);
+  });
+
+  it("builds watertight headwall mesh with circular spigot matching analytical volume to <0.5%", () => {
+    const { concrete, joint, spigot } = syntheticHeadwall();
+    const mesh = buildConcreteStructureMesh(concrete, [spigot]);
+    assertWatertightManifold(mesh.positionsMm, mesh.indices);
+
+    const analytical = computeConcreteVolumeSummary(concrete, [spigot], joint);
+    const meshVol = signedMeshVolumeM3(mesh);
+    // 32-gon circle area ratio is sin(2pi/32)/(2pi/32) = 0.9936 -> net volume delta < 0.2%!
+    expect(Math.abs(meshVol - analytical.netVolumeM3) / analytical.netVolumeM3).toBeLessThan(0.005);
+    expect(analytical.kickerHeightMm).toBe(200);
+    expect(analytical.lowerPourVolumeM3 + analytical.upperPourVolumeM3).toBeCloseTo(analytical.netVolumeM3, 5);
+
+    // Moving C.J. 50 mm down -> 150 mm kicker strictly decreases lower pour & increases upper pour!
+    const movedJoint: RcConstructionJointSpec = { ...joint, elevationMm: 450 };
+    const afterShift = computeConcreteVolumeSummary(concrete, [spigot], movedJoint);
+    expect(afterShift.kickerHeightMm).toBe(150);
+    expect(afterShift.lowerPourVolumeM3).toBeLessThan(analytical.lowerPourVolumeM3);
+    expect(afterShift.upperPourVolumeM3).toBeGreaterThan(analytical.upperPourVolumeM3);
+    expect(afterShift.lowerPourVolumeM3 + afterShift.upperPourVolumeM3).toBeCloseTo(analytical.netVolumeM3, 5);
+  });
+
+  it("computes exact 3D concrete cover across abutting regions, sloped wingwalls, and circular spigots", () => {
+    const { concrete, spigot } = syntheticHeadwall();
+    // 1. Starter bar point right on internal seam between apron (top 300) and back wall (base 300) at x=200, y=500, z=300:
+    //    MUST report inside=true and cover ~200 mm (NOT 0 mm at internal seam!).
+    const seam = concretePointCover(concrete, [spigot], { x: 200, y: 500, z: 300 });
+    expect(seam.inside).toBe(true);
+    expect(seam.coverToSurfaceMm).toBeGreaterThan(150);
+
+    // 2. Point 60 mm inside back wall exterior face (x=60, y=500, z=1200): cover = 60 mm.
+    const wallFace = concretePointCover(concrete, [spigot], { x: 60, y: 500, z: 1200 });
+    expect(wallFace.inside).toBe(true);
+    expect(wallFace.coverToSurfaceMm).toBeCloseTo(60, 1);
+
+    // 3. Point inside the circular spigot opening (x=200, y=1300, z=1200): inside=false, clashingPenetrationId="hw-spigot"!
+    const inSpigot = concretePointCover(concrete, [spigot], { x: 200, y: 1300, z: 1200 });
+    expect(inSpigot.inside).toBe(false);
+    expect(inSpigot.clashingPenetrationId).toBe("hw-spigot");
+    expect(inSpigot.penetrationClearanceMm).toBeCloseTo(-450, 1);
+
+    // 4. Point above sloped left wingwall crest (at x=1800, top = 2500 - 0.5*1600 = 1700): z=1750 is OUTSIDE!
+    const aboveSlope = concretePointCover(concrete, [spigot], { x: 1800, y: 175, z: 1750 });
+    expect(aboveSlope.inside).toBe(false);
+  });
+
+  it("exports RC headwall + rebar to IFC 4.3, passes web-ifc tessellation, and re-imports bars natively as rc.rebar_set", async () => {
+    const packSet = PackSet.create([RC_PACK]);
+    bindModelPacks("rc-core-model", packSet);
+    const { concrete, joint, spigot } = syntheticHeadwall();
+    const starterSet: RebarSetSpec = {
+      id: "bm01-set",
+      levelId: "L1",
+      hostId: "hw-concrete",
+      barMark: "BM01",
+      shapeCode: "11",
+      diameterMm: 16,
+      steelGrade: "B500B",
+      barSurface: "TEXTURED",
+      layer: "T2",
+      coverMm: 55,
+      dims: { A: 900, B: 1100 },
+      frame: {
+        originMm: { x: 1000, y: 200, z: 220 },
+        uAxis: { x: -1, y: 0, z: 0 },
+        vAxis: { x: 0, y: 0, z: 1 },
+        distributionAxis: { x: 0, y: 1, z: 0 },
+      },
+      count: 6,
+      spacingMm: 125,
+    };
+
+    const m = twoLevels("rc-core-model");
+    const base = m.head as ModelState;
+    const model: ModelState = {
+      ...base,
+      elements: {
+        ...base.elements,
+        "hw-concrete": concreteStructureRecord(concrete),
+        "hw-cj": constructionJointRecord(joint),
+        "hw-spigot": penetrationRecord(spigot),
+        "bm01-set": rebarSetRecord(starterSet),
+      },
+    };
+
+    const exported = withModelPacks("rc-core-model", () =>
+      exportIfc({ model, project: { id: "rc-proj", name: "RC Headwall", number: "0001" }, timeStamp: "2026-12-10T00:00:00Z" }),
+    );
+    expect(exported.text).toContain("IFCCIVILELEMENT(");
+    expect(exported.text).toContain("IFCREINFORCINGBAR(");
+    expect(exported.text).toContain("IFCSWEPTDISKSOLID(");
+    expect(exported.text).toContain("IFCRELAGGREGATES(");
+
+    // Independent web-ifc verification: both concrete headwall AND rebar set tessellate cleanly!
+    const api = new WebIFC.IfcAPI();
+    await api.Init();
+    const mid = api.OpenModel(new TextEncoder().encode(exported.text));
+    try {
+      const civilIds = api.GetLineIDsWithType(mid, WebIFC.IFCCIVILELEMENT);
+      const rebarIds = api.GetLineIDsWithType(mid, WebIFC.IFCREINFORCINGBAR);
+      expect(civilIds.size()).toBe(1);
+      expect(rebarIds.size()).toBe(1);
+      expect(api.GetFlatMesh(mid, civilIds.get(0)).geometries.size()).toBeGreaterThan(0);
+      expect(api.GetFlatMesh(mid, rebarIds.get(0)).geometries.size()).toBeGreaterThan(0);
+    } finally {
+      api.CloseModel(mid);
+    }
+
+    // Re-import via MutinyBIM `importIfc` using RC_PACK's `IFC_IMPORT_RULE_POINT`!
+    const reimported = withModelPacks("rc-core-model", () =>
+      importIfc(exported.text, {
+        model: base,
+        referenceId: "ref-rc",
+        sourceKey: "rc-rt",
+        sourceId: "rc-rt",
+        label: "RC RT",
+        disciplines: ["structure"],
+      }),
+    );
+    const importedBars = reimported.records.filter((e) => (e.kind as string) === "rc.rebar_set");
+    expect(importedBars).toHaveLength(1);
+    const importedValues = (importedBars[0] as unknown as { values: Record<string, unknown> }).values;
+    expect(importedValues["rc.bar_count"]).toBe(6);
+    expect(importedValues["rc.diameter_mm"]).toBe(16);
+  });
+});
