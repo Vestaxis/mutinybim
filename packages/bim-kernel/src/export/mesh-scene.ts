@@ -891,6 +891,21 @@ function resolveMaterialForExport(model: ModelState, el: BimElement): Omit<Expor
 
   const fallback = defaultMaterialHexForElement(model, el);
   const [r, g, b] = hexToLinearRgb(fallback.hex);
+  const isTranslucentClass =
+    hasClassSolids() &&
+    (classSolidsOf(el, { elements: model.elements, floorMm: 0 }, activeClassRegistry())?.some((p) => p.look === "translucent") ?? false);
+  if (isTranslucentClass) {
+    return {
+      key: `fallback:${fallback.hex}:${fallback.roughness}:${fallback.metallic}:translucent`,
+      name: `${fallback.name} (Translucent)`,
+      hexColor: fallback.hex,
+      baseColorFactor: [r, g, b, 0.32],
+      metallicFactor: fallback.metallic,
+      roughnessFactor: fallback.roughness,
+      doubleSided: true,
+      alphaMode: "BLEND",
+    };
+  }
   return {
     key: `fallback:${fallback.hex}:${fallback.roughness}:${fallback.metallic}`,
     name: fallback.name,

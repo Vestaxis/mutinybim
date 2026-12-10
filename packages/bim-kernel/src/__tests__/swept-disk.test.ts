@@ -13,7 +13,18 @@ import {
   sweptDiskPathLengthMm,
   tessellateSweptDisk,
   type SweptDiskPath,
+  CLASS_SOLIDS_POINT,
+  ELEMENT_KIND_POINT,
+  CLASS_POINT,
+  DEFAULT_SETTINGS,
+  asElementId,
+  type BimElement,
+  type ModelState,
+  type Revision,
 } from "../index";
+import { planPointsOf } from "../drawing/solids";
+import { exportGlb } from "../export/mesh-targets";
+import { contribute, definePack, PACK_CONTRACT_VERSION, PackSet, bindModelPacks, unbindModelPacks, withPackSet } from "../packs";
 
 function signedMeshVolume(positions: Float64Array, indices: Uint32Array): number {
   let vol6 = 0;
@@ -227,5 +238,55 @@ describe("swept-disk kernel primitive", () => {
 
   it("exposes translucent in SOLID_LOOKS", () => {
     expect(SOLID_LOOKS).toContain("translucent");
+  });
+
+  it("planPointsOf uses kindRow.shape.points and exportGlb emits BLEND alpha for translucent class solids", () => {
+    const pack = definePack(
+      { id: "tst", name: "Test Pack", version: "1.0.0", kernel: `^${PACK_CONTRACT_VERSION}` },
+      [
+        contribute(CLASS_POINT, [{ id: "tst.envelope", label: "Envelope", discipline: "structure", ifc: { entity: "IfcBuildingElementProxy" }, recognize: { elementKinds: ["tst.envelope"] }, drawsUnder: "structure" }]),
+        contribute(ELEMENT_KIND_POINT, [
+          {
+            kind: "tst.envelope",
+            label: "Envelope",
+            classId: "tst.envelope",
+            shape: { fields: [{ name: "box", form: "text" }], points: () => [{ x: 100, y: 200 }, { x: 900, y: 800 }] },
+            anchor: () => ({ x: 500, y: 500 }),
+          },
+        ]),
+        contribute(CLASS_SOLIDS_POINT, [
+          {
+            classId: "tst.envelope",
+            label: "Translucent test envelope",
+            solids: () => [
+              {
+                look: "translucent",
+                shape: {
+                  form: "prism",
+                  outline: [{ x: 100, y: 200 }, { x: 900, y: 200 }, { x: 900, y: 800 }, { x: 100, y: 800 }],
+                  baseMm: 0,
+                  topMm: 500,
+                  category: "structure",
+                  role: "architecture",
+                },
+              },
+            ],
+          },
+        ]),
+      ],
+    );
+    const set = PackSet.create([pack]);
+    const el = { id: asElementId("env-1"), kind: "tst.envelope", version: 1, authoredRev: {}, classId: "tst.envelope", box: "ok" } as unknown as BimElement;
+    const pts = withPackSet(set, () => planPointsOf(el));
+    expect(pts).toEqual([{ x: 100, y: 200 }, { x: 900, y: 800 }]);
+
+    const model: ModelState = { modelId: "glb-translucent-test", revision: 0 as Revision, elements: { [el.id]: el }, connections: [], settings: DEFAULT_SETTINGS };
+    bindModelPacks(model.modelId, set);
+    try {
+      const glb = exportGlb(model, { kind: "model" });
+      expect(glb.scene.materials.some((m) => m.alphaMode === "BLEND" && m.baseColorFactor[3] < 0.8 && m.doubleSided)).toBe(true);
+    } finally {
+      unbindModelPacks(model.modelId);
+    }
   });
 });

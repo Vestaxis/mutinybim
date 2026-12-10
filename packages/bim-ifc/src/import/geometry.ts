@@ -490,7 +490,7 @@ export class GeometryReader {
             if (seg.type === "IFCLINEINDEX") {
               for (const idx of ids) appendPoint(pts, stored[idx]!);
             } else if (seg.type === "IFCARCINDEX" && ids.length === 3) {
-              const arcPts = sampleArc3Points(stored[ids[0]!]!, stored[ids[1]!]!, stored[ids[2]!]!, 6);
+              const arcPts = sampleArc3Points(stored[ids[0]!]!, stored[ids[1]!]!, stored[ids[2]!]!, 24);
               for (const p of arcPts) appendPoint(pts, p);
             }
           }

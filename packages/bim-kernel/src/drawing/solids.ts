@@ -425,6 +425,10 @@ export function planPointsOf(el: BimElement): Vec2[] {
   if (el.kind === "run_fitting") return [el.position, ...el.ports.map((p) => p.position)];
   if ("position" in el) return [el.position];
   if ("outline" in el) return [...el.outline];
-  return [];
+  const row = kindRowOf(el.kind);
+  const pts = row?.shape?.points?.(el);
+  if (pts && pts.length > 0) return [...pts];
+  const anchor = row?.anchor?.(el);
+  return anchor ? [anchor] : [];
 }
 
