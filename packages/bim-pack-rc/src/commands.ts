@@ -1,0 +1,739 @@
+import { z } from "zod";
+import { asElementId, draftElements, finish, guard, refuse, TrackedReader, type BimElement, type ExecuteResult, type ModelState, type PackCommand } from "@permitzip/bim-kernel";
+import type { PackCommandDef } from "@permitzip/bim-pack/runtime";
+import { CONCRETE_REGION_ROLES, PENETRATION_SHAPES, type ConcreteStructureSpec, type RcConstructionJointSpec, type RcPenetrationSpec } from "./concrete";
+import {
+  concreteStructureRecord,
+  constructionJointRecord,
+  decodeConcreteStructure,
+  decodeConstructionJoint,
+  decodePenetration,
+  decodeRebarSet,
+  isValidConcreteRegion,
+  penetrationRecord,
+  rebarSetRecord,
+} from "./elements";
+import { RC_COMMAND } from "./ids";
+import { REBAR_LAYERS, REBAR_SHAPE_CODES, REBAR_SURFACES, type RebarSetSpec } from "./shapes";
+
+/**
+ * MutinyBIM pack commands (`COMMAND_POINT`) for authoring and editing cast-in-place
+ * reinforced concrete structures, construction joints (kickers), penetrations (spigots),
+ * and 3D reinforcement bar sets (including greenline/redline structural edits).
+ */
+
+const vec3Schema = z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }).strict();
+
+const concreteRegionSchema = z
+  .object({
+    id: z.string().trim().min(1).max(80),
+    name: z.string().trim().min(1).max(120),
+    role: z.enum(CONCRETE_REGION_ROLES),
+    minXMm: z.number().finite(),
+    maxXMm: z.number().finite(),
+    minYMm: z.number().finite(),
+    maxYMm: z.number().finite(),
+    baseZMm: z.number().finite(),
+    topZMm: z.number().finite(),
+    topSlope: z
+      .object({
+        axis: z.enum(["x", "y"]),
+        startZMm: z.number().finite(),
+        endZMm: z.number().finite(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
+
+const rebarDimsSchema = z
+  .object({
+    A: z.number().finite().min(0).max(50_000).optional(),
+    B: z.number().finite().min(0).max(50_000).optional(),
+    C: z.number().finite().min(0).max(50_000).optional(),
+    D: z.number().finite().min(0).max(50_000).optional(),
+    E: z.number().finite().min(0).max(50_000).optional(),
+    angleDeg: z.number().finite().min(1).max(179).optional(),
+    pointsMm: z.array(vec3Schema).min(2).max(200).optional(),
+    closed: z.boolean().optional(),
+  })
+  .strict();
+
+const rebarFrameSchema = z
+  .object({
+    originMm: vec3Schema,
+    uAxis: vec3Schema,
+    vAxis: vec3Schema,
+    distributionAxis: vec3Schema.optional(),
+  })
+  .strict();
+
+const rebarBarOverrideSchema = z
+  .object({
+    index: z.number().int().min(0).max(5000),
+    deltaMm: vec3Schema.optional(),
+    layer: z.enum(REBAR_LAYERS).optional(),
+    dimsOverride: rebarDimsSchema.optional(),
+    omitted: z.boolean().optional(),
+  })
+  .strict();
+
+const extraRebarBarSchema = z
+  .object({
+    id: z.string().trim().min(1).max(80),
+    offsetMm: vec3Schema.optional(),
+    absoluteOriginMm: vec3Schema.optional(),
+    layer: z.enum(REBAR_LAYERS).optional(),
+    dimsOverride: rebarDimsSchema.optional(),
+  })
+  .strict();
+
+export const createConcreteStructureSchema = z
+  .object({
+    type: z.literal(RC_COMMAND.createConcreteStructure),
+    id: z.string().trim().min(1).max(120),
+    levelId: z.string().trim().min(1).max(120),
+    name: z.string().trim().min(1).max(160),
+    concreteGrade: z.string().trim().min(1).max(40).default("C40/50"),
+    nominalCoverMm: z.number().finite().min(10).max(250).default(55),
+    translucent: z.boolean().optional(),
+    regions: z.array(concreteRegionSchema).min(1).max(100),
+    note: z.string().trim().max(400).optional(),
+  })
+  .strict();
+
+export const updateConcreteStructureSchema = z
+  .object({
+    type: z.literal(RC_COMMAND.updateConcreteStructure),
+    id: z.string().trim().min(1).max(120),
+    name: z.string().trim().min(1).max(160).optional(),
+    concreteGrade: z.string().trim().min(1).max(40).optional(),
+    nominalCoverMm: z.number().finite().min(10).max(250).optional(),
+    translucent: z.boolean().optional(),
+    regions: z.array(concreteRegionSchema).min(1).max(100).optional(),
+    note: z.string().trim().max(400).optional(),
+  })
+  .strict();
+
+export const placeConstructionJointSchema = z
+  .object({
+    type: z.literal(RC_COMMAND.placeConstructionJoint),
+    id: z.string().trim().min(1).max(120),
+    levelId: z.string().trim().min(1).max(120),
+    hostId: z.string().trim().min(1).max(120),
+    label: z.string().trim().min(1).max(40).default("C.J."),
+    elevationMm: z.number().finite(),
+    baseSlabTopZMm: z.number().finite(),
+    regionIds: z.array(z.string().trim().min(1).max(80)).max(50).optional(),
+    note: z.string().trim().max(400).optional(),
+  })
+  .strict();
+
+export const moveConstructionJointSchema = z
+  .object({
+    type: z.literal(RC_COMMAND.moveConstructionJoint),
+    id: z.string().trim().min(1).max(120),
+    /** Relative vertical shift in mm (negative = downward, e.g. -50). */
+    deltaZMm: z.number().finite().optional(),
+    /** Direct target elevation in world mm. */
+    elevationMm: z.number().finite().optional(),
+    /** Direct target kicker height above `baseSlabTopZMm` in mm (e.g. 150). */
+    kickerHeightMm: z.number().finite().min(0).max(2000).optional(),
+    note: z.string().trim().max(400).optional(),
+  })
+  .strict();
+
+export const placePenetrationSchema = z
+  .object({
+    type: z.literal(RC_COMMAND.placePenetration),
+    id: z.string().trim().min(1).max(120),
+    levelId: z.string().trim().min(1).max(120),
+    hostId: z.string().trim().min(1).max(120),
+    regionId: z.string().trim().min(1).max(80),
+    name: z.string().trim().min(1).max(120),
+    shape: z.enum(PENETRATION_SHAPES),
+    throughAxis: z.enum(["x", "y"]),
+    centerUMm: z.number().finite(),
+    centerZMm: z.number().finite(),
+    diameterMm: z.number().finite().positive().max(20_000).optional(),
+    widthMm: z.number().finite().positive().max(20_000).optional(),
+    heightMm: z.number().finite().positive().max(20_000).optional(),
+    note: z.string().trim().max(400).optional(),
+  })
+  .strict();
+
+export const updatePenetrationSchema = z
+  .object({
+    type: z.literal(RC_COMMAND.updatePenetration),
+    id: z.string().trim().min(1).max(120),
+    name: z.string().trim().min(1).max(120).optional(),
+    shape: z.enum(PENETRATION_SHAPES).optional(),
+    centerUMm: z.number().finite().optional(),
+    centerZMm: z.number().finite().optional(),
+    diameterMm: z.number().finite().positive().max(20_000).optional(),
+    widthMm: z.number().finite().positive().max(20_000).optional(),
+    heightMm: z.number().finite().positive().max(20_000).optional(),
+    note: z.string().trim().max(400).optional(),
+  })
+  .strict();
+
+export const placeRebarSetSchema = z
+  .object({
+    type: z.literal(RC_COMMAND.placeRebarSet),
+    id: z.string().trim().min(1).max(120),
+    levelId: z.string().trim().min(1).max(120),
+    hostId: z.string().trim().min(1).max(120).optional(),
+    regionId: z.string().trim().min(1).max(80).optional(),
+    barMark: z.string().trim().min(1).max(40),
+    markRange: z.string().trim().min(1).max(20).optional(),
+    shapeCode: z.enum(REBAR_SHAPE_CODES),
+    diameterMm: z.number().finite().min(6).max(50),
+    steelGrade: z.string().trim().min(1).max(40).default("B500B"),
+    barSurface: z.enum(REBAR_SURFACES).default("TEXTURED"),
+    layer: z.enum(REBAR_LAYERS),
+    coverMm: z.number().finite().min(10).max(250),
+    bendRadiusMm: z.number().finite().positive().max(2000).optional(),
+    dims: rebarDimsSchema,
+    dimsEnd: rebarDimsSchema.optional(),
+    frame: rebarFrameSchema,
+    count: z.number().int().min(1).max(2000),
+    spacingMm: z.number().finite().min(0).max(5000),
+    startOffsetMm: z.number().finite().optional(),
+    inverted: z.boolean().optional(),
+    barOverrides: z.array(rebarBarOverrideSchema).max(500).optional(),
+    extraBars: z.array(extraRebarBarSchema).max(500).optional(),
+    lapWithMark: z.string().trim().min(1).max(40).optional(),
+    note: z.string().trim().max(400).optional(),
+  })
+  .strict();
+
+export const updateRebarSetSchema = z
+  .object({
+    type: z.literal(RC_COMMAND.updateRebarSet),
+    id: z.string().trim().min(1).max(120),
+    barMark: z.string().trim().min(1).max(40).optional(),
+    markRange: z.string().trim().min(1).max(20).optional(),
+    shapeCode: z.enum(REBAR_SHAPE_CODES).optional(),
+    diameterMm: z.number().finite().min(6).max(50).optional(),
+    steelGrade: z.string().trim().min(1).max(40).optional(),
+    barSurface: z.enum(REBAR_SURFACES).optional(),
+    layer: z.enum(REBAR_LAYERS).optional(),
+    coverMm: z.number().finite().min(10).max(250).optional(),
+    bendRadiusMm: z.number().finite().positive().max(2000).optional(),
+    dims: rebarDimsSchema.optional(),
+    dimsEnd: rebarDimsSchema.optional(),
+    frame: rebarFrameSchema.optional(),
+    count: z.number().int().min(1).max(2000).optional(),
+    spacingMm: z.number().finite().min(0).max(5000).optional(),
+    startOffsetMm: z.number().finite().optional(),
+    inverted: z.boolean().optional(),
+    barOverrides: z.array(rebarBarOverrideSchema).max(500).optional(),
+    extraBars: z.array(extraRebarBarSchema).max(500).optional(),
+    lapWithMark: z.string().trim().min(1).max(40).optional(),
+    note: z.string().trim().max(400).optional(),
+  })
+  .strict();
+
+export const extendRebarSetSchema = z
+  .object({
+    type: z.literal(RC_COMMAND.extendRebarSet),
+    id: z.string().trim().min(1).max(120),
+    count: z.number().int().min(1).max(2000),
+    spacingMm: z.number().finite().min(0).max(5000).optional(),
+    startOffsetMm: z.number().finite().optional(),
+    dimsEnd: rebarDimsSchema.optional(),
+    markRange: z.string().trim().min(1).max(20).optional(),
+    note: z.string().trim().max(400).optional(),
+  })
+  .strict();
+
+export const moveRebarBarsSchema = z
+  .object({
+    type: z.literal(RC_COMMAND.moveRebarBars),
+    id: z.string().trim().min(1).max(120),
+    moves: z
+      .array(
+        z
+          .object({
+            index: z.number().int().min(0).max(5000),
+            deltaMm: vec3Schema,
+            layer: z.enum(REBAR_LAYERS).optional(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(500),
+    note: z.string().trim().max(400).optional(),
+  })
+  .strict();
+
+export const addRebarBarsSchema = z
+  .object({
+    type: z.literal(RC_COMMAND.addRebarBars),
+    id: z.string().trim().min(1).max(120),
+    bars: z.array(extraRebarBarSchema).min(1).max(500),
+    lapWithMark: z.string().trim().min(1).max(40).optional(),
+    note: z.string().trim().max(400).optional(),
+  })
+  .strict();
+
+export const invertRebarLayoutSchema = z
+  .object({
+    type: z.literal(RC_COMMAND.invertRebarLayout),
+    id: z.string().trim().min(1).max(120),
+    inverted: z.boolean().optional(),
+    /** Optional vertical or lateral origin adjustment when inverting around a reference center (mm). */
+    originShiftMm: vec3Schema.optional(),
+    note: z.string().trim().max(400).optional(),
+  })
+  .strict();
+
+function levelNameOf(working: Readonly<Record<string, BimElement>>, levelId: string): string {
+  const lvl = working[levelId];
+  return lvl?.kind === "level" ? lvl.name : levelId;
+}
+
+function validatePenetrationFits(pen: RcPenetrationSpec, host: ConcreteStructureSpec): void {
+  const reg = host.regions.find((r) => r.id === pen.regionId);
+  if (!reg) {
+    refuse("invalid_value", `Penetration "${pen.id}" references region "${pen.regionId}", which does not exist on concrete structure "${host.id}".`, [asElementId(host.id)]);
+  }
+  const u0 = pen.throughAxis === "x" ? reg.minYMm : reg.minXMm;
+  const u1 = pen.throughAxis === "x" ? reg.maxYMm : reg.maxXMm;
+  const z0 = reg.baseZMm;
+  const z1 = reg.topSlope ? Math.min(reg.topSlope.startZMm, reg.topSlope.endZMm) : reg.topZMm;
+  const hw = pen.shape === "circle" ? (pen.diameterMm ?? 0) / 2 : (pen.widthMm ?? 0) / 2;
+  const hh = pen.shape === "circle" ? (pen.diameterMm ?? 0) / 2 : (pen.heightMm ?? 0) / 2;
+  if (!(hw > 0 && hh > 0)) {
+    refuse("invalid_value", `Penetration "${pen.id}" needs positive ${pen.shape === "circle" ? "diameterMm" : "widthMm and heightMm"}.`);
+  }
+  if (pen.centerUMm - hw <= u0 + 10 || pen.centerUMm + hw >= u1 - 10 || pen.centerZMm - hh <= z0 + 10 || pen.centerZMm + hh >= z1 - 10) {
+    refuse(
+      "invalid_value",
+      `Penetration "${pen.id}" (${pen.shape === "circle" ? `Ø${Math.round(hw * 2)} mm` : `${Math.round(hw * 2)}×${Math.round(hh * 2)} mm`}) exceeds concrete region "${reg.id}" bounds.`,
+      [asElementId(host.id)],
+    );
+  }
+}
+
+function validateJointElevation(joint: RcConstructionJointSpec, host: ConcreteStructureSpec): void {
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+  for (const r of host.regions) {
+    if (r.baseZMm < minZ) minZ = r.baseZMm;
+    const top = r.topSlope ? Math.max(r.topSlope.startZMm, r.topSlope.endZMm) : r.topZMm;
+    if (top > maxZ) maxZ = top;
+  }
+  if (joint.elevationMm < joint.baseSlabTopZMm) {
+    refuse(
+      "invalid_value",
+      `Construction joint "${joint.id}" elevation (${joint.elevationMm} mm) cannot be below base slab top (${joint.baseSlabTopZMm} mm).`,
+      [asElementId(joint.id)],
+    );
+  }
+  if (joint.elevationMm <= minZ || joint.elevationMm >= maxZ) {
+    refuse(
+      "invalid_value",
+      `Construction joint "${joint.id}" elevation (${joint.elevationMm} mm) must lie strictly within host "${host.id}" vertical span (${minZ}..${maxZ} mm).`,
+      [asElementId(host.id)],
+    );
+  }
+}
+
+function execCreateConcrete(model: ModelState, command: PackCommand): ExecuteResult {
+  const parsed = createConcreteStructureSchema.safeParse(command);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.createConcreteStructure}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  const d = parsed.data;
+  for (const r of d.regions) {
+    if (!isValidConcreteRegion(r)) {
+      refuse("invalid_value", `Concrete region "${r.id}" has non-positive dimensions or top below base.`);
+    }
+  }
+  const reader = new TrackedReader(model);
+  const working = draftElements(model.elements);
+  const id = asElementId(d.id);
+  if (working[id]) refuse("invalid_value", `Concrete structure "${d.id}" already exists.`, [id]);
+  const spec: ConcreteStructureSpec = {
+    id: d.id,
+    levelId: d.levelId,
+    name: d.name,
+    concreteGrade: d.concreteGrade,
+    nominalCoverMm: d.nominalCoverMm,
+    ...(d.translucent !== undefined ? { translucent: d.translucent } : {}),
+    regions: d.regions,
+    ...(d.note ? { note: d.note } : {}),
+  };
+  working[id] = concreteStructureRecord(spec, levelNameOf(working, d.levelId), 1);
+  return finish(reader, working, [id], [], () => [], { summary: [`Created concrete structure ${d.name} (${d.regions.length} regions).`] });
+}
+
+function execUpdateConcrete(model: ModelState, command: PackCommand): ExecuteResult {
+  const parsed = updateConcreteStructureSchema.safeParse(command);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.updateConcreteStructure}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  const d = parsed.data;
+  const reader = new TrackedReader(model);
+  const working = draftElements(model.elements);
+  const id = asElementId(d.id);
+  const existing = working[id];
+  const prev = decodeConcreteStructure(existing);
+  if (!existing || !prev) refuse("invalid_value", `Concrete structure "${d.id}" was not found.`, [id]);
+  if (d.regions) {
+    for (const r of d.regions) {
+      if (!isValidConcreteRegion(r)) refuse("invalid_value", `Concrete region "${r.id}" has non-positive dimensions or top below base.`);
+    }
+  }
+  const next: ConcreteStructureSpec = {
+    ...prev,
+    ...(d.name !== undefined ? { name: d.name } : {}),
+    ...(d.concreteGrade !== undefined ? { concreteGrade: d.concreteGrade } : {}),
+    ...(d.nominalCoverMm !== undefined ? { nominalCoverMm: d.nominalCoverMm } : {}),
+    ...(d.translucent !== undefined ? { translucent: d.translucent } : {}),
+    ...(d.regions !== undefined ? { regions: d.regions } : {}),
+    ...(d.note !== undefined ? { note: d.note } : {}),
+  };
+  working[id] = concreteStructureRecord(next, levelNameOf(working, next.levelId), existing.version + 1);
+  return finish(reader, working, [id], [], () => [], { summary: [`Updated concrete structure ${next.name}.`] });
+}
+
+function execPlaceJoint(model: ModelState, command: PackCommand): ExecuteResult {
+  const parsed = placeConstructionJointSchema.safeParse(command);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.placeConstructionJoint}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  const d = parsed.data;
+  const reader = new TrackedReader(model);
+  const working = draftElements(model.elements);
+  const id = asElementId(d.id);
+  if (working[id]) refuse("invalid_value", `Construction joint "${d.id}" already exists.`, [id]);
+  const host = decodeConcreteStructure(working[d.hostId]);
+  if (!host) refuse("invalid_value", `Host concrete structure "${d.hostId}" was not found.`);
+  const joint: RcConstructionJointSpec = {
+    id: d.id,
+    levelId: d.levelId,
+    hostId: d.hostId,
+    label: d.label,
+    elevationMm: d.elevationMm,
+    baseSlabTopZMm: d.baseSlabTopZMm,
+    ...(d.regionIds ? { regionIds: d.regionIds } : {}),
+    ...(d.note ? { note: d.note } : {}),
+  };
+  validateJointElevation(joint, host);
+  working[id] = constructionJointRecord(joint, levelNameOf(working, d.levelId), 1);
+  return finish(reader, working, [id], [], () => [], {
+    summary: [`Placed construction joint ${joint.label} at ${joint.elevationMm} mm (${joint.elevationMm - joint.baseSlabTopZMm} mm kicker).`],
+  });
+}
+
+function execMoveJoint(model: ModelState, command: PackCommand): ExecuteResult {
+  const parsed = moveConstructionJointSchema.safeParse(command);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.moveConstructionJoint}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  const d = parsed.data;
+  if (d.deltaZMm === undefined && d.elevationMm === undefined && d.kickerHeightMm === undefined) {
+    refuse("invalid_value", `Specify deltaZMm, elevationMm, or kickerHeightMm when moving construction joint "${d.id}".`);
+  }
+  const reader = new TrackedReader(model);
+  const working = draftElements(model.elements);
+  const id = asElementId(d.id);
+  const existing = working[id];
+  const prev = decodeConstructionJoint(existing);
+  if (!existing || !prev) refuse("invalid_value", `Construction joint "${d.id}" was not found.`, [id]);
+  const host = decodeConcreteStructure(working[prev.hostId]);
+  if (!host) refuse("invalid_value", `Host concrete structure "${prev.hostId}" was not found.`);
+  const nextElev =
+    d.elevationMm !== undefined
+      ? d.elevationMm
+      : d.kickerHeightMm !== undefined
+        ? prev.baseSlabTopZMm + d.kickerHeightMm
+        : prev.elevationMm + (d.deltaZMm ?? 0);
+  const next: RcConstructionJointSpec = {
+    ...prev,
+    elevationMm: nextElev,
+    ...(d.note !== undefined ? { note: d.note } : {}),
+  };
+  validateJointElevation(next, host);
+  working[id] = constructionJointRecord(next, levelNameOf(working, next.levelId), existing.version + 1);
+  const kickerMm = nextElev - next.baseSlabTopZMm;
+  return finish(reader, working, [id], [], () => [], {
+    summary: [`Moved construction joint ${next.label} from ${prev.elevationMm} mm to ${nextElev} mm (${kickerMm} mm kicker).`],
+  });
+}
+
+function execPlacePenetration(model: ModelState, command: PackCommand): ExecuteResult {
+  const parsed = placePenetrationSchema.safeParse(command);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.placePenetration}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  const d = parsed.data;
+  const reader = new TrackedReader(model);
+  const working = draftElements(model.elements);
+  const id = asElementId(d.id);
+  if (working[id]) refuse("invalid_value", `Penetration "${d.id}" already exists.`, [id]);
+  const host = decodeConcreteStructure(working[d.hostId]);
+  if (!host) refuse("invalid_value", `Host concrete structure "${d.hostId}" was not found.`);
+  const pen: RcPenetrationSpec = {
+    id: d.id,
+    levelId: d.levelId,
+    hostId: d.hostId,
+    regionId: d.regionId,
+    name: d.name,
+    shape: d.shape,
+    throughAxis: d.throughAxis,
+    centerUMm: d.centerUMm,
+    centerZMm: d.centerZMm,
+    ...(d.diameterMm !== undefined ? { diameterMm: d.diameterMm } : {}),
+    ...(d.widthMm !== undefined ? { widthMm: d.widthMm } : {}),
+    ...(d.heightMm !== undefined ? { heightMm: d.heightMm } : {}),
+    ...(d.note ? { note: d.note } : {}),
+  };
+  validatePenetrationFits(pen, host);
+  working[id] = penetrationRecord(pen, levelNameOf(working, d.levelId), 1);
+  return finish(reader, working, [id], [], () => [], { summary: [`Placed penetration ${pen.name} in ${host.name} (${pen.regionId}).`] });
+}
+
+function execUpdatePenetration(model: ModelState, command: PackCommand): ExecuteResult {
+  const parsed = updatePenetrationSchema.safeParse(command);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.updatePenetration}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  const d = parsed.data;
+  const reader = new TrackedReader(model);
+  const working = draftElements(model.elements);
+  const id = asElementId(d.id);
+  const existing = working[id];
+  const prev = decodePenetration(existing);
+  if (!existing || !prev) refuse("invalid_value", `Penetration "${d.id}" was not found.`, [id]);
+  const host = decodeConcreteStructure(working[prev.hostId]);
+  if (!host) refuse("invalid_value", `Host concrete structure "${prev.hostId}" was not found.`);
+  const next: RcPenetrationSpec = {
+    ...prev,
+    ...(d.name !== undefined ? { name: d.name } : {}),
+    ...(d.shape !== undefined ? { shape: d.shape } : {}),
+    ...(d.centerUMm !== undefined ? { centerUMm: d.centerUMm } : {}),
+    ...(d.centerZMm !== undefined ? { centerZMm: d.centerZMm } : {}),
+    ...(d.diameterMm !== undefined ? { diameterMm: d.diameterMm } : {}),
+    ...(d.widthMm !== undefined ? { widthMm: d.widthMm } : {}),
+    ...(d.heightMm !== undefined ? { heightMm: d.heightMm } : {}),
+    ...(d.note !== undefined ? { note: d.note } : {}),
+  };
+  validatePenetrationFits(next, host);
+  working[id] = penetrationRecord(next, levelNameOf(working, next.levelId), existing.version + 1);
+  return finish(reader, working, [id], [], () => [], { summary: [`Updated penetration ${next.name}.`] });
+}
+
+function execPlaceRebarSet(model: ModelState, command: PackCommand): ExecuteResult {
+  const parsed = placeRebarSetSchema.safeParse(command);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.placeRebarSet}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  const d = parsed.data;
+  const reader = new TrackedReader(model);
+  const working = draftElements(model.elements);
+  const id = asElementId(d.id);
+  if (working[id]) refuse("invalid_value", `Rebar set "${d.id}" already exists.`, [id]);
+  if (d.hostId && !decodeConcreteStructure(working[d.hostId])) {
+    refuse("invalid_value", `Host concrete structure "${d.hostId}" was not found.`);
+  }
+  const spec: RebarSetSpec = {
+    id: d.id,
+    levelId: d.levelId,
+    ...(d.hostId ? { hostId: d.hostId } : {}),
+    ...(d.regionId ? { regionId: d.regionId } : {}),
+    barMark: d.barMark,
+    ...(d.markRange ? { markRange: d.markRange } : {}),
+    shapeCode: d.shapeCode,
+    diameterMm: d.diameterMm,
+    steelGrade: d.steelGrade,
+    barSurface: d.barSurface,
+    layer: d.layer,
+    coverMm: d.coverMm,
+    ...(d.bendRadiusMm !== undefined ? { bendRadiusMm: d.bendRadiusMm } : {}),
+    dims: d.dims,
+    ...(d.dimsEnd ? { dimsEnd: d.dimsEnd } : {}),
+    frame: d.frame,
+    count: d.count,
+    spacingMm: d.spacingMm,
+    ...(d.startOffsetMm !== undefined ? { startOffsetMm: d.startOffsetMm } : {}),
+    ...(d.inverted !== undefined ? { inverted: d.inverted } : {}),
+    ...(d.barOverrides ? { barOverrides: d.barOverrides } : {}),
+    ...(d.extraBars ? { extraBars: d.extraBars } : {}),
+    ...(d.lapWithMark ? { lapWithMark: d.lapWithMark } : {}),
+    ...(d.note ? { note: d.note } : {}),
+  };
+  working[id] = rebarSetRecord(spec, levelNameOf(working, d.levelId), 1);
+  return finish(reader, working, [id], [], () => [], {
+    summary: [`Placed ${d.count} B${d.diameterMm} ${d.barMark} (${d.shapeCode}, ${d.layer}).`],
+  });
+}
+
+function execUpdateRebarSet(model: ModelState, command: PackCommand): ExecuteResult {
+  const parsed = updateRebarSetSchema.safeParse(command);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.updateRebarSet}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  const d = parsed.data;
+  const reader = new TrackedReader(model);
+  const working = draftElements(model.elements);
+  const id = asElementId(d.id);
+  const existing = working[id];
+  const dec = decodeRebarSet(existing);
+  if (!existing || !dec) refuse("invalid_value", `Rebar set "${d.id}" was not found.`, [id]);
+  const next: RebarSetSpec = {
+    ...dec.spec,
+    ...(d.barMark !== undefined ? { barMark: d.barMark } : {}),
+    ...(d.markRange !== undefined ? { markRange: d.markRange } : {}),
+    ...(d.shapeCode !== undefined ? { shapeCode: d.shapeCode } : {}),
+    ...(d.diameterMm !== undefined ? { diameterMm: d.diameterMm } : {}),
+    ...(d.steelGrade !== undefined ? { steelGrade: d.steelGrade } : {}),
+    ...(d.barSurface !== undefined ? { barSurface: d.barSurface } : {}),
+    ...(d.layer !== undefined ? { layer: d.layer } : {}),
+    ...(d.coverMm !== undefined ? { coverMm: d.coverMm } : {}),
+    ...(d.bendRadiusMm !== undefined ? { bendRadiusMm: d.bendRadiusMm } : {}),
+    ...(d.dims !== undefined ? { dims: { ...dec.spec.dims, ...d.dims } } : {}),
+    ...(d.dimsEnd !== undefined ? { dimsEnd: { ...(dec.spec.dimsEnd ?? {}), ...d.dimsEnd } } : {}),
+    ...(d.frame !== undefined ? { frame: d.frame } : {}),
+    ...(d.count !== undefined ? { count: d.count } : {}),
+    ...(d.spacingMm !== undefined ? { spacingMm: d.spacingMm } : {}),
+    ...(d.startOffsetMm !== undefined ? { startOffsetMm: d.startOffsetMm } : {}),
+    ...(d.inverted !== undefined ? { inverted: d.inverted } : {}),
+    ...(d.barOverrides !== undefined ? { barOverrides: d.barOverrides } : {}),
+    ...(d.extraBars !== undefined ? { extraBars: d.extraBars } : {}),
+    ...(d.lapWithMark !== undefined ? { lapWithMark: d.lapWithMark } : {}),
+    ...(d.note !== undefined ? { note: d.note } : {}),
+  };
+  working[id] = rebarSetRecord(next, levelNameOf(working, next.levelId), existing.version + 1);
+  return finish(reader, working, [id], [], () => [], { summary: [`Updated rebar set ${next.barMark}.`] });
+}
+
+function execExtendRebarSet(model: ModelState, command: PackCommand): ExecuteResult {
+  const parsed = extendRebarSetSchema.safeParse(command);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.extendRebarSet}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  const d = parsed.data;
+  const reader = new TrackedReader(model);
+  const working = draftElements(model.elements);
+  const id = asElementId(d.id);
+  const existing = working[id];
+  const dec = decodeRebarSet(existing);
+  if (!existing || !dec) refuse("invalid_value", `Rebar set "${d.id}" was not found.`, [id]);
+  const next: RebarSetSpec = {
+    ...dec.spec,
+    count: d.count,
+    ...(d.spacingMm !== undefined ? { spacingMm: d.spacingMm } : {}),
+    ...(d.startOffsetMm !== undefined ? { startOffsetMm: d.startOffsetMm } : {}),
+    ...(d.dimsEnd !== undefined ? { dimsEnd: { ...(dec.spec.dimsEnd ?? {}), ...d.dimsEnd } } : {}),
+    ...(d.markRange !== undefined ? { markRange: d.markRange } : {}),
+    ...(d.note !== undefined ? { note: d.note } : {}),
+  };
+  working[id] = rebarSetRecord(next, levelNameOf(working, next.levelId), existing.version + 1);
+  return finish(reader, working, [id], [], () => [], {
+    summary: [`Extended rebar set ${next.barMark} from ${dec.spec.count} to ${next.count} bars.`],
+  });
+}
+
+function execMoveRebarBars(model: ModelState, command: PackCommand): ExecuteResult {
+  const parsed = moveRebarBarsSchema.safeParse(command);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.moveRebarBars}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  const d = parsed.data;
+  const reader = new TrackedReader(model);
+  const working = draftElements(model.elements);
+  const id = asElementId(d.id);
+  const existing = working[id];
+  const dec = decodeRebarSet(existing);
+  if (!existing || !dec) refuse("invalid_value", `Rebar set "${d.id}" was not found.`, [id]);
+  const byIdx = new Map((dec.spec.barOverrides ?? []).map((ov) => [ov.index, ov]));
+  for (const mv of d.moves) {
+    if (mv.index < 0 || mv.index >= dec.spec.count) {
+      refuse("invalid_value", `Bar index ${mv.index} is out of range for rebar set "${d.id}" (count = ${dec.spec.count}).`, [id]);
+    }
+    const prevOv = byIdx.get(mv.index);
+    const prevDelta = prevOv?.deltaMm ?? { x: 0, y: 0, z: 0 };
+    byIdx.set(mv.index, {
+      ...prevOv,
+      index: mv.index,
+      deltaMm: {
+        x: prevDelta.x + mv.deltaMm.x,
+        y: prevDelta.y + mv.deltaMm.y,
+        z: prevDelta.z + mv.deltaMm.z,
+      },
+      ...(mv.layer !== undefined ? { layer: mv.layer } : {}),
+    });
+  }
+  const next: RebarSetSpec = {
+    ...dec.spec,
+    barOverrides: [...byIdx.values()].sort((a, b) => a.index - b.index),
+    ...(d.note !== undefined ? { note: d.note } : {}),
+  };
+  working[id] = rebarSetRecord(next, levelNameOf(working, next.levelId), existing.version + 1);
+  return finish(reader, working, [id], [], () => [], {
+    summary: [`Moved ${d.moves.length} bar(s) in rebar set ${next.barMark}.`],
+  });
+}
+
+function execAddRebarBars(model: ModelState, command: PackCommand): ExecuteResult {
+  const parsed = addRebarBarsSchema.safeParse(command);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.addRebarBars}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  const d = parsed.data;
+  const reader = new TrackedReader(model);
+  const working = draftElements(model.elements);
+  const id = asElementId(d.id);
+  const existing = working[id];
+  const dec = decodeRebarSet(existing);
+  if (!existing || !dec) refuse("invalid_value", `Rebar set "${d.id}" was not found.`, [id]);
+  const existingExtras = dec.spec.extraBars ?? [];
+  const seenIds = new Set(existingExtras.map((e) => e.id));
+  for (const b of d.bars) {
+    if (seenIds.has(b.id)) {
+      refuse("invalid_value", `Extra bar "${b.id}" already exists in rebar set "${d.id}".`, [id]);
+    }
+    seenIds.add(b.id);
+  }
+  const next: RebarSetSpec = {
+    ...dec.spec,
+    extraBars: [...existingExtras, ...d.bars],
+    ...(d.lapWithMark !== undefined ? { lapWithMark: d.lapWithMark } : {}),
+    ...(d.note !== undefined ? { note: d.note } : {}),
+  };
+  working[id] = rebarSetRecord(next, levelNameOf(working, next.levelId), existing.version + 1);
+  return finish(reader, working, [id], [], () => [], {
+    summary: [`Added ${d.bars.length} bar(s) to rebar set ${next.barMark}.`],
+  });
+}
+
+function execInvertRebarLayout(model: ModelState, command: PackCommand): ExecuteResult {
+  const parsed = invertRebarLayoutSchema.safeParse(command);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.invertRebarLayout}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  const d = parsed.data;
+  const reader = new TrackedReader(model);
+  const working = draftElements(model.elements);
+  const id = asElementId(d.id);
+  const existing = working[id];
+  const dec = decodeRebarSet(existing);
+  if (!existing || !dec) refuse("invalid_value", `Rebar set "${d.id}" was not found.`, [id]);
+  const nextInverted = d.inverted !== undefined ? d.inverted : !dec.spec.inverted;
+  const shift = d.originShiftMm;
+  const next: RebarSetSpec = {
+    ...dec.spec,
+    inverted: nextInverted,
+    ...(shift
+      ? {
+          frame: {
+            ...dec.spec.frame,
+            originMm: {
+              x: dec.spec.frame.originMm.x + shift.x,
+              y: dec.spec.frame.originMm.y + shift.y,
+              z: dec.spec.frame.originMm.z + shift.z,
+            },
+          },
+        }
+      : {}),
+    ...(d.note !== undefined ? { note: d.note } : {}),
+  };
+  working[id] = rebarSetRecord(next, levelNameOf(working, next.levelId), existing.version + 1);
+  return finish(reader, working, [id], [], () => [], {
+    summary: [`${nextInverted ? "Inverted" : "Restored"} layout of rebar set ${next.barMark}.`],
+  });
+}
+
+export const RC_COMMANDS: readonly PackCommandDef[] = [
+  { type: RC_COMMAND.createConcreteStructure, schema: createConcreteStructureSchema, execute: (m, c) => guard(() => execCreateConcrete(m, c)) },
+  { type: RC_COMMAND.updateConcreteStructure, schema: updateConcreteStructureSchema, execute: (m, c) => guard(() => execUpdateConcrete(m, c)) },
+  { type: RC_COMMAND.placeConstructionJoint, schema: placeConstructionJointSchema, execute: (m, c) => guard(() => execPlaceJoint(m, c)) },
+  { type: RC_COMMAND.moveConstructionJoint, schema: moveConstructionJointSchema, execute: (m, c) => guard(() => execMoveJoint(m, c)) },
+  { type: RC_COMMAND.placePenetration, schema: placePenetrationSchema, execute: (m, c) => guard(() => execPlacePenetration(m, c)) },
+  { type: RC_COMMAND.updatePenetration, schema: updatePenetrationSchema, execute: (m, c) => guard(() => execUpdatePenetration(m, c)) },
+  { type: RC_COMMAND.placeRebarSet, schema: placeRebarSetSchema, execute: (m, c) => guard(() => execPlaceRebarSet(m, c)) },
+  { type: RC_COMMAND.updateRebarSet, schema: updateRebarSetSchema, execute: (m, c) => guard(() => execUpdateRebarSet(m, c)) },
+  { type: RC_COMMAND.extendRebarSet, schema: extendRebarSetSchema, execute: (m, c) => guard(() => execExtendRebarSet(m, c)) },
+  { type: RC_COMMAND.moveRebarBars, schema: moveRebarBarsSchema, execute: (m, c) => guard(() => execMoveRebarBars(m, c)) },
+  { type: RC_COMMAND.addRebarBars, schema: addRebarBarsSchema, execute: (m, c) => guard(() => execAddRebarBars(m, c)) },
+  { type: RC_COMMAND.invertRebarLayout, schema: invertRebarLayoutSchema, execute: (m, c) => guard(() => execInvertRebarLayout(m, c)) },
+];

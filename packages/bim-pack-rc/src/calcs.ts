@@ -1,0 +1,274 @@
+import { z } from "zod";
+import { defineCalc, sweptDiskPathLengthMm, type PackReadDef } from "@permitzip/bim-pack/runtime";
+import type { BimElement } from "@permitzip/bim-kernel";
+import type { Citation } from "@permitzip/bim-calc";
+import { computeConcreteVolumeSummary } from "./concrete";
+import { constructionJointsForHost, decodeConcreteStructure, penetrationsForHost, rebarSetsInModel } from "./elements";
+import { RC_CALC, RC_READ } from "./ids";
+import { computeBarMassKg, expandRebarSetBars, roundBs8666CutLengthMm, type RebarShapeCode } from "./shapes";
+
+/**
+ * Deterministic RC engineering calculations (`CALC_POINT`) and model reads (`PACK_READ_POINT`):
+ * - `rc.bbs_schedule`: BS 8666:2020 / ISO 3766 Bar Bending Schedule takeoff
+ * - `rc.structure_summary`: concrete pour volumes (split at C.J.) + steel mass & kg/m³ ratio
+ * - `rc.steel_concrete_ratio`: standalone calc with citation and worked example
+ * - `rc.lap_length_check`: EN 1992-1-1 §8.7.3 basic lap-length calculation
+ */
+
+export interface BbsScheduleRow {
+  readonly elementId: string;
+  readonly barMark: string;
+  readonly markRange?: string;
+  readonly shapeCode: RebarShapeCode;
+  readonly steelGrade: string;
+  readonly diameterMm: number;
+  readonly layer: string;
+  readonly barCount: number;
+  readonly spacingMm: number;
+  readonly exactMeanLengthMm: number;
+  readonly bs8666CutLengthMm: number;
+  readonly totalLengthM: number;
+  readonly totalMassKg: number;
+  readonly inverted: boolean;
+}
+
+export interface BbsScheduleResult {
+  readonly hostId: string | null;
+  readonly rows: readonly BbsScheduleRow[];
+  readonly totalBarCount: number;
+  readonly totalLengthM: number;
+  readonly totalMassKg: number;
+}
+
+export function buildBbsSchedule(elements: Readonly<Record<string, BimElement>>, hostId?: string): BbsScheduleResult {
+  const sets = rebarSetsInModel(elements, hostId).sort((a, b) => a.spec.barMark.localeCompare(b.spec.barMark) || a.id.localeCompare(b.id));
+  const rows: BbsScheduleRow[] = [];
+  let totalBarCount = 0;
+  let totalLengthM = 0;
+  let totalMassKg = 0;
+
+  for (const rec of sets) {
+    let barCount = 0;
+    let totalLenMm = 0;
+    let massKg = 0;
+    if (rec.importedPaths && rec.importedPaths.length > 0) {
+      barCount = rec.importedPaths.length;
+      for (const p of rec.importedPaths) {
+        const l = sweptDiskPathLengthMm(p);
+        totalLenMm += l;
+        massKg += computeBarMassKg(p.radiusMm * 2, l);
+      }
+    } else {
+      const bars = expandRebarSetBars(rec.spec);
+      barCount = bars.length;
+      for (const b of bars) {
+        totalLenMm += b.cutLengthMm;
+        massKg += b.massKg;
+      }
+    }
+    const exactMean = barCount > 0 ? totalLenMm / barCount : 0;
+    const bsCut = roundBs8666CutLengthMm(exactMean);
+    const lenM = Math.round((totalLenMm / 1000) * 1000) / 1000;
+    const massRounded = Math.round(massKg * 1000) / 1000;
+    rows.push({
+      elementId: rec.id,
+      barMark: rec.spec.barMark,
+      ...(rec.spec.markRange ? { markRange: rec.spec.markRange } : {}),
+      shapeCode: rec.spec.shapeCode,
+      steelGrade: rec.spec.steelGrade,
+      diameterMm: rec.spec.diameterMm,
+      layer: rec.spec.layer,
+      barCount,
+      spacingMm: rec.spec.spacingMm,
+      exactMeanLengthMm: Math.round(exactMean * 10) / 10,
+      bs8666CutLengthMm: bsCut,
+      totalLengthM: lenM,
+      totalMassKg: massRounded,
+      inverted: Boolean(rec.spec.inverted),
+    });
+    totalBarCount += barCount;
+    totalLengthM += lenM;
+    totalMassKg += massKg;
+  }
+
+  return {
+    hostId: hostId ?? null,
+    rows,
+    totalBarCount,
+    totalLengthM: Math.round(totalLengthM * 1000) / 1000,
+    totalMassKg: Math.round(totalMassKg * 1000) / 1000,
+  };
+}
+
+export interface StructureSummaryResult {
+  readonly hostId: string;
+  readonly name: string;
+  readonly concreteGrade: string;
+  readonly grossVolumeM3: number;
+  readonly voidVolumeM3: number;
+  readonly netVolumeM3: number;
+  readonly lowerPourVolumeM3: number;
+  readonly upperPourVolumeM3: number;
+  readonly kickerHeightMm: number | null;
+  readonly totalBarCount: number;
+  readonly totalSteelMassKg: number;
+  readonly reinforcementRatioKgPerM3: number;
+}
+
+export function buildStructureSummary(elements: Readonly<Record<string, BimElement>>, hostId: string): StructureSummaryResult | null {
+  const host = decodeConcreteStructure(elements[hostId]);
+  if (!host) return null;
+  const pens = penetrationsForHost(elements, hostId);
+  const joints = constructionJointsForHost(elements, hostId);
+  const vol = computeConcreteVolumeSummary(host, pens, joints[0]);
+  const bbs = buildBbsSchedule(elements, hostId);
+  const ratio = vol.netVolumeM3 > 0 ? bbs.totalMassKg / vol.netVolumeM3 : 0;
+  return {
+    hostId,
+    name: host.name,
+    concreteGrade: host.concreteGrade,
+    grossVolumeM3: Math.round(vol.grossVolumeM3 * 1000) / 1000,
+    voidVolumeM3: Math.round(vol.voidVolumeM3 * 1000) / 1000,
+    netVolumeM3: Math.round(vol.netVolumeM3 * 1000) / 1000,
+    lowerPourVolumeM3: Math.round(vol.lowerPourVolumeM3 * 1000) / 1000,
+    upperPourVolumeM3: Math.round(vol.upperPourVolumeM3 * 1000) / 1000,
+    kickerHeightMm: vol.kickerHeightMm,
+    totalBarCount: bbs.totalBarCount,
+    totalSteelMassKg: bbs.totalMassKg,
+    reinforcementRatioKgPerM3: Math.round(ratio * 100) / 100,
+  };
+}
+
+export const RC_PACK_READS: readonly PackReadDef[] = [
+  {
+    id: RC_READ.bbsSchedule,
+    label: "BS 8666 / ISO 3766 Bar Bending Schedule",
+    run(model, input) {
+      const args = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : undefined;
+      const hostId = typeof args?.hostId === "string" && args.hostId.trim() ? args.hostId.trim() : undefined;
+      return buildBbsSchedule(model.elements, hostId);
+    },
+  },
+  {
+    id: RC_READ.structureSummary,
+    label: "Reinforced concrete structure volume, pour split, and steel ratio summary",
+    run(model, input) {
+      const args = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : undefined;
+      const hostId = typeof args?.hostId === "string" && args.hostId.trim() ? args.hostId.trim() : "";
+      if (!hostId) return { error: "Provide hostId of an rc.concrete_structure element." };
+      return buildStructureSummary(model.elements, hostId) ?? { error: `Concrete structure "${hostId}" was not found.` };
+    },
+  },
+];
+
+const RC_REVIEW_NOTE = "A licensed structural engineer must verify design lap lengths, bond conditions, and reinforcement ratios before construction.";
+
+const RC_RATIO_CITATION: Citation = {
+  source: "method",
+  code: "BS 8666",
+  edition: "2020",
+  clause: "Reinforcement mass ratio",
+  text: "BS 8666:2020 bar mass takeoff divided by net cast-in-place concrete volume",
+};
+
+const EN1992_LAP_CITATION: Citation = {
+  source: "code",
+  code: "EN 1992-1-1",
+  edition: "2004",
+  clause: "8.7.3",
+  detail: "Design lap length l0",
+  text: "EN 1992-1-1:2004 §8.7.3 minimum tension lap length",
+};
+
+const ratioInputSchema = z
+  .object({
+    steelMassKg: z.number().finite().min(0),
+    concreteVolumeM3: z.number().finite().positive(),
+  })
+  .strict();
+
+export const RC_STEEL_CONCRETE_RATIO_CALC = defineCalc({
+  id: RC_CALC.steelConcreteRatio,
+  version: "1.0.0",
+  domain: "rc",
+  title: "Reinforcement ratio (kg steel per m³ concrete)",
+  summary: "Computes total reinforcing steel mass per cubic metre of net cast-in-place concrete.",
+  codeFamily: null,
+  needsModel: false,
+  input: ratioInputSchema,
+  example: { steelMassKg: 1250, concreteVolumeM3: 10 },
+  run(input) {
+    const ratio = input.steelMassKg / input.concreteVolumeM3;
+    const rounded = Math.round(ratio * 100) / 100;
+    return {
+      values: [
+        { key: "steel_mass_kg", label: "Total steel mass", value: input.steelMassKg, unit: "kg", cite: [RC_RATIO_CITATION] },
+        { key: "concrete_volume_m3", label: "Net concrete volume", value: input.concreteVolumeM3, unit: "m3", cite: [RC_RATIO_CITATION] },
+        { key: "ratio_kg_per_m3", label: "Reinforcement ratio (kg/m³)", value: rounded, unit: "1", cite: [RC_RATIO_CITATION] },
+      ],
+      steps: [
+        {
+          label: "Steel-to-concrete ratio",
+          detail: `ratio = steelMassKg / concreteVolumeM3 = ${input.steelMassKg.toFixed(1)} kg / ${input.concreteVolumeM3.toFixed(3)} m³ = ${rounded.toFixed(2)} kg/m³`,
+          cite: [RC_RATIO_CITATION],
+        },
+      ],
+      issues: [{ severity: "info", message: RC_REVIEW_NOTE, cite: [RC_RATIO_CITATION] }],
+      detail: { ratioKgPerM3: rounded },
+    };
+  },
+});
+
+const lapInputSchema = z
+  .object({
+    diameterMm: z.number().finite().min(6).max(50),
+    multiplierD: z.number().finite().min(20).max(80).default(40),
+    providedLapMm: z.number().finite().min(0),
+  })
+  .strict();
+
+export const RC_LAP_LENGTH_CALC = defineCalc({
+  id: RC_CALC.lapLengthCheck,
+  version: "1.0.0",
+  domain: "rc",
+  title: "Reinforcement tension lap-length check",
+  summary: "Compares provided bar lap length against minimum tension lap length (EN 1992-1-1 §8.7.3, default 40d, minimum 300 mm).",
+  codeFamily: null,
+  needsModel: false,
+  input: lapInputSchema,
+  example: { diameterMm: 16, multiplierD: 40, providedLapMm: 700 },
+  run(input) {
+    const requiredMm = Math.max(input.diameterMm * input.multiplierD, 300);
+    const marginMm = input.providedLapMm - requiredMm;
+    const pass = marginMm >= -1e-6;
+    return {
+      values: [
+        { key: "required_lap", label: "Required lap length", value: requiredMm, unit: "mm", cite: [EN1992_LAP_CITATION] },
+        { key: "provided_lap", label: "Provided lap length", value: input.providedLapMm, unit: "mm", cite: [EN1992_LAP_CITATION] },
+        { key: "margin", label: "Margin", value: marginMm, unit: "mm", cite: [EN1992_LAP_CITATION] },
+      ],
+      steps: [
+        {
+          label: "Minimum tension lap length (EN 1992-1-1 §8.7.3)",
+          detail: `l0 = max(${input.multiplierD} × ${input.diameterMm} mm, 300 mm) = ${requiredMm} mm; provided ${input.providedLapMm} mm (${pass ? `PASS +${marginMm.toFixed(0)} mm` : `FAIL ${marginMm.toFixed(0)} mm`})`,
+          cite: [EN1992_LAP_CITATION],
+        },
+      ],
+      issues: [
+        ...(pass
+          ? []
+          : [
+              {
+                severity: "error" as const,
+                message: `Provided lap ${input.providedLapMm} mm is ${Math.abs(marginMm).toFixed(0)} mm shorter than required ${requiredMm} mm.`,
+                cite: [EN1992_LAP_CITATION],
+              },
+            ]),
+        { severity: "info" as const, message: RC_REVIEW_NOTE, cite: [EN1992_LAP_CITATION] },
+      ],
+      detail: { requiredMm, providedMm: input.providedLapMm, marginMm, pass },
+    };
+  },
+});
+
+export const RC_CALCS = [RC_STEEL_CONCRETE_RATIO_CALC, RC_LAP_LENGTH_CALC] as const;

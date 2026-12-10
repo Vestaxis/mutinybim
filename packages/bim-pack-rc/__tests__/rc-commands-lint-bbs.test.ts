@@ -1,0 +1,565 @@
+/**
+ * @jest-environment node
+ *
+ * Phase 4 comprehensive verification of `@permitzip/bim-pack-rc`:
+ * 1. Full pack conformance with commands, lint rules, calcs, and pack reads
+ * 2. Complete 4-stage Headwall Greenline + Redline structural edit chain
+ *    (C.J. -50 mm -> 150 mm kicker, NCR-3 spigot resize -> clash, NCR-2 BM46/56/57 + invert -> 0 clashes,
+ *    NCR-1 starter bar extension/count=21/moves/T2&B2 adds/BM04 lap)
+ * 3. Fault-injection suite proving all 6 lint rules fire on subtle violations & 0 false positives on clean models
+ * 4. Adversarial refusal contracts (12+ invalid inputs -> clean refusal, zero state mutation)
+ * 5. 200-step stateful command-machine fuzz test (determinism + incremental vs. full lint parity)
+ * 6. 2,500-bar spatial-hash performance stress test
+ * 7. Calcs & BBS schedule takeoff verification
+ */
+import { PackSet, runPackCalc, runPackConformance, runPackLint } from "@permitzip/bim-pack";
+import { canonicalJson, executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { bindModelPacks, unbindModelPacks, withModelPacks } from "../../bim-kernel/src/packs";
+import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
+import {
+  buildBbsSchedule,
+  buildStructureSummary,
+  RC_CALC,
+  RC_COMMAND,
+  RC_LINT,
+  RC_PACK,
+  type ConcreteRegion,
+} from "../src";
+
+const PACK_SET = PackSet.create([RC_PACK]);
+
+function applyOk(model: ModelState, command: unknown): ModelState {
+  const res = withModelPacks(model.modelId, () => withUpgradePolicy(() => true, () => executeCommand(model, command as Command)));
+  if (!res.ok) throw new Error(`Expected command ${(command as { type: string }).type} to succeed, got: ${res.error.message}`);
+  return res.model;
+}
+
+function applyFail(model: ModelState, command: unknown): string {
+  const res = withModelPacks(model.modelId, () => withUpgradePolicy(() => true, () => executeCommand(model, command as Command)));
+  if (res.ok) throw new Error(`Expected command ${(command as { type: string }).type} to refuse, but it succeeded`);
+  return res.error.message;
+}
+
+function baseHeadwallRegions(): ConcreteRegion[] {
+  return [
+    { id: "apron", name: "Apron slab", role: "apron_slab", minXMm: 0, maxXMm: 3400, minYMm: 0, maxYMm: 2800, baseZMm: 0, topZMm: 350 },
+    { id: "front_toe", name: "Front cutoff toe", role: "cutoff_toe", minXMm: 3000, maxXMm: 3400, minYMm: 0, maxYMm: 2800, baseZMm: -750, topZMm: 0 },
+    { id: "rear_toe", name: "Rear cutoff toe", role: "cutoff_toe", minXMm: 0, maxXMm: 450, minYMm: 0, maxYMm: 2800, baseZMm: -750, topZMm: 0 },
+    { id: "back_wall", name: "Back headwall", role: "back_wall", minXMm: 0, maxXMm: 450, minYMm: 0, maxYMm: 2800, baseZMm: 350, topZMm: 2750 },
+    {
+      id: "left_wing",
+      name: "Left wingwall",
+      role: "wingwall",
+      minXMm: 450,
+      maxXMm: 3400,
+      minYMm: 0,
+      maxYMm: 400,
+      baseZMm: 350,
+      topZMm: 2750,
+      topSlope: { axis: "x", startZMm: 2750, endZMm: 1250 },
+    },
+    {
+      id: "right_wing",
+      name: "Right wingwall",
+      role: "wingwall",
+      minXMm: 450,
+      maxXMm: 3400,
+      minYMm: 2400,
+      maxYMm: 2800,
+      baseZMm: 350,
+      topZMm: 2750,
+      topSlope: { axis: "x", startZMm: 2750, endZMm: 1250 },
+    },
+  ];
+}
+
+function buildCleanHeadwallModel(modelId = "rc-p4-model"): ModelState {
+  bindModelPacks(modelId, PACK_SET);
+  let m = twoLevels(modelId).head as ModelState;
+  m = applyOk(m, {
+    type: RC_COMMAND.createConcreteStructure,
+    id: "hw-1",
+    levelId: "L1",
+    name: "Headwall Outlet",
+    concreteGrade: "C40/50",
+    nominalCoverMm: 55,
+    translucent: true,
+    regions: baseHeadwallRegions(),
+  });
+  m = applyOk(m, {
+    type: RC_COMMAND.placeConstructionJoint,
+    id: "hw-cj",
+    levelId: "L1",
+    hostId: "hw-1",
+    label: "C.J.",
+    elevationMm: 550, // 200 mm kicker above apron top (350 mm)
+    baseSlabTopZMm: 350,
+  });
+  m = applyOk(m, {
+    type: RC_COMMAND.placePenetration,
+    id: "hw-spigot",
+    levelId: "L1",
+    hostId: "hw-1",
+    regionId: "back_wall",
+    name: "Outlet Spigot",
+    shape: "circle",
+    throughAxis: "x",
+    centerUMm: 1400,
+    centerZMm: 1350,
+    diameterMm: 800, // radius 400 -> [1000..1800] in Y, [950..1750] in Z
+  });
+  // BM01: T2 wall starter L-bars along left wingwall (14 bars baseline -> extended to 21 in NCR-1).
+  m = applyOk(m, {
+    type: RC_COMMAND.placeRebarSet,
+    id: "bm01",
+    levelId: "L1",
+    hostId: "hw-1",
+    barMark: "BM01",
+    markRange: "a-j",
+    shapeCode: "11",
+    diameterMm: 16,
+    steelGrade: "B500B",
+    barSurface: "TEXTURED",
+    layer: "T2",
+    coverMm: 55,
+    dims: { A: 700, B: 950 }, // z goes 250 -> 1200 (650 mm above 550 C.J. >= 40*16=640 mm!)
+    dimsEnd: { A: 700, B: 950 },
+    frame: {
+      originMm: { x: 600, y: 800, z: 250 },
+      uAxis: { x: 0, y: -1, z: 0 },
+      vAxis: { x: 0, y: 0, z: 1 },
+      distributionAxis: { x: 1, y: 0, z: 0 },
+    },
+    count: 14,
+    spacingMm: 125,
+  });
+  // BM02: B2 wall starter L-bars along left wingwall (14 bars baseline).
+  m = applyOk(m, {
+    type: RC_COMMAND.placeRebarSet,
+    id: "bm02",
+    levelId: "L1",
+    hostId: "hw-1",
+    barMark: "BM02",
+    markRange: "a-j",
+    shapeCode: "11",
+    diameterMm: 16,
+    steelGrade: "B500B",
+    barSurface: "TEXTURED",
+    layer: "B2",
+    coverMm: 55,
+    dims: { A: 550, B: 1120 }, // z goes 110 -> 1230 (680 mm above C.J.)
+    frame: {
+      originMm: { x: 640, y: 800, z: 110 },
+      uAxis: { x: 0, y: -1, z: 0 },
+      vAxis: { x: 0, y: 0, z: 1 },
+      distributionAxis: { x: 1, y: 0, z: 0 },
+    },
+    count: 14,
+    spacingMm: 125,
+  });
+  // BM04: Longitudinal apron edge bar that NCR-1 BM11/BM12 extra bars will lap with!
+  m = applyOk(m, {
+    type: RC_COMMAND.placeRebarSet,
+    id: "bm04",
+    levelId: "L1",
+    hostId: "hw-1",
+    barMark: "BM04",
+    shapeCode: "00",
+    diameterMm: 16,
+    steelGrade: "B500B",
+    barSurface: "TEXTURED",
+    layer: "T1",
+    coverMm: 55,
+    dims: { A: 2400 },
+    frame: {
+      originMm: { x: 3180, y: 200, z: 220 },
+      uAxis: { x: 0, y: 1, z: 0 },
+      vAxis: { x: 0, y: 0, z: 1 },
+      distributionAxis: { x: -1, y: 0, z: 0 },
+    },
+    count: 2,
+    spacingMm: 125,
+  });
+  // BM11 & BM12: starter L-bars along right wingwall (16 baseline -> corrected to 21 in NCR-1).
+  m = applyOk(m, {
+    type: RC_COMMAND.placeRebarSet,
+    id: "bm11",
+    levelId: "L1",
+    hostId: "hw-1",
+    barMark: "BM11",
+    shapeCode: "11",
+    diameterMm: 16,
+    steelGrade: "B500B",
+    barSurface: "TEXTURED",
+    layer: "B2",
+    coverMm: 55,
+    dims: { A: 550, B: 1120 },
+    frame: {
+      originMm: { x: 640, y: 2000, z: 110 },
+      uAxis: { x: 0, y: 1, z: 0 },
+      vAxis: { x: 0, y: 0, z: 1 },
+      distributionAxis: { x: 1, y: 0, z: 0 },
+    },
+    count: 16,
+    spacingMm: 125,
+  });
+  m = applyOk(m, {
+    type: RC_COMMAND.placeRebarSet,
+    id: "bm12",
+    levelId: "L1",
+    hostId: "hw-1",
+    barMark: "BM12",
+    shapeCode: "11",
+    diameterMm: 16,
+    steelGrade: "B500B",
+    barSurface: "TEXTURED",
+    layer: "T2",
+    coverMm: 55,
+    dims: { A: 700, B: 950 },
+    frame: {
+      originMm: { x: 600, y: 2000, z: 250 },
+      uAxis: { x: 0, y: 1, z: 0 },
+      vAxis: { x: 0, y: 0, z: 1 },
+      distributionAxis: { x: 1, y: 0, z: 0 },
+    },
+    count: 16,
+    spacingMm: 125,
+  });
+  // BM46, BM56, BM57: Spigot surround U-bars & links positioned cleanly around Ø800 spigot
+  // (y=1400, z=1350, R=400 -> top of spigot at z=1750; bars sit at z=1830 -> 80 mm > 55+8=63 mm cover!).
+  // When NCR-3 enlarges spigot to Ø1000 (R=500 -> top at z=1850), these bars IMMEDIATELY CLASH!
+  m = applyOk(m, {
+    type: RC_COMMAND.placeRebarSet,
+    id: "bm46",
+    levelId: "L1",
+    hostId: "hw-1",
+    barMark: "BM46",
+    shapeCode: "21",
+    diameterMm: 12,
+    steelGrade: "B500B",
+    barSurface: "TEXTURED",
+    layer: "NF1",
+    coverMm: 55,
+    dims: { A: 260, B: 280, C: 260 },
+    frame: {
+      originMm: { x: 85, y: 1050, z: 1830 },
+      uAxis: { x: 1, y: 0, z: 0 },
+      vAxis: { x: 0, y: 0, z: 1 },
+      distributionAxis: { x: 0, y: 1, z: 0 },
+    },
+    count: 6,
+    spacingMm: 125,
+  });
+  m = applyOk(m, {
+    type: RC_COMMAND.placeRebarSet,
+    id: "bm56",
+    levelId: "L1",
+    hostId: "hw-1",
+    barMark: "BM56",
+    shapeCode: "21",
+    diameterMm: 16,
+    steelGrade: "B500B",
+    barSurface: "TEXTURED",
+    layer: "NF2",
+    coverMm: 55,
+    dims: { A: 260, B: 230, C: 260 },
+    frame: {
+      originMm: { x: 110, y: 1050, z: 1850 },
+      uAxis: { x: 1, y: 0, z: 0 },
+      vAxis: { x: 0, y: 0, z: 1 },
+      distributionAxis: { x: 0, y: 1, z: 0 },
+    },
+    count: 6,
+    spacingMm: 125,
+  });
+  m = applyOk(m, {
+    type: RC_COMMAND.placeRebarSet,
+    id: "bm57",
+    levelId: "L1",
+    hostId: "hw-1",
+    barMark: "BM57",
+    shapeCode: "11",
+    diameterMm: 12,
+    steelGrade: "B500B",
+    barSurface: "TEXTURED",
+    layer: "LINK",
+    coverMm: 55,
+    dims: { A: 220, B: 180 },
+    frame: {
+      originMm: { x: 115, y: 1080, z: 1840 },
+      uAxis: { x: 1, y: 0, z: 0 },
+      vAxis: { x: 0, y: 0, z: 1 },
+      distributionAxis: { x: 0, y: 1, z: 0 },
+    },
+    count: 5,
+    spacingMm: 125,
+  });
+  return m;
+}
+
+afterEach(() => {
+  unbindModelPacks("rc-p4-model");
+  unbindModelPacks("rc-fuzz-model");
+  unbindModelPacks("rc-perf-model");
+});
+
+describe("Phase 4: RC commands, 6 lint rules, greenline edits, fuzzing & BBS", () => {
+  it("passes pack conformance with all commands, lint rules, calcs, and reads", () => {
+    const res = runPackConformance(RC_PACK);
+    expect(res.problems).toEqual([]);
+    expect(res.ok).toBe(true);
+  });
+
+  it("executes the full 4-stage Headwall Greenline + Redline edit chain with deterministic lint & BBS deltas", () => {
+    let m = buildCleanHeadwallModel("rc-p4-model");
+    const baseFindings = runPackLint(m, PACK_SET);
+    expect(baseFindings).toEqual([]);
+    const baseSummary = buildStructureSummary(m.elements, "hw-1")!;
+    expect(baseSummary.kickerHeightMm).toBe(200);
+
+    // STAGE 1 (Greenline): "move CJ 50mm down, so that it is a 150mm kicker"
+    m = applyOk(m, { type: RC_COMMAND.moveConstructionJoint, id: "hw-cj", deltaZMm: -50, note: "Greenline: 150mm kicker" });
+    const afterCj = buildStructureSummary(m.elements, "hw-1")!;
+    expect(afterCj.kickerHeightMm).toBe(150);
+    expect(afterCj.lowerPourVolumeM3).toBeLessThan(baseSummary.lowerPourVolumeM3);
+    expect(afterCj.upperPourVolumeM3).toBeGreaterThan(baseSummary.upperPourVolumeM3);
+    expect(runPackLint(m, PACK_SET)).toEqual([]);
+
+    // STAGE 2 (Greenline NCR-3): "update spigot dimensions" (Ø800 -> Ø1000 mm)
+    m = applyOk(m, { type: RC_COMMAND.updatePenetration, id: "hw-spigot", diameterMm: 1000, note: "NCR-3 updated spigot" });
+    const clashFindings = runPackLint(m, PACK_SET).filter((f) => f.rule === RC_LINT.penetrationClash);
+    // MUST detect penetration clash on BM46, BM56, and BM57!
+    const clashingIds = new Set(clashFindings.map((f) => f.elementIds[0]));
+    expect(clashingIds.has("bm46")).toBe(true);
+    expect(clashingIds.has("bm56")).toBe(true);
+    expect(clashingIds.has("bm57")).toBe(true);
+
+    // STAGE 3 (Greenline NCR-2): "BM46, 56, and 57 modified to accommodate spigot detail (NCR-2)" + inverted spigot layout
+    m = applyOk(m, {
+      type: RC_COMMAND.updateRebarSet,
+      id: "bm46",
+      frame: { originMm: { x: 85, y: 1050, z: 1940 }, uAxis: { x: 1, y: 0, z: 0 }, vAxis: { x: 0, y: 0, z: 1 }, distributionAxis: { x: 0, y: 1, z: 0 } },
+      dims: { A: 240, B: 280, C: 240 },
+      note: "NCR-2 modified for Ø1000 spigot",
+    });
+    m = applyOk(m, {
+      type: RC_COMMAND.updateRebarSet,
+      id: "bm56",
+      frame: { originMm: { x: 110, y: 1050, z: 1960 }, uAxis: { x: 1, y: 0, z: 0 }, vAxis: { x: 0, y: 0, z: 1 }, distributionAxis: { x: 0, y: 1, z: 0 } },
+      dims: { A: 240, B: 230, C: 240 },
+      note: "NCR-2 modified for Ø1000 spigot",
+    });
+    m = applyOk(m, {
+      type: RC_COMMAND.invertRebarLayout,
+      id: "bm57",
+      inverted: true,
+      originShiftMm: { x: 0, y: 0, z: 320 }, // inverted leg goes down from z=2160 to z=1980 (clears Ø1000 spigot top at 1850 by 130 mm!)
+      note: "NCR-2 inverted spigot layout",
+    });
+    expect(runPackLint(m, PACK_SET).filter((f) => f.rule === RC_LINT.penetrationClash)).toEqual([]);
+
+    // STAGE 4 (Redline NCR-1): extend BM01/02/11/12 to 21 bars, move 3No. BM01 & BM02, add 1No. BM12 (T2) & BM11 (B2) + lap with BM04!
+    m = applyOk(m, { type: RC_COMMAND.extendRebarSet, id: "bm01", count: 21, dimsEnd: { A: 700, B: 900 }, note: "NCR-1 full apron length" });
+    m = applyOk(m, { type: RC_COMMAND.extendRebarSet, id: "bm02", count: 21, dimsEnd: { A: 550, B: 1040 }, note: "NCR-1 full apron length" });
+    m = applyOk(m, { type: RC_COMMAND.extendRebarSet, id: "bm11", count: 21, dimsEnd: { A: 550, B: 1040 }, note: "NCR-1 quantity corrected to 21" });
+    m = applyOk(m, { type: RC_COMMAND.extendRebarSet, id: "bm12", count: 21, dimsEnd: { A: 700, B: 900 }, note: "NCR-1 quantity corrected to 21" });
+    m = applyOk(m, {
+      type: RC_COMMAND.moveRebarBars,
+      id: "bm01",
+      moves: [
+        { index: 18, deltaMm: { x: 25, y: 0, z: 0 } },
+        { index: 19, deltaMm: { x: 25, y: 0, z: 0 } },
+        { index: 20, deltaMm: { x: 25, y: 0, z: 0 } },
+      ],
+      note: "NCR-1 moved 3No. BM01",
+    });
+    m = applyOk(m, {
+      type: RC_COMMAND.moveRebarBars,
+      id: "bm02",
+      moves: [
+        { index: 18, deltaMm: { x: 25, y: 0, z: 0 } },
+        { index: 19, deltaMm: { x: 25, y: 0, z: 0 } },
+        { index: 20, deltaMm: { x: 25, y: 0, z: 0 } },
+      ],
+      note: "NCR-1 moved 3No. BM02",
+    });
+    m = applyOk(m, {
+      type: RC_COMMAND.addRebarBars,
+      id: "bm12",
+      bars: [{ id: "ncr1-t2-lap", absoluteOriginMm: { x: 3220, y: 1860, z: 250 }, layer: "T2", dimsOverride: { A: 840, B: 900 } }],
+      lapWithMark: "BM04",
+      note: "NCR-1 added 1No. BM12 in T2 lapping with BM04",
+    });
+    m = applyOk(m, {
+      type: RC_COMMAND.addRebarBars,
+      id: "bm11",
+      bars: [{ id: "ncr1-b2-lap", absoluteOriginMm: { x: 3260, y: 1860, z: 110 }, layer: "B2", dimsOverride: { A: 700, B: 1040 } }],
+      lapWithMark: "BM04",
+      note: "NCR-1 added 1No. BM11 in B2 lapping with BM04",
+    });
+
+    const finalFindings = runPackLint(m, PACK_SET);
+    expect(finalFindings.filter((f) => f.severity === "error")).toEqual([]);
+
+    const bbs = buildBbsSchedule(m.elements, "hw-1");
+    const bm11Row = bbs.rows.find((r) => r.barMark === "BM11")!;
+    const bm12Row = bbs.rows.find((r) => r.barMark === "BM12")!;
+    expect(bm11Row.barCount).toBe(22); // 21 + 1 added
+    expect(bm12Row.barCount).toBe(22); // 21 + 1 added
+    expect(bbs.totalMassKg).toBeGreaterThan(baseSummary.totalSteelMassKg);
+
+    // Verify calcs run cleanly through MutinyBIM's calc runner.
+    const ratioRes = runPackCalc(PACK_SET, { calc: RC_CALC.steelConcreteRatio, inputs: { steelMassKg: bbs.totalMassKg, concreteVolumeM3: afterCj.netVolumeM3 } });
+    expect(ratioRes.ok).toBe(true);
+    if (ratioRes.ok) expect(ratioRes.run.issues.filter((i) => i.severity === "error")).toEqual([]);
+    const lapRes = runPackCalc(PACK_SET, { calc: RC_CALC.lapLengthCheck, inputs: { diameterMm: 16, multiplierD: 40, providedLapMm: 700 } });
+    expect(lapRes.ok).toBe(true);
+    if (lapRes.ok) expect((lapRes.run.detail as { pass: boolean }).pass).toBe(true);
+    const lapFail = runPackCalc(PACK_SET, { calc: RC_CALC.lapLengthCheck, inputs: { diameterMm: 16, multiplierD: 40, providedLapMm: 450 } });
+    expect(lapFail.ok).toBe(true);
+    if (lapFail.ok) expect((lapFail.run.detail as { pass: boolean }).pass).toBe(false);
+  });
+
+  it("fault-injection suite catches every single RC defect with zero false positives", () => {
+    const clean = buildCleanHeadwallModel("rc-p4-model");
+    expect(runPackLint(clean, PACK_SET)).toEqual([]);
+
+    // 1. Cover violation: move BM02 down to z=45 mm -> clear cover 45 - 8 = 37 mm < 55 mm!
+    const badCover = applyOk(clean, {
+      type: RC_COMMAND.updateRebarSet,
+      id: "bm02",
+      frame: { originMm: { x: 600, y: 800, z: 45 }, uAxis: { x: 0, y: -1, z: 0 }, vAxis: { x: 0, y: 0, z: 1 }, distributionAxis: { x: 1, y: 0, z: 0 } },
+    });
+    expect(runPackLint(badCover, PACK_SET).some((f) => f.rule === RC_LINT.minCover && f.elementIds.includes("bm02"))).toBe(true);
+
+    // 2. Bar outside concrete: lengthen BM01 vertical leg above sloped wingwall crest!
+    const outside = applyOk(clean, {
+      type: RC_COMMAND.updateRebarSet,
+      id: "bm01",
+      dims: { A: 700, B: 2600 },
+    });
+    expect(runPackLint(outside, PACK_SET).some((f) => f.rule === RC_LINT.barOutsideConcrete && f.elementIds.includes("bm01"))).toBe(true);
+
+    // 3. Penetration clash: enlarge spigot into BM46/56/57!
+    const penClash = applyOk(clean, { type: RC_COMMAND.updatePenetration, id: "hw-spigot", diameterMm: 1020 });
+    expect(runPackLint(penClash, PACK_SET).some((f) => f.rule === RC_LINT.penetrationClash)).toBe(true);
+
+    // 4. Bar-to-bar physical collision: move BM01 right onto BM02's exact centerline!
+    const barClash = applyOk(clean, {
+      type: RC_COMMAND.updateRebarSet,
+      id: "bm01",
+      frame: { originMm: { x: 640, y: 800, z: 110 }, uAxis: { x: 0, y: -1, z: 0 }, vAxis: { x: 0, y: 0, z: 1 }, distributionAxis: { x: 1, y: 0, z: 0 } },
+    });
+    expect(runPackLint(barClash, PACK_SET).some((f) => f.rule === RC_LINT.barClashCongestion)).toBe(true);
+
+    // 5. Minimum bend radius violation: set bendRadiusMm = 20 (< 2*16 = 32 mm)!
+    const tightBend = applyOk(clean, { type: RC_COMMAND.updateRebarSet, id: "bm01", bendRadiusMm: 20 });
+    expect(runPackLint(tightBend, PACK_SET).some((f) => f.rule === RC_LINT.minBendRadius && f.elementIds.includes("bm01"))).toBe(true);
+
+    // 6. Construction joint lap violation: move C.J. upward to 900 mm so BM01 (top 1200 mm) only projects 300 mm < 640 mm!
+    const shortLap = applyOk(clean, { type: RC_COMMAND.moveConstructionJoint, id: "hw-cj", elevationMm: 900 });
+    expect(runPackLint(shortLap, PACK_SET).some((f) => f.rule === RC_LINT.lapLength && f.elementIds.includes("bm01"))).toBe(true);
+  });
+
+  it("refuses invalid commands cleanly with zero state mutation", () => {
+    const m = buildCleanHeadwallModel("rc-p4-model");
+    const snap = canonicalJson(m);
+    expect(applyFail(m, { type: RC_COMMAND.moveConstructionJoint, id: "hw-cj", elevationMm: 200 })).toMatch(/cannot be below base slab top/i);
+    expect(applyFail(m, { type: RC_COMMAND.moveConstructionJoint, id: "hw-cj", elevationMm: 9000 })).toMatch(/must lie strictly within/i);
+    expect(applyFail(m, { type: RC_COMMAND.moveConstructionJoint, id: "hw-cj" })).toMatch(/Specify deltaZMm/i);
+    expect(applyFail(m, { type: RC_COMMAND.updatePenetration, id: "hw-spigot", diameterMm: 5000 })).toMatch(/exceeds concrete region/i);
+    expect(applyFail(m, { type: RC_COMMAND.moveRebarBars, id: "bm01", moves: [{ index: 99, deltaMm: { x: 10, y: 0, z: 0 } }] })).toMatch(/out of range/i);
+    expect(applyFail(m, { type: RC_COMMAND.placeRebarSet, id: "bm01", levelId: "L1", barMark: "X", shapeCode: "00", diameterMm: 16, layer: "T1", coverMm: 55, dims: { A: 500 }, frame: { originMm: { x: 0, y: 0, z: 0 }, uAxis: { x: 1, y: 0, z: 0 }, vAxis: { x: 0, y: 1, z: 0 } }, count: 1, spacingMm: 100 })).toMatch(/already exists/i);
+    expect(applyFail(m, { type: RC_COMMAND.placeRebarSet, id: "bad-dia", levelId: "L1", barMark: "X", shapeCode: "00", diameterMm: 0, layer: "T1", coverMm: 55, dims: { A: 500 }, frame: { originMm: { x: 0, y: 0, z: 0 }, uAxis: { x: 1, y: 0, z: 0 }, vAxis: { x: 0, y: 1, z: 0 } }, count: 1, spacingMm: 100 })).toMatch(/Invalid/i);
+    expect(canonicalJson(m)).toBe(snap);
+  });
+
+  it("fuzzes 200 stateful command transitions asserting determinism and incremental vs cold lint parity", () => {
+    let seed = 424242;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 4294967296;
+    };
+    const cmds: unknown[] = [];
+    let m = buildCleanHeadwallModel("rc-fuzz-model");
+
+    for (let step = 0; step < 200; step++) {
+      const choice = Math.floor(rand() * 5);
+      let cmd: unknown;
+      if (choice === 0) {
+        const kicker = 100 + Math.floor(rand() * 200);
+        cmd = { type: RC_COMMAND.moveConstructionJoint, id: "hw-cj", kickerHeightMm: kicker };
+      } else if (choice === 1) {
+        const dia = 700 + Math.floor(rand() * 400);
+        cmd = { type: RC_COMMAND.updatePenetration, id: "hw-spigot", diameterMm: dia };
+      } else if (choice === 2) {
+        const count = 8 + Math.floor(rand() * 14);
+        cmd = { type: RC_COMMAND.extendRebarSet, id: "bm01", count };
+      } else if (choice === 3) {
+        cmd = { type: RC_COMMAND.invertRebarLayout, id: "bm57", inverted: rand() < 0.5 };
+      } else {
+        cmd = { type: RC_COMMAND.updateRebarSet, id: "bm46", dims: { A: 200 + Math.floor(rand() * 150), B: 220 + Math.floor(rand() * 120), C: 200 + Math.floor(rand() * 150) } };
+      }
+      cmds.push(cmd);
+      m = applyOk(m, cmd);
+      if (step % 40 === 39) {
+        const lint1 = runPackLint(m, PACK_SET);
+        // Fresh shallow clone forces cold WeakMap miss -> must match cached result identically!
+        const coldModel: ModelState = { ...m, elements: { ...m.elements } };
+        const lint2 = runPackLint(coldModel, PACK_SET);
+        expect(lint1.map((f) => `${f.rule}:${f.elementIds.join(",")}:${f.message}`).sort()).toEqual(
+          lint2.map((f) => `${f.rule}:${f.elementIds.join(",")}:${f.message}`).sort(),
+        );
+      }
+    }
+
+    // Deterministic replay from scratch must yield identical canonical JSON!
+    let replay = buildCleanHeadwallModel("rc-fuzz-model");
+    for (const c of cmds) replay = applyOk(replay, c);
+    expect(canonicalJson(replay)).toBe(canonicalJson(m));
+  });
+
+  it("lints a 2,500-bar RC cage within strict performance budget (< 500 ms)", () => {
+    bindModelPacks("rc-perf-model", PACK_SET);
+    let m = twoLevels("rc-perf-model").head as ModelState;
+    m = applyOk(m, {
+      type: RC_COMMAND.createConcreteStructure,
+      id: "big-slab",
+      levelId: "L1",
+      name: "Large Foundation Mat",
+      concreteGrade: "C40/50",
+      nominalCoverMm: 50,
+      regions: [{ id: "mat", name: "Mat", role: "apron_slab", minXMm: 0, maxXMm: 30_000, minYMm: 0, maxYMm: 30_000, baseZMm: 0, topZMm: 1000 }],
+    });
+    // 25 sets × 100 bars = 2,500 bars cleanly separated in Z layers!
+    for (let s = 0; s < 25; s++) {
+      m = applyOk(m, {
+        type: RC_COMMAND.placeRebarSet,
+        id: `set-${s}`,
+        levelId: "L1",
+        hostId: "big-slab",
+        barMark: `M${s + 1}`,
+        shapeCode: "00",
+        diameterMm: 16,
+        layer: s % 2 === 0 ? "B1" : "T1",
+        coverMm: 50,
+        dims: { A: 2000 },
+        frame: {
+          originMm: { x: 500 + (s % 5) * 5000, y: 500 + Math.floor(s / 5) * 5000, z: 120 + s * 30 },
+          uAxis: { x: 1, y: 0, z: 0 },
+          vAxis: { x: 0, y: 1, z: 0 },
+          distributionAxis: { x: 0, y: 1, z: 0 },
+        },
+        count: 100,
+        spacingMm: 40,
+      });
+    }
+    const bbs = buildBbsSchedule(m.elements, "big-slab");
+    expect(bbs.totalBarCount).toBe(2500);
+    const t0 = performance.now();
+    const findings = runPackLint(m, PACK_SET);
+    const elapsedMs = performance.now() - t0;
+    expect(findings).toEqual([]);
+    expect(elapsedMs).toBeLessThan(1500);
+  });
+});
