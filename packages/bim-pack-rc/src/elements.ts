@@ -498,6 +498,26 @@ function penetrationSectionGraphics(el: BimElement, ctx: SectionGraphicsContext)
   ];
 }
 
+function penetrationPlanGraphics(el: BimElement): readonly PlanGraphic[] | null {
+  const pen = decodePenetration(el);
+  if (!pen || !pen.bounds2d) return null;
+  const halfSpan = pen.shape === "circle" ? (pen.diameterMm ?? 0) / 2 : (pen.widthMm ?? 0) / 2;
+  if (halfSpan <= 0) return null;
+  const b = pen.bounds2d;
+  if (pen.throughAxis === "x") {
+    return [
+      { form: "line", a: { x: b.minXMm, y: pen.centerUMm - halfSpan }, b: { x: b.maxXMm, y: pen.centerUMm - halfSpan }, pen: "medium", dash: "dashed" },
+      { form: "line", a: { x: b.minXMm, y: pen.centerUMm + halfSpan }, b: { x: b.maxXMm, y: pen.centerUMm + halfSpan }, pen: "medium", dash: "dashed" },
+      { form: "line", a: { x: b.minXMm - 100, y: pen.centerUMm }, b: { x: b.maxXMm + 100, y: pen.centerUMm }, pen: "thin", dash: "dashed" },
+    ];
+  }
+  return [
+    { form: "line", a: { x: pen.centerUMm - halfSpan, y: b.minYMm }, b: { x: pen.centerUMm - halfSpan, y: b.maxYMm }, pen: "medium", dash: "dashed" },
+    { form: "line", a: { x: pen.centerUMm + halfSpan, y: b.minYMm }, b: { x: pen.centerUMm + halfSpan, y: b.maxYMm }, pen: "medium", dash: "dashed" },
+    { form: "line", a: { x: pen.centerUMm, y: b.minYMm - 100 }, b: { x: pen.centerUMm, y: b.maxYMm + 100 }, pen: "thin", dash: "dashed" },
+  ];
+}
+
 function rebarPlanGraphics(el: BimElement): readonly PlanGraphic[] | null {
   const dec = decodeRebarSet(el);
   if (!dec) return null;
@@ -610,12 +630,21 @@ export const RC_CLASSES: readonly PackClass[] = [
     id: RC_CLASS.rebarSet,
     label: "Reinforcing bar set",
     discipline: "structure",
-    ifc: { entity: "IfcReinforcingBar", predefinedType: "MAIN" },
+    ifc: { entity: "IfcReinforcingBar" },
     recognize: { elementKinds: [RC_KIND.rebarSet] },
     drawsUnder: "structure",
     description: "3D reinforcing bar set (BS 8666 / ISO 3766 shapes or imported IFC swept-disk bars)",
   },
 ];
+
+function boxCorners2d(b: { readonly minXMm: number; readonly maxXMm: number; readonly minYMm: number; readonly maxYMm: number }): Vec2[] {
+  return [
+    { x: b.minXMm, y: b.minYMm },
+    { x: b.maxXMm, y: b.minYMm },
+    { x: b.maxXMm, y: b.maxYMm },
+    { x: b.minXMm, y: b.maxYMm },
+  ];
+}
 
 export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
   {
@@ -623,6 +652,7 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
     label: "Concrete structure",
     nature: "physical",
     classId: RC_CLASS.concreteStructure,
+    viewCategory: "structure",
     upgrade: { newForOlderPeers: true },
     shape: {
       fields: [
@@ -631,6 +661,9 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
       ],
       accepts: (record) => decodeConcreteStructure(record as unknown as BimElement) !== null,
       points: (el) => {
+        const s = decodeConcreteStructure(el);
+        const outline = s ? concreteStructurePlanOutline(s) : null;
+        if (outline && outline.length > 0) return [...outline];
         const a = concreteAnchor(el);
         return a ? [a] : [];
       },
@@ -668,6 +701,7 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
     label: "Construction joint",
     nature: "physical",
     classId: RC_CLASS.constructionJoint,
+    viewCategory: "structure",
     upgrade: { newForOlderPeers: true },
     shape: {
       fields: [
@@ -675,9 +709,15 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
         { name: "rcJoint", form: "rc.construction_joint_spec", authored: true },
       ],
       accepts: (record) => decodeConstructionJoint(record as unknown as BimElement) !== null,
-      points: () => [],
+      points: (el) => {
+        const j = decodeConstructionJoint(el);
+        return j?.bounds2d ? boxCorners2d(j.bounds2d) : [{ x: 0, y: 0 }];
+      },
     },
-    anchor: () => null,
+    anchor: (el) => {
+      const j = decodeConstructionJoint(el);
+      return j?.bounds2d ? { x: (j.bounds2d.minXMm + j.bounds2d.maxXMm) / 2, y: (j.bounds2d.minYMm + j.bounds2d.maxYMm) / 2 } : null;
+    },
     read: (record) => (decodeConstructionJoint(record as unknown as BimElement) ? { ok: true } : { ok: false, reason: "Invalid rc.construction_joint record" }),
     tagText: (el) => {
       const j = decodeConstructionJoint(el);
@@ -690,6 +730,7 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
     label: "Concrete penetration",
     nature: "physical",
     classId: RC_CLASS.penetration,
+    viewCategory: "structure",
     upgrade: { newForOlderPeers: true },
     shape: {
       fields: [
@@ -697,11 +738,21 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
         { name: "rcPenetration", form: "rc.penetration_spec", authored: true },
       ],
       accepts: (record) => decodePenetration(record as unknown as BimElement) !== null,
-      points: () => [],
+      points: (el) => {
+        const p = decodePenetration(el);
+        if (!p) return [];
+        if (p.bounds2d) return boxCorners2d(p.bounds2d);
+        return [p.throughAxis === "x" ? { x: 0, y: p.centerUMm } : { x: p.centerUMm, y: 0 }];
+      },
     },
     anchor: (el) => {
       const p = decodePenetration(el);
       if (!p) return null;
+      if (p.bounds2d) {
+        return p.throughAxis === "x"
+          ? { x: (p.bounds2d.minXMm + p.bounds2d.maxXMm) / 2, y: p.centerUMm }
+          : { x: p.centerUMm, y: (p.bounds2d.minYMm + p.bounds2d.maxYMm) / 2 };
+      }
       return p.throughAxis === "x" ? { x: 0, y: p.centerUMm } : { x: p.centerUMm, y: 0 };
     },
     read: (record) => (decodePenetration(record as unknown as BimElement) ? { ok: true } : { ok: false, reason: "Invalid rc.penetration record" }),
@@ -710,6 +761,7 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
       if (!p) return null;
       return p.shape === "circle" ? `${p.name} Ø${Math.round(p.diameterMm ?? 0)}` : `${p.name} ${Math.round(p.widthMm ?? 0)}×${Math.round(p.heightMm ?? 0)}`;
     },
+    planGraphics: (el) => penetrationPlanGraphics(el),
     sectionGraphics: (el, ctx) => penetrationSectionGraphics(el, ctx),
   },
   {
@@ -717,7 +769,12 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
     label: "Reinforcing bar set",
     nature: "physical",
     classId: RC_CLASS.rebarSet,
+    viewCategory: "structure",
     upgrade: { newForOlderPeers: true },
+    ifcPredefinedType: (el) => {
+      const dec = decodeRebarSet(el);
+      return { entity: "IfcReinforcingBar", predefinedType: dec?.spec.shapeCode === "51" ? "LIGATURE" : "MAIN" };
+    },
     shape: {
       fields: [
         { name: "levelId", form: "text", authored: true },
@@ -726,6 +783,18 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
       ],
       accepts: (record) => decodeRebarSet(record as unknown as BimElement) !== null,
       points: (el) => {
+        const dec = decodeRebarSet(el);
+        if (!dec) return [];
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const p of rebarPathsOf(dec)) {
+          for (const q of p.pointsMm) {
+            if (q.x < minX) minX = q.x;
+            if (q.x > maxX) maxX = q.x;
+            if (q.y < minY) minY = q.y;
+            if (q.y > maxY) maxY = q.y;
+          }
+        }
+        if (Number.isFinite(minX)) return boxCorners2d({ minXMm: minX, maxXMm: maxX, minYMm: minY, maxYMm: maxY });
         const a = rebarAnchor(el);
         return a ? [a] : [];
       },

@@ -359,7 +359,7 @@ function execCreateConcrete(model: ModelState, command: PackCommand): ExecuteRes
     name: d.name,
     concreteGrade: d.concreteGrade,
     nominalCoverMm: d.nominalCoverMm,
-    ...(d.translucent !== undefined ? { translucent: d.translucent } : {}),
+    translucent: d.translucent ?? true,
     regions: d.regions,
     ...(d.note ? { note: d.note } : {}),
   };
@@ -405,6 +405,12 @@ function execPlaceJoint(model: ModelState, command: PackCommand): ExecuteResult 
   if (working[id]) refuse("invalid_value", `Construction joint "${d.id}" already exists.`, [id]);
   const host = decodeConcreteStructure(working[d.hostId]);
   if (!host) refuse("invalid_value", `Host concrete structure "${d.hostId}" was not found.`);
+  const hostBounds2d = {
+    minXMm: Math.min(...host.regions.map((r) => r.minXMm)),
+    maxXMm: Math.max(...host.regions.map((r) => r.maxXMm)),
+    minYMm: Math.min(...host.regions.map((r) => r.minYMm)),
+    maxYMm: Math.max(...host.regions.map((r) => r.maxYMm)),
+  };
   const joint: RcConstructionJointSpec = {
     id: d.id,
     levelId: d.levelId,
@@ -412,6 +418,7 @@ function execPlaceJoint(model: ModelState, command: PackCommand): ExecuteResult 
     label: d.label,
     elevationMm: d.elevationMm,
     baseSlabTopZMm: d.baseSlabTopZMm,
+    bounds2d: hostBounds2d,
     ...(d.regionIds ? { regionIds: d.regionIds } : {}),
     ...(d.note ? { note: d.note } : {}),
   };
@@ -466,6 +473,7 @@ function execPlacePenetration(model: ModelState, command: PackCommand): ExecuteR
   if (working[id]) refuse("invalid_value", `Penetration "${d.id}" already exists.`, [id]);
   const host = decodeConcreteStructure(working[d.hostId]);
   if (!host) refuse("invalid_value", `Host concrete structure "${d.hostId}" was not found.`);
+  const hostReg = host.regions.find((r) => r.id === d.regionId);
   const pen: RcPenetrationSpec = {
     id: d.id,
     levelId: d.levelId,
@@ -479,6 +487,7 @@ function execPlacePenetration(model: ModelState, command: PackCommand): ExecuteR
     ...(d.diameterMm !== undefined ? { diameterMm: d.diameterMm } : {}),
     ...(d.widthMm !== undefined ? { widthMm: d.widthMm } : {}),
     ...(d.heightMm !== undefined ? { heightMm: d.heightMm } : {}),
+    ...(hostReg ? { bounds2d: { minXMm: hostReg.minXMm, maxXMm: hostReg.maxXMm, minYMm: hostReg.minYMm, maxYMm: hostReg.maxYMm } } : {}),
     ...(d.note ? { note: d.note } : {}),
   };
   validatePenetrationFits(pen, host);

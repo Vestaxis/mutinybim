@@ -1,0 +1,52 @@
+{
+  "benchmark": "rc-headwall",
+  "version": "1.0.0",
+  "license": "Apache-2.0",
+  "description": "Synthetic cast-in-place reinforced concrete headwall + public IFC4/IFC4X3/IFC2X3 reinforcement corpus benchmark with independent web-ifc 0.0.81 differential oracle.",
+  "tolerances": {
+    "webIfcBboxMm": 2.0,
+    "exportRoundTripBboxMm": 1.0,
+    "roundTripLengthMm": 0.1,
+    "roundTripMassPct": 0.01,
+    "concreteVolumePct": 0.5,
+    "bs8666LengthMm": 0.5,
+    "lint5000BarsMs": 1200,
+    "lint2500BarsMs": 500
+  },
+  "weights": {
+    "axis1_public_ifc_import": 25,
+    "axis2_ifc_roundtrip": 20,
+    "axis3_bs8666_math_and_mutations": 20,
+    "axis4_greenline_edit_chain": 15,
+    "axis5_visual_2d_3d_glb": 10,
+    "axis6_perf_and_incremental": 10
+  },
+  "expected": {
+    "publicDatasetCount": 16,
+    "bsSpecBarCount": 34,
+    "ncdotBarCount": 150,
+    "ncdotSweptDiskCount": 1494,
+    "baselineKickerMm": 200,
+    "revisedKickerMm": 150,
+    "spigotInitialDiameterMm": 800,
+    "spigotRevisedDiameterMm": 1000,
+    "minMutationCases": 30,
+    "minMutationPrecision": 1.0,
+    "minMutationRecall": 1.0
+  },
+  "checks": [
+    { "id": "public.corpus.import_all", "axis": "axis1_public_ifc_import", "weight": 8, "title": "All 16 public IFC4/IFC4.3/IFC2X3 files import with 0 crashes & 0 NaNs" },
+    { "id": "public.bs_spec.web_ifc_parity", "axis": "axis1_public_ifc_import", "weight": 8, "title": "buildingSMART IFC4.3 reinforcing-assembly 34/34 bars match web-ifc < 2.0 mm" },
+    { "id": "public.ncdot_culvert.web_ifc_parity", "axis": "axis1_public_ifc_import", "weight": 9, "title": "NCDOT Allplan concrete culvert 150 bars / 1,080 swept disks match web-ifc < 2.0 mm" },
+    { "id": "roundtrip.export_web_ifc", "axis": "axis2_ifc_roundtrip", "weight": 10, "title": "Exported RC Headwall IFC 4.3 tessellates in web-ifc 0.0.81 within < 1.0 mm" },
+    { "id": "roundtrip.reimport_bbs_parity", "axis": "axis2_ifc_roundtrip", "weight": 10, "title": "Native re-import preserves all rebar sets (< 0.1 mm length & < 0.01% mass delta)" },
+    { "id": "math.bs8666_and_concrete_volume", "axis": "axis3_bs8666_math_and_mutations", "weight": 10, "title": "All 13 BS 8666 shape codes & watertight concrete assembly volume < 0.5% delta" },
+    { "id": "lint.fault_injection_30", "axis": "axis3_bs8666_math_and_mutations", "weight": 10, "title": "30-case fault-injection suite across 6 lint rules achieves 100% precision & 100% recall" },
+    { "id": "greenline.four_stage_chain", "axis": "axis4_greenline_edit_chain", "weight": 10, "title": "4-stage headwall greenline/redline chain (CJ -50mm, NCR-3/2/1) reaches 0 errors & exact deltas" },
+    { "id": "greenline.replay_determinism", "axis": "axis4_greenline_edit_chain", "weight": 5, "title": "Full edit chain & IFC export are byte-identical across independent runs" },
+    { "id": "visual.plan_section_png_diff", "axis": "axis5_visual_2d_3d_glb", "weight": 6, "title": "Headless 2D Plan & Section SVG->PNG renders cleanly with measurable before/after diff" },
+    { "id": "visual.glb_export_integrity", "axis": "axis5_visual_2d_3d_glb", "weight": 4, "title": "3D GLB export has valid glTF binary header, translucent concrete, and watertight rebar bounds" },
+    { "id": "perf.5000_bars_spatial_hash", "axis": "axis6_perf_and_incremental", "weight": 6, "title": "5,000-bar RC cage lints under 1,200 ms with O(N) spatial hash" },
+    { "id": "perf.incremental_cold_parity", "axis": "axis6_perf_and_incremental", "weight": 4, "title": "Incremental LintEngine matches cold lint across 100 randomized RC edits" }
+  ]
+}

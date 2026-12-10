@@ -1,0 +1,209 @@
+[
+  {
+    "file": "ifcopenshell_reinforcing_bar_root.ifc",
+    "url": "https://raw.githubusercontent.com/IfcOpenShell/files/master/IfcReinforcingBar.ifc",
+    "bytes": 723052,
+    "sha256": "eb3ed6bed13aacd429d6ffa834b40f8f31728254514f6f41f8d9abfb8fce504d",
+    "schema": "IFC2X3",
+    "counts": {
+      "IFCREINFORCINGBAR": 13,
+      "IFCSWEPTDISKSOLID": 13,
+      "IFCFOOTING": 1
+    },
+    "license": "public test file (cache only)"
+  },
+  {
+    "file": "ifcopenshell_2322_fillet.ifc",
+    "url": "https://raw.githubusercontent.com/IfcOpenShell/files/master/2322--reinforcingBar--fillet--no-geometry--augmented.ifc",
+    "bytes": 2178,
+    "sha256": "cc947529722d4fb0db5dc4889ee8ae07eb9de695fb901e59b0928595a62c7516",
+    "schema": "IFC4",
+    "counts": {
+      "IFCREINFORCINGBAR": 1,
+      "IFCSWEPTDISKSOLIDPOLYGONAL": 1
+    },
+    "license": "public test file (cache only)"
+  },
+  {
+    "file": "ifcopenshell_2322_fillet_too_large.ifc",
+    "url": "https://raw.githubusercontent.com/IfcOpenShell/files/master/2322--reinforcingBar--fillet-too-large--no-geometry--augmented.ifc",
+    "bytes": 2241,
+    "sha256": "53247aa5362f29b36fb13777f455fc55ebb4d98e8950f2ae7c43c9414a2ffff9",
+    "schema": "IFC4",
+    "counts": {
+      "IFCREINFORCINGBAR": 1,
+      "IFCSWEPTDISKSOLIDPOLYGONAL": 1
+    },
+    "license": "public test file (cache only)"
+  },
+  {
+    "file": "ifcopenshell_726_segfault.ifc",
+    "url": "https://raw.githubusercontent.com/IfcOpenShell/files/master/726--reinforcingBar--segfault--7--augmented.ifc",
+    "bytes": 12048,
+    "sha256": "f3bfe5b9800adbbc99603cb60bcccb9b263e857b5861aacbad8e07a37ce37fe0",
+    "schema": "IFC2X3",
+    "counts": {
+      "IFCREINFORCINGBAR": 1,
+      "IFCSWEPTDISKSOLID": 1
+    },
+    "license": "public test file (cache only)"
+  },
+  {
+    "file": "ifcscript_reinforcing_assembly.ifc",
+    "url": "https://raw.githubusercontent.com/buildingsmart-community/IfcScript/master/Examples/ReinforcingAssembly.ifc",
+    "bytes": 18115,
+    "sha256": "96c890b245afb90a2f065050cbe8a75d11bcedede503a664c564b0652a9349f3",
+    "schema": "IFC4",
+    "counts": {
+      "IFCREINFORCINGBAR": 34,
+      "IFCSWEPTDISKSOLID": 1,
+      "IFCELEMENTASSEMBLY": 1
+    },
+    "license": "MIT/Apache public example"
+  },
+  {
+    "file": "bs_spec_reinforcing_assembly.ifc",
+    "url": "https://raw.githubusercontent.com/buildingSMART/IFC4.x-specification-models/main/models/building-elements/reinforcing-assembly/reinforcing-assembly.ifc",
+    "bytes": 23220,
+    "sha256": "4ae0a9b011cd7b56d811afb49ff6aa469466c577ddb52f7ca2693183fa1c645a",
+    "schema": "IFC4X3_ADD2",
+    "counts": {
+      "IFCREINFORCINGBAR": 34,
+      "IFCSWEPTDISKSOLID": 1,
+      "IFCELEMENTASSEMBLY": 1,
+      "IFCBEAM": 1
+    },
+    "license": "buildingSMART IFC4.x Spec Model"
+  },
+  {
+    "file": "bs_spec_reinforcing_stirrup.ifc",
+    "url": "https://raw.githubusercontent.com/buildingSMART/IFC4.x-specification-models/main/models/building-elements/reinforcing-stirrup/reinforcing-stirrup.ifc",
+    "bytes": 4161,
+    "sha256": "b8905c4bf6dcc18dbb8c0893c3f32327d2e8cff3059f1ee674264afa17267763",
+    "schema": "IFC4X3_ADD2",
+    "counts": {
+      "IFCREINFORCINGBAR": 1,
+      "IFCSWEPTDISKSOLID": 1
+    },
+    "license": "buildingSMART IFC4.x Spec Model"
+  },
+  {
+    "file": "ifcscript_reinforcing_bar.ifc",
+    "url": "https://raw.githubusercontent.com/buildingsmart-community/IfcScript/master/Examples/ReinforcingBar.ifc",
+    "bytes": 3799,
+    "sha256": "fe47fdbb03a2b7c3e92f4f12186009b7dc6abc303c485a60fb853d5fb17472a6",
+    "schema": "IFC4",
+    "counts": {
+      "IFCREINFORCINGBAR": 1,
+      "IFCSWEPTDISKSOLID": 1
+    },
+    "license": "buildingSMART Community IfcScript"
+  },
+  {
+    "file": "ifcopenshell_2322_collinear.ifc",
+    "url": "https://raw.githubusercontent.com/IfcOpenShell/files/master/2322--reinforcingBar--fillet-millimetres-collinear--no-geometry--augmented.ifc",
+    "bytes": 2983,
+    "sha256": "85fa2d794e45bf157600229c83fa3396dfd790c2438ee18c6ee2379a467c223c",
+    "schema": "IFC4",
+    "counts": {
+      "IFCREINFORCINGBAR": 2,
+      "IFCSWEPTDISKSOLIDPOLYGONAL": 2
+    },
+    "license": "IfcOpenShell test file"
+  },
+  {
+    "file": "ifcopenshell_329_mesh.ifc",
+    "url": "https://raw.githubusercontent.com/IfcOpenShell/files/master/329--reinforcingMesh--abort--augmented.ifc",
+    "bytes": 35432,
+    "sha256": "26957fa568f963ae7b933b69bb574357cd32d7182683cd75861f425f29c5fbd5",
+    "schema": "IFC2X3",
+    "counts": {
+      "IFCREINFORCINGMESH": 1,
+      "IFCSWEPTDISKSOLID": 45
+    },
+    "license": "IfcOpenShell test file"
+  },
+  {
+    "file": "ifcopenshell_1001_segfault.ifc",
+    "url": "https://raw.githubusercontent.com/IfcOpenShell/files/master/1001--reinforcingBar--segfault.ifc",
+    "bytes": 45442,
+    "sha256": "216554a4630fa1ff105ec0663c692241130bf47a7f427a06820c7cfded9d5855",
+    "schema": "IFC2X3",
+    "counts": {
+      "IFCREINFORCINGBAR": 1,
+      "IFCSWEPTDISKSOLID": 1
+    },
+    "license": "IfcOpenShell test file"
+  },
+  {
+    "file": "ifcopenshell_358_bar.ifc",
+    "url": "https://raw.githubusercontent.com/IfcOpenShell/files/master/358--reinforcingBar--abort--augmented.ifc",
+    "bytes": 9356,
+    "sha256": "0726f159bea95a19e400044ed3bf7cfead517cc386f7441abc2442c0f28fcaba",
+    "schema": "IFC2X3",
+    "counts": {
+      "IFCREINFORCINGBAR": 1,
+      "IFCSWEPTDISKSOLID": 1
+    },
+    "license": "IfcOpenShell test file"
+  },
+  {
+    "file": "ncdot_concrete_culvert_allplan.ifc",
+    "url": "https://raw.githubusercontent.com/jwouellette/TPF-5_372-Unit_Test_Suite/main/Level%204/L4-Br02-Concrete_Culvert-NCDOT/IFC%20Submitals/L4-BR02-ConcreteCulvert-NCDOT-ALLPLAN-V01.ifc",
+    "bytes": 13096052,
+    "sha256": "c9d92e8338e84db577eb13461d957bc0af6a5adc9a8e658e404469c2b720e2ba",
+    "schema": "IFC4X3_ADD2",
+    "counts": {
+      "IFCREINFORCINGBAR": 150,
+      "IFCSWEPTDISKSOLID": 1080,
+      "IFCELEMENTASSEMBLY": 12,
+      "IFCPRODUCTDEFINITIONSHAPE": 360
+    },
+    "license": "TPF-5(372) NCDOT Public Benchmark"
+  },
+  {
+    "file": "iowadot_concrete_bridge_allplan.ifc",
+    "url": "https://raw.githubusercontent.com/jwouellette/TPF-5_372-Unit_Test_Suite/main/Level%204/L4-Br01-Precast_and_Cast_Concrete-IowaDOT/IFC%20Submitals/L4-BR01-PrecastAndCastConcrete-IowaDOT-ALLPLAN-V01.ifc",
+    "bytes": 6650826,
+    "sha256": "ebf8709eb7c0414162443d083e6fcebd32ce7a46fdb8df11f9759ff3464f5e11",
+    "schema": "IFC4X3_ADD2",
+    "counts": {
+      "IFCBRIDGE": 1,
+      "IFCPRODUCTDEFINITIONSHAPE": 387
+    },
+    "license": "TPF-5(372) IowaDOT Public Benchmark"
+  },
+  {
+    "file": "bs_cert_ifc4_building_structural.ifc",
+    "url": "https://raw.githubusercontent.com/buildingSMART/Certification-datasets/main/IFC%204.0.2.1%20%28IFC%204%20ADD2%20TC1%29/Simple-Scene/Building-Structural.ifc",
+    "bytes": 185185,
+    "sha256": "903b5a005901397aa2b235daf6a60f46c099eae286cb01c815abf0a341707432",
+    "schema": "IFC4",
+    "counts": {
+      "IFCWALL": 4,
+      "IFCFOOTING": 1,
+      "IFCBEAM": 6,
+      "IFCPRODUCTDEFINITIONSHAPE": 16,
+      "IFCTRIANGULATEDFACESET": 16
+    },
+    "license": "buildingSMART Certification Dataset"
+  },
+  {
+    "file": "bs_cert_ifc4_infra_bridge.ifc",
+    "url": "https://raw.githubusercontent.com/buildingSMART/Certification-datasets/main/IFC%204.0.2.1%20%28IFC%204%20ADD2%20TC1%29/Simple-Scene/Infra-Bridge.ifc",
+    "bytes": 1742591,
+    "sha256": "6012bb5e0c33d9923d08fd04e561f0c2d897674a8f3066808494addcadae1276",
+    "schema": "IFC4",
+    "counts": {
+      "IFCELEMENTASSEMBLY": 20,
+      "IFCWALL": 4,
+      "IFCSLAB": 3,
+      "IFCFOOTING": 7,
+      "IFCBEAM": 8,
+      "IFCCOLUMN": 7,
+      "IFCPRODUCTDEFINITIONSHAPE": 48,
+      "IFCTRIANGULATEDFACESET": 60
+    },
+    "license": "buildingSMART Certification Dataset"
+  }
+]

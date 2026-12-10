@@ -35,18 +35,19 @@ function slugId(prefix: string, name: string): string {
 
 export type RcConcreteRole =
   | "apron_slab"
+  | "cutoff_toe"
   | "back_wall"
   | "wingwall"
-  | "cutoff_toe"
-  | "kicker"
-  | "pier"
-  | "slab"
-  | "wall"
+  | "haunch"
   | "footing"
-  | "other";
+  | "pier"
+  | "abutment"
+  | "culvert_wall"
+  | "culvert_roof"
+  | "generic";
 
-export type RcRebarShapeCode = "00" | "11" | "12" | "13" | "21" | "25" | "26" | "31" | "41" | "51" | "63" | "77" | "99";
-export type RcRebarLayer = "T1" | "T2" | "B1" | "B2" | "NF1" | "NF2" | "FF1" | "FF2" | "LINK" | "OTHER";
+export type RcRebarShapeCode = "00" | "11" | "12" | "13" | "21" | "25" | "26" | "31" | "32" | "33" | "51" | "63" | "99";
+export type RcRebarLayer = "T1" | "T2" | "B1" | "B2" | "NF1" | "NF2" | "NF3" | "FF1" | "FF2" | "FF3" | "SF" | "EF" | "LINK" | "OTHER";
 
 export interface RcVec3Input {
   readonly x: Measure | number;
@@ -122,7 +123,7 @@ export interface RcPenetrationSpec {
   readonly hostId: string;
   readonly regionId: string;
   readonly name: string;
-  readonly shape: "circle" | "rect";
+  readonly shape: "circle" | "rectangle";
   readonly throughAxis: "x" | "y";
   readonly centerU: Measure | number;
   readonly centerZ: Measure | number;

@@ -80,6 +80,8 @@ export interface RcConstructionJointSpec {
   readonly baseSlabTopZMm: number;
   /** Optional region ids crossed by this joint (defaults to all vertical walls in host). */
   readonly regionIds?: readonly string[];
+  /** Cached 2D plan bounds of the host structure so plan/section spatial queries always include this joint. */
+  readonly bounds2d?: { readonly minXMm: number; readonly maxXMm: number; readonly minYMm: number; readonly maxYMm: number };
   readonly note?: string;
 }
 
@@ -104,6 +106,8 @@ export interface RcPenetrationSpec {
   /** Width along u and height along z (mm) when `shape === "rectangle"`. */
   readonly widthMm?: number;
   readonly heightMm?: number;
+  /** Cached 2D plan bounds of the penetrated region so plan/section spatial queries always include this penetration. */
+  readonly bounds2d?: { readonly minXMm: number; readonly maxXMm: number; readonly minYMm: number; readonly maxYMm: number };
   readonly note?: string;
 }
 
