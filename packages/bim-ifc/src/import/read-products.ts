@@ -855,7 +855,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     }
     const frame = world(placementRef);
     const shape = geo.readShape(e.args[6], frame);
-    if (shape.extrusions.length === 0 && shape.points.length === 0 && type) {
+    if (shape.extrusions.length === 0 && shape.sweptDisks.length === 0 && shape.points.length === 0 && type) {
       // No shape of its own: its type's representation maps, placed at the product.
       for (const m of refs(type.args[6])) {
         const map = file.entities.get(m);
@@ -864,7 +864,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     }
     const local = placement.type === "IFCLOCALPLACEMENT";
     if (!local) shape.unread ??= "placed on a grid or alignment";
-    const hasShape = shape.extrusions.length > 0 || shape.points.length > 0;
+    const hasShape = shape.extrusions.length > 0 || shape.sweptDisks.length > 0 || shape.points.length > 0;
     if (!hasShape && e.args[6]?.kind !== "ref") {
       shapeless.set(entity, (shapeless.get(entity) ?? 0) + 1);
       if (unreadableObjects && unreadableObjects.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(unreadableObjects, { sourceId, entity, name }, { outcome: "unreadable", reason: noShape });
@@ -875,6 +875,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const ports = (portsOf.get(e.id) ?? []).flatMap(readPort);
     const host = filledHost.get(e.id);
     const hostId = host !== undefined ? gid(host) : null;
+    const aggParentRef = parent.get(e.id);
+    const aggParentEntity = aggParentRef !== undefined ? file.entities.get(aggParentRef) : undefined;
+    const aggregateParentId = aggParentEntity && !NOT_PRODUCTS.has(aggParentEntity.type) ? (globalIdOf(aggParentEntity) ?? undefined) : undefined;
     const filling = fillingOpening?.get(e.id);
     const openingType = filling != null && !ambiguousOpenings?.has(filling) ? file.entities.get(filling)?.type : undefined;
     const verifiedOpeningHostId = (openingType === "IFCOPENINGELEMENT" || openingType === "IFCOPENINGSTANDARDCASE") && isIfcGuid(hostId) ? hostId : undefined;
@@ -886,6 +889,37 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const ownSets = valueSets(psetsOf.get(e.id) ?? []);
     const ratios: PropertyRatios | undefined = glazingEntity(entity) ? {} : undefined;
     const sets = properties(e.id, type, ratios);
+    if (entity === "IfcReinforcingBar" || entity === "IfcReinforcingMesh") {
+      const ownAttr = (attrName: string, isLength: boolean): ParamValue | null => {
+        const i = ownIndex(entity, attrName);
+        const raw = i !== null ? e.args[i] : undefined;
+        if (raw && raw.kind !== "null") {
+          return isLength ? numberOf(raw, scale) : value(raw);
+        }
+        if (type) {
+          const typeName = ifcEntityName(type.type);
+          const ti = typeName ? ownAttributes(typeName).indexOf(attrName) : -1;
+          const traw = ti >= 0 ? type.args[TYPE_OWN_START + ti] : undefined;
+          if (traw && traw.kind !== "null") {
+            return isLength ? numberOf(traw, scale) : value(traw);
+          }
+        }
+        return null;
+      };
+      const reinfProps: Record<string, ParamValue> = { ...(sets[entity] ?? {}) };
+      for (const [attr, isLen] of [
+        ["SteelGrade", false],
+        ["NominalDiameter", true],
+        ["CrossSectionArea", false],
+        ["BarLength", true],
+        ["BarSurface", false],
+        ["BendingShapeCode", false],
+      ] as const) {
+        const v = ownAttr(attr, isLen);
+        if (v !== null) reinfProps[attr] = v;
+      }
+      if (Object.keys(reinfProps).length > 0) sets[entity] = reinfProps;
+    }
     const enumAttributes = entity === "IfcDoor" || entity === "IfcWindow" ? openingEnum(entity, e, type, legacyOpenings) : undefined;    const section = entity === "IfcBeam" || general.includes("IfcBeam")
       ? sets[ELEMENT_SET]?.SectionName ?? sets.MutinyBIM_Structural?.Section
       : undefined;
@@ -918,13 +952,19 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       typeId: type ? globalIdOf(type) : null,
       typeName: type ? str(type.args[2]) : null,
       hostId,
+      ...(aggregateParentId ? { aggregateParentId } : {}),
       ...(verifiedOpeningHostId ? { verifiedOpeningHostId } : {}),
       ...(measuredOpeningPlacement ? { measuredOpeningPlacement: true } : {}),
       ...(measuredOpeningBody ? { measuredOpeningBody: true } : {}),
       ...(sectionName ? { sectionName } : {}),
       ...(openings > 0 ? { openings } : {}),
       groupIds: groupsOf.get(e.id) ?? [],
-      geometry: { extrusions: shape.extrusions, bounds: boundsOf(shape.points), unread: shape.unread ?? (shape.holed ? OUTLINE_WITH_HOLES : null) },
+      geometry: {
+        extrusions: shape.extrusions,
+        ...(shape.sweptDisks.length > 0 ? { sweptDisks: shape.sweptDisks } : {}),
+        bounds: boundsOf(shape.points),
+        unread: shape.unread ?? (shape.holed ? OUTLINE_WITH_HOLES : null),
+      },
       placement: local ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points) } : null,
       ...(lineFace ? { lineFace } : {}),
       ...(entity === "IfcColumn" && typeof topStorey === "string" && topStorey ? { topStoreyId: topStorey } : {}),

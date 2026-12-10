@@ -1,5 +1,5 @@
-import { tiltedZ, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
-import { $, bool, en, int, list, real, str, type StepGraph, type StepRef, type StepValue } from "./step";
+import { tiltedZ, type SweptDiskPath, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
+import { $, bool, en, int, list, real, str, typed, type StepGraph, type StepRef, type StepValue } from "./step";
 
 /**
  * Placements and simple bodies. Coordinates are millimetres (the project
@@ -184,6 +184,114 @@ export class GeometryWriter {
 
   private tessellated(...faceSets: StepRef[]): StepRef {
     const rep = this.g.add("IFCSHAPEREPRESENTATION", [this.body, str("Body"), str("Tessellation"), list(faceSets)]);
+    return this.g.add("IFCPRODUCTDEFINITIONSHAPE", [$, $, list([rep])]);
+  }
+
+  /**
+   * One or more 3D circular swept paths as `IfcSweptDiskSolid` with `IfcIndexedPolyCurve`
+   * (`IfcLineIndex` + exact 3-point `IfcArcIndex` fillets when `filletRadiusMm > 0`) in an
+   * `AdvancedSweptSolid` body representation — matching buildingSMART IFC 4.3 reinforcing
+   * specifications for maximum interoperability across IFC viewers. Coordinates are local mm rounded to 0.01 mm.
+   */
+  sweptDisks(paths: readonly SweptDiskPath[]): StepRef | null {
+    const r = (n: number) => real(Math.round(n * 100) / 100);
+    const solids: StepRef[] = [];
+    for (const path of paths) {
+      if (!(Number.isFinite(path.radiusMm) && path.radiusMm > EPS) || path.pointsMm.length < 2) continue;
+      const clean: Vec3[] = [];
+      for (const p of path.pointsMm) {
+        if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue;
+        const prev = clean[clean.length - 1];
+        if (!prev || Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z) > 1e-3) clean.push(p);
+      }
+      if (clean.length < 2) continue;
+      const closed = Boolean(path.closed) && clean.length >= 3;
+      const fillet = path.filletRadiusMm !== undefined && Number.isFinite(path.filletRadiusMm) && path.filletRadiusMm > 1e-3 ? path.filletRadiusMm : 0;
+
+      const coords: Vec3[] = [];
+      const addPt = (p: Vec3): number => {
+        const last = coords[coords.length - 1];
+        if (last && Math.hypot(p.x - last.x, p.y - last.y, p.z - last.z) <= 1e-3) return coords.length;
+        coords.push(p);
+        return coords.length;
+      };
+      const segments: StepValue[] = [];
+
+      if (fillet <= 0 || clean.length < 3) {
+        const idxList: StepValue[] = [];
+        for (const p of clean) idxList.push(int(addPt(p)));
+        if (closed) idxList.push(int(1));
+        segments.push(typed("IFCLINEINDEX", list(idxList)));
+      } else {
+        const n = clean.length;
+        const dist3 = (a: Vec3, b: Vec3) => Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+        const segLen = (i: number) => dist3(clean[i]!, clean[(i + 1) % n]!);
+        let prevIdx: number | null = null;
+        let firstIdx: number | null = null;
+        for (let i = 0; i < n; i++) {
+          if (!closed && (i === 0 || i === n - 1)) {
+            const idx = addPt(clean[i]!);
+            if (prevIdx !== null && prevIdx !== idx) segments.push(typed("IFCLINEINDEX", list([int(prevIdx), int(idx)])));
+            if (firstIdx === null) firstIdx = idx;
+            prevIdx = idx;
+            continue;
+          }
+          const prevV = clean[(i - 1 + n) % n]!;
+          const currV = clean[i]!;
+          const nextV = clean[(i + 1) % n]!;
+          const lenIn = dist3(prevV, currV);
+          const lenOut = dist3(currV, nextV);
+          const dIn = lenIn > 1e-6 ? { x: (currV.x - prevV.x) / lenIn, y: (currV.y - prevV.y) / lenIn, z: (currV.z - prevV.z) / lenIn } : null;
+          const dOut = lenOut > 1e-6 ? { x: (nextV.x - currV.x) / lenOut, y: (nextV.y - currV.y) / lenOut, z: (nextV.z - currV.z) / lenOut } : null;
+          const cosTurn = dIn && dOut ? Math.max(-1, Math.min(1, dIn.x * dOut.x + dIn.y * dOut.y + dIn.z * dOut.z)) : 1;
+          const maxTrim = Math.min(
+            segLen((i - 1 + n) % n) * (closed || (i - 1 + n) % n > 0 ? 0.49 : 0.98),
+            segLen(i) * (closed || (i + 1) % n < n - 1 ? 0.49 : 0.98),
+          );
+          if (!dIn || !dOut || cosTurn > 1 - 1e-5 || cosTurn < -1 + 1e-5 || !(maxTrim > 1e-3)) {
+            const idx = addPt(currV);
+            if (prevIdx !== null && prevIdx !== idx) segments.push(typed("IFCLINEINDEX", list([int(prevIdx), int(idx)])));
+            if (firstIdx === null) firstIdx = idx;
+            prevIdx = idx;
+            continue;
+          }
+          const theta = Math.acos(cosTurn);
+          const tanHalf = Math.tan(theta / 2);
+          const trim = Math.min(fillet * tanHalf, maxTrim);
+          const effR = trim / tanHalf;
+          const tIn: Vec3 = { x: currV.x - dIn.x * trim, y: currV.y - dIn.y * trim, z: currV.z - dIn.z * trim };
+          const tOut: Vec3 = { x: currV.x + dOut.x * trim, y: currV.y + dOut.y * trim, z: currV.z + dOut.z * trim };
+          const bis = unit({ x: -dIn.x + dOut.x, y: -dIn.y + dOut.y, z: -dIn.z + dOut.z });
+          const sinHalfInt = Math.cos(theta / 2);
+          if (!bis || !(sinHalfInt > EPS)) {
+            const idx = addPt(currV);
+            if (prevIdx !== null && prevIdx !== idx) segments.push(typed("IFCLINEINDEX", list([int(prevIdx), int(idx)])));
+            if (firstIdx === null) firstIdx = idx;
+            prevIdx = idx;
+            continue;
+          }
+          const center: Vec3 = { x: currV.x + bis.x * (effR / sinHalfInt), y: currV.y + bis.y * (effR / sinHalfInt), z: currV.z + bis.z * (effR / sinHalfInt) };
+          const mid: Vec3 = { x: center.x - bis.x * effR, y: center.y - bis.y * effR, z: center.z - bis.z * effR };
+          const iIn = addPt(tIn);
+          if (prevIdx !== null && prevIdx !== iIn) segments.push(typed("IFCLINEINDEX", list([int(prevIdx), int(iIn)])));
+          if (firstIdx === null) firstIdx = iIn;
+          const iMid = addPt(mid);
+          const iOut = addPt(tOut);
+          segments.push(typed("IFCARCINDEX", list([int(iIn), int(iMid), int(iOut)])));
+          prevIdx = iOut;
+        }
+        if (closed && prevIdx !== null && firstIdx !== null && prevIdx !== firstIdx) {
+          segments.push(typed("IFCLINEINDEX", list([int(prevIdx), int(firstIdx)])));
+        }
+      }
+
+      if (coords.length < 2 || segments.length === 0) continue;
+      const pointList = this.g.add("IFCCARTESIANPOINTLIST3D", [list(coords.map((p) => list([r(p.x), r(p.y), r(p.z)]))), $]);
+      const directrix = this.g.add("IFCINDEXEDPOLYCURVE", [pointList, list(segments), bool(false)]);
+      solids.push(this.g.add("IFCSWEPTDISKSOLID", [directrix, r(path.radiusMm), $, $, $]));
+    }
+    if (solids.length === 0) return null;
+    const rep = this.g.add("IFCSHAPEREPRESENTATION", [this.body, str("Body"), str("AdvancedSweptSolid"), list(solids)]);
     return this.g.add("IFCPRODUCTDEFINITIONSHAPE", [$, $, list([rep])]);
   }
 

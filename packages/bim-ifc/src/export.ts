@@ -53,7 +53,6 @@ import {
   spaceOutlines,
   specOfSize,
   straightPiece,
-  tessellateSweptDisk,
   trueNorthInPlan,
   typicalOfGroup,
   zoneBoundsOf,
@@ -1363,15 +1362,11 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
             }
             body = geo.mesh(shifted, shape.indices, false);
           } else if (shape?.form === "swept_disk") {
-            const built = tessellateSweptDisk(shape.paths, { radialSegments: shape.radialSegments ?? 8 });
-            const vertexCount = Math.floor(built.positionsMm.length / 3);
-            const shifted = new Float64Array(vertexCount * 3);
-            for (let i = 0; i < shifted.length; i += 3) {
-              shifted[i] = built.positionsMm[i] ?? 0;
-              shifted[i + 1] = built.positionsMm[i + 1] ?? 0;
-              shifted[i + 2] = (built.positionsMm[i + 2] ?? 0) - floorMm;
-            }
-            body = geo.mesh(shifted, built.indices, true);
+            const shiftedPaths = shape.paths.map((p) => ({
+              ...p,
+              pointsMm: p.pointsMm.map((q) => ({ x: q.x, y: q.y, z: q.z - floorMm })),
+            }));
+            body = geo.sweptDisks(shiftedPaths);
           } else if (shape) body = geo.blocks((shape.form === "prisms" ? shape.blocks : [shape]).map((b) => ({ ...b, z0: b.z0 - floorMm, z1: b.z1 - floorMm })));
         } catch (err) {
           console.error("[bim-ifc] a kind's body did not resolve; exported without a body", { elementId: el.id, kind: el.kind, err });
@@ -1385,7 +1380,22 @@ export function exportIfc(opts: IfcExportOptions): IfcExportResult {
       const mark = stringField(el, "mark") ?? (el.kind !== "load_point" && "values" in el && el.values && typeof el.values.mark === "string" && el.values.mark.trim() ? el.values.mark.trim() : null);
       // A record's own name (a grading surface's "Existing Grade") after its mark and label.
       const name = mark ?? stringField(el, "label") ?? stringField(el, "name") ?? stringField(el, "typeName") ?? stringField(el, "sectionName");
-      product = writeElement(el, cls, name, mark, placement, body);
+      const extra: Record<string, number | StepValue> = {};
+      if (cls.entity === "IfcReinforcingBar" && el.kind !== "load_point" && "values" in el && el.values) {
+        const vals = el.values as Readonly<Record<string, unknown>>;
+        const dia = typeof vals.nominal_diameter_mm === "number" ? vals.nominal_diameter_mm : typeof vals["rc.diameter_mm"] === "number" ? vals["rc.diameter_mm"] : undefined;
+        const barLen = typeof vals.bar_length_mm === "number" ? vals.bar_length_mm : typeof vals["rc.cut_length_mm"] === "number" ? vals["rc.cut_length_mm"] : undefined;
+        const grade = typeof vals.steel_grade === "string" ? vals.steel_grade : typeof vals["rc.steel_grade"] === "string" ? vals["rc.steel_grade"] : undefined;
+        const surface = typeof vals.bar_surface === "string" ? vals.bar_surface : typeof vals["rc.bar_surface"] === "string" ? vals["rc.bar_surface"] : undefined;
+        if (dia !== undefined && dia > 0) {
+          extra.NominalDiameter = dia;
+          extra.CrossSectionArea = Math.round(((Math.PI * dia * dia) / 4) * 100) / 100;
+        }
+        if (barLen !== undefined && barLen > 0) extra.BarLength = barLen;
+        if (grade) extra.SteelGrade = str(grade);
+        if (surface && (surface === "PLAIN" || surface === "TEXTURED")) extra.BarSurface = en(surface);
+      }
+      product = writeElement(el, cls, name, mark, placement, body, extra);
     }
 
     const elementType = el.kind === "part" ? null : namedElementType(els, el);

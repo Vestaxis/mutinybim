@@ -1,4 +1,4 @@
-import { OUTLINE_WITH_HOLES, type ImportExtrusion, type ImportPoint } from "@permitzip/bim-kernel";
+import { OUTLINE_WITH_HOLES, sampleSweptDiskCenterline, type ImportExtrusion, type ImportPoint, type ImportSweptDisk } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 
 /**
@@ -50,6 +50,7 @@ export function hostFrame(placement: { readonly dx: number; readonly dy: number;
 
 export interface ShapeReading {
   readonly extrusions: ImportExtrusion[];
+  readonly sweptDisks: ImportSweptDisk[];
   readonly points: ImportPoint[];
   unread: string | null;
   /** An outline with holes was read, holes and all. Only that: `unread` says anything else that wasn't read. */
@@ -187,7 +188,7 @@ export class GeometryReader {
 
   /** Read a product's (or a type's) representation items under `frame`. */
   readShape(representation: StepToken | undefined, frame: Frame): ShapeReading {
-    const out: ShapeReading = { extrusions: [], points: [], unread: null };
+    const out: ShapeReading = { extrusions: [], sweptDisks: [], points: [], unread: null };
     const shape = this.entity(representation);
     if (!shape) return out;
     const reps = shape.args[2]?.kind === "list" ? shape.args[2].items : [];
@@ -242,6 +243,35 @@ export class GeometryReader {
         };
         out.extrusions.push(extrusion);
         for (const p of base) out.points.push(p, add(p, along));
+        return;
+      }
+      case "IFCSWEPTDISKSOLID":
+      case "IFCSWEPTDISKSOLIDPOLYGONAL": {
+        const frameScale = Math.hypot(frame.x.x, frame.x.y, frame.x.z) || 1;
+        const rawRadius = this.num(e.args[1]);
+        const radiusMm = rawRadius !== null && rawRadius > 0 ? rawRadius * this.scale * frameScale : 0;
+        const rawInner = this.num(e.args[2]);
+        const innerRadiusMm = rawInner !== null && rawInner > 0 ? rawInner * this.scale * frameScale : undefined;
+        const rawFillet = e.type === "IFCSWEPTDISKSOLIDPOLYGONAL" ? this.num(e.args[5]) : null;
+        const filletRadiusMm = rawFillet !== null && rawFillet > 0 ? rawFillet * this.scale * frameScale : undefined;
+        const curve = this.readCurve3d(e.args[0], frame, 0);
+        if (!curve || curve.points.length < 2 || !(radiusMm > 0)) {
+          out.unread ??= "a swept disk whose directrix or radius couldn't be read";
+          return;
+        }
+        const disk: ImportSweptDisk = {
+          pointsMm: curve.points,
+          radiusMm,
+          ...(innerRadiusMm !== undefined ? { innerRadiusMm } : {}),
+          ...(filletRadiusMm !== undefined ? { filletRadiusMm } : {}),
+          ...(curve.closed ? { closed: true } : {}),
+        };
+        out.sweptDisks.push(disk);
+        const sampled = sampleSweptDiskCenterline(disk, 3);
+        for (const p of sampled) {
+          out.points.push({ x: p.x - radiusMm, y: p.y - radiusMm, z: p.z - radiusMm });
+          out.points.push({ x: p.x + radiusMm, y: p.y + radiusMm, z: p.z + radiusMm });
+        }
         return;
       }
       case "IFCBOOLEANCLIPPINGRESULT":
@@ -412,6 +442,187 @@ export class GeometryReader {
     const segments = curve?.type === "IFCINDEXEDPOLYCURVE" && curve.args[1]?.kind === "list" ? curve.args[1].items : null;
     return segments && !hasArcs(segments) ? "an outline whose segments don't join up" : "a curved outline";
   }
+
+  /**
+   * Read a 3D curve (used as a swept-disk directrix) in world millimetres under `frame`:
+   * supports `IFCPOLYLINE`, `IFCINDEXEDPOLYCURVE` (both `IFCLINEINDEX` and 3-point `IFCARCINDEX`),
+   * `IFCCOMPOSITECURVE`, and `IFCTRIMMEDCURVE` on `IFCCIRCLE` / `IFCLINE`.
+   */
+  private readCurve3d(t: StepToken | undefined, frame: Frame, depth: number): { readonly points: ImportPoint[]; readonly closed: boolean } | null {
+    const curve = this.entity(t);
+    if (!curve || depth > 8) return null;
+    const appendPoint = (into: ImportPoint[], p: ImportPoint) => {
+      const prev = into[into.length - 1];
+      if (!prev || Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z) > 1e-3) into.push(p);
+    };
+    switch (curve.type) {
+      case "IFCPOLYLINE": {
+        const items = curve.args[0]?.kind === "list" ? curve.args[0].items : [];
+        const pts: ImportPoint[] = [];
+        for (const item of items) {
+          const p = this.point(item);
+          if (p) appendPoint(pts, apply(frame, p));
+        }
+        if (pts.length < 2) return null;
+        const closed = pts.length >= 4 && Math.hypot(pts[0]!.x - pts[pts.length - 1]!.x, pts[0]!.y - pts[pts.length - 1]!.y, pts[0]!.z - pts[pts.length - 1]!.z) <= 1e-2;
+        return { points: closed ? pts.slice(0, -1) : pts, closed };
+      }
+      case "IFCINDEXEDPOLYCURVE": {
+        const list = this.entity(curve.args[0]);
+        const coords = list?.args[0]?.kind === "list" ? list.args[0].items : [];
+        const stored: ImportPoint[] = [];
+        for (const c of coords) {
+          if (c.kind !== "list") continue;
+          const x = (this.num(c.items[0]) ?? 0) * this.scale;
+          const y = (this.num(c.items[1]) ?? 0) * this.scale;
+          const z = (this.num(c.items[2]) ?? 0) * this.scale;
+          stored.push(apply(frame, { x, y, z }));
+        }
+        if (stored.length < 2) return null;
+        const segments = curve.args[1]?.kind === "list" ? curve.args[1].items : null;
+        const pts: ImportPoint[] = [];
+        if (!segments || segments.length === 0) {
+          for (const p of stored) appendPoint(pts, p);
+        } else {
+          for (const seg of segments) {
+            if (seg.kind !== "typed" || seg.value.kind !== "list") continue;
+            const ids = seg.value.items.flatMap((i) => (i.kind === "number" && Number.isInteger(i.value) && i.value >= 1 && i.value <= stored.length ? [i.value - 1] : []));
+            if (seg.type === "IFCLINEINDEX") {
+              for (const idx of ids) appendPoint(pts, stored[idx]!);
+            } else if (seg.type === "IFCARCINDEX" && ids.length === 3) {
+              const arcPts = sampleArc3Points(stored[ids[0]!]!, stored[ids[1]!]!, stored[ids[2]!]!, 6);
+              for (const p of arcPts) appendPoint(pts, p);
+            }
+          }
+        }
+        if (pts.length < 2) return null;
+        const closed = pts.length >= 4 && Math.hypot(pts[0]!.x - pts[pts.length - 1]!.x, pts[0]!.y - pts[pts.length - 1]!.y, pts[0]!.z - pts[pts.length - 1]!.z) <= 1e-2;
+        return { points: closed ? pts.slice(0, -1) : pts, closed };
+      }
+      case "IFCCOMPOSITECURVE": {
+        const segRefs = curve.args[0]?.kind === "list" ? curve.args[0].items : [];
+        const pts: ImportPoint[] = [];
+        for (const ref of segRefs) {
+          const seg = this.entity(ref);
+          if (!seg || seg.type !== "IFCCOMPOSITECURVESEGMENT") continue;
+          const sameSense = seg.args[1]?.kind === "enum" ? seg.args[1].value !== "F" : true;
+          const sub = this.readCurve3d(seg.args[2], frame, depth + 1);
+          if (!sub || sub.points.length < 2) continue;
+          const ordered = sameSense ? sub.points : [...sub.points].reverse();
+          for (const p of ordered) appendPoint(pts, p);
+        }
+        if (pts.length < 2) return null;
+        const closed = pts.length >= 4 && Math.hypot(pts[0]!.x - pts[pts.length - 1]!.x, pts[0]!.y - pts[pts.length - 1]!.y, pts[0]!.z - pts[pts.length - 1]!.z) <= 1e-2;
+        return { points: closed ? pts.slice(0, -1) : pts, closed };
+      }
+      case "IFCTRIMMEDCURVE": {
+        const basis = this.entity(curve.args[0]);
+        if (!basis) return null;
+        const sense = curve.args[3]?.kind === "enum" ? curve.args[3].value !== "F" : true;
+        const readTrim = (arg: StepToken | undefined): { point?: ImportPoint; param?: number } => {
+          const items = arg?.kind === "list" ? arg.items : arg ? [arg] : [];
+          let point: ImportPoint | undefined;
+          let param: number | undefined;
+          for (const it of items) {
+            if (it.kind === "ref") {
+              const p = this.point(it);
+              if (p) point = apply(frame, p);
+            } else if (it.kind === "typed" && it.type === "IFCPARAMETERVALUE") {
+              const n = this.num(it.value);
+              if (n !== null) param = n;
+            }
+          }
+          return { ...(point ? { point } : {}), ...(param !== undefined ? { param } : {}) };
+        };
+        const trim1 = readTrim(curve.args[1]);
+        const trim2 = readTrim(curve.args[2]);
+        if (basis.type === "IFCLINE") {
+          const p0 = this.point(basis.args[0]);
+          const vecEnt = this.entity(basis.args[1]);
+          const dir = vecEnt?.type === "IFCVECTOR" ? this.direction(vecEnt.args[0], { x: 1, y: 0, z: 0 }) : { x: 1, y: 0, z: 0 };
+          const mag = vecEnt?.type === "IFCVECTOR" ? (this.num(vecEnt.args[1]) ?? 1) * this.scale : this.scale;
+          const a = trim1.point ?? (p0 && trim1.param !== undefined ? apply(frame, add(p0, mul(dir, trim1.param * mag))) : null);
+          const b = trim2.point ?? (p0 && trim2.param !== undefined ? apply(frame, add(p0, mul(dir, trim2.param * mag))) : null);
+          if (!a || !b) return null;
+          return { points: sense ? [a, b] : [b, a], closed: false };
+        }
+        if (basis.type === "IFCCIRCLE") {
+          const local = compose(frame, this.axis2(basis.args[0]));
+          const r = (this.num(basis.args[1]) ?? 0) * this.scale;
+          if (!(r > 0)) return null;
+          const angleOf = (trim: { point?: ImportPoint; param?: number }): number | null => {
+            if (trim.point) {
+              const d = { x: trim.point.x - local.o.x, y: trim.point.y - local.o.y, z: trim.point.z - local.o.z };
+              return Math.atan2(dot(d, local.y), dot(d, local.x));
+            }
+            if (trim.param !== undefined) {
+              // IFC angle parameter may be in degrees (if > 2*pi) or radians.
+              return Math.abs(trim.param) > Math.PI * 2 + 0.01 ? (trim.param * Math.PI) / 180 : trim.param;
+            }
+            return null;
+          };
+          const a1 = angleOf(trim1);
+          const a2 = angleOf(trim2);
+          if (a1 === null || a2 === null) return null;
+          let delta = sense ? a2 - a1 : a1 - a2;
+          while (delta <= 0) delta += Math.PI * 2;
+          while (delta > Math.PI * 2 + 1e-5) delta -= Math.PI * 2;
+          const dirSign = sense ? 1 : -1;
+          const steps = Math.max(3, Math.ceil((delta / (Math.PI / 2)) * 6));
+          const pts: ImportPoint[] = [];
+          for (let i = 0; i <= steps; i++) {
+            const ang = a1 + dirSign * (delta * i) / steps;
+            pts.push(apply(local, { x: Math.cos(ang) * r, y: Math.sin(ang) * r, z: 0 }));
+          }
+          return { points: pts, closed: false };
+        }
+        if (basis.type === "IFCPOLYLINE" || basis.type === "IFCINDEXEDPOLYCURVE") {
+          return this.readCurve3d(curve.args[0], frame, depth + 1);
+        }
+        return null;
+      }
+      default:
+        return null;
+    }
+  }
+}
+
+/** Sample a 3-point circular arc in 3D from `a` through `mid` to `b`. Falls back to `[a, mid, b]` if collinear. */
+function sampleArc3Points(a: ImportPoint, mid: ImportPoint, b: ImportPoint, segments: number): ImportPoint[] {
+  const u = { x: mid.x - a.x, y: mid.y - a.y, z: mid.z - a.z };
+  const v = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z };
+  const n = cross(u, v);
+  const n2 = dot(n, n);
+  if (n2 < 1e-8) return [a, mid, b];
+  const u2 = dot(u, u);
+  const v2 = dot(v, v);
+  // Circumcenter of triangle (a, mid, b) in 3D: a + (u2*(v×n) + v2*(n×u)) / (2*n2)
+  const term1 = mul(cross(v, n), u2);
+  const term2 = mul(cross(n, u), v2);
+  const center = add(a, mul(add(term1, term2), 1 / (2 * n2)));
+  const rVec = { x: a.x - center.x, y: a.y - center.y, z: a.z - center.z };
+  const r = Math.hypot(rVec.x, rVec.y, rVec.z);
+  if (!(r > 1e-4)) return [a, mid, b];
+  const e1 = mul(rVec, 1 / r);
+  const normal = norm(n);
+  const e2 = norm(cross(normal, e1));
+  const angOf = (p: ImportPoint): number => {
+    const d = { x: p.x - center.x, y: p.y - center.y, z: p.z - center.z };
+    let ang = Math.atan2(dot(d, e2), dot(d, e1));
+    if (ang < 0) ang += Math.PI * 2;
+    return ang;
+  };
+  const aMid = angOf(mid);
+  const aEnd = angOf(b);
+  // Choose arc direction from 0 to aEnd that passes through aMid.
+  const ccwSweep = aMid <= aEnd ? aEnd : -(Math.PI * 2 - aEnd);
+  const steps = Math.max(2, segments);
+  const out: ImportPoint[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const ang = (ccwSweep * i) / steps;
+    out.push(add(center, add(mul(e1, Math.cos(ang) * r), mul(e2, Math.sin(ang) * r))));
+  }
+  return out;
 }
 
 function hasArcs(segments: readonly StepToken[] | null): boolean {

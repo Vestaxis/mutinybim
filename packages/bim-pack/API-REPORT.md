@@ -437,6 +437,7 @@ Contract version: **1.14.0**
 - `type ImportProduct`
 - `type ImportRuleContext`
 - `type ImportRuleDef`
+- `type ImportSweptDisk`
 - `type ImportValue`
 - `type ImportValueParameter`
 - `type ImportValueSets`

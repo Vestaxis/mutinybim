@@ -42,10 +42,26 @@ export interface ImportExtrusion {
  */
 export const OUTLINE_WITH_HOLES = "an outline with holes";
 
+/** One circular-section 3D swept path read from an IfcSweptDiskSolid or IfcSweptDiskSolidPolygonal (world mm). */
+export interface ImportSweptDisk {
+  /** Ordered 3D centerline vertices in world millimetres. */
+  readonly pointsMm: readonly ImportPoint[];
+  /** Cross-section outer radius in millimetres. */
+  readonly radiusMm: number;
+  /** Optional hollow inner radius in millimetres. */
+  readonly innerRadiusMm?: number;
+  /** Optional polygonal corner fillet radius in millimetres. */
+  readonly filletRadiusMm?: number;
+  /** True when the directrix closes back to its first point. */
+  readonly closed?: boolean;
+}
+
 /** What the reader understood of a product's shape. */
 export interface ImportGeometry {
   readonly extrusions: readonly ImportExtrusion[];
-  /** World box of everything it read (extrusions, boxes, mapped shapes). Null: no shape it could read. */
+  /** Circular-section 3D swept paths (IfcSweptDiskSolid / IfcSweptDiskSolidPolygonal), in world millimetres. */
+  readonly sweptDisks?: readonly ImportSweptDisk[];
+  /** World box of everything it read (extrusions, swept disks, boxes, mapped shapes). Null: no shape it could read. */
   readonly bounds: { readonly min: ImportPoint; readonly max: ImportPoint } | null;
   /** Why the shape couldn't be read exactly ("a curved surface", "a boolean cut"), when it couldn't. */
   readonly unread: string | null;
@@ -168,6 +184,8 @@ export interface ImportProduct {
   readonly typeName: string | null;
   /** The element whose opening it fills (doors, windows). */
   readonly hostId: string | null;
+  /** Non-spatial parent element that aggregates this product via IfcRelAggregates (e.g. an assembly or host structural element). */
+  readonly aggregateParentId?: string;
   /** Object evidence only. A single explicit IFC fill-to-void-to-host chain, independently of the importer's host choice. */
   readonly verifiedOpeningHostId?: string;
   /** Object evidence only. The reader resolved the opening's local placement chain without substituting a frame. */
