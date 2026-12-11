@@ -1195,6 +1195,7 @@ export function assignDataHallMepStageCommands(model: ModelState): readonly Comm
       !nonModelKinds.has(el.kind) &&
       (el.id.startsWith("w-dh-") ||
         el.id.startsWith("slab-dh-") ||
+        el.id === "deck-dh-roof" ||
         el.id.startsWith("roof-dh-") ||
         el.id.startsWith("col-dh-") ||
         el.id.startsWith("bm-dh-") ||
@@ -1218,6 +1219,9 @@ export function assignDataHallMepStageCommands(model: ModelState): readonly Comm
     { type: "update_group", groupId: "grp-demolition", name: "Building B — Data Hall", description: "Phase 2 Tier III Data Center, 2N power yard and liquid cooling." },
     ...(buildingBPhaseIds.length > 0 ? [{ type: "assign_elements_to_group" as const, ids: buildingBPhaseIds, groupId: "grp-demolition" }] : []),
     ...(buildingBPhaseIds.length > 0 ? [{ type: "set_element_phases" as const, ids: buildingBPhaseIds, phaseCreated: "phase-2-data-center" }] : []),
+    ...(["view-3d-hero", "view-3d-realistic-exterior", "view-3d-walkthrough-reception", "view-3d-walkthrough-studio", "view-3d-walkthrough-conference", "view-3d-data-center"]
+      .filter((vid) => Boolean(model.elements[vid]))
+      .map((viewId) => ({ type: "set_view_properties" as const, viewId, props: { phaseId: "phase-2-data-center", phaseFilterId: "pf-complete" } }))),
     ...(mepStageIds.length > 0 ? [{ type: "set_construction_stage" as const, elementIds: mepStageIds, stageId: "stage-campus-b-mep" }] : []),
     // CSI MasterFormat 2018 (AACE Class 1/2 Detailed Estimating & Contractor Bids)
     ...classify("firm:csi_2018", "03 30 00", concreteIds),

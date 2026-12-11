@@ -2119,7 +2119,7 @@ export interface PlanViewSpec {
   viewTop?: Measure; viewTopRef?: "associated_level" | "level_above" | "unlimited"; viewBottom?: Measure; viewDepth?: Measure;
   browserGroup?: string; sortOrder?: number; viewTemplate?: string;
   detailLevel?: "coarse" | "medium" | "fine";
-  visualStyle?: "wireframe" | "hidden_line" | "shaded" | "shaded_edges";
+  visualStyle?: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic";
   showLineCodes?: boolean;
   offsetStackedRuns?: boolean;
   showReferenceDisciplines?: readonly string[];
@@ -2145,7 +2145,7 @@ export interface ViewChanges {
   browserGroup?: string | null; sortOrder?: number | null;
   viewBottom?: Measure | null; viewDepth?: Measure; showFloorUnderlay?: boolean;
   detailLevel?: "coarse" | "medium" | "fine";
-  visualStyle?: "wireframe" | "hidden_line" | "shaded" | "shaded_edges";
+  visualStyle?: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic";
   showLineCodes?: boolean;
   offsetStackedRuns?: boolean;
   showReferenceDisciplines?: readonly string[];
@@ -2169,7 +2169,7 @@ export interface ViewTemplateSpec {
   viewTop?: Measure; viewTopRef?: "associated_level" | "level_above" | "unlimited";
   viewBottom?: Measure; viewDepth?: Measure; showFloorUnderlay?: boolean;
   detailLevel?: "coarse" | "medium" | "fine";
-  visualStyle?: "wireframe" | "hidden_line" | "shaded" | "shaded_edges";
+  visualStyle?: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic";
   showLineCodes?: boolean; offsetStackedRuns?: boolean;
   showReferenceDisciplines?: readonly string[]; symbolScale?: number;
   hide?: string[]; showClearanceLabels?: boolean; hideDeviceMarks?: boolean;
@@ -2798,7 +2798,7 @@ export interface ViewSettingsReport {
     readonly cutHeightMm: number | null; readonly viewBottomMm: number | null; readonly viewDepthMm: number | null; readonly showFloorUnderlay: boolean;
     readonly effectiveLowMm: number | null; readonly effectiveHighMm: number | null; readonly autoTopDescription: string | null;
   };
-  readonly detailLevel: DetailLevel | null; readonly visualStyle: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | null;
+  readonly detailLevel: DetailLevel | null; readonly visualStyle: "wireframe" | "hidden_line" | "shaded" | "shaded_edges" | "realistic" | null;
   readonly hiddenCategories: readonly ViewCategory[]; readonly hiddenElementIds: readonly string[];
   readonly categoryOverrides: Readonly<Record<string, ViewCategoryOverride>>;
 }
@@ -4223,6 +4223,59 @@ export interface CreateMechanicalSchematicViewResult {
   readonly viewId: string;
   readonly name: string;
   readonly kind: MechanicalSchematicViewKind;
+}
+export type RenderingMaterialPattern = "solid" | "concrete" | "brick" | "wood" | "metal" | "glass" | "tile" | "gypsum" | "insulation" | "earth" | "stone" | "fabric" | "foliage";
+export interface RenderingMaterialTextureMaps {
+  readonly albedo?: string; readonly normal?: string; readonly roughness?: string; readonly ao?: string;
+  readonly metalness?: string; readonly repeatM?: readonly [number, number];
+}
+export interface RenderingMaterialInfo {
+  readonly id: string; readonly name: string; readonly category?: string; readonly color: string;
+  readonly roughness: number; readonly metalness: number; readonly opacity?: number;
+  readonly pattern?: RenderingMaterialPattern; readonly tileSizeMm?: number;
+  readonly clearcoat?: number; readonly clearcoatRoughness?: number; readonly ior?: number;
+  readonly transmission?: number; readonly sheen?: number; readonly sheenColor?: string;
+  readonly emissive?: string; readonly emissiveIntensity?: number; readonly textures?: RenderingMaterialTextureMaps;
+}
+export interface RenderingMaterialFilter { readonly pattern?: RenderingMaterialPattern; readonly query?: string; }
+export interface RenderingLayerSetFilter { readonly query?: string; }
+export interface RenderingMaterialLayer {
+  readonly materialId: string; readonly thicknessMm: number;
+  readonly function?: "structure" | "substrate" | "insulation" | "membrane" | "air_gap" | "finish" | string;
+}
+export interface RenderingLayerSetInfo {
+  readonly id: string; readonly name: string; readonly totalThicknessMm: number;
+  readonly rImperial: number; readonly uValueImperial: number;
+  readonly exteriorMaterialId?: string; readonly interiorMaterialId?: string;
+  readonly layers: readonly RenderingMaterialLayer[];
+}
+export interface RenderingFaceMaterialsSpec {
+  readonly primary?: string; readonly exterior?: string; readonly interior?: string;
+  readonly top?: string; readonly bottom?: string; readonly exteriorSide?: "left" | "right";
+}
+export interface RenderingVisualAssetSpec {
+  readonly uri: string; readonly format?: "glb" | "gltf"; readonly scale?: number;
+  readonly offsetMm?: readonly [number, number, number]; readonly rotationDeg?: readonly [number, number, number];
+  readonly castShadow?: boolean; readonly receiveShadow?: boolean;
+}
+export interface RenderingRealisticViewSpec {
+  readonly id?: string; readonly name: string;
+  readonly eye: readonly [Measure, Measure, Measure]; readonly target: readonly [Measure, Measure, Measure];
+  readonly fovDeg?: number; readonly lightingPreset?: string; readonly level?: string; readonly discipline?: string;
+}
+export interface RenderingWalkthroughPresetSpec {
+  readonly id?: string; readonly roomId?: string; readonly roomName?: string; readonly name?: string;
+  readonly eyeHeight?: Measure; readonly lookDirectionDeg?: number; readonly lightingPreset?: string;
+  readonly fovDeg?: number; readonly discipline?: string;
+}
+export interface RenderingExportGlbSummaryOptions {
+  readonly detail?: "coarse" | "medium" | "fine"; readonly includeBase64?: boolean;
+  readonly maxBase64Chars?: number; readonly elementIds?: readonly string[];
+  readonly level?: string; readonly centerAtOrigin?: boolean;
+}
+export interface RenderingGlbExportSummary {
+  readonly bytes: number; readonly nodeCount: number; readonly materialCount: number;
+  readonly triangleCount: number; readonly vertexCount: number; readonly glbBase64?: string; readonly truncated: boolean;
 }
 `;
 

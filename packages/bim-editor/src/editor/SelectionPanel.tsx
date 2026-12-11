@@ -27,6 +27,7 @@ import { PipeLoadRow } from './schedules/PipeLoadRow'
 import { useInspectorModel } from './state/use-inspector-model'
 
 const ClassificationSection = dynamic(() => import('./construction/ClassificationSection').then((m) => m.ClassificationSection), { ssr: false })
+const MaterialFinishPanel = dynamic(() => import('./architecture/MaterialFinishPanel').then((m) => m.MaterialFinishPanel), { ssr: false })
 const WhySection = dynamic(() => import('./graph/WhySection').then((m) => m.WhySection), { ssr: false })
 const SpaceBoundaryProperties = dynamic(() => import('./spaces/SpaceBoundaryProperties').then((m) => m.SpaceBoundaryProperties), { ssr: false })
 // Only when a run is selected: its sizing and hydraulics stay out of the page's first load.
@@ -221,6 +222,14 @@ export function SelectionPanel({
                 />
               )}
               <PartSpaceProperties projectId={projectId} model={view} part={el} type={definition} canEdit={canEdit} onCommand={(c) => session.submitCommand(c)} />
+              <MaterialFinishPanel
+                model={view}
+                el={el}
+                what={el.mark || definition?.typeName || 'part'}
+                submit={(c, label) => session.submitCommand(c, label)}
+                editBlocked={canEdit ? null : INSPECTOR_BLOCKED}
+                notify={() => {}}
+              />
               <ElementLinkedDetails model={view} elementId={el.id} onOpenView={onOpenView} />
               <WhySection model={view} elementId={el.id} canEdit={canEdit} blockedReason={INSPECTOR_BLOCKED} actorName={session.actorName()} submit={(c) => session.submitCommand(c)} />
             </>

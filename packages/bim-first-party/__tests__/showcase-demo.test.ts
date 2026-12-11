@@ -259,13 +259,13 @@ describe("createShowcaseDemoModel", () => {
     expect(count("run_segment")).toBeGreaterThanOrEqual(45);
     expect(count("service_link")).toBeGreaterThanOrEqual(12);
 
-    // Cut-sheet commercial equipment, fixtures & millwork resolve smooth non-ribbed PBR materials (solid or metallic sheet metal)
+    // Cut-sheet commercial equipment, fixtures & millwork resolve smooth non-ribbed PBR materials (solid, stone, or metallic sheet metal)
     for (const id of ["rtu-1", "ef-1", "gv-1", "wh-1", "wc-101", "lav-101", "ks-101", "sd-1", "lt-4", "wp-1", "vanity-l1", "cafe-island-l1"]) {
       const el = model.elements[id];
       expect(el).toBeDefined();
       const mat = el ? resolveElementMaterial(model, el) : null;
       expect(mat?.id).toBeTruthy();
-      expect(["solid", "metal"]).toContain(mat?.pattern);
+      expect(["solid", "stone", "metal"]).toContain(mat?.pattern);
     }
 
     // Real-scale 2'×4' ACT ceiling tile grid on Studio 104 cloud: troffers (2'×4') & diffusers (2'×2') seat squarely inside tiles

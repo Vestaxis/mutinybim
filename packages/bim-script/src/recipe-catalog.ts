@@ -65,6 +65,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Export 3D/DWG": { stage: "exchange" },
   "CAD link": { stage: "exchange" },
   "Hosted model branching": { stage: "setup" },
+  "Photorealistic rendering, PBR materials & walkthroughs": { stage: "document" },
 };
 
 /** Leave unclassified recipes available through exact topic search. Coverage is enforced by a catalogue test. */
