@@ -51,6 +51,16 @@ export interface ExportMeshOptions {
   readonly centerAtOrigin?: boolean;
   /** Dihedral crease threshold in degrees for smoothing triangulated meshes (default 38°). */
   readonly creaseAngleDeg?: number;
+  /**
+   * Explicit floating-origin shift `[ox, oy, oz]` in mm subtracted in float64 before writing
+   * `Float32Array` vertex buffers, preventing 32-bit float jitter at km-scale OSGB36/UTM coordinates.
+   */
+  readonly originShiftMm?: readonly [number, number, number];
+  /**
+   * When set and neither `centerAtOrigin` nor `originShiftMm` is given, automatically rebase
+   * to the scene horizontal center (in float64) whenever `hypot(cx, cy) > autoRebaseThresholdMm`.
+   */
+  readonly autoRebaseThresholdMm?: number;
 }
 
 export interface ExportMaterial {
@@ -986,7 +996,7 @@ function appendElementGeometry(
   const kindRow = kindRowOf(el.kind);
   const kindSolidFace = kindRow?.solid;
   if (kindSolidFace) {
-    const shape = kindSolidFace(el, { elements: model.elements, floorMm });
+    const shape = kindSolidFace(el, { elements: model.elements, floorMm, detail });
     if (shape) appendKindSolidShape(builder, shape, radialSegments, creaseAngleDeg);
     return "handled";
   }
@@ -1255,6 +1265,7 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
   };
 
   const nodes: ExportMeshNode[] = [];
+  const rawPositions64: number[][] = [];
   const included = meshIdSample();
   let typeDefinitions = 0;
   let skippedPlanned = 0;
@@ -1293,10 +1304,12 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
     included.add(el.id);
     if (el.kind === "part_type") typeDefinitions += 1;
     const materialIndex = getMaterialIndex(el);
-    for (let i = 0; i < built.positions.length; i += 3) {
-      const x = built.positions[i] ?? 0;
-      const y = built.positions[i + 1] ?? 0;
-      const z = built.positions[i + 2] ?? 0;
+    // Compute exact float64 bounds from builder.pos before any Float32 truncation.
+    const pos64 = builder.pos;
+    for (let i = 0; i < pos64.length; i += 3) {
+      const x = pos64[i] ?? 0;
+      const y = pos64[i + 1] ?? 0;
+      const z = pos64[i + 2] ?? 0;
       if (x < minX) minX = x;
       if (y < minY) minY = y;
       if (z < minZ) minZ = z;
@@ -1304,6 +1317,7 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
       if (y > maxY) maxY = y;
       if (z > maxZ) maxZ = z;
     }
+    rawPositions64.push(pos64);
     nodes.push({
       id: el.id,
       name: elementDisplayName(model, el),
@@ -1342,24 +1356,40 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
       : null;
 
   let originMm: MeshSceneFacts["originMm"] = boundsMm ? [0, 0, 0] : null;
-  if (shouldCenter && boundsMm) {
-    const cx = (boundsMm.min[0] + boundsMm.max[0]) / 2;
-    const cy = (boundsMm.min[1] + boundsMm.max[1]) / 2;
-    const cz = boundsMm.min[2];
-    originMm = [cx, cy, cz];
-    finalNodes = nodes.map((node) => {
-      const shifted = new Float32Array(node.positions.length);
-      for (let i = 0; i < node.positions.length; i += 3) {
-        shifted[i] = (node.positions[i] ?? 0) - cx;
-        shifted[i + 1] = (node.positions[i + 1] ?? 0) - cy;
-        shifted[i + 2] = (node.positions[i + 2] ?? 0) - cz;
+  let rebased = false;
+  if (boundsMm) {
+    let shift: readonly [number, number, number] | null = null;
+    if (options.originShiftMm) {
+      shift = options.originShiftMm;
+    } else if (shouldCenter) {
+      shift = [(boundsMm.min[0] + boundsMm.max[0]) / 2, (boundsMm.min[1] + boundsMm.max[1]) / 2, boundsMm.min[2]];
+    } else if (options.autoRebaseThresholdMm !== undefined && options.autoRebaseThresholdMm > 0) {
+      const cx = (boundsMm.min[0] + boundsMm.max[0]) / 2;
+      const cy = (boundsMm.min[1] + boundsMm.max[1]) / 2;
+      if (Math.hypot(cx, cy) > options.autoRebaseThresholdMm) {
+        shift = [cx, cy, boundsMm.min[2]];
       }
-      return { ...node, positions: shifted };
-    });
-    boundsMm = {
-      min: [boundsMm.min[0] - cx, boundsMm.min[1] - cy, 0],
-      max: [boundsMm.max[0] - cx, boundsMm.max[1] - cy, boundsMm.max[2] - cz],
-    };
+    }
+    if (shift) {
+      const [ox, oy, oz] = shift;
+      originMm = [ox, oy, oz];
+      rebased = true;
+      // Subtract floating origin in float64 BEFORE converting to Float32Array so km-scale coordinates keep sub-mm accuracy.
+      finalNodes = nodes.map((node, nodeIdx) => {
+        const src = rawPositions64[nodeIdx]!;
+        const shifted = new Float32Array(src.length);
+        for (let i = 0; i < src.length; i += 3) {
+          shifted[i] = (src[i] ?? 0) - ox;
+          shifted[i + 1] = (src[i + 1] ?? 0) - oy;
+          shifted[i + 2] = (src[i + 2] ?? 0) - oz;
+        }
+        return { ...node, positions: shifted };
+      });
+      boundsMm = {
+        min: [boundsMm.min[0] - ox, boundsMm.min[1] - oy, boundsMm.min[2] - oz],
+        max: [boundsMm.max[0] - ox, boundsMm.max[1] - oy, boundsMm.max[2] - oz],
+      };
+    }
   }
 
   let triangleCount = 0;
@@ -1377,10 +1407,10 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
     boundsMm,
     triangleCount,
     vertexCount,
-    centered: shouldCenter && boundsMm !== null,
+    centered: rebased && boundsMm !== null,
     facts: {
       detail,
-      centered: shouldCenter && boundsMm !== null,
+      centered: rebased && boundsMm !== null,
       originMm,
       sourceFrame: nodes.length === 0 ? "empty" : typeDefinitions === 0 ? "model" : typeDefinitions === nodes.length ? "part-type-local" : "mixed",
       included: included.read(),

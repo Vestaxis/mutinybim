@@ -153,7 +153,7 @@ export type KindSolidShape =
   /** Several upright prisms as one body (a wall left in blocks round its openings, a stepped footing). A tilted bottom or top is a sloped plane through `z0` / `z1` (a pitched roof). */
   | { readonly form: "prisms"; readonly blocks: readonly { readonly outline: readonly Vec2[]; readonly z0: number; readonly z1: number; readonly tilt0?: Tilt; readonly tilt1?: Tilt }[]; readonly category: ViewCategory; readonly role: KindSolidRole }
   /** An indexed triangle mesh in world millimetres (`positionsMm`: flat `[x0, y0, z0, ...]`, `indices`: triangle triples). */
-  | { readonly form: "mesh"; readonly positionsMm: readonly number[]; readonly indices: readonly number[]; readonly category: ViewCategory; readonly role: KindSolidRole }
+  | { readonly form: "mesh"; readonly positionsMm: ArrayLike<number>; readonly indices: ArrayLike<number>; readonly category: ViewCategory; readonly role: KindSolidRole }
   /** One or more circular-section 3D paths with optional corner fillets, in world millimetres. */
   | { readonly form: "swept_disk"; readonly paths: readonly SweptDiskPath[]; readonly radialSegments?: number; readonly category: ViewCategory; readonly role: KindSolidRole };
 
@@ -210,6 +210,8 @@ export interface KindSolidContext {
    * Absent: the body is for a view.
    */
   readonly whole?: boolean;
+  /** Optional level of detail hint (`coarse` omits fine detail such as tendons/fasteners in corridor overviews). */
+  readonly detail?: "coarse" | "medium" | "fine";
 }
 
 /** A record's body, or null when this one has none (a zero-length run). */

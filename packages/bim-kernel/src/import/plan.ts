@@ -275,6 +275,16 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
   }
   chosen.sort((a, b) => (a.choice.rule.order ?? 10) - (b.choice.rule.order ?? 10));
 
+  const fallbackRulesByEntity = new Map<string, ImportRuleDef[]>();
+  for (const rule of rules) {
+    if (!rule.fallbackForEntities?.length) continue;
+    for (const ent of rule.fallbackForEntities) {
+      const list = fallbackRulesByEntity.get(ent) ?? [];
+      list.push(rule);
+      fallbackRulesByEntity.set(ent, list);
+    }
+  }
+
   for (const { product, choice } of chosen) {
     const { cls } = choice;
     const ctx: ImportRuleContext = {
@@ -308,6 +318,24 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     } catch (err) {
       console.error("[bim-kernel/import] an import rule threw; the product stays linked", { rule: choice.rule.id, entity: product.entity, sourceId: product.sourceId, err });
       result = { ok: false as const, reason: `the ${choice.rule.label.toLowerCase()} rule failed on it` };
+    }
+    if (!result.ok) {
+      const primaryReason = result.reason;
+      const fallbacks = fallbackRulesByEntity.get(product.entity);
+      if (fallbacks) {
+        for (const fb of fallbacks) {
+          if (fb.canFallback && !fb.canFallback(product, primaryReason, source)) continue;
+          try {
+            const fbRes = fb.convert(product, ctx);
+            if (fbRes.ok) {
+              result = fbRes;
+              break;
+            }
+          } catch {
+            // Keep original refusal reason if fallback throws.
+          }
+        }
+      }
     }
     if (!result.ok) {
       stay(cls.id, cls.id, cls.label, result.reason);

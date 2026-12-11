@@ -1,4 +1,5 @@
 import type { Quantity, UnitFor } from "@permitzip/bim-units";
+import type { Alignment3dSpec } from "../math/alignment-3d";
 import type { BimElement, ElementId, ParamValue, Vec2 } from "../types";
 import type { VerticalJustification } from "../placement/geometric";
 
@@ -42,6 +43,22 @@ export interface ImportExtrusion {
  */
 export const OUTLINE_WITH_HOLES = "an outline with holes";
 
+/**
+ * `ImportGeometry.unread` for a shape read as an exact triangulated mesh (`meshes`). Building rules that require
+ * parametric extrusions continue to decline it, while mesh-capable infrastructure/bridge rules consume `meshes`.
+ */
+export const MESH_GEOMETRY = "a mesh";
+
+/** One triangulated mesh read from IfcTriangulatedFaceSet, IfcTriangulatedIrregularNetwork, IfcPolygonalFaceSet, or IfcFacetedBrep (world mm). */
+export interface ImportMesh {
+  /** Flat world-millimetre vertex coordinates `[x0, y0, z0, ...]`. */
+  readonly positionsMm: ArrayLike<number>;
+  /** Triangle index triples `[i0, i1, i2, ...]` (0-based into `positionsMm`). */
+  readonly indices: ArrayLike<number>;
+  /** True when the source IFC representation is a closed solid shell. */
+  readonly closed?: boolean;
+}
+
 /** One circular-section 3D swept path read from an IfcSweptDiskSolid or IfcSweptDiskSolidPolygonal (world mm). */
 export interface ImportSweptDisk {
   /** Ordered 3D centerline vertices in world millimetres. */
@@ -61,6 +78,8 @@ export interface ImportGeometry {
   readonly extrusions: readonly ImportExtrusion[];
   /** Circular-section 3D swept paths (IfcSweptDiskSolid / IfcSweptDiskSolidPolygonal), in world millimetres. */
   readonly sweptDisks?: readonly ImportSweptDisk[];
+  /** Triangulated meshes read from IfcTriangulatedFaceSet / IfcTriangulatedIrregularNetwork / IfcPolygonalFaceSet / IfcFacetedBrep (world mm). */
+  readonly meshes?: readonly ImportMesh[];
   /** World box of everything it read (extrusions, swept disks, boxes, mapped shapes). Null: no shape it could read. */
   readonly bounds: { readonly min: ImportPoint; readonly max: ImportPoint } | null;
   /** Why the shape couldn't be read exactly ("a curved surface", "a boolean cut"), when it couldn't. */
@@ -197,6 +216,8 @@ export interface ImportProduct {
   /** Groups it is assigned to (distribution systems), by `sourceId`. */
   readonly groupIds: readonly string[];
   readonly geometry: ImportGeometry;
+  /** Semantic 3D alignment definition read from IFC 4.3 `IfcAlignment` (horizontal, vertical, cant). */
+  readonly alignment?: Alignment3dSpec;
   /** Its own placement. Absent or null: the reader can't say (placed on a grid or an alignment). */
   readonly placement?: ImportPlacement | null;
   /**
@@ -252,6 +273,8 @@ export interface ImportStorey {
   readonly name: string;
   /** Floor elevation in the host frame, mm. */
   readonly elevationMm: number;
+  /** Set when synthesized from an IFC 4.3 infrastructure facility container (e.g. `IFCBRIDGEPART`, `IFCRAILWAYPART`). */
+  readonly facilityKind?: string;
 }
 
 /**
