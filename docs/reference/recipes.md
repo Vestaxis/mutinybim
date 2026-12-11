@@ -638,3 +638,31 @@ Author trade-neutral `PerformanceCurve` maps (`table_lookup`, `table_lookup_nd`,
 3. Model multi-section assemblies (AHUs, rooftop units, chiller skids, switchgear lineups) via `PartTypeDefinition.sections`: ordered `PartSection` entries (`id`, `name`, `role`, `order`, `quantity`, `partTypeId`, `connectorIds`, `classification`, `params`, `curves`, `scheduleKey`). Kernel `partTypeIssues` validates connector bindings and curve math, `partSectionBomLines` projects sub-component BOM rollups, and `partTypeProtocolFeatures` automatically advertises `parts:sections_1`.
 
 Uses: `parts.part`, `ctx.parts.define`
+
+## Modular HVAC/hydronic equipment, live schematics, EnergyPlus loops & cut-sheet checks
+
+Task: modular hvac hydronic schematic airloop plantloop cut sheet
+
+Compose modular air-handling & hydronic plant equipment with ordered `sections` + `sectionLinks`, wire equipment logically with `mechanical.linkSystems`, open live `hvac_system_schematic` / `hydronic_schematic` cutaway views, compile real EnergyPlus `AirLoopHVAC` / `PlantLoop` topology, and verify cut-sheet curves.
+
+1. Author reusable project operating schedules and performance curves with `thermal.upsertSchedule(ctx, schedule)` and `thermal.upsertCurve(ctx, key, curve, name)` so equipment part types can reference them cleanly by key.
+2. Author composable `PartTypeDefinition.sections` (e.g. `intake`, `heat_recovery`, `filter`, `cooling_coil`, `heating_coil`, `fan`, `evaporator`, `compressor`, `condenser`) and `sectionLinks` (`flow`, `return`, `thermal_coupling`, `control`) for modular DOAS/AHU and chiller/boiler equipment.
+3. Connect central plant or pre-conditioning equipment to downstream units in one line with `mechanical.linkSystems(ctx, { sourceId, sourcePort, members, description, design })` (`adapter: "mechanical"`).
+4. Create live cutaway engineering diagrams via `mechanical.createSchematicView(ctx, { kind: "hvac_system_schematic" | "hydronic_schematic", showInternalSections: true, showControls: true })`.
+5. Verify every authored curve against structural bounds, monotonicity, and rated/part-load operating points with `thermal.verifyEquipmentCutSheet(ctx, partTypeId, checkPoints?)`, then compile real EnergyPlus `AirLoopHVAC` and `PlantLoop` topology with `thermal.compileEpJson(ctx, { hvacMode: "auto" })`.
+
+Uses: `thermal.upsertSchedule`, `thermal.upsertCurve`, `thermal.listPerformanceData`, `thermal.verifyEquipmentCutSheet`, `thermal.compileEpJson`, `mechanical.linkSystems`, `mechanical.createSchematicView`
+
+## Annual 8,760-hr EPW compilation & live ScenarioOverlay comparison
+
+Task: annual epw weather scenario overlay compare eui payback
+
+Select an offline ASHRAE climate-zone EPW weather station, compile an annual 8,760-hr EnergyPlus RunPeriod with monthly meters, compare N pure-model `ScenarioOverlay` design alternatives (UA, WWR, peak loads, EUI, energy cost savings, payback), and apply the winning option undoably.
+
+1. Inspect built-in offline ASHRAE 169 starter stations with `thermal.listWeatherStations()` (1A Miami through 6A Minneapolis).
+2. Compile an annual 8,760-hr EnergyPlus 26.1 epJSON RunPeriod with `thermal.compileEpJson(ctx, { hvacMode: "auto", annual: { weatherRef: "4A" } })` (or queue a full worker run via `thermal.runEnergyPlus(ctx, { hvacMode: "auto", annual: true })`).
+3. Define one or more `ScenarioOverlay` alternatives using explicit `overrides` or concise `selectors` (`where: { kind, typeId, classId, spaceUse }`) for glazing U/SHGC, wall assemblies, LPD, or setpoints.
+4. Run `thermal.compareScenarios(ctx, scenarios, { scenarioCapexUsd })` synchronously without mutating the model to rank options by Site EUI and annual energy cost savings.
+5. Commit the chosen alternative through undoable kernel commands via `thermal.applyScenario(ctx, winner)`.
+
+Uses: `thermal.listWeatherStations`, `thermal.compileEpJson`, `thermal.runEnergyPlus`, `thermal.compareScenarios`, `thermal.applyScenario`

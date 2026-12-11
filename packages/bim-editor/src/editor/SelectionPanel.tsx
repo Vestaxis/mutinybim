@@ -272,7 +272,16 @@ export function SelectionPanel({
         />
       )}
       {view && session && <WhySection model={view} elementId={el.id} canEdit={canEdit} blockedReason={INSPECTOR_BLOCKED} actorName={session.actorName()} submit={(c) => session.submitCommand(c)} />}
-      {view && el.kind === 'space' ? <SpaceBoundaryProperties model={view} spaceId={el.id} onSelectElement={session ? (id) => void session.selectElement(id).catch((err: unknown) => console.error('[SelectionPanel] selecting a wall of the space failed', { id, err })) : undefined} /> : null}
+      {view && el.kind === 'space' ? (
+        <SpaceBoundaryProperties
+          model={view}
+          spaceId={el.id}
+          canEdit={canEdit}
+          blockedReason={INSPECTOR_BLOCKED}
+          onDispatch={session ? (c) => session.submitCommand(c) : undefined}
+          onSelectElement={session ? (id) => void session.selectElement(id).catch((err: unknown) => console.error('[SelectionPanel] selecting a wall of the space failed', { id, err })) : undefined}
+        />
+      ) : null}
       {selection.element.kind === 'tap' && <p className="min-w-0 break-words whitespace-normal text-xs text-muted-foreground">Drag it in the view to slide the branch along the trunk.</p>}
       {selection.element.kind === 'duct_segment' && selection.element.profile.shape === 'rect' && (
         <ResizeForm key={selection.element.id + selection.element.version} element={selection.element} onResize={onResize} canEdit={canEdit} />

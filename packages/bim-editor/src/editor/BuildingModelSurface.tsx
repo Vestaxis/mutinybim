@@ -3818,6 +3818,9 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
             onOpenView: (id: string) => openItem({ kind: 'view', id }, 'model'),
             onClose: () => setOpenRail(null),
             projectId,
+            canEdit,
+            blockedReason: editBlocked,
+            onCommand: submitWithUndo,
           },
         }
       : null,

@@ -118,8 +118,8 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Connector end types | 4 |
 | Connector faces | 1 |
 | Design limit defaults | 1 |
-| Diagram graphs | 1 |
-| Diagram layouts | 1 |
+| Diagram graphs | 3 |
+| Diagram layouts | 3 |
 | Disciplines | 1 |
 | Element kinds | 5 |
 | Field providers | 2 |
@@ -130,11 +130,13 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Load sections | 1 |
 | Measure rules | 1 |
 | Network adapters | 1 |
+| Network couplings | 3 |
 | Outdoor-air readers | 1 |
 | Pack reads | 2 |
 | Parameter sets | 1 |
 | Pressure targets | 1 |
 | Route constraints | 3 |
+| Schematic role glyphs | 32 |
 | Service inline codes | 8 |
 | Services | 13 |
 | Space-use rate values | 20 |

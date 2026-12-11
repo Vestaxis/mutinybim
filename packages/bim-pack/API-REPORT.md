@@ -83,6 +83,7 @@ Contract version: **1.14.0**
 | `kernel.rating_kind` | 1 | Assembly rating kinds |
 | `kernel.requirements_source` | 1 | Requirements sources |
 | `kernel.route_constraint` | 1 | Route constraints |
+| `kernel.schematic_role_glyph` | 1 | Schematic role glyphs |
 | `kernel.serves_rule` | 1 | Serves relationships |
 | `kernel.service` | 1 | Services |
 | `kernel.service_line_code` | 1 | Service inline codes |

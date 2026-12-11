@@ -24,6 +24,7 @@ import {
   withUpgradePolicy,
   type Command,
   type ModelState,
+  type PartTypeDefinition,
   type Revision,
   type RunSize,
   type TagSpec,
@@ -5999,6 +6000,289 @@ function buildShowcase(modelId: string): ModelState {
   // Assign Building B Data Hall MEP segments to Phase 2B stage, then derive Campus 4D / 5D / BEP sheets
   // from the live Showcase model state, and finally enable strict provenance governance out of the box.
   m = runCmds(m, assignDataHallMepStageCommands(m));
+
+  // =========================================================================
+  // WAVE 3 — Project Operating Schedule, Shared Performance Curve, Composable
+  //          Modular HVAC/Hydronic Sections, Mechanical Logical Link & Live
+  //          HVAC System Schematic View (seeded after Data Hall, before strict
+  //          provenance lock)
+  // =========================================================================
+  const wave3PartTypeSaves: Array<{ readonly typeId: string; readonly definition: PartTypeDefinition }> = [];
+  const rtuTypeEl = m.elements[SHOWCASE_RTU.id];
+  if (rtuTypeEl?.kind === "part_type") {
+    wave3PartTypeSaves.push({
+      typeId: SHOWCASE_RTU.id,
+      definition: {
+        ...rtuTypeEl.definition,
+        scheduleKey: "occ_showcase_office",
+        sections: [
+          { id: "intake", name: "OA / Return Mixing", role: "intake", order: 0, connectorIds: ["return"] },
+          { id: "heat_recovery", name: "Enthalpy Recovery Wheel", role: "heat_recovery", order: 1, params: { sensibleEffectiveness: 0.72, latentEffectiveness: 0.65 } },
+          { id: "filter", name: "MERV-13 Filter Bank", role: "filter", order: 2, params: { merv: 13, cleanPdInWc: 0.35 } },
+          { id: "cooling_coil", name: "DX Cooling Coil", role: "cooling_coil", order: 3, params: { cooling_tons: 5 } },
+          { id: "heating_coil", name: "Gas Heating Section", role: "heating_coil", order: 4, params: { heating_mbh: 72 } },
+          {
+            id: "supply_fan",
+            name: "Supply Fan",
+            role: "fan",
+            order: 5,
+            connectorIds: ["supply"],
+            params: { supply_cfm: 2000, esp_in_wc: 1.0 },
+            curves: {
+              fan_power_fplr: {
+                kind: "cubic",
+                independentVar: "flow_fraction",
+                dependentVar: "power_fraction",
+                coefficients: [0.04, 0.16, 0.1, 0.7],
+                minX: 0.2,
+                maxX: 1.0,
+                minY: 0.05,
+                maxY: 1.1,
+              },
+            },
+          },
+        ],
+        sectionLinks: [
+          { id: "rtu-l1", from: { kind: "connector", connectorId: "return" }, to: { kind: "section", sectionId: "intake" }, kind: "return" },
+          { id: "rtu-l2", from: { kind: "section", sectionId: "intake" }, to: { kind: "section", sectionId: "heat_recovery" }, kind: "flow" },
+          { id: "rtu-l3", from: { kind: "section", sectionId: "heat_recovery" }, to: { kind: "section", sectionId: "filter" }, kind: "flow" },
+          { id: "rtu-l4", from: { kind: "section", sectionId: "filter" }, to: { kind: "section", sectionId: "cooling_coil" }, kind: "flow" },
+          { id: "rtu-l5", from: { kind: "section", sectionId: "cooling_coil" }, to: { kind: "section", sectionId: "heating_coil" }, kind: "flow" },
+          { id: "rtu-l6", from: { kind: "section", sectionId: "heating_coil" }, to: { kind: "section", sectionId: "supply_fan" }, kind: "flow" },
+          { id: "rtu-l7", from: { kind: "section", sectionId: "supply_fan" }, to: { kind: "connector", connectorId: "supply" }, kind: "flow" },
+        ],
+        schematic: { mode: "auto" },
+      },
+    });
+  }
+  const chillerTypeEl = m.elements["showcase:dc-chiller-air@1"];
+  if (chillerTypeEl?.kind === "part_type") {
+    wave3PartTypeSaves.push({
+      typeId: "showcase:dc-chiller-air@1",
+      definition: {
+        ...chillerTypeEl.definition,
+        scheduleKey: "occ_showcase_office",
+        curves: { eir_fplr: "chiller_eir_fplr_showcase" },
+        sections: [
+          { id: "evap", name: "Evaporator Barrel", role: "evaporator", order: 0, params: { cooling_tons: 250, flow_gpm: 600 } },
+          { id: "comp", name: "Magnetic-Bearing Compressor", role: "compressor", order: 1, curves: { eir_fplr: "chiller_eir_fplr_showcase" } },
+          { id: "cond", name: "V-Bank Condenser Coil", role: "condenser", order: 2 },
+        ],
+        sectionLinks: [
+          { id: "ch-l1", from: { kind: "section", sectionId: "evap" }, to: { kind: "section", sectionId: "comp" }, kind: "flow" },
+          { id: "ch-l2", from: { kind: "section", sectionId: "comp" }, to: { kind: "section", sectionId: "cond" }, kind: "thermal_coupling" },
+        ],
+        schematic: { mode: "auto" },
+      },
+    });
+  }
+  const crahTypeEl = m.elements["showcase:dc-crah-unit@1"];
+  if (crahTypeEl?.kind === "part_type") {
+    wave3PartTypeSaves.push({
+      typeId: "showcase:dc-crah-unit@1",
+      definition: {
+        ...crahTypeEl.definition,
+        scheduleKey: "occ_showcase_office",
+        sections: [
+          { id: "intake", name: "Return Air Plenum", role: "intake", order: 0 },
+          { id: "filter", name: "MERV-13 Filter Bank", role: "filter", order: 1, params: { merv: 13 } },
+          { id: "cooling_coil", name: "Chilled Water Coil", role: "cooling_coil", order: 2, params: { sensible_kw: 150 } },
+          { id: "supply_fan", name: "EC Plug Fan Array", role: "fan", order: 3, params: { supply_cfm: 24000 } },
+        ],
+        sectionLinks: [
+          { id: "crah-l1", from: { kind: "section", sectionId: "intake" }, to: { kind: "section", sectionId: "filter" }, kind: "flow" },
+          { id: "crah-l2", from: { kind: "section", sectionId: "filter" }, to: { kind: "section", sectionId: "cooling_coil" }, kind: "flow" },
+          { id: "crah-l3", from: { kind: "section", sectionId: "cooling_coil" }, to: { kind: "section", sectionId: "supply_fan" }, kind: "flow" },
+        ],
+        schematic: { mode: "auto" },
+      },
+    });
+  }
+
+  m = runCmds(m, [
+    {
+      type: "upsert_operating_schedule",
+      schedule: {
+        id: "occ_showcase_office",
+        name: "Showcase Office HVAC Occupancy",
+        valueType: "fraction",
+        description: "ASHRAE 90.1 commercial office occupancy and HVAC availability schedule.",
+        minValue: 0,
+        maxValue: 1,
+        rules: [
+          {
+            dayTypes: ["weekday", "summer_design_day", "winter_design_day"],
+            periods: [
+              { untilHour: 6, value: 0 },
+              { untilHour: 8, value: 0.2 },
+              { untilHour: 18, value: 1 },
+              { untilHour: 21, value: 0.25 },
+              { untilHour: 24, value: 0 },
+            ],
+          },
+          {
+            dayTypes: ["saturday"],
+            periods: [
+              { untilHour: 8, value: 0 },
+              { untilHour: 14, value: 0.35 },
+              { untilHour: 24, value: 0 },
+            ],
+          },
+          {
+            dayTypes: ["all_other_days"],
+            periods: [{ untilHour: 24, value: 0 }],
+          },
+        ],
+      },
+    },
+    {
+      type: "upsert_performance_curve",
+      key: "chiller_eir_fplr_showcase",
+      name: "Showcase Chiller EIR-f(PLR)",
+      curve: {
+        kind: "quadratic",
+        independentVar: "part_load_ratio",
+        dependentVar: "eir_fplr",
+        coefficients: [0.16, 0.34, 0.5],
+        minX: 0.1,
+        maxX: 1.0,
+        minY: 0.15,
+        maxY: 1.2,
+      },
+    },
+    ...(wave3PartTypeSaves.length > 0
+      ? [{ type: "save_part_types" as const, label: "Enrich Showcase HVAC equipment with composable sections and curves", types: wave3PartTypeSaves }]
+      : []),
+    ...(m.elements["dc-ch-1"] && m.elements["dc-crah-1"] && m.elements["dc-crah-2"]
+      ? [
+          {
+            type: "create_service_link" as const,
+            linkId: "mlink-ch1-chw-loop",
+            adapter: "mechanical",
+            sourceId: "dc-ch-1",
+            sourcePort: "chw_out",
+            role: "branch",
+            members: [
+              { elementId: "dc-crah-1", connector: "chw_in" },
+              { elementId: "dc-crah-2", connector: "chw_in" },
+            ],
+            description: "Primary CHW Loop — CH-1 to Data Hall CRAH-1 & CRAH-2",
+            design: {
+              mechanical: {
+                kind: "flow",
+                service: "chilled_water_supply",
+                flowGpm: 600,
+                pipeSize: '6" Sch 40',
+                label: "Primary",
+              },
+            },
+          },
+          {
+            type: "create_service_link" as const,
+            linkId: "mlink-ch1-chwr-loop",
+            adapter: "mechanical",
+            sourceId: "dc-crah-1",
+            sourcePort: "chw_out",
+            role: "branch",
+            members: [{ elementId: "dc-ch-1", connector: "chw_in" }],
+            description: "Primary CHWR Return — Data Hall 01 to CH-1",
+            design: {
+              mechanical: {
+                kind: "return",
+                service: "chilled_water_return",
+                flowGpm: 600,
+                pipeSize: '6" Sch 40',
+                label: "Primary",
+              },
+            },
+          },
+        ]
+      : []),
+    ...(m.elements["dc-ch-2"] && m.elements["dc-crah-3"] && m.elements["dc-crah-4"]
+      ? [
+          {
+            type: "create_service_link" as const,
+            linkId: "mlink-ch2-chw-loop",
+            adapter: "mechanical",
+            sourceId: "dc-ch-2",
+            sourcePort: "chw_out",
+            role: "branch",
+            members: [
+              { elementId: "dc-crah-3", connector: "chw_in" },
+              { elementId: "dc-crah-4", connector: "chw_in" },
+            ],
+            description: "Primary CHW Loop — CH-2 to Data Hall CRAH-3 & CRAH-4",
+            design: {
+              mechanical: {
+                kind: "flow",
+                service: "chilled_water_supply",
+                flowGpm: 600,
+                pipeSize: '6" Sch 40',
+                label: "Primary",
+              },
+            },
+          },
+          {
+            type: "create_service_link" as const,
+            linkId: "mlink-ch2-chwr-loop",
+            adapter: "mechanical",
+            sourceId: "dc-crah-3",
+            sourcePort: "chw_out",
+            role: "branch",
+            members: [{ elementId: "dc-ch-2", connector: "chw_in" }],
+            description: "Primary CHWR Return — Data Hall 02 to CH-2",
+            design: {
+              mechanical: {
+                kind: "return",
+                service: "chilled_water_return",
+                flowGpm: 600,
+                pipeSize: '6" Sch 40',
+                label: "Primary",
+              },
+            },
+          },
+        ]
+      : []),
+    {
+      type: "create_view",
+      viewId: "view-diag-hvac-system",
+      name: "HVAC System Schematic",
+      viewType: "detail",
+      props: {
+        discipline: "mechanical",
+        diagram: {
+          kind: "hvac_system_schematic",
+          hints: {
+            showInternalSections: true,
+            showControls: true,
+          },
+        },
+      },
+    },
+    // Wave 3 schematics print on their own mechanical sheet next to M-201's air schematic.
+    {
+      type: "create_view",
+      viewId: "view-diag-chw-hydronic",
+      name: "Chilled Water Hydronic Schematic",
+      viewType: "detail",
+      props: {
+        discipline: "mechanical",
+        diagram: { kind: "hydronic_schematic", hints: { showInternalSections: true, showControls: true } },
+      },
+    },
+    { type: "create_sheet", sheetId: "sheet-m202", number: "M-202", name: "HVAC SYSTEM & CHILLED WATER SCHEMATICS", discipline: "mechanical", group: "Mechanical", sortOrder: 403 },
+    { type: "place_viewport", viewportId: "vp-diag-hvac-system", sheetId: "sheet-m202", viewId: "view-diag-hvac-system", center: { x: 265, y: 315 } },
+    { type: "place_viewport", viewportId: "vp-diag-chw-hydronic", sheetId: "sheet-m202", viewId: "view-diag-chw-hydronic", center: { x: 645, y: 315 } },
+    // The campus 3D views were created before Building B existed: their crop boxes were fitted to
+    // Building A only and they showed no phase, so Building B (Phase 2 new construction) never drew.
+    { type: "set_view_properties", viewId: "view-3d-hero", props: { phaseId: "phase-2-data-center" } },
+    { type: "set_view_properties", viewId: "view-3d-data-center", props: { phaseId: "phase-2-data-center" } },
+    { type: "set_3d_crop_box", viewId: "view-3d-hero", box: { center: { x: 35500, y: 13000, z: 7000 }, halfSize: { x: 41000, y: 21000, z: 9000 }, rotationDeg: 0 } },
+    { type: "set_3d_crop_box", viewId: "view-3d-data-center", box: { center: { x: 52700, y: 12800, z: 7000 }, halfSize: { x: 22500, y: 18500, z: 9000 }, rotationDeg: 0 } },
+    { type: "set_3d_view_camera", viewId: "view-3d-hero", camera: { eye: { x: -18000, y: -52000, z: 46000 }, target: { x: 34000, y: 13000, z: 2000 }, up: { x: 0, y: 0, z: 1 }, fovDeg: 40, orthoHeightMm: 45000 } },
+    { type: "set_3d_view_camera", viewId: "view-3d-data-center", camera: { eye: { x: 30000, y: -30000, z: 30000 }, target: { x: 52700, y: 12800, z: 2000 }, up: { x: 0, y: 0, z: 1 }, fovDeg: 40, orthoHeightMm: 30000 } },
+  ]);
+
   m = runCmds(m, [
     ...activityMapShowcaseCommands(m),
     ...showcaseBudgetReview(m),
@@ -6145,5 +6429,6 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_part", partId: "showcase-folding-door-bollard", typeId: "civil-site-bollard", levelId: "L1",
       position: pt(foldingDoorAt.x + 330, foldingDoorAt.y + 550), mark: "FD-1 Bollard", discipline: "architecture" },
   ]);
+
   return m;
 }

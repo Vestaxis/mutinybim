@@ -26,7 +26,8 @@ import { BUILTIN_CONNECTOR_IDS, BUILTIN_SYSTEM_KIND_IDS } from "./services/built
 import { isRegistryIdShape, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "./ids";
 import { GEOMETRY_PART_MECHANISM_1_FEATURE, partModelSchemaVersion } from "./part-model/schema-3";
 import { PARTS_POSITION_VALUES_FEATURE } from "./part-model/clearance";
-import { PARTS_SECTIONS_FEATURE, partSectionCurveRefSchema, partSectionIssues, partSectionSchema } from "./part-model/sections";
+import { PARTS_SECTIONS_FEATURE, partSectionCurveRefSchema, partSectionIssues, partSectionLinkSchema, partSectionLinksIssues, partSectionSchema } from "./part-model/sections";
+import { PARTS_SCHEMATIC_FEATURE, partSchematicIssues, partSchematicSchema } from "./part-model/schematic";
 
 export { dimSchema, type Dim };
 
@@ -432,6 +433,10 @@ export const partTypeDefinitionSchema = z.object({
   positions: partPositionsSchema.optional(),
   /** Ordered internal sections / sub-components along a flow or assembly path (`parts:sections_1`). */
   sections: z.array(partSectionSchema).max(64).optional(),
+  /** Directed internal links between external connectors and internal section ports (`parts:schematic_1`). */
+  sectionLinks: z.array(partSectionLinkSchema).max(128).optional(),
+  /** Schematic representation (auto-composed cutaway, custom primitives, or hybrid) and external port anchors (`parts:schematic_1`). */
+  schematic: partSchematicSchema.optional(),
   /** Named performance curves (inline `PerformanceCurve` or library key) owned by this part type. */
   curves: z.record(z.string().trim().min(1).max(64), partSectionCurveRefSchema).optional(),
   /** Optional operating schedule key referencing a library or model schedule. */
@@ -603,6 +608,8 @@ export function partTypeIssues(def: PartTypeDefinition, units?: UnitSystem): Par
     if (c.intake && c.domain !== "duct") issues.push({ field: c.id, message: `${c.label} isn't a duct opening, so it can't have a ${c.intake}` });
   }
   issues.push(...partSectionIssues(def.sections, connectorIds, def.curves));
+  issues.push(...partSectionLinksIssues(def.sections, def.sectionLinks, connectorIds));
+  issues.push(...partSchematicIssues(def.schematic, connectorIds));
   return issues;
 }
 
@@ -1512,6 +1519,13 @@ export function partTypeProtocolFeatures(def: PartTypeDefinition): string[] {
   if (def.positions?.some((p) => p.values !== undefined || p.sweep !== undefined)) out.push(PARTS_POSITION_VALUES_FEATURE);
   if ((def.sections && def.sections.length > 0) || (def.curves && Object.keys(def.curves).length > 0) || def.scheduleKey) {
     out.push(PARTS_SECTIONS_FEATURE);
+  }
+  if (
+    (def.sectionLinks && def.sectionLinks.length > 0) ||
+    def.schematic !== undefined ||
+    def.sections?.some((s) => s.schematic !== undefined || (s.ports && s.ports.length > 0))
+  ) {
+    out.push(PARTS_SCHEMATIC_FEATURE);
   }
   return out;
 }

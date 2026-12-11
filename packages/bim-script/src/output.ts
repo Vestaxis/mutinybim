@@ -77,7 +77,7 @@ export const MAX_SCRIPT_RENDERS = 6;
 /** At most this many file exports requested per run. */
 export const MAX_SCRIPT_EXPORTS = 6;
 /** At most this many host-executed external simulation / analysis requests in one script output. */
-export const MAX_SCRIPT_ANALYSES = 4;
+export const MAX_SCRIPT_ANALYSES = 8;
 
 /**
  * An external simulation / analysis run requested by a script (e.g. `engine: "energyplus_native"`).

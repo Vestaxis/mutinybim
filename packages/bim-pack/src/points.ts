@@ -36,7 +36,7 @@ import { CONNECTION_QUANTITY_CHECK_POINT, PIPE_RUN_CHECK_POINT, SERVES_RULE_POIN
 import { CLASSIFICATION_POINT, COST_SOURCE_POINT, MEASURE_RULE_POINT, KNOWN_COST_PARTIES } from "@permitzip/bim-kernel";
 import { REQUIREMENTS_SOURCE_CONTRACT, REQUIREMENTS_SOURCE_POINT, PROPOSER_POINT, DISCIPLINE_POINT, disciplineAncestors, disciplineDef } from "@permitzip/bim-kernel";
 import { z } from "zod";
-import { BLOCK_DEPENDENCY_POINT, BLOCK_HOP_POINT, BLOCK_TABLE_POINT, CHART_KIND_POINT, FIELD_RESOLVER_POINT, POSITION_POLICY_POINT, TAG_FIELD_ALIAS_POINT, TAG_STYLE_PRESET_POINT, tagStylePresets, COMMAND_POINT, DIAGRAM_GRAPH_POINT, FIELD_PROVIDER_POINT, FORM_SCHEDULE_POINT, OUTDOOR_AIR_READER_POINT, PRESSURE_TARGET_POINT, DRAWN_SOURCE_POINT, NETWORK_COUPLING_POINT } from "@permitzip/bim-kernel";
+import { BLOCK_DEPENDENCY_POINT, BLOCK_HOP_POINT, BLOCK_TABLE_POINT, CHART_KIND_POINT, FIELD_RESOLVER_POINT, POSITION_POLICY_POINT, SCHEMATIC_ROLE_GLYPH_POINT, TAG_FIELD_ALIAS_POINT, TAG_STYLE_PRESET_POINT, tagStylePresets, COMMAND_POINT, DIAGRAM_GRAPH_POINT, FIELD_PROVIDER_POINT, FORM_SCHEDULE_POINT, OUTDOOR_AIR_READER_POINT, PRESSURE_TARGET_POINT, DRAWN_SOURCE_POINT, NETWORK_COUPLING_POINT } from "@permitzip/bim-kernel";
 import { PART_TYPE_POINT } from "@permitzip/bim-kernel";
 import { ELEMENT_KIND_POINT, KERNEL_ELEMENT_KINDS, elementKindRowProblems } from "@permitzip/bim-kernel";
 import { CONNECTOR_END_TYPE_POINT, connectorEndTypeRowProblems } from "@permitzip/bim-kernel";
@@ -244,6 +244,7 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
   known(PRESSURE_TARGET_POINT, (items) => items.flatMap((r) => (isFunction(r.target) ? [] : [`pressure targets ${r.id} has no target`])), null),
   known(DRAWN_SOURCE_POINT, (items) => items.flatMap((r) => (isFunction(r.check) ? [] : [`drawn-source check ${r.id} has no check`])), null),
   known(NETWORK_COUPLING_POINT, (items) => items.flatMap((r) => (isFunction(r.couples) && isFunction(r.isOutlet) && (r.carry === undefined || isFunction(r.carry)) ? [] : [`network coupling ${r.id} needs couples and isOutlet`])), null),
+  known(SCHEMATIC_ROLE_GLYPH_POINT, (items) => items.flatMap((g) => (g.role.trim() && isFunction(g.render) ? [] : [`schematic role glyph ${g.role} needs role and render`])), null),
   known(FIELD_PROVIDER_POINT, (_items, set) => caught("Field providers", () => withPackSet(set, () => fieldProviderRegistry())), null),
   known(DIAGRAM_GRAPH_POINT, (items) => items.flatMap((d) => (isFunction(d.build) ? [] : [`diagram graph ${d.kind} has no build`])), null),
   known(BLOCK_HOP_POINT, (items) => items.flatMap((h) => (isFunction(h.target) ? [] : [`block hop ${h.id} has no target`])), null),

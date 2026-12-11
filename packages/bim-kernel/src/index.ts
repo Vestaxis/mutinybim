@@ -274,10 +274,14 @@ export * from "./drawing/scale-bar";
 export * from "./annotation/survey-primitives";
 // Async analysis-run metadata, deterministic fingerprinting, and O(touched) staleness (#306).
 export * from "./analysis";
+export * from "./analysis/weather-asset";
+export * from "./requirements/scenario";
 // Generic 1D/2D piecewise-linear lookup tables (`TableLookup`).
 export * from "./math/table-lookup";
 export * from "./performance";
 export * from "./part-model/sections";
+export * from "./part-model/schematic";
+export * from "./diagrams/schematic-glyphs";
 export * from "./drawing/reviewed-title-block";
 export * from "./drawing/audience-issue";
 export * from "./drawing/external-plot";

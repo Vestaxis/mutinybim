@@ -1,4 +1,5 @@
 import { paramValue, resolveConnectors } from "../parts";
+import { sectionFlowConnectedConnectors } from "../part-model/sections";
 import type { BimElement, ElementId, PartInstance } from "../types";
 import { partConnectionTypeLoad } from "../load-points/model";
 import { runEndOf } from "../requirements/anchor";
@@ -49,17 +50,31 @@ export function rederiveHosted(elements: Readonly<Elements>, f: RunFitting): Run
 }
 
 /**
- * An inline accessory part (meter, backflow preventer, regulator, interceptor):
- * its inlet and outlet on the same system are one path, so the pipe on either
- * side stays one system. Parts still never join two systems.
+ * Flow-through connectors on a part:
+ * 1. Any part declaring `sectionLinks` passes flow to same-`systemKind` external
+ *    connectors reachable through internal flow/return/bypass links (regardless
+ *    of category).
+ * 2. Legacy inline accessories (`pipe_accessory`) without `sectionLinks` pair
+ *    opposite `flowDirection` connectors on the same `systemKind`.
+ * Parts still never join two distinct systems together.
  */
 function inlineThrough(elements: Readonly<Elements>, part: PartInstance, connectorId: string): string[] {
   const type = elements[part.typeId];
-  if (type?.kind !== "part_type" || type.definition.category !== "pipe_accessory") return [];
-  // Which way flow goes through a connector doesn't depend on parameters: read the definition.
+  if (type?.kind !== "part_type") return [];
   const connectors = type.definition.connectors;
   const me = connectors.find((c) => c.id === connectorId);
-  if (!me?.flowDirection || me.flowDirection === "bidirectional") return [];
+  if (!me) return [];
+  if (type.definition.sectionLinks && type.definition.sectionLinks.length > 0) {
+    const reachable = new Set(sectionFlowConnectedConnectors(type.definition.sectionLinks, connectorId));
+    if (reachable.size > 0) {
+      return connectors
+        .filter((c) => c.id !== me.id && reachable.has(c.id) && c.systemKind === me.systemKind)
+        .map((c) => c.id);
+    }
+  }
+  if (type.definition.category !== "pipe_accessory") return [];
+  // Which way flow goes through a connector doesn't depend on parameters: read the definition.
+  if (!me.flowDirection || me.flowDirection === "bidirectional") return [];
   return connectors.filter((c) => c.id !== me.id && c.systemKind === me.systemKind && c.flowDirection !== undefined && c.flowDirection !== me.flowDirection).map((c) => c.id);
 }
 

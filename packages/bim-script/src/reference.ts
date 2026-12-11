@@ -113,10 +113,10 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "thermal.compileEpJson",
-    summary: "Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, virtual/open-to-below boundaries, and a capped report-safe summary.",
-    topics: ["thermal", "energyplus", "epjson", "compile", "envelope", "hvac", "loads", "thermal mass", "true north"],
+    summary: "Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, optional detailed `AirLoopHVAC`/`PlantLoop` topology (`hvacMode: \"auto\" | \"detailed\"`, `hvacOptions`), and offline 8,760-hr EPW RunPeriod synthesis (`annual: true | { weatherRef, beginMonth, beginDay, endMonth, endDay }`).",
+    topics: ["thermal", "energyplus", "epjson", "compile", "envelope", "hvac", "airloop", "plantloop", "hvacMode", "annual", "epw", "weather", "loads", "thermal mass", "true north"],
     signature: "compileEpJson(ctx: ScriptContext, spec?: CompileEpJsonSpec): CompileEpJsonResult",
-    example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const compiled = thermal.compileEpJson(ctx, { includeEpJson: false });\n    ctx.report("epJSON summary", { digest: compiled.summary.digest, valid: compiled.summary.valid, zones: compiled.summary.zoneNames.length, northAxisDeg: compiled.buildingNorthAxisDeg });\n  },\n});\n`,
+    example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const compiled = thermal.compileEpJson(ctx, { hvacMode: "auto", annual: { weatherRef: "4A" }, includeEpJson: false });\n    ctx.report("epJSON summary", { digest: compiled.summary.digest, valid: compiled.summary.valid, hvacTopology: compiled.summary.hvacTopology, annualRunPeriod: compiled.summary.annualRunPeriod });\n  },\n});\n`,
   },
   {
     name: "thermal.exportEpJson",
@@ -127,10 +127,76 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "thermal.runEnergyPlus",
-    summary: "Queue a host-executed native EnergyPlus 26.1 simulation (`engine: \"energyplus_native\"`) with design-day or weather-file run periods and optional approval-gated per-space load writeback (`calculationMethod: \"energyplus_native\"`).",
-    topics: ["thermal", "energyplus", "run", "simulate", "hvac", "loads", "cooling", "heating", "writeback", "design day", "epw", "weather"],
+    summary: "Queue a host-executed native EnergyPlus 26.1 simulation (`engine: \"energyplus_native\"`) with optional `hvacMode` (`\"ideal_loads\" | \"auto\" | \"detailed\"`), `annual: true`, design-day or weather-file run periods, and approval-gated per-space load writeback (`calculationMethod: \"energyplus_native\"`).",
+    topics: ["thermal", "energyplus", "run", "simulate", "hvac", "hvacMode", "annual", "loads", "cooling", "heating", "writeback", "design day", "epw", "weather"],
     signature: "runEnergyPlus(ctx: ScriptContext, spec?: RunEnergyPlusSpec): ScriptAnalysisRequest",
-    example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    thermal.runEnergyPlus(ctx, { label: "Peak cooling/heating sizing", designDayOnly: true, writeback: true });\n  },\n});\n`,
+    example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    thermal.runEnergyPlus(ctx, { label: "Annual detailed HVAC simulation", hvacMode: "auto", annual: true, writeback: false });\n  },\n});\n`,
+  },
+  {
+    name: "thermal.verifyEquipmentCutSheet",
+    summary: "Synchronously verify every `PerformanceCurve` authored on a `part_type` and its composable `sections` (structural validity, physical bounds, monotonicity, and optional manufacturer cut-sheet operating points).",
+    topics: ["thermal", "energyplus", "cut sheet", "verify", "curve", "performance curve", "chiller", "fan", "coil", "monotonic", "part_type", "sections"],
+    signature: "verifyEquipmentCutSheet(ctx: ScriptContext, partTypeId: string, checkPoints?: CutSheetCheckPointsInput): CutSheetVerificationResult",
+    example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const check = thermal.verifyEquipmentCutSheet(ctx, "showcase:dc-chiller-air@1");\n    ctx.report("Cut-sheet verification", { ok: check.ok, curvesEvaluated: check.curvesEvaluated, summary: check.summary });\n  },\n});\n`,
+  },
+  {
+    name: "thermal.listWeatherStations",
+    summary: "Return the 8 built-in offline ASHRAE 169 climate-zone EPW starter weather station descriptors (`ref`, `climateZone`, `city`, `region`, `wmoStation`, `latitudeDeg`, `longitudeDeg`).",
+    topics: ["thermal", "energyplus", "weather", "epw", "climate zone", "ashrae", "station", "annual", "offline"],
+    signature: "listWeatherStations(): readonly WeatherStationDescriptor[]",
+    example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    const stations = thermal.listWeatherStations();\n    ctx.report("Built-in EPW stations", { count: stations.length, zones: stations.map((s) => s.climateZone) });\n  },\n});\n`,
+  },
+  {
+    name: "thermal.compareScenarios",
+    summary: "Purely compare the working baseline model against N `ScenarioOverlay` design alternatives (envelope UA/WWR, peak cooling/heating loads, annual EUI, energy cost savings, quantity deltas, and optional simple payback) without mutating the model.",
+    topics: ["thermal", "energyplus", "scenario", "ScenarioOverlay", "compare", "eui", "payback", "alternatives", "what-if", "envelope", "annual"],
+    signature: "compareScenarios(ctx: ScriptContext, scenarios: readonly ScenarioOverlay[], opts?: CompareScenariosOptions): ScenarioComparisonReport",
+    example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const report = thermal.compareScenarios(ctx, [{ scenario: { id: "high-perf-glass", label: "Triple Low-E Glazing", kind: "alternative" }, selectors: [{ where: { kind: "opening" }, values: { "architecture.thermal_transmittance": 1.25, "architecture.shgc": 0.24 } }] }]);\n    ctx.report("Scenario EUI ranking", { rankedByEui: report.rankedByEui, scenarios: report.scenarios.map((s) => ({ id: s.id, euiDelta: s.siteEuiDeltaKbtuPerFt2Yr, savingsUsd: s.annualEnergyCostSavingsUsd })) });\n  },\n});\n`,
+  },
+  {
+    name: "thermal.applyScenario",
+    summary: "Translate a chosen `ScenarioOverlay` into undoable kernel edits via `buildApplyScenarioCommands` and queue every step onto `ctx.edit(...)`.",
+    topics: ["thermal", "energyplus", "scenario", "ScenarioOverlay", "apply", "undoable", "alternative", "what-if"],
+    signature: "applyScenario(ctx: ScriptContext, overlay: ScenarioOverlay): ApplyScenarioResult",
+    example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const applied = thermal.applyScenario(ctx, { scenario: { id: "high-perf-glass", label: "Triple Low-E Glazing", kind: "alternative" }, selectors: [{ where: { kind: "opening" }, values: { "architecture.thermal_transmittance": 1.25, "architecture.shgc": 0.24 } }] });\n    ctx.report("Applied scenario", applied);\n  },\n});\n`,
+  },
+  {
+    name: "thermal.upsertSchedule",
+    summary: "Save or update a project-embedded `OperatingSchedule` on `organizationOf(model)` via `upsert_operating_schedule` through `ctx.edit(...)`.",
+    topics: ["thermal", "energyplus", "schedule", "OperatingSchedule", "upsert", "occupancy", "availability", "organization"],
+    signature: "upsertSchedule(ctx: ScriptContext, schedule: OperatingSchedule): UpsertScheduleResult",
+    example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    thermal.upsertSchedule(ctx, { id: "occ_office", name: "Office Occupancy", valueType: "fraction", rules: [{ dayTypes: ["weekday"], periods: [{ untilHour: 8, value: 0 }, { untilHour: 18, value: 1 }, { untilHour: 24, value: 0 }] }, { dayTypes: ["all_other_days"], periods: [{ untilHour: 24, value: 0 }] }] });\n  },\n});\n`,
+  },
+  {
+    name: "thermal.upsertCurve",
+    summary: "Save or update a project-embedded shared `PerformanceCurve` on `organizationOf(model)` via `upsert_performance_curve` through `ctx.edit(...)`.",
+    topics: ["thermal", "energyplus", "curve", "PerformanceCurve", "upsert", "quadratic", "cubic", "biquadratic", "table_lookup", "organization"],
+    signature: "upsertCurve(ctx: ScriptContext, key: string, curve: PerformanceCurve, name?: string): UpsertCurveResult",
+    example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    thermal.upsertCurve(ctx, "chiller_eir_fplr", { kind: "quadratic", independentVar: "part_load_ratio", dependentVar: "eir_fplr", coefficients: [0.16, 0.34, 0.5], minX: 0.1, maxX: 1.0 }, "Chiller EIR-f(PLR)");\n  },\n});\n`,
+  },
+  {
+    name: "thermal.listPerformanceData",
+    summary: "Read all project-embedded `OperatingSchedule` and `PerformanceCurve` records stored on `organizationOf(model)` in deterministic key order.",
+    topics: ["thermal", "energyplus", "schedule", "curve", "performance", "list", "organization", "OperatingSchedule", "PerformanceCurve"],
+    signature: "listPerformanceData(ctx: ScriptContext): PerformanceDataSummary",
+    example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const data = thermal.listPerformanceData(ctx);\n    ctx.report("Performance data", { schedules: data.schedules.map((s) => s.key), curves: data.curves.map((c) => c.key) });\n  },\n});\n`,
+  },
+];
+
+const EXTRA_MECHANICAL_ENTRIES: readonly KitEntry[] = [
+  {
+    name: "mechanical.linkSystems",
+    summary: "Queue a logical or control mechanical `create_service_link` (`adapter: \"mechanical\"`) connecting upstream equipment (DOAS, Chiller, Boiler, BMS Controller) to downstream equipment (AHU coils, VAV reheat, terminals) with optional `sourcePort`, `role`, and `design` metadata.",
+    topics: ["mechanical", "hvac", "link", "service_link", "doas", "ahu", "chiller", "boiler", "bms", "controls", "hydronic", "schematic", "topology", "coupling"],
+    signature: "linkSystems(ctx: ScriptContext, spec: LinkMechanicalSystemsSpec): LinkMechanicalSystemsResult",
+    example: `import { defineScript, mechanical } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    mechanical.linkSystems(ctx, { sourceId: "ch-1", sourcePort: "chw_out", members: [{ elementId: "ahu-1", connector: "chw_in" }], description: "Primary CHW feed", design: { kind: "flow", service: "chilled_water_supply", flowGpm: 120, label: "CWS" } });\n  },\n});\n`,
+  },
+  {
+    name: "mechanical.createSchematicView",
+    summary: "Create a live composable mechanical schematic view (`\"hydronic_schematic\"` or `\"hvac_system_schematic\"`) via `create_view` with `showInternalSections`, `showControls`, and `systemScope` diagram hints.",
+    topics: ["mechanical", "hvac", "schematic", "diagram", "hydronic_schematic", "hvac_system_schematic", "cutaway", "sections", "controls", "view"],
+    signature: "createSchematicView(ctx: ScriptContext, spec: CreateMechanicalSchematicViewSpec): CreateMechanicalSchematicViewResult",
+    example: `import { defineScript, mechanical } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    mechanical.createSchematicView(ctx, { kind: "hvac_system_schematic", name: "HVAC System Schematic", showInternalSections: true, showControls: true });\n  },\n});\n`,
   },
 ];
 
@@ -138,8 +204,93 @@ export const KIT_ENTRIES: readonly KitEntry[] = [
   ...BASE_KIT_ENTRIES.map((e) => UPDATED_ENTRY_OVERRIDES.get(e.name) ?? e),
   ...EXTRA_PLUMBING_ENTRIES,
   ...EXTRA_BUILDING_ENTRIES,
+  ...EXTRA_MECHANICAL_ENTRIES,
   ...EXTRA_THERMAL_ENTRIES,
 ];
+
+const MODULAR_HVAC_SCHEMATICS_AND_TOPOLOGY_RECIPE: KitRecipe = {
+  name: "Modular HVAC/hydronic equipment, live schematics, EnergyPlus loops & cut-sheet checks",
+  task: "modular hvac hydronic schematic airloop plantloop cut sheet",
+  summary: "Compose modular air-handling & hydronic plant equipment with ordered `sections` + `sectionLinks`, wire equipment logically with `mechanical.linkSystems`, open live `hvac_system_schematic` / `hydronic_schematic` cutaway views, compile real EnergyPlus `AirLoopHVAC` / `PlantLoop` topology, and verify cut-sheet curves.",
+  steps: [
+    "Author reusable project operating schedules and performance curves with `thermal.upsertSchedule(ctx, schedule)` and `thermal.upsertCurve(ctx, key, curve, name)` so equipment part types can reference them cleanly by key.",
+    "Author composable `PartTypeDefinition.sections` (e.g. `intake`, `heat_recovery`, `filter`, `cooling_coil`, `heating_coil`, `fan`, `evaporator`, `compressor`, `condenser`) and `sectionLinks` (`flow`, `return`, `thermal_coupling`, `control`) for modular DOAS/AHU and chiller/boiler equipment.",
+    "Connect central plant or pre-conditioning equipment to downstream units in one line with `mechanical.linkSystems(ctx, { sourceId, sourcePort, members, description, design })` (`adapter: \"mechanical\"`).",
+    "Create live cutaway engineering diagrams via `mechanical.createSchematicView(ctx, { kind: \"hvac_system_schematic\" | \"hydronic_schematic\", showInternalSections: true, showControls: true })`.",
+    "Verify every authored curve against structural bounds, monotonicity, and rated/part-load operating points with `thermal.verifyEquipmentCutSheet(ctx, partTypeId, checkPoints?)`, then compile real EnergyPlus `AirLoopHVAC` and `PlantLoop` topology with `thermal.compileEpJson(ctx, { hvacMode: \"auto\" })`.",
+  ],
+  uses: [
+    "thermal.upsertSchedule",
+    "thermal.upsertCurve",
+    "thermal.listPerformanceData",
+    "thermal.verifyEquipmentCutSheet",
+    "thermal.compileEpJson",
+    "mechanical.linkSystems",
+    "mechanical.createSchematicView",
+  ],
+  topics: [
+    "hvac",
+    "hydronic",
+    "modular",
+    "composable",
+    "sections",
+    "sectionLinks",
+    "schematic",
+    "hvac_system_schematic",
+    "hydronic_schematic",
+    "linkSystems",
+    "createSchematicView",
+    "AirLoopHVAC",
+    "PlantLoop",
+    "hvacMode",
+    "cut sheet",
+    "verifyEquipmentCutSheet",
+    "energyplus",
+    "chiller",
+    "doas",
+    "ahu",
+  ],
+  example: `import { defineScript, mechanical, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    thermal.upsertCurve(ctx, "chiller_eir_fplr", { kind: "quadratic", independentVar: "part_load_ratio", dependentVar: "eir_fplr", coefficients: [0.16, 0.34, 0.5], minX: 0.1, maxX: 1.0 }, "Chiller EIR-f(PLR)");\n    mechanical.linkSystems(ctx, { sourceId: "dc-ch-1", sourcePort: "chw_out", members: [{ elementId: "dc-crah-1", connector: "chw_in" }], description: "Primary CHW Loop", design: { kind: "flow", service: "chilled_water_supply", flowGpm: 600, label: "6\\" CWS" } });\n    mechanical.createSchematicView(ctx, { kind: "hvac_system_schematic", name: "HVAC System Schematic", showInternalSections: true, showControls: true });\n    const cutSheet = thermal.verifyEquipmentCutSheet(ctx, "showcase:dc-chiller-air@1");\n    const compiled = thermal.compileEpJson(ctx, { hvacMode: "auto", includeEpJson: false });\n    ctx.report("HVAC topology & cut-sheet", { cutSheetOk: cutSheet.ok, hvacTopology: compiled.summary.hvacTopology, valid: compiled.summary.valid });\n  },\n});\n`,
+};
+
+const ANNUAL_EPW_AND_SCENARIO_COMPARISON_RECIPE: KitRecipe = {
+  name: "Annual 8,760-hr EPW compilation & live ScenarioOverlay comparison",
+  task: "annual epw weather scenario overlay compare eui payback",
+  summary: "Select an offline ASHRAE climate-zone EPW weather station, compile an annual 8,760-hr EnergyPlus RunPeriod with monthly meters, compare N pure-model `ScenarioOverlay` design alternatives (UA, WWR, peak loads, EUI, energy cost savings, payback), and apply the winning option undoably.",
+  steps: [
+    "Inspect built-in offline ASHRAE 169 starter stations with `thermal.listWeatherStations()` (1A Miami through 6A Minneapolis).",
+    "Compile an annual 8,760-hr EnergyPlus 26.1 epJSON RunPeriod with `thermal.compileEpJson(ctx, { hvacMode: \"auto\", annual: { weatherRef: \"4A\" } })` (or queue a full worker run via `thermal.runEnergyPlus(ctx, { hvacMode: \"auto\", annual: true })`).",
+    "Define one or more `ScenarioOverlay` alternatives using explicit `overrides` or concise `selectors` (`where: { kind, typeId, classId, spaceUse }`) for glazing U/SHGC, wall assemblies, LPD, or setpoints.",
+    "Run `thermal.compareScenarios(ctx, scenarios, { scenarioCapexUsd })` synchronously without mutating the model to rank options by Site EUI and annual energy cost savings.",
+    "Commit the chosen alternative through undoable kernel commands via `thermal.applyScenario(ctx, winner)`.",
+  ],
+  uses: [
+    "thermal.listWeatherStations",
+    "thermal.compileEpJson",
+    "thermal.runEnergyPlus",
+    "thermal.compareScenarios",
+    "thermal.applyScenario",
+  ],
+  topics: [
+    "annual",
+    "8760",
+    "epw",
+    "weather",
+    "climate zone",
+    "listWeatherStations",
+    "scenario",
+    "ScenarioOverlay",
+    "compareScenarios",
+    "applyScenario",
+    "eui",
+    "payback",
+    "energy cost",
+    "what-if",
+    "alternatives",
+    "energyplus",
+  ],
+  example: `import { defineScript, thermal, type ScenarioOverlay } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const stations = thermal.listWeatherStations();\n    const annual = thermal.compileEpJson(ctx, { hvacMode: "auto", annual: { weatherRef: "4A" }, includeEpJson: false });\n    const highPerfGlazing: ScenarioOverlay = {\n      scenario: { id: "triple-low-e", label: "Triple Low-E Glazing", kind: "alternative" },\n      selectors: [{ where: { kind: "opening" }, values: { "architecture.thermal_transmittance": 1.25, "architecture.shgc": 0.24 } }],\n    };\n    const comparison = thermal.compareScenarios(ctx, [highPerfGlazing], { scenarioCapexUsd: { "triple-low-e": 18000 } });\n    const applied = thermal.applyScenario(ctx, highPerfGlazing);\n    ctx.report("Annual & scenario study", { stations: stations.length, runPeriod: annual.summary.annualRunPeriod, rankedByEui: comparison.rankedByEui, appliedSteps: applied.appliedSteps });\n  },\n});\n`,
+};
 
 export { KIT_RECIPES, type KitEntry, type KitRecipe };
 
@@ -1006,6 +1157,16 @@ export function performanceCurvesAndSectionsRecipe(): KitRecipe {
   return PERFORMANCE_CURVES_AND_SECTIONS_RECIPE;
 }
 
+/** Composable modular HVAC/hydronic equipment, logical links, live schematics, real EnergyPlus loops, and cut-sheet verification. */
+export function modularHvacSchematicsRecipe(): KitRecipe {
+  return MODULAR_HVAC_SCHEMATICS_AND_TOPOLOGY_RECIPE;
+}
+
+/** Annual 8,760-hr EPW compilation and pure-model ScenarioOverlay comparison + undoable apply. */
+export function annualEpwAndScenariosRecipe(): KitRecipe {
+  return ANNUAL_EPW_AND_SCENARIO_COMPARISON_RECIPE;
+}
+
 /** Every recipe the kit serves, including kernel-generated recipes for active connector endTypes, service kinds, lockable categories, envelope/EnergyPlus inspection, and composable part performance. */
 export function allKitRecipes(): readonly KitRecipe[] {
   return [
@@ -1015,6 +1176,8 @@ export function allKitRecipes(): readonly KitRecipe[] {
     lockableCategoriesRecipe(),
     envelopeAndEnergyPlusRecipe(),
     performanceCurvesAndSectionsRecipe(),
+    modularHvacSchematicsRecipe(),
+    annualEpwAndScenariosRecipe(),
   ];
 }
 
@@ -3580,6 +3743,35 @@ export interface ScriptAnalysisRequest {
 }
 export type BuildingTerrain = "Country" | "Suburbs" | "City" | "Ocean" | "Urban";
 export type ThermalMassMode = "layered_mass" | "material_mass" | "composite_mass" | "no_mass" | "default";
+export type CompileEpJsonHvacMode = "ideal_loads" | "auto" | "detailed";
+export interface CompileEpJsonAnnualSpec {
+  readonly weatherRef?: string;
+  readonly beginMonth?: number;
+  readonly beginDay?: number;
+  readonly endMonth?: number;
+  readonly endDay?: number;
+}
+export interface HvacTopologyOptions {
+  readonly mode?: CompileEpJsonHvacMode;
+  readonly curveLibrary?: ReadonlyMap<string, PerformanceCurve> | Readonly<Record<string, PerformanceCurve>>;
+  readonly scheduleLibrary?: ReadonlyMap<string, OperatingSchedule> | Readonly<Record<string, OperatingSchedule>>;
+  readonly defaultSupplyAirTempC?: number;
+  readonly defaultDoasSupplyAirTempC?: number;
+  readonly defaultChwSupplyTempC?: number;
+  readonly defaultHwSupplyTempC?: number;
+  readonly defaultCwSupplyTempC?: number;
+  readonly includeIdealLoadsFallback?: boolean;
+}
+export interface HvacTopologySummary {
+  readonly mode: "detailed" | "hybrid" | "ideal_loads";
+  readonly airLoops: readonly Record<string, unknown>[];
+  readonly plantLoops: readonly Record<string, unknown>[];
+  readonly zoneEquipments: readonly Record<string, unknown>[];
+  readonly idealLoadsFallbackZones: readonly string[];
+  readonly compiledScheduleNames: readonly string[];
+  readonly compiledCurveNames: readonly string[];
+  readonly simulationControlOverrides: Readonly<Record<string, string>>;
+}
 export interface CompileEpJsonSpec {
   readonly version?: string;
   readonly terrain?: BuildingTerrain;
@@ -3588,6 +3780,9 @@ export interface CompileEpJsonSpec {
   readonly level?: string;
   readonly coolingSetpointC?: number;
   readonly heatingSetpointC?: number;
+  readonly hvacMode?: CompileEpJsonHvacMode;
+  readonly hvacOptions?: HvacTopologyOptions;
+  readonly annual?: boolean | CompileEpJsonAnnualSpec;
   readonly includeEpJson?: boolean;
   readonly maxAssemblies?: number;
   readonly maxWarnings?: number;
@@ -3616,6 +3811,15 @@ export interface CompileEpJsonSummary {
   readonly designDayIds: readonly string[];
   readonly totalSurfaceAssemblies: number;
   readonly truncatedAssemblies: boolean;
+  readonly hvacTopology?: HvacTopologySummary;
+  readonly annualRunPeriod?: {
+    readonly name: string;
+    readonly beginMonth: number;
+    readonly beginDay: number;
+    readonly endMonth: number;
+    readonly endDay: number;
+    readonly epwDigest?: string;
+  };
 }
 export interface CompileEpJsonResult {
   readonly epJson?: Record<string, unknown>;
@@ -3641,6 +3845,8 @@ export interface RunEnergyPlusSpec {
   readonly epwText?: string;
   readonly designDayOnly?: boolean;
   readonly runPeriod?: EnergyPlusRunPeriodSpec;
+  readonly hvacMode?: CompileEpJsonHvacMode;
+  readonly annual?: boolean;
   readonly level?: string;
   readonly indoorCoolingTempC?: number;
   readonly indoorHeatingTempC?: number;
@@ -3649,6 +3855,228 @@ export interface RunEnergyPlusSpec {
   readonly infiltrationAch?: number;
   readonly timeoutMs?: number;
   readonly writeback?: boolean;
+}
+export interface CutSheetCheckPoint {
+  readonly label?: string;
+  readonly input: number | readonly number[];
+  readonly expectedMin?: number;
+  readonly expectedMax?: number;
+  readonly expectedValue?: number;
+  readonly tolerance?: number;
+}
+export type CutSheetCheckPointsInput =
+  | readonly CutSheetCheckPoint[]
+  | Readonly<Record<string, readonly CutSheetCheckPoint[]>>;
+export interface CutSheetVerificationResult {
+  readonly partTypeId: string;
+  readonly partTypeName: string;
+  readonly ok: boolean;
+  readonly curvesEvaluated: number;
+  readonly curves: readonly Record<string, unknown>[];
+  readonly issues: readonly { readonly severity: "error" | "warning"; readonly scope: string; readonly code: string; readonly message: string }[];
+  readonly summary: string;
+}
+export interface WeatherStationDescriptor {
+  readonly ref: string;
+  readonly climateZone: string;
+  readonly city: string;
+  readonly region: string;
+  readonly wmoStation: string;
+  readonly latitudeDeg: number;
+  readonly longitudeDeg: number;
+}
+export interface ScenarioOverlay {
+  readonly scenario: { readonly id: string; readonly label: string; readonly kind: string };
+  readonly terms?: readonly { readonly ref: string; readonly factor: number }[];
+  readonly overrides?: readonly {
+    readonly elementId: string;
+    readonly values?: Readonly<Record<string, number | string | boolean>>;
+    readonly typeId?: string;
+    readonly materialLayerSetId?: string;
+  }[];
+  readonly selectors?: readonly {
+    readonly where: { readonly kind?: string; readonly typeId?: string; readonly classId?: string; readonly spaceUse?: string };
+    readonly values?: Readonly<Record<string, number | string | boolean>>;
+    readonly typeId?: string;
+    readonly materialLayerSetId?: string;
+  }[];
+}
+export interface CompareScenariosOptions {
+  readonly compileOptions?: Readonly<Record<string, unknown>>;
+  readonly scenarioCapexUsd?: Readonly<Record<string, number>>;
+  readonly unitCostByKey?: Readonly<Record<string, number>>;
+  readonly electricityRateUsdPerKwh?: number;
+  readonly gasRateUsdPerTherm?: number;
+  readonly defaultCoolingCop?: number;
+  readonly defaultHeatingEfficiency?: number;
+  readonly occupiedHoursPerYear?: number;
+}
+export interface ScenarioComparisonReport {
+  readonly climateZone: string;
+  readonly baseline: Readonly<Record<string, unknown>>;
+  readonly scenarios: readonly Readonly<Record<string, unknown>>[];
+  readonly rankedByEui: readonly string[];
+  readonly rankedByAnnualCost: readonly string[];
+  readonly warnings: readonly string[];
+}
+export interface ApplyScenarioResult {
+  readonly scenarioId: string;
+  readonly label: string;
+  readonly appliedSteps: number;
+}
+export type OperatingSchedule = {
+  readonly id: string;
+  readonly name: string;
+  readonly valueType: "fraction" | "temperature" | "on_off" | "control_type" | "activity_level" | "number";
+  readonly unit?: string;
+  readonly description?: string;
+  readonly minValue?: number;
+  readonly maxValue?: number;
+  readonly rules: readonly {
+    readonly throughMonth?: number;
+    readonly throughDay?: number;
+    readonly dayTypes: readonly ("weekday" | "saturday" | "sunday" | "holiday" | "summer_design_day" | "winter_design_day" | "all_days" | "all_other_days")[];
+    readonly periods?: readonly { readonly untilHour: number; readonly untilMinute?: number; readonly value: number }[];
+    readonly hourly?: readonly number[];
+  }[];
+};
+export type PerformanceCurve =
+  | {
+      readonly kind: "table_lookup";
+      readonly independentVar: string;
+      readonly independentUnit?: string;
+      readonly dependentVar: string;
+      readonly dependentUnit?: string;
+      readonly interpolation?: "linear" | "cubic";
+      readonly extrapolation?: "clamp" | "linear";
+      readonly points: readonly { readonly x: number; readonly y: number }[];
+      readonly minX?: number;
+      readonly maxX?: number;
+      readonly minY?: number;
+      readonly maxY?: number;
+    }
+  | {
+      readonly kind: "table_lookup_nd";
+      readonly axes: readonly { readonly variable: string; readonly unit?: string; readonly values: readonly number[]; readonly interpolation?: "linear" | "cubic"; readonly extrapolation?: "clamp" | "linear" }[];
+      readonly dependentVar: string;
+      readonly dependentUnit?: string;
+      readonly values: readonly number[];
+      readonly minY?: number;
+      readonly maxY?: number;
+    }
+  | {
+      readonly kind: "quadratic";
+      readonly independentVar: string;
+      readonly independentUnit?: string;
+      readonly dependentVar: string;
+      readonly dependentUnit?: string;
+      readonly coefficients: readonly [number, number, number];
+      readonly minX?: number;
+      readonly maxX?: number;
+      readonly minY?: number;
+      readonly maxY?: number;
+    }
+  | {
+      readonly kind: "cubic";
+      readonly independentVar: string;
+      readonly independentUnit?: string;
+      readonly dependentVar: string;
+      readonly dependentUnit?: string;
+      readonly coefficients: readonly [number, number, number, number];
+      readonly minX?: number;
+      readonly maxX?: number;
+      readonly minY?: number;
+      readonly maxY?: number;
+    }
+  | {
+      readonly kind: "biquadratic";
+      readonly independentVars: readonly [string, string];
+      readonly independentUnits?: readonly [string | undefined, string | undefined];
+      readonly dependentVar: string;
+      readonly dependentUnit?: string;
+      readonly coefficients: readonly [number, number, number, number, number, number];
+      readonly minX?: number;
+      readonly maxX?: number;
+      readonly minY?: number;
+      readonly maxY?: number;
+      readonly minOut?: number;
+      readonly maxOut?: number;
+    };
+export interface UpsertScheduleResult {
+  readonly key: string;
+  readonly name: string;
+}
+export interface UpsertCurveResult {
+  readonly key: string;
+  readonly name?: string;
+  readonly kind: PerformanceCurve["kind"];
+}
+export interface PerformanceDataSummary {
+  readonly schedules: readonly {
+    readonly key: string;
+    readonly name: string;
+    readonly valueType: OperatingSchedule["valueType"];
+    readonly unit?: string;
+    readonly ruleCount: number;
+    readonly schedule: OperatingSchedule;
+  }[];
+  readonly curves: readonly {
+    readonly key: string;
+    readonly name?: string;
+    readonly kind: PerformanceCurve["kind"];
+    readonly dependentVar: string;
+    readonly curve: PerformanceCurve;
+  }[];
+}
+export type MechanicalLinkMemberRef =
+  | string
+  | PlacedPart
+  | { readonly elementId: string; readonly connector?: string }
+  | { readonly part: PlacedPart; readonly connector?: string };
+export interface MechanicalLinkDesignSpec {
+  readonly kind?: "flow" | "return" | "bypass" | "control" | "signal";
+  readonly service?: string;
+  readonly label?: string;
+  readonly pipeSize?: string;
+  readonly ductSize?: string;
+  readonly flowGpm?: number;
+  readonly gpm?: number;
+  readonly flowCfm?: number;
+  readonly cfm?: number;
+  readonly dashed?: boolean;
+  readonly [key: string]: unknown;
+}
+export interface LinkMechanicalSystemsSpec {
+  readonly sourceId: string | PlacedPart;
+  readonly sourcePort?: string;
+  readonly members: readonly MechanicalLinkMemberRef[];
+  readonly role?: string;
+  readonly description?: string;
+  readonly design?: MechanicalLinkDesignSpec | Readonly<Record<string, Readonly<Record<string, unknown>>>>;
+  readonly id?: string;
+}
+export interface LinkMechanicalSystemsResult {
+  readonly linkId: string;
+  readonly adapter: "mechanical";
+  readonly sourceId: string;
+  readonly sourcePort?: string;
+  readonly role?: string;
+  readonly members: readonly { readonly elementId: string; readonly connector?: string }[];
+}
+export type MechanicalSchematicViewKind = "hydronic_schematic" | "hvac_system_schematic";
+export interface CreateMechanicalSchematicViewSpec {
+  readonly kind: MechanicalSchematicViewKind;
+  readonly name?: string;
+  readonly id?: string;
+  readonly showInternalSections?: boolean;
+  readonly showControls?: boolean;
+  readonly systemScope?: string;
+  readonly hints?: Partial<DiagramHints>;
+}
+export interface CreateMechanicalSchematicViewResult {
+  readonly viewId: string;
+  readonly name: string;
+  readonly kind: MechanicalSchematicViewKind;
 }
 `;
 

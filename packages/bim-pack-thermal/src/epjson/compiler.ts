@@ -56,6 +56,21 @@ import {
   type ResolvedThermalMassLayer,
   type ThermalMassMode,
 } from "./thermal-mass";
+import {
+  compileHvacTopologyToEpJson,
+  type HvacTopologyOptions,
+  type HvacTopologySummary,
+  type HvacTopologyZoneInput,
+} from "./hvac-topology";
+import {
+  applyAnnualRunPeriodToEpJson,
+  type AnnualRunPeriodOptions,
+  type AnnualRunPeriodResult,
+} from "./annual-run-period";
+import { canonicalizeEpJson } from "./canonicalize";
+import { mergeEpJsonFragments } from "./curves-and-schedules";
+
+export { canonicalizeEpJson } from "./canonicalize";
 
 export {
   DEFAULT_CEILING_R_SI,
@@ -121,6 +136,18 @@ export interface EpJsonCompileOptions {
   readonly coolingSetpointC?: number;
   /** Default heating setpoint °C (default `21.1` / 70 °F). */
   readonly heatingSetpointC?: number;
+  /**
+   * HVAC compilation mode:
+   * - `"ideal_loads"` (default): emits `ZoneHVAC:IdealLoadsAirSystem` per conditioned zone.
+   * - `"auto"` / `"detailed"`: compiles real EnergyPlus `AirLoopHVAC`, `PlantLoop`, and `ZoneHVAC`
+   *   topology from the model's routing networks, composable part sections, logical mechanical links,
+   *   and `organizationOf(model)` performance curves/schedules (with IdealLoads fallback for unserved zones).
+   */
+  readonly hvacMode?: "ideal_loads" | "auto" | "detailed";
+  /** Optional detailed HVAC topology compiler options when `hvacMode` is `"auto"` or `"detailed"`. */
+  readonly hvacOptions?: HvacTopologyOptions;
+  /** Optional annual 8,760-hr EPW run-period configuration (`RunPeriod`, `Site:Location`, monthly `Output:Meter`). */
+  readonly annual?: AnnualRunPeriodOptions;
 }
 
 export interface EpJsonCompileCounts {
@@ -153,6 +180,10 @@ export interface EpJsonCompileResult {
   readonly solarDistribution: "FullExterior" | "FullInteriorAndExterior";
   /** Authoritative `Building.north_axis` (deg) emitted from `SiteElement.trueNorthDeg`. */
   readonly buildingNorthAxisDeg: number;
+  /** Detailed HVAC topology summary when compiled with `hvacMode: "auto" | "detailed"`. */
+  readonly hvacTopology?: HvacTopologySummary;
+  /** Annual RunPeriod & EPW digest metadata when compiled with `annual`. */
+  readonly annualRunPeriod?: AnnualRunPeriodResult["runPeriod"] & { readonly epwDigest?: string };
 }
 
 /** Fallback design days when a site has no authored `designConditions`. */
@@ -226,30 +257,6 @@ function makeUniqueName(preferred: string, used: Set<string>): string {
   const fallback = `${base}_${used.size}`;
   used.add(fallback);
   return fallback;
-}
-
-/**
- * Recursively canonicalize an epJSON object tree with lexicographically sorted
- * keys and normalized numbers (`-0` -> `0`, `undefined` keys omitted), ensuring
- * byte-for-byte deterministic output across runs and runtimes.
- */
-export function canonicalizeEpJson<T>(value: T): T {
-  if (value === null || value === undefined) return value;
-  if (typeof value === "number") {
-    return (Object.is(value, -0) ? 0 : value) as T;
-  }
-  if (typeof value !== "object") return value;
-  if (Array.isArray(value)) {
-    return value.map((item) => canonicalizeEpJson(item)) as T;
-  }
-  const src = value as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(src).sort(byLex)) {
-    const v = src[key];
-    if (v === undefined) continue;
-    out[key] = canonicalizeEpJson(v);
-  }
-  return out as T;
 }
 
 /** Magnus-Tetens dew-point (°C) from dry-bulb (°C) and relative humidity fraction in (0, 1]. */
@@ -682,6 +689,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   const idealLoadsObj: Record<string, Record<string, unknown>> = {};
   const equipListObj: Record<string, Record<string, unknown>> = {};
   const equipConnObj: Record<string, Record<string, unknown>> = {};
+  const hvacZoneInputs: HvacTopologyZoneInput[] = [];
   const thermostatObj: Record<string, Record<string, unknown>> = {};
   const extraSchedulesObj: Record<string, Record<string, unknown>> = {};
   const dualSetpointObj: Record<string, Record<string, unknown>> = {
@@ -821,6 +829,15 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
         cooling_design_air_flow_method: "DesignDay",
         heating_design_air_flow_method: "DesignDay",
       };
+
+      hvacZoneInputs.push({
+        spaceId: sp.spaceId,
+        zoneName,
+        floorAreaM2: sp.floorAreaM2,
+        dsoaName,
+        ...(loads.coolingSetpointC !== undefined ? { coolingSetpointC: loads.coolingSetpointC } : {}),
+        ...(loads.heatingSetpointC !== undefined ? { heatingSetpointC: loads.heatingSetpointC } : {}),
+      });
 
       const idealName = `IdealLoads_${zoneName}`;
       const supplyNode = `${zoneName}_SupplyNode`;
@@ -1105,6 +1122,18 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   const heatingSetpointC = roundN(opts.heatingSetpointC ?? 21.1, 2);
   const buildingNorthAxisDeg = roundN(site.trueNorthDeg, 4);
 
+  const useDetailedHvac = opts.hvacMode === "auto" || opts.hvacMode === "detailed";
+  const hvacCompiled = useDetailedHvac
+    ? compileHvacTopologyToEpJson(model, hvacZoneInputs, {
+        ...(opts.hvacOptions ?? {}),
+        mode: opts.hvacMode,
+      })
+    : undefined;
+  if (hvacCompiled) {
+    warnings.push(...hvacCompiled.warnings);
+  }
+  const simCtrlOverrides = hvacCompiled?.summary.simulationControlOverrides;
+
   const rawDoc: Record<string, unknown> = {
     Version: {
       "Version 1": {
@@ -1113,11 +1142,11 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     },
     SimulationControl: {
       "SimulationControl 1": {
-        do_zone_sizing_calculation: "Yes",
-        do_system_sizing_calculation: "No",
-        do_plant_sizing_calculation: "No",
+        do_zone_sizing_calculation: simCtrlOverrides?.do_zone_sizing_calculation ?? "Yes",
+        do_system_sizing_calculation: simCtrlOverrides?.do_system_sizing_calculation ?? "No",
+        do_plant_sizing_calculation: simCtrlOverrides?.do_plant_sizing_calculation ?? "No",
         run_simulation_for_sizing_periods: "Yes",
-        run_simulation_for_weather_file_run_periods: opts.runWeatherFilePeriod ? "Yes" : "No",
+        run_simulation_for_weather_file_run_periods: opts.runWeatherFilePeriod || opts.annual ? "Yes" : "No",
       },
     },
     Building: {
@@ -1230,9 +1259,9 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     ...(Object.keys(sizingZoneObj).length > 0 ? { "Sizing:Zone": sizingZoneObj } : {}),
     "ThermostatSetpoint:DualSetpoint": dualSetpointObj,
     ...(Object.keys(thermostatObj).length > 0 ? { "ZoneControl:Thermostat": thermostatObj } : {}),
-    ...(Object.keys(idealLoadsObj).length > 0 ? { "ZoneHVAC:IdealLoadsAirSystem": idealLoadsObj } : {}),
-    ...(Object.keys(equipListObj).length > 0 ? { "ZoneHVAC:EquipmentList": equipListObj } : {}),
-    ...(Object.keys(equipConnObj).length > 0 ? { "ZoneHVAC:EquipmentConnections": equipConnObj } : {}),
+    ...(!hvacCompiled && Object.keys(idealLoadsObj).length > 0 ? { "ZoneHVAC:IdealLoadsAirSystem": idealLoadsObj } : {}),
+    ...(!hvacCompiled && Object.keys(equipListObj).length > 0 ? { "ZoneHVAC:EquipmentList": equipListObj } : {}),
+    ...(!hvacCompiled && Object.keys(equipConnObj).length > 0 ? { "ZoneHVAC:EquipmentConnections": equipConnObj } : {}),
     "Output:Table:SummaryReports": {
       "Output:Table:SummaryReports 1": {
         reports: [{ report_name: "AllSummary" }],
@@ -1245,7 +1274,19 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     },
   };
 
-  const epJson = canonicalizeEpJson(rawDoc);
+  // `mergeEpJsonFragments` is immutable: keep its result, or the compiled HVAC topology never reaches the document.
+  const docWithHvac = hvacCompiled ? mergeEpJsonFragments(rawDoc, hvacCompiled.objects) : rawDoc;
+
+  let epJson = canonicalizeEpJson(docWithHvac);
+  let annualRunPeriod: (AnnualRunPeriodResult["runPeriod"] & { readonly epwDigest?: string }) | undefined;
+  if (opts.annual) {
+    const appliedAnnual = applyAnnualRunPeriodToEpJson(epJson, opts.annual);
+    epJson = appliedAnnual.epJson;
+    annualRunPeriod = {
+      ...appliedAnnual.runPeriod,
+      ...(appliedAnnual.epwDigest ? { epwDigest: appliedAnnual.epwDigest } : {}),
+    };
+  }
   const jsonText = `${JSON.stringify(epJson, null, 2)}\n`;
   const digest = payloadDigest(utf8Bytes(jsonText));
   const watchedElementIds = collectWatchedElementIds(model, sortedSpaces, sortedShadings);
@@ -1275,6 +1316,8 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     subSurfaceConstructionNames,
     solarDistribution,
     buildingNorthAxisDeg,
+    ...(hvacCompiled ? { hvacTopology: hvacCompiled.summary } : {}),
+    ...(annualRunPeriod ? { annualRunPeriod } : {}),
   };
 }
 

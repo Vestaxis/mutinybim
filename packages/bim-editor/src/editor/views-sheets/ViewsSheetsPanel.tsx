@@ -26,6 +26,7 @@ import { Item, ItemActions, ItemContent, ItemDescription, ItemGroup, ItemTitle }
 import { Tooltip, TooltipContent, TooltipTrigger } from '../../ui/tooltip'
 import { VIEW_DRAG_TYPE, VIEW_TYPE_LABEL, sameOpen, type CreatableViewType, type OpenItem } from './types'
 import { SHEET_DISCIPLINE_NONE, disciplineDisplayLabel, sheetDisciplineChoices, sheetGroupLabel, suggestSheetDiscipline } from './sheet-category'
+import { availableDiagramKinds } from '../diagrams/diagram-commands'
 
 export type PanelRequest =
   | { readonly kind: 'new_view'; readonly viewType: CreatableViewType }
@@ -142,26 +143,17 @@ export function NewMenuItems({ onRequest, disabled }: { onRequest: (request: Pan
       <DropdownMenuSeparator />
       <DropdownMenuLabel>Diagrams from the model</DropdownMenuLabel>
       <DropdownMenuGroup>
-        <DropdownMenuItem disabled={disabled} onSelect={() => onRequest({ kind: 'new_diagram', diagramKind: 'one_line' })} data-testid="new-view-one-line">
-          <Network data-icon="inline-start" />
-          One-line diagram
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={disabled} onSelect={() => onRequest({ kind: 'new_diagram', diagramKind: 'electrical_riser' })}>
-          <Network data-icon="inline-start" />
-          Electrical riser diagram
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={disabled} onSelect={() => onRequest({ kind: 'new_diagram', diagramKind: 'controls_diagram' })} data-testid="new-view-controls-diagram">
-          <Network data-icon="inline-start" />
-          Lighting controls diagram
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={disabled} onSelect={() => onRequest({ kind: 'new_diagram', diagramKind: 'plumbing_riser' })} data-testid="new-view-plumbing-riser">
-          <Network data-icon="inline-start" />
-          Plumbing riser diagram
-        </DropdownMenuItem>
-        <DropdownMenuItem disabled={disabled} onSelect={() => onRequest({ kind: 'new_diagram', diagramKind: 'plumbing_isometric' })} data-testid="new-view-plumbing-isometric">
-          <Network data-icon="inline-start" />
-          Plumbing isometric
-        </DropdownMenuItem>
+        {availableDiagramKinds().map((item) => (
+          <DropdownMenuItem
+            key={item.kind}
+            disabled={disabled}
+            onSelect={() => onRequest({ kind: 'new_diagram', diagramKind: item.kind })}
+            data-testid={`new-view-${item.kind.replace(/_/g, '-')}`}
+          >
+            <Network data-icon="inline-start" />
+            {item.label}
+          </DropdownMenuItem>
+        ))}
       </DropdownMenuGroup>
       <DropdownMenuSeparator />
       <DropdownMenuItem disabled={disabled} onSelect={() => onRequest({ kind: 'new_sheet' })}>
