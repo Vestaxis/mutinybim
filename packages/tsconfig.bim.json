@@ -50,6 +50,7 @@
       "@permitzip/bim-cad": ["./bim-cad/src/index.ts"],
       "@permitzip/bim-pack-structural": ["./bim-pack-structural/src/index.ts"],
       "@permitzip/bim-pack-rc": ["./bim-pack-rc/src/index.ts"],
+      "@permitzip/bim-pack-bridge": ["./bim-pack-bridge/src/index.ts"],
       "@permitzip/bim-pack-architecture": ["./bim-pack-architecture/src/index.ts"],
       "@permitzip/bim-pack-architecture/ui": ["./bim-pack-architecture/src/ui.ts"],
       "@permitzip/bim-pack-civil": ["./bim-pack-civil/src/index.ts"],
