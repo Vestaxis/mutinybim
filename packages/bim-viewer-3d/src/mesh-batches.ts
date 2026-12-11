@@ -11,9 +11,11 @@ export interface MeshBatch {
   readonly key: string;
   readonly group: RenderGroup;
   readonly materialId?: string;
-  /** World scene metres (no offset to apply). */
+  /** World scene metres (shifted by `-originM` when floating-origin rebasing is enabled). */
   readonly positions: Float32Array;
   readonly indices: Uint32Array;
+  /** Optional floating-origin anchor in scene metres subtracted in float64 before writing `positions`. */
+  readonly originM?: readonly [number, number, number];
   /** The elements in this batch, in the order they were added. */
   readonly owners: readonly ElementId[];
   /** Per triangle, its owner's index in `owners`. */
@@ -29,7 +31,11 @@ export function batchable(s: Solid): boolean {
  * Merge the solids `keyOf` names a key for into one batch per key; the rest
  * come back untouched. Solids of one element stay together in one batch.
  */
-export function batchMeshSolids(solids: readonly Solid[], keyOf: (s: Solid) => string | null): { readonly batches: readonly MeshBatch[]; readonly rest: readonly Solid[] } {
+export function batchMeshSolids(
+  solids: readonly Solid[],
+  keyOf: (s: Solid) => string | null,
+  originM?: readonly [number, number, number],
+): { readonly batches: readonly MeshBatch[]; readonly rest: readonly Solid[] } {
   const groups = new Map<string, Solid[]>();
   const rest: Solid[] = [];
   for (const s of solids) {
@@ -69,11 +75,17 @@ export function batchMeshSolids(solids: readonly Solid[], keyOf: (s: Solid) => s
         ownerIndex.set(s.elementId, owner);
       }
       const [cx, cy, cz] = s.center;
+      const ox = originM?.[0] ?? 0;
+      const oy = originM?.[1] ?? 0;
+      const oz = originM?.[2] ?? 0;
+      const dx = cx - ox;
+      const dy = cy - oy;
+      const dz = cz - oz;
       const p = mesh.positions;
       for (let i = 0; i < p.length; i += 3) {
-        positions[(v + i / 3) * 3] = (p[i] ?? 0) + cx;
-        positions[(v + i / 3) * 3 + 1] = (p[i + 1] ?? 0) + cy;
-        positions[(v + i / 3) * 3 + 2] = (p[i + 2] ?? 0) + cz;
+        positions[(v + i / 3) * 3] = (p[i] ?? 0) + dx;
+        positions[(v + i / 3) * 3 + 1] = (p[i + 1] ?? 0) + dy;
+        positions[(v + i / 3) * 3 + 2] = (p[i + 2] ?? 0) + dz;
       }
       const idx = mesh.indices;
       for (let i = 0; i < idx.length; i++) indices[t * 3 + i] = (idx[i] ?? 0) + v;
@@ -81,7 +93,7 @@ export function batchMeshSolids(solids: readonly Solid[], keyOf: (s: Solid) => s
       v += p.length / 3;
       t += idx.length / 3;
     }
-    batches.push({ key, group: first.group, ...(first.materialId ? { materialId: first.materialId } : {}), positions, indices, owners, triangleOwner });
+    batches.push({ key, group: first.group, ...(first.materialId ? { materialId: first.materialId } : {}), ...(originM ? { originM } : {}), positions, indices, owners, triangleOwner });
   }
   return { batches, rest };
 }
