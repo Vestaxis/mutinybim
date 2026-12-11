@@ -2294,6 +2294,14 @@ export interface HomeRunSpec {
 }
 export type DiagramHints = NonNullable<NonNullable<NonNullable<Extract<EditCommand, { type: "create_view" }>["props"]>["diagram"]>["hints"]>;
 export type ClashType = "hard" | "self" | "soft" | "clearance" | "dedicated_space" | "ceiling" | "placement" | "connectors" | "junctions";
+/** routes.reachableFrom: where the walk starts, and optionally one system (id or name) whose segments and fittings it walks. */
+export interface ReachableFromOptions { readonly seeds: readonly string[]; readonly system?: string; }
+/** Every part, segment and fitting the seeds reach (part.links, run_fitting.ports[].link, run_fitting.host, run_segment.links and branches, both ways), and the segments and fittings none reaches. Ids sorted. */
+export interface RunReachability { readonly system: string | null; readonly seeds: readonly string[]; readonly reachable: readonly string[]; readonly unreachable: readonly string[]; }
+/** checks.orphanRuns: one system (id or name), and the seeds; absent seeds: every part joined to a run of the system, directly or through a fitting port. */
+export interface OrphanRunsOptions { readonly system?: string; readonly seeds?: readonly string[]; }
+/** Segments and fittings that reach no seed (orphans), split into segments and fittings. Ids sorted. */
+export interface OrphanRunsReport { readonly system: string | null; readonly seeds: readonly string[]; readonly orphans: readonly string[]; readonly segments: readonly string[]; readonly fittings: readonly string[]; }
 export interface ClashCheckSpec {
   readonly ruleset?: "default" | "coordination" | "documents" | "issue";
   readonly types?: readonly ClashType[];
@@ -3689,8 +3697,11 @@ export interface GanttPhaseRollup {
   readonly plannedStart?: string; readonly plannedFinish?: string; readonly durationDays: number | null;
   readonly elementCount: number; readonly percentComplete: number; readonly hasCritical: boolean;
 }
+/** Where analyzeGantt's data date came from: the option, the planned span, or nowhere (nothing is scheduled). */
+export type GanttDataDateSource = "supplied" | "planned_span" | "none";
+/** dataDate: the option, else 35% through the planned span, else null; the kit never reads the clock. */
 export interface GanttScheduleAnalysis {
-  readonly dataDate: string; readonly projectStart: string | null; readonly projectFinish: string | null;
+  readonly dataDate: string | null; readonly dataDateSource: GanttDataDateSource; readonly projectStart: string | null; readonly projectFinish: string | null;
   readonly totalDurationDays: number; readonly stages: readonly GanttStageAnalysis[];
   readonly phaseRollups: readonly GanttPhaseRollup[]; readonly edges: readonly GanttDependencyEdge[];
   readonly criticalStageIds: readonly string[]; readonly unscheduledStageIds: readonly string[];
@@ -3742,11 +3753,17 @@ export interface PricedBreakdownTotals {
 }
 export type PricingCoverageStatus = "complete" | "partial" | "unpriced";
 export interface PricingCoverage { readonly status: PricingCoverageStatus; readonly pricedCount: number; readonly unpricedCount: number; }
+export interface RateBreakdownGap {
+  readonly system: string; readonly code: string; readonly measure: string; readonly per: string;
+  readonly stageId?: string; readonly typeId?: string;
+  readonly unitRate: Money; readonly builtUp: Money | null; readonly gapMinor: number | null;
+  readonly message: string;
+}
 export interface PricedTakeoff {
   readonly source: { readonly id: string; readonly party: CostParty; readonly basis: string; readonly basisLevel?: string; readonly currency: string; readonly effectiveDate: string };
   readonly lines: readonly Record<string, unknown>[]; readonly unpriced: readonly Record<string, unknown>[];
   readonly noRate: readonly Record<string, unknown>[]; readonly total: Money; readonly coverage: PricingCoverage;
-  readonly breakdownTotals?: PricedBreakdownTotals; readonly totalProvenance: Record<string, unknown>;
+  readonly breakdownTotals?: PricedBreakdownTotals; readonly breakdownGaps?: readonly RateBreakdownGap[]; readonly totalProvenance: Record<string, unknown>;
 }
 export interface PricedDelta {
   readonly source: { readonly id: string; readonly currency: string }; readonly total: Money;

@@ -345,6 +345,7 @@ function textIn(p: Painter, at: Vec2, text: string, size: number, anchor: "start
     ...(st.fontFamily ? { fontFamily: st.fontFamily } : {}),
     ...(st.mask ? { mask: true } : {}),
     ...(st.color ? { color: st.color } : {}),
+    ...(st.rotationDeg ? { rotate: -st.rotationDeg } : {}),
     ...(tone !== "ink" ? { tone } : {}),
   });
 }

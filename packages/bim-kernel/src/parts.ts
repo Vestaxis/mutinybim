@@ -309,6 +309,8 @@ export const symbolSchema = z.discriminatedUnion("kind", [
     uprightOffset: z.tuple([z.number().finite(), z.number().finite()]).optional(),
     /** Opaque paper-white background mask behind the glyph so crossing linework stays readable. */
     mask: z.boolean().optional(),
+    /** Glyph rotation mode: `"upright"` (default, screen-horizontal) or `"with_part"` (turns with the element). */
+    orientation: z.enum(["upright", "with_part"]).optional(),
     ...symbolCommonShape,
   }),
 ]);
@@ -1244,7 +1246,7 @@ export type ResolvedSymbol =
   | ({ readonly kind: "arc"; readonly center: Vec2; readonly radius: number; readonly startDeg: number; readonly sweepDeg: number } & ResolvedSymbolCommon)
   | ({ readonly kind: "line"; readonly from: Vec2; readonly to: Vec2 } & ResolvedSymbolCommon)
   | ({ readonly kind: "polyline"; readonly points: readonly Vec2[]; readonly closed: boolean; readonly fill?: SymbolFill } & ResolvedSymbolCommon)
-  | ({ readonly kind: "text"; readonly at: Vec2; readonly text: string; readonly heightMm: number; readonly anchor?: "start" | "middle" | "end"; readonly uprightOffset?: readonly [number, number]; readonly mask?: boolean } & ResolvedSymbolCommon);
+  | ({ readonly kind: "text"; readonly at: Vec2; readonly text: string; readonly heightMm: number; readonly anchor?: "start" | "middle" | "end"; readonly uprightOffset?: readonly [number, number]; readonly mask?: boolean; readonly orientation?: "upright" | "with_part" } & ResolvedSymbolCommon);
 
 export interface ResolvedConnector {
   readonly id: string;
@@ -1351,6 +1353,7 @@ export function resolveSymbol(def: PartTypeDefinition, values: Readonly<Record<s
           ...(s.anchor !== undefined ? { anchor: s.anchor } : {}),
           ...(s.uprightOffset !== undefined ? { uprightOffset: s.uprightOffset } : {}),
           ...(s.mask ? { mask: true } : {}),
+          ...(s.orientation !== undefined ? { orientation: s.orientation } : {}),
           ...common,
         });
         break;

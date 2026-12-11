@@ -2270,10 +2270,20 @@ export const documents = {
       "classes" in spec
         ? onWorking(ctx, "documents.schedule", () => classDefinition(spec, spec.name))
         : (() => {
+            const v1Cols = spec.columns.map((entry, idx) => {
+              if (typeof entry === "string") return { field: entry };
+              if (entry && typeof entry === "object" && "field" in entry && typeof (entry as { field?: unknown }).field === "string") {
+                const obj = entry as { field: string; heading?: unknown };
+                return { field: obj.field, ...(typeof obj.heading === "string" ? { label: obj.heading } : {}) };
+              }
+              throw new ScriptRunError(
+                `documents.schedule (category form): columns[${idx}] must be a field-name string (or { field, heading }), or use the classes: [...] form for column objects.`,
+              );
+            });
             const v1 = scheduleV1ToV2({
               category: spec.category,
               title: spec.title ?? spec.name,
-              columns: spec.columns.map((field) => ({ field })),
+              columns: v1Cols,
               ...(spec.itemize !== undefined ? { itemize: spec.itemize } : {}),
               ...(spec.graphics ? { graphics: spec.graphics } : {}),
             });

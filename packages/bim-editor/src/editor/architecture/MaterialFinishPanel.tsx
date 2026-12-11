@@ -466,13 +466,15 @@ export function MaterialFinishPanel({
           </FieldLabel>
           <Collapsible open={pickerOpen} onOpenChange={setPickerOpen}>
             <CollapsibleTrigger asChild>
-              <button
+              <Button
                 type="button"
+                variant="outline"
+                size="sm"
                 data-testid="material-swatch-trigger"
                 aria-label={`Select ${what} material`}
                 disabled={blocked}
                 className={cn(
-                  'flex w-full items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-1.5 text-left text-xs transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
+                  'h-auto w-full justify-between gap-2 px-2.5 py-1.5 text-left text-xs font-normal',
                 )}
               >
                 <span className="flex min-w-0 items-center gap-2">
@@ -500,7 +502,7 @@ export function MaterialFinishPanel({
                 ) : (
                   <ChevronRight className="size-3.5 shrink-0 text-muted-foreground" />
                 )}
-              </button>
+              </Button>
             </CollapsibleTrigger>
 
             <CollapsibleContent className="mt-2 space-y-2 rounded-md border border-border bg-muted/30 p-2">
@@ -519,34 +521,34 @@ export function MaterialFinishPanel({
 
               {categories.length > 0 ? (
                 <div className="flex flex-wrap gap-1" role="group" aria-label="Material categories">
-                  <button
+                  <Button
                     type="button"
+                    variant={selectedCategory === ALL_CATEGORIES ? 'default' : 'ghost'}
+                    size="xs"
                     data-testid="material-category-all"
                     onClick={() => setSelectedCategory(ALL_CATEGORIES)}
                     className={cn(
-                      'rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors',
-                      selectedCategory === ALL_CATEGORIES
-                        ? 'bg-primary text-primary-foreground'
-                        : 'bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground',
+                      'h-auto rounded-full px-2 py-0.5 text-[10px]',
+                      selectedCategory !== ALL_CATEGORIES && 'bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground',
                     )}
                   >
                     All
-                  </button>
+                  </Button>
                   {categories.map((cat) => (
-                    <button
+                    <Button
                       key={cat}
                       type="button"
+                      variant={selectedCategory === cat ? 'default' : 'ghost'}
+                      size="xs"
                       data-testid={`material-category-${cat}`}
                       onClick={() => setSelectedCategory(selectedCategory === cat ? ALL_CATEGORIES : cat)}
                       className={cn(
-                        'rounded-full px-2 py-0.5 text-[10px] font-medium transition-colors',
-                        selectedCategory === cat
-                          ? 'bg-primary text-primary-foreground'
-                          : 'bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground',
+                        'h-auto rounded-full px-2 py-0.5 text-[10px]',
+                        selectedCategory !== cat && 'bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground',
                       )}
                     >
                       {formatCategoryLabel(cat)}
-                    </button>
+                    </Button>
                   ))}
                 </div>
               ) : null}
@@ -556,9 +558,11 @@ export function MaterialFinishPanel({
                   {filteredMaterials.map((m) => {
                     const isSelected = ownPrimaryId === m.id
                     return (
-                      <button
+                      <Button
                         key={m.id}
                         type="button"
+                        variant="outline"
+                        size="xs"
                         data-testid={`material-swatch-${m.id}`}
                         disabled={blocked}
                         title={`${m.name} (R ${(m.roughness ?? 0.8).toFixed(2)}, M ${(m.metalness ?? 0).toFixed(2)})`}
@@ -566,7 +570,7 @@ export function MaterialFinishPanel({
                           submitElementValue(MATERIAL_ID_KEY, m.id, `Change ${what} material`)
                         }
                         className={cn(
-                          'flex items-center gap-1.5 rounded border px-1.5 py-1 text-left text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50',
+                          'h-auto justify-start gap-1.5 rounded px-1.5 py-1 text-left text-[11px] font-normal',
                           isSelected
                             ? 'border-primary bg-background text-foreground ring-1 ring-primary'
                             : 'border-border bg-background/80 text-foreground hover:bg-muted',
@@ -575,7 +579,7 @@ export function MaterialFinishPanel({
                         <SwatchChip mat={m} className="size-4" />
                         <span className="min-w-0 flex-1 truncate">{m.name}</span>
                         {isSelected ? <Check className="size-3 shrink-0 text-primary" /> : null}
-                      </button>
+                      </Button>
                     )
                   })}
                 </div>
@@ -707,10 +711,12 @@ export function MaterialFinishPanel({
         <div data-testid="material-face-overrides" className="rounded-md border border-border bg-background">
           <Collapsible open={facesOpen} onOpenChange={setFacesOpen}>
             <CollapsibleTrigger asChild>
-              <button
+              <Button
                 type="button"
+                variant="ghost"
+                size="sm"
                 data-testid="material-face-overrides-trigger"
-                className="flex w-full items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="h-auto w-full justify-between gap-2 px-2.5 py-1.5 text-left text-xs font-medium text-foreground hover:bg-muted/60"
               >
                 <span className="flex items-center gap-1.5">
                   {facesOpen ? (
@@ -731,7 +737,7 @@ export function MaterialFinishPanel({
                     </Badge>
                   ) : null}
                 </span>
-              </button>
+              </Button>
             </CollapsibleTrigger>
 
             <CollapsibleContent className="space-y-2.5 border-t border-border p-2.5">
@@ -863,7 +869,7 @@ export function MaterialFinishPanel({
             />
 
             <div className="flex items-center gap-1.5">
-              <input
+              <Input
                 ref={fileInputRef}
                 type="file"
                 accept=".glb,model/gltf-binary"
@@ -906,13 +912,15 @@ export function MaterialFinishPanel({
                 <span className="truncate text-foreground">
                   {uploadedGlb.name} ({Math.max(1, Math.round(uploadedGlb.sizeBytes / 1024))} KB)
                 </span>
-                <button
+                <Button
                   type="button"
+                  variant="ghost"
+                  size="xs"
                   onClick={() => setUploadedGlb(null)}
-                  className="text-muted-foreground hover:text-foreground"
+                  className="h-auto px-1 py-0 text-[10px] text-muted-foreground hover:text-foreground"
                 >
                   Clear
-                </button>
+                </Button>
               </div>
             ) : null}
 
