@@ -335,13 +335,15 @@ Topics: mechanical, hvac, link, service_link, doas, ahu, chiller, boiler, bms, c
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, mechanical } from "@permitzip/bim-script";
+import { defineScript, equipment, mechanical, units } from "@permitzip/bim-script";
 export default defineScript({
   kind: "route",
-  reads: { all: true },
+  reads: { levels: true },
   parameters: {},
   run(ctx) {
-    mechanical.linkSystems(ctx, { sourceId: "ch-1", sourcePort: "chw_out", members: [{ elementId: "ahu-1", connector: "chw_in" }], description: "Primary CHW feed", design: { kind: "flow", service: "chilled_water_supply", flowGpm: 120, label: "CWS" } });
+    const rtu = equipment.place(ctx, { level: "L1", type: "builtin:rtu-5-ton@1", at: { x: units.ft(10), y: units.ft(10) }, mark: "RTU-1" });
+    const vav = equipment.place(ctx, { level: "L1", type: "builtin:vav-8@1", at: { x: units.ft(25), y: units.ft(10) }, mark: "VAV-1" });
+    mechanical.linkSystems(ctx, { sourceId: rtu.id, sourcePort: "supply", members: [{ elementId: vav.id, connector: "inlet" }], description: "Primary air feed", design: { kind: "flow", service: "supply_air", flowCfm: 1200, label: "SA" } });
   },
 });
 ```

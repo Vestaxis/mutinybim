@@ -70,6 +70,20 @@ describe("slice-bound-surface: a wall's named roof comes with the wall", () => {
     expect(boundBody(sliced)).toEqual(boundBody(m.head));
   });
 
+  it("brings both named slabs and their levels when a wall runs from one slab to the next", () => {
+    const m = twoLevels();
+    for (const [id, levelId] of [["lower", "L1"], ["upper", "L2"], ["unrelated", "L2"]]) {
+      m.ok({ type: "create_element", kind: "slab", elementId: id, levelId,
+        placement: { kind: "area", outline: OUTLINE }, size: { thicknessMm: 200 } });
+    }
+    m.ok({ type: "create_element", kind: "wall", elementId: "wall", levelId: "L1", placement: LINE,
+      topSurface: { to: "structure", elementId: "upper" }, baseSurface: { to: "floor", elementId: "lower" } });
+    const sliced = sliceAsModel(sliceModel(m.head, { ids: ["wall"] }));
+    expect(Object.keys(sliced.elements).sort()).toEqual(["L1", "L2", "lower", "upper", "wall"]);
+    expect(boundBody(sliced)).toEqual(boundBody(m.head));
+    expect(boundBody(sliced)).toMatchObject({ ok: true, heightMm: 3800, sourceIds: ["lower", "upper"] });
+  });
+
   it("reports a missing named base through the junctions kit filter on a wall-only slice", () => {
     const m = twoLevels();
     m.ok({ type: "create_element", kind: "slab", elementId: "slab", levelId: "L1", placement: { kind: "area", outline: OUTLINE }, size: { thicknessMm: 200 } });

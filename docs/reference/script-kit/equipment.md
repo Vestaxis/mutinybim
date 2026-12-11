@@ -119,7 +119,7 @@ Points placed equipment at another type. Each part stays where it is, with its m
 changeType(ctx: ScriptContext, spec: { parts: string | readonly string[]; type: string }): void
 ```
 
-Topics: change type, panelboard, disconnect, single line, symbol, equipment type
+Topics: change type, panelboard, swap disconnect, single line, symbol, equipment type
 
 <details><summary>Example script</summary>
 

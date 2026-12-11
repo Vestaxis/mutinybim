@@ -183,6 +183,25 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(model.elements["junction-slab-level"]).toMatchObject({ elevationMm: 1150 });
   }, 120_000);
 
+  it("wall-top-slab-clearance reports the lowered underside and restores the designed head clearance", async () => {
+    const { model, report } = await run("wall-top-slab-clearance");
+    expect(report).toEqual([
+      { label: "Before lowering the slab", value: expect.objectContaining({ total: 0 }) },
+      { label: "After lowering the slab", value: expect.objectContaining({ total: 1, by_rule: { "wall-top-slab-clearance": 1 } }) },
+      { label: "After restoring the slab", value: expect.objectContaining({ total: 0 }) },
+    ]);
+    const mismatch = (report?.[1]?.value as ClashReport).findings?.[0];
+    if (!mismatch || !("at" in mismatch)) throw new Error("Expected the full wall-top finding");
+    expect(mismatch.elementIds).toEqual(["slab-head-slab", "slab-head-wall-1"]);
+    expect(mismatch.message).toContain(`${lengthText(100, "imperial")} above the slab underside`);
+    expect(mismatch.message).toContain(`${lengthText(120, "imperial")} too high, planned ${lengthText(20, "imperial")} below`);
+    expect(mismatch.at.z_ft * 304.8).toBeCloseTo(3780, 2);
+    expect(model.elements["slab-head-wall-1"]).toMatchObject({ height: 100, placement: {
+      topSurface: { to: "structure", elementId: "slab-head-slab", offsetMm: -20 },
+    } });
+    expect(model.elements["slab-head-slab-level"]).toMatchObject({ elevationMm: 4000 });
+  }, 120_000);
+
   it("wall-type-swap retypes a partition to the 8 in CMU and the saved wall is 194 mm thick", async () => {
     const { model, report } = await run("wall-type-swap");
     expect(report).toEqual([{ label: "Wall type swap", value: {

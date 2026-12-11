@@ -151,6 +151,8 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
       return el.kind === "part" ? (el.mount ?? "as_drawn") : undefined;
     case "intakes":
       return el.kind === "part" ? canonicalJson(el.intakes ?? null) : undefined;
+    case "connectorDispositions":
+      return el.kind === "part" ? canonicalJson(el.connectorDispositions ?? null) : undefined;
     case "elevationMm":
       return el.kind === "level" ? el.elevationMm : undefined;
     case "basePoint":

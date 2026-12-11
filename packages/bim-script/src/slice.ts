@@ -391,14 +391,15 @@ export function sliceModel(
       const level = model.elements[id];
       if (level?.kind === "level") elements[id] = level;
     }
-    for (const id of [bound.topSurface?.elementId, bound.baseSurface?.elementId]) {
-      if (id === undefined) continue;
+    for (const [binding, slabRole] of [[bound.topSurface, "structure"], [bound.baseSurface, "floor"]] as const) {
+      if (binding?.elementId === undefined) continue;
+      const id = binding.elementId;
       const target = model.elements[id];
       if (!target) continue;
       if (!elements[target.id]) elements[target.id] = target;
       const level = elementLevel(model.elements, target);
       if (level && !elements[level.id]) elements[level.id] = level;
-      if (target.kind === "slab" && bound.baseSurface?.to === "floor" && bound.baseSurface.elementId === id) {
+      if (target.kind === "slab" && binding.to === slabRole) {
         const cutKinds = slabCuts ??= withModelStatePacks(model, slabCutKinds);
         if (cutKinds.length === 0) continue;
         for (const hostedId of hostedIds(model.elements, id)) {
