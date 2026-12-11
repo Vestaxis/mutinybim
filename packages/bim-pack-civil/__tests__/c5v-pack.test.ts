@@ -135,6 +135,7 @@ describe("civil pack contract", () => {
       { packId: "civil", packName: "Civil", version: "0.1.0", count: 45 },
       { packId: "rc", packName: "Reinforced concrete", version: "0.1.0", count: 4 },
       { packId: "bridge", packName: "Bridges & Viaducts", version: "0.1.0", count: 19 },
+      { packId: "rail", packName: "Railway & Electrification", version: "0.1.0", count: 10 },
     ]);
   });
 

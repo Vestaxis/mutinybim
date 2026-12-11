@@ -9,7 +9,7 @@
 import type { PackManifest } from "../contract";
 import { PACK_CONTRACT_VERSION } from "../version";
 
-export type FirstPartyPackId = "electrical" | "plumbing_gas" | "mechanical" | "fire_protection" | "architecture" | "struct" | "civil" | "rc" | "bridge";
+export type FirstPartyPackId = "electrical" | "plumbing_gas" | "mechanical" | "fire_protection" | "architecture" | "struct" | "civil" | "rc" | "bridge" | "rail";
 
 const KERNEL_RANGE = `^${PACK_CONTRACT_VERSION}`;
 
@@ -37,8 +37,11 @@ export const RC_MANIFEST: PackManifest = { id: "rc", name: "Reinforced concrete"
 /** Bridges and viaducts (IFC 4.3), always installed alongside the other first-party trades. */
 export const BRIDGE_MANIFEST: PackManifest = { id: "bridge", name: "Bridges & Viaducts", version: "0.1.0", kernel: KERNEL_RANGE, firstParty: true, description: "3D bridge alignments, hollow/haunched precast & composite decks, skewed substructures, deep piles, bearings, post-tensioning tendons, geotechnical strata, HS2 Uniclass/IDS checks, and IFC 4.3 round-trip." };
 
+/** Railway & Electrification (IFC 4.3), always installed alongside the other first-party trades. */
+export const RAIL_MANIFEST: PackManifest = { id: "rail", name: "Railway & Electrification", version: "0.1.0", kernel: KERNEL_RANGE, firstParty: true, description: "Canted track corridors, sleepers, ballast/slab, turnouts, 25 kV OLE masts & staggered catenary wires, ETCS signaling/balises, kinematic clearance envelope clash checks, cant deficiency checks, and IfcRailway round-trip." };
+
 /** In the order Settings lists them, which is also the order their rows join every point. */
-export const FIRST_PARTY_MANIFESTS: readonly PackManifest[] = [ELECTRICAL_MANIFEST, PLUMBING_GAS_MANIFEST, MECHANICAL_MANIFEST, FIRE_PROTECTION_MANIFEST, ARCHITECTURE_MANIFEST, STRUCTURAL_MANIFEST, CIVIL_MANIFEST, RC_MANIFEST, BRIDGE_MANIFEST];
+export const FIRST_PARTY_MANIFESTS: readonly PackManifest[] = [ELECTRICAL_MANIFEST, PLUMBING_GAS_MANIFEST, MECHANICAL_MANIFEST, FIRE_PROTECTION_MANIFEST, ARCHITECTURE_MANIFEST, STRUCTURAL_MANIFEST, CIVIL_MANIFEST, RC_MANIFEST, BRIDGE_MANIFEST, RAIL_MANIFEST];
 
 /** The reserved first-party ids: only a `firstParty` pack with one of these may contribute bare ids. */
 export const FIRST_PARTY_PACK_IDS: readonly string[] = FIRST_PARTY_MANIFESTS.map((m) => m.id);
