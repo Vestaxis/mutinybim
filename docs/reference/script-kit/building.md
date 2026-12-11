@@ -23,13 +23,13 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.moveOpening`](#buildingmoveopening): Slide a hosted door or window along its host wall by a plan delta (without moving the host wall).
 - [`building.setWallEndAttachment`](#buildingsetwallendattachment): Record the end or side face of another straight wall that this straight wall end should meet.
 - [`building.moveWallEnd`](#buildingmovewallend): Stretch or move one end of a wall (`"start" | "end"`) to a plan point, carrying joined corners unless `disjoin: true`.
-- [`building.materials`](#buildingmaterials): List every material registered in the active add-ons (`kernel.material`), with visual and building-envelope thermal properties.
+- [`building.materials`](#buildingmaterials): List every material registered in the active add-ons (`kernel.material`), with visual poché and building-envelope thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`, `shgc`).
 - [`building.assemblyThermal`](#buildingassemblythermal): Compute steady-state ISO 6946 / ASHRAE R-value and U-value of a layered wall/roof/floor assembly from registered `kernel.material` conductivities.
 - [`building.setMaterial`](#buildingsetmaterial): Assign a registered material id (`building.materials()`) to one or more elements so both 2D plan poché and 3D textures reflect it.
 - [`building.setType`](#buildingsettype): Give elements a type (a custom type in the model or a starter type an add-on ships), or clear it with null.
 - [`building.lock`](#buildinglock): Pin / lock elements so interactive selection and drags leave them alone.
 - [`building.unlock`](#buildingunlock): Unpin / unlock previously locked elements (building, structure, parts, or MEP runs).
-- [`building.lockCategory`](#buildinglockcategory): Lock or unlock an entire view category across the model (e.g. lighting_fixtures, equipment, grids, or view markers: sections, elevations, callouts) to prevent accidental selection or agent edits.
+- [`building.lockCategory`](#buildinglockcategory): Lock or unlock an entire canonical view category across the model.
 - [`building.elements`](#buildingelements): Any kind the registry draws on a line (a beam, a grid line, a pack's own kind), by its id, along the points.
 - [`building.door`](#buildingdoor): A door in a wall, its centre `along` the wall from its start; returns its id.
 - [`building.flipDoor`](#buildingflipdoor): Flips an existing door's swing face (`"swing"`), hinge/hand (`"hinge"`, works on single swing, double-acting, swing+fixed, sliding, and folding doors), or both (`"both"`).
@@ -43,9 +43,9 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.wallGapRepairPreview`](#buildingwallgaprepairpreview): Finds one short straight wall-end extension that closes the room around the picked point, or explains why it cannot suggest one.
 - [`building.ceiling`](#buildingceiling): A ceiling on a level at a height above it (`form`: flat ACT grid, soffit with vertical fascia skirt, cloud, sloped, or open_to_structure) with optional real-scale ACT `grid` (`preset: "2x4" | "2x2"` or custom `spacingX`/`spacingY`, `origin`, `rotationDeg`), `material`, and `holes`; returns its id.
 - [`building.ceilingTileCenter`](#buildingceilingtilecenter): Snaps a plan point to the exact center of the nearest real-scale ACT ceiling tile cell (full cell for 2'×4' LED troffers, or pass `{ deviceWidth: units.in(24), deviceDepth: units.in(24) }` for 2'×2' HVAC diffusers/grilles seated squarely inside half of a 2'×4' bay).
-- [`building.siteLocation`](#buildingsitelocation): Reads the model's site geographic location, climate/weather reference, design-day conditions, true north angle, and derived ISA barometric pressure.
+- [`building.siteLocation`](#buildingsitelocation): Reads the model's site geographic location, climate/weather reference, design-day conditions, Plan North vs True North (`trueNorthDeg`, `planNorthLabel`, `isRotatedFromTrueNorth`), and derived ISA barometric pressure.
 - [`building.setSiteLocation`](#buildingsetsitelocation): Sets or updates geographic location (WGS84 lat/lon/elevation/timeZone), pinned climate/weather ref, and summer/winter design-day conditions on the model's site (`set_site_location`).
-- [`building.spaceBoundaries`](#buildingspaceboundaries): Extracts deterministic 3D analytical space boundaries (walls, floors, roofs/ceilings, hosted window/door sub-surfaces, outward normals, net/gross areas, WWR, watertight closure, reflex corners, and shading overhangs) for one space or the whole model.
+- [`building.spaceBoundaries`](#buildingspaceboundaries): Extracts deterministic 3D analytical space boundaries (walls, floors, roofs/ceilings, virtual air-walls / adiabatic overrides via `boundaryOverride` & `adjacency.kind === "air_boundary"`, Open-to-Below voids via `spaceRole === "void_open_to_below"` + `verticalVoidLinks` + `excludedVoidAreaM2` / `occupiedFloorAreaM2`, hosted window/door sub-surfaces, outward normals, net/gross areas, WWR, watertight closure, reflex corners, and shading overhangs) for one space or the whole model.
 - [`building.envelopeAudit`](#buildingenvelopeaudit): Audits all extracted 3D space boundaries for EnergyPlus/thermal readiness: flags non-convex spaces (reflex corners), unclosed spaces, ambiguous default heights, legacy text thermal values (U-values/SHGC), out-of-bounds or overlapping hosted openings, and overall WWR.
 - [`building.setSiteCrs`](#buildingsetsitecrs): Sets projected CRS (`crsCode`, `crsLabel`), horizontal/vertical datum (`NAD83`/`NAVD88`), linear unit (`m`/`ft`/`ftUS`), combined grid-to-ground scale factor, and survey benchmarks on the project site.
 - [`building.siteCrs`](#buildingsitecrs): Reads the project site's projected CRS, horizontal/vertical datum, grid scale factor, and benchmarks (`null` when unset).
@@ -58,6 +58,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.loadTemplates`](#buildingloadtemplates): Lists all `load_template` definitions with live per-instance quantities, per-service breakdown, linked `load_point` count, and rolled-up building totals.
 - [`building.placeTemplateLoads`](#buildingplacetemplateloads): Instantiates or updates synced `load_point` instances linked to a `load_template` across run ends, spaces, zones, points, parts, or logical sources (projecting to each instance's service).
 - [`building.deleteLoadTemplate`](#buildingdeleteloadtemplate): Deletes an unused `load_template` from the service catalog (refused if linked load points still reference it).
+- [`building.lockableCategories`](#buildinglockablecategories): List every canonical view category accepted by `building.lockCategory` and `lock_category`: duct, duct_fitting, pipe, air_terminal, equipment, walls, doors_windows, rooms, grids, structure, tags, dimensions, electrical_devices, lighting_fixtures, electrical_equipment, sections, elevations, callouts.
+- [`building.inspectAssembly`](#buildinginspectassembly): Inspect the resolved envelope assembly & thermal metadata of a wall, slab, roof, ceiling, opening, or `element_type` (authored U-factor, R-value, SHGC, material conductivity/density/specific heat, layer-set id, `boundary.condition` override, and any incomplete/defaulted or legacy-text fields).
 
 ## building.walls
 
@@ -529,18 +531,18 @@ export default defineScript({
 
 ## building.materials
 
-List every material registered in the active add-ons (`kernel.material`), with visual and building-envelope thermal properties.
+List every material registered in the active add-ons (`kernel.material`), with visual poché and building-envelope thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`, `shgc`).
 
 ```ts
-materials(): readonly { readonly id: string; readonly name: string; readonly category?: string; readonly color: string; readonly pattern?: string; readonly thermalConductivityWPerMK?: number; readonly densityKgPerM3?: number; readonly shgc?: number }[]
+materials(): readonly { readonly id: string; readonly name: string; readonly category?: string; readonly color: string; readonly pattern?: string; readonly thermalConductivityWPerMK?: number; readonly densityKgPerM3?: number; readonly specificHeatJPerKgK?: number; readonly shgc?: number }[]
 ```
 
-Topics: material, color, texture, poche, thermal, envelope, architecture
+Topics: material, color, texture, poche, thermal, thermal mass, specific heat, density, conductivity, envelope, architecture
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, building } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
@@ -696,24 +698,24 @@ export default defineScript({
 
 ## building.lockCategory
 
-Lock or unlock an entire view category across the model (e.g. lighting_fixtures, equipment, grids, or view markers: sections, elevations, callouts) to prevent accidental selection or agent edits.
+Lock or unlock an entire canonical view category across the model. Validated up front against `building.lockableCategories()` (duct, duct_fitting, pipe, air_terminal, equipment, walls, doors_windows, rooms, grids, structure, tags, dimensions, electrical_devices, lighting_fixtures, electrical_equipment, sections, elevations, callouts) with "Did you mean ...?" hints on typos.
 
 ```ts
 lockCategory(ctx: ScriptContext, category: string, locked?: boolean): void
 ```
 
-Topics: lock, category, freeze, protect, sections, elevations, callouts
+Topics: lock, category, freeze, protect, sections, elevations, callouts, canonical, lockable
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, building } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
   parameters: {},
   run(ctx) {
-building.lockCategory(ctx, "lighting_fixtures", true);
+    building.lockCategory(ctx, "lighting_fixtures", true);
     building.lockCategory(ctx, "sections", true);
   },
 });
@@ -1079,25 +1081,25 @@ export default defineScript({
 
 ## building.siteLocation
 
-Reads the model's site geographic location, climate/weather reference, design-day conditions, true north angle, and derived ISA barometric pressure.
+Reads the model's site geographic location, climate/weather reference, design-day conditions, Plan North vs True North (`trueNorthDeg`, `planNorthLabel`, `isRotatedFromTrueNorth`), and derived ISA barometric pressure.
 
 ```ts
 siteLocation(ctx: ScriptContext): SiteLocationReport
 ```
 
-Topics: site, location, latitude, longitude, elevation, climate, weather, epw, design day, barometric pressure, thermal
+Topics: site, location, latitude, longitude, elevation, climate, weather, epw, design day, barometric pressure, plan north, true north, orientation, thermal
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, building } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true },
   parameters: {},
   run(ctx) {
     const site = building.siteLocation(ctx);
-    ctx.report("Site", { trueNorthDeg: site.trueNorthDeg, barometricPressurePa: site.barometricPressurePa });
+    ctx.report("Site", { trueNorthDeg: site.trueNorthDeg, planNorthLabel: site.planNorthLabel, barometricPressurePa: site.barometricPressurePa });
   },
 });
 ```
@@ -1139,25 +1141,25 @@ export default defineScript({
 
 ## building.spaceBoundaries
 
-Extracts deterministic 3D analytical space boundaries (walls, floors, roofs/ceilings, hosted window/door sub-surfaces, outward normals, net/gross areas, WWR, watertight closure, reflex corners, and shading overhangs) for one space or the whole model.
+Extracts deterministic 3D analytical space boundaries (walls, floors, roofs/ceilings, virtual air-walls / adiabatic overrides via `boundaryOverride` & `adjacency.kind === "air_boundary"`, Open-to-Below voids via `spaceRole === "void_open_to_below"` + `verticalVoidLinks` + `excludedVoidAreaM2` / `occupiedFloorAreaM2`, hosted window/door sub-surfaces, outward normals, net/gross areas, WWR, watertight closure, reflex corners, and shading overhangs) for one space or the whole model.
 
 ```ts
 spaceBoundaries<T extends string | undefined = undefined>(ctx: ScriptContext, spaceId?: T): T extends string ? SpaceAnalyticalBoundaries : BuildingSpaceBoundariesReport
 ```
 
-Topics: space, boundaries, 3d surfaces, envelope, wwr, window to wall ratio, watertight, convexity, shading, energyplus, thermal
+Topics: space, boundaries, 3d surfaces, envelope, wwr, window to wall ratio, watertight, convexity, shading, energyplus, thermal, air wall, air_boundary, adiabatic, open to below, void_open_to_below, boundaryOverride
 
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, building } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: { levels: true, kinds: ["space", "wall", "slab", "opening"] },
   parameters: {},
   run(ctx) {
     const bounds = building.spaceBoundaries(ctx);
-    ctx.report("Envelope totals", bounds.totals);
+    ctx.report("Envelope totals", { totals: bounds.totals, verticalVoidLinks: bounds.verticalVoidLinks.length });
   },
 });
 ```
@@ -1483,6 +1485,61 @@ export default defineScript({
   run(ctx) {
     building.loadTemplate(ctx, { key: "TEMP-UNIT", name: "Temp Unit", items: [{ service: "power", values: { va: 5000 } }] });
     building.deleteLoadTemplate(ctx, "TEMP-UNIT");
+  },
+});
+```
+
+</details>
+
+## building.lockableCategories
+
+List every canonical view category accepted by `building.lockCategory` and `lock_category`: duct, duct_fitting, pipe, air_terminal, equipment, walls, doors_windows, rooms, grids, structure, tags, dimensions, electrical_devices, lighting_fixtures, electrical_equipment, sections, elevations, callouts.
+
+```ts
+lockableCategories(): readonly LockableCategory[]
+```
+
+Topics: lock, category, lockable, freeze, protect, sections, elevations, callouts, canonical
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, building } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const cats = building.lockableCategories();
+    ctx.report("Lockable categories", cats);
+  },
+});
+```
+
+</details>
+
+## building.inspectAssembly
+
+Inspect the resolved envelope assembly & thermal metadata of a wall, slab, roof, ceiling, opening, or `element_type` (authored U-factor, R-value, SHGC, material conductivity/density/specific heat, layer-set id, `boundary.condition` override, and any incomplete/defaulted or legacy-text fields).
+
+```ts
+inspectAssembly(ctx: ScriptContext, elementOrTypeId: string): AssemblyThermalInspection
+```
+
+Topics: envelope, assembly, thermal, inspect, r-value, u-value, shgc, material, thermal mass, layers, incomplete, boundary, energyplus, architecture
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, building, units } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "element_type"] },
+  parameters: {},
+  run(ctx) {
+    const wallId = building.wall(ctx, { level: "L1", from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(20), y: units.ft(0) }, thickness: units.in(8), material: "architecture.cmu_8" });
+    const info = building.inspectAssembly(ctx, wallId);
+    ctx.report("Assembly thermal", { materialId: info.materialId, incompleteFields: info.incompleteFields });
   },
 });
 ```

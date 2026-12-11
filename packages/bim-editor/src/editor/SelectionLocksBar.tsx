@@ -1,7 +1,14 @@
 'use client'
 
 import { useEffect, useState, type ReactNode } from 'react'
-import { VIEW_CATEGORY_LABELS, type ViewCategory } from '@permitzip/bim-kernel'
+import {
+  TOOLBAR_LOCKABLE_CATEGORIES,
+  VIEW_CATEGORY_LABELS,
+  VIEW_MARKER_LOCK_LABELS,
+  type LockableCategory,
+  type ViewCategory,
+  type ViewMarkerLockCategory,
+} from '@permitzip/bim-kernel'
 import { Button } from '@permitzip/bim-ui'
 import type { SceneLightingPreset } from '@permitzip/bim-viewer-3d'
 import { BatteryCharging, Check, ChevronDown, Eye, Grid2x2, Lock, Moon, Sparkles, Sun, Sunrise, Sunset, Unlock } from 'lucide-react'
@@ -9,15 +16,15 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { toggleSelectionLock, useSelectionLocks } from './selection-locks'
 import { SNAP_GRID_OPTIONS, setSnapGridMm, snapGridLabel, useSnapGridMm } from './snap-grid'
 
-const NON_LOCKABLE_VIEW_CATEGORIES: ReadonlySet<ViewCategory> = new Set(['tags', 'dimensions', 'rooms', 'opening_tags', 'run_labels', 'part_marks', 'space_labels', 'insulation'])
-const LOCKABLE_CATEGORIES: ReadonlyArray<{ readonly id: string; readonly label: string }> = [
-  ...(Object.entries(VIEW_CATEGORY_LABELS) as [ViewCategory, string][])
-    .filter(([id]) => !NON_LOCKABLE_VIEW_CATEGORIES.has(id))
-    .map(([id, label]) => ({ id, label })),
-  { id: 'sections', label: 'Sections' },
-  { id: 'elevations', label: 'Elevations' },
-  { id: 'callouts', label: 'Callouts & enlarged plans' },
-]
+function lockCategoryLabel(category: LockableCategory): string {
+  if (category in VIEW_MARKER_LOCK_LABELS) {
+    return VIEW_MARKER_LOCK_LABELS[category as ViewMarkerLockCategory]
+  }
+  return VIEW_CATEGORY_LABELS[category as ViewCategory] ?? category.replace(/_/g, ' ')
+}
+
+const LOCKABLE_CATEGORIES: ReadonlyArray<{ readonly id: LockableCategory; readonly label: string }> =
+  TOOLBAR_LOCKABLE_CATEGORIES.map((id) => ({ id, label: lockCategoryLabel(id) }))
 
 interface ViewerLightingControls {
   setSun(azimuthDeg: number, elevationDeg: number): void

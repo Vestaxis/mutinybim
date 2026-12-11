@@ -37,6 +37,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`ctx.decisions.record`](#ctxdecisionsrecord): Records an engineering determination in the model's Provenance Storybook and returns its deterministic id.
 - [`ctx.decisions.supersede`](#ctxdecisionssupersede): Supersedes an active determination (`supersede_determination`) with updated value, reasoning, and publicNote, authorizing edits to the governed system/element within the same script run.
 - [`ctx.decisions.query`](#ctxdecisionsquery): Queries active determinations, local rules, and requirement states matching element/system ids or keys (low-token summaries; omits `privateNote` by default unless host authorized `includePrivateNotes: true`).
+- [`ctx.analyze`](#ctxanalyze): Queue an external host-executed simulation or analysis run (e.g. `engine: "energyplus_native"`) with optional model writeback; up to 4 analyses per script.
 
 ## ctx.model
 
@@ -893,6 +894,32 @@ export default defineScript({
   parameters: {},
   run(ctx) {
     ctx.report("decisions", ctx.decisions.query({ includeModelWide: true, limit: 10 }));
+  },
+});
+```
+
+</details>
+
+## ctx.analyze
+
+Queue an external host-executed simulation or analysis run (e.g. `engine: "energyplus_native"`) with optional model writeback; up to 4 analyses per script.
+
+```ts
+analyze(request: ScriptAnalysisRequest): void
+```
+
+Topics: analyze, analysis, simulation, energyplus, thermal, external, worker, writeback
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.analyze({ engine: "energyplus_native", label: "Design-day load check", options: { designDayOnly: true }, writeback: false });
   },
 });
 ```

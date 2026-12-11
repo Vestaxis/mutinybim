@@ -747,11 +747,11 @@ export function showcaseDataHall(): readonly Command[] {
       props: { discipline: "general", scheduleV2: takeoffScheduleDefinition("Campus Quantity Takeoff (QTO by Cost Code & Stage)") },
     },
 
-    // Architectural Data Center Exterior Wall Types (Fluted Precast, Natural Cedar, Weathered Corten, Charcoal Metal)
-    { type: "create_element_type", typeId: "type-wall-dc-precast", name: "Exterior Wall — Fluted Architectural Precast Concrete", forKinds: ["wall"], values: { "material.id": "architecture.fluted_precast", "architecture.is_external": true } },
-    { type: "create_element_type", typeId: "type-wall-dc-cedar", name: "Exterior Wall — Warm Natural Cedar Architectural Cladding", forKinds: ["wall"], values: { "material.id": "architecture.cedar_siding", "architecture.is_external": true } },
-    { type: "create_element_type", typeId: "type-wall-dc-corten", name: "Exterior Wall — Weathered Corten Architectural Steel", forKinds: ["wall"], values: { "material.id": "architecture.corten_steel", "architecture.is_external": true } },
-    { type: "create_element_type", typeId: "type-wall-dc-charcoal", name: "Exterior Wall — Charcoal Matte Metal Portal Cladding", forKinds: ["wall"], values: { "material.id": "architecture.charcoal_metal", "architecture.is_external": true } },
+    // Architectural Data Center Exterior Wall Types (Fluted Precast, Natural Cedar, Weathered Corten, Charcoal Metal — ASHRAE 90.1 CZ4A insulated thermal-mass assemblies)
+    { type: "create_element_type", typeId: "type-wall-dc-precast", name: "Exterior Wall — Fluted Architectural Precast Concrete", forKinds: ["wall"], values: { "material.id": "architecture.fluted_precast", "architecture.is_external": true, "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.22, "architecture.r_value": 4.38 } },
+    { type: "create_element_type", typeId: "type-wall-dc-cedar", name: "Exterior Wall — Warm Natural Cedar Architectural Cladding", forKinds: ["wall"], values: { "material.id": "architecture.cedar_siding", "architecture.is_external": true, "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.23, "architecture.r_value": 4.18 } },
+    { type: "create_element_type", typeId: "type-wall-dc-corten", name: "Exterior Wall — Weathered Corten Architectural Steel", forKinds: ["wall"], values: { "material.id": "architecture.corten_steel", "architecture.is_external": true, "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.23, "architecture.r_value": 4.18 } },
+    { type: "create_element_type", typeId: "type-wall-dc-charcoal", name: "Exterior Wall — Charcoal Matte Metal Portal Cladding", forKinds: ["wall"], values: { "material.id": "architecture.charcoal_metal", "architecture.is_external": true, "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.23, "architecture.r_value": 4.18 } },
     { type: "create_element_type", typeId: "type-slab-dc-canopy", name: "Architectural Entry Canopy — Dark Bronze Metal", forKinds: ["slab"], values: { "material.id": "architecture.bronze_mullion" } },
 
     // Building B Slabs, Honed Limestone Entry Plaza, Cantilevered Dark-Bronze Entry Canopy & Outdoor Yard Pad

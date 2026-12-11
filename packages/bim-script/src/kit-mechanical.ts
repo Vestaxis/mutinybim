@@ -557,6 +557,7 @@ export interface BuildingEnvelopeScheduleResult {
   readonly totalUaBtuhPerF: number;
   readonly assemblies: readonly Record<string, unknown>[];
   readonly byOrientation: readonly Record<string, unknown>[];
+  readonly surfaces?: readonly Record<string, unknown>[];
   readonly spaceAssumptions: readonly Record<string, unknown>[];
   readonly simulationBasis: Record<string, unknown> | null;
   readonly totals: Record<string, unknown> | null;
@@ -1567,6 +1568,7 @@ export const mechanical = {
         totalUaBtuhPerF: 0,
         assemblies: [],
         byOrientation: [],
+        surfaces: [],
         spaceAssumptions: [],
         simulationBasis: null,
         totals: null,
@@ -1589,6 +1591,7 @@ export const mechanical = {
       totalUaBtuhPerF: val("total_ua_btuh_per_f"),
       assemblies: Array.isArray(detailRec?.assemblies) ? (detailRec.assemblies as Record<string, unknown>[]) : [],
       byOrientation: Array.isArray(detailRec?.byOrientation) ? (detailRec.byOrientation as Record<string, unknown>[]) : [],
+      surfaces: Array.isArray(detailRec?.surfaces) ? (detailRec.surfaces as Record<string, unknown>[]) : [],
       spaceAssumptions: Array.isArray(detailRec?.spaceAssumptions) ? (detailRec.spaceAssumptions as Record<string, unknown>[]) : [],
       simulationBasis: asRecord(detailRec?.simulationBasis),
       totals: asRecord(detailRec?.totals),

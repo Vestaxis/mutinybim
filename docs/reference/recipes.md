@@ -600,3 +600,41 @@ Exact registered systemKind IDs accepted by connectors, routes, and part checks 
 5. For project-specific specialty fluids not yet in a pack (e.g. chemical injection or RO reclaim), use systemKind: "other" on the connector and customize the system name / lineCode on the mep_system.
 
 Uses: `parts.systemKinds`, `PartBuilder.connector`, `PartBuilder.connectorAt`, `routes.along`
+
+## Locking view categories (canonical ids)
+
+Task: lock categories
+
+Lock or unlock whole model categories with `building.lockCategory(ctx, category, locked)`. Validated against `building.lockableCategories()`: duct, duct_fitting, pipe, air_terminal, equipment, walls, doors_windows, rooms, grids, structure, tags, dimensions, electrical_devices, lighting_fixtures, electrical_equipment, sections, elevations, callouts.
+
+1. Call `building.lockableCategories()` to list every canonical lockable category programmatically (duct, duct_fitting, pipe, air_terminal, equipment, walls, doors_windows, rooms, grids, structure, tags, dimensions, electrical_devices, lighting_fixtures, electrical_equipment, sections, elevations, callouts).
+2. Call `building.lockCategory(ctx, category, true)` to freeze a category against accidental edits or agent moves, or `false` to unlock it. Unknown spellings fail fast with a "Did you mean ...?" hint matching the kernel `lock_category` command.
+3. Display-only overlays (`tags`, `dimensions`, `rooms`, `insulation`, `opening_tags`, `run_labels`, `part_marks`, `space_labels`) are excluded from the quick-lock toolbar; view markers (`sections`, `elevations`, `callouts`) are first-class lockable categories.
+
+Uses: `building.lockCategory`, `building.lockableCategories`, `building.lock`, `building.unlock`
+
+## Envelope thermal inspection & EnergyPlus 26.1 workflow
+
+Task: energyplus thermal envelope
+
+Inspect wall/roof/slab/window assembly layers, thermal mass (`thermalMassMode`, `heatCapacityJPerM2K`), Plan North vs True North bearings, virtual air-wall/adiabatic boundaries, and Open-to-Below voids before compiling or running EnergyPlus 26.1.
+
+1. Inspect individual walls, roofs, slabs, openings, or `element_type` records with `building.inspectAssembly(ctx, id)` to see authored U-value/R-value/SHGC, material thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`), `materialLayerSetId`, `boundary.condition`, and any `incompleteFields` falling back to ASHRAE defaults or legacy text.
+2. Compute steady-state ISO 6946 / ASHRAE R-values and U-factors for a proposed buildup with `building.assemblyThermal(layers, { includeAirFilms })` using registered `building.materials()`.
+3. Audit 3D analytical boundaries with `building.spaceBoundaries(ctx)` and `building.envelopeAudit(ctx)`: check watertightness, non-convex reflex corners, virtual air-wall / adiabatic edge overrides (`space.edge_boundaries` / `boundary.condition`: `exterior | adiabatic | air_boundary | interior_virtual` surfaced as `boundaryOverride` and `adjacency.kind === "air_boundary"`), and multi-story Open-to-Below voids (`space.role: "void_open_to_below"` surfaced via `verticalVoidLinks`, `occupiedFloorAreaM2`, and `excludedVoidAreaM2`).
+4. Inspect the EnergyPlus-synced envelope schedule with `mechanical.envelopeSchedule(ctx)`: review `assemblies` (`thermalMassMode`: `layered_mass | material_mass | composite_mass | no_mass | default`, `heatCapacityJPerM2K`, U/R/SHGC, ASHRAE 90.1 compliance), per-surface `surfaces` and `byOrientation` (separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal` / `orientationDisplayLabel`), and `simulationBasis` (`trueNorthDeg`, `planNorthLabel`, `epJsonDigest`).
+5. Run EnergyPlus 26.1 script-first via the `thermal` kit: compile deterministic epJSON (`thermal.compileEpJson`), export `.epJSON` artifacts (`thermal.exportEpJson`), or queue a host-executed native EnergyPlus run (`thermal.runEnergyPlus(ctx, { writeback: true })` backed by `ctx.analyze`) so verified cooling/heating loads write back cleanly as `calculationMethod: "energyplus_native"` with provenance.
+
+Uses: `building.inspectAssembly`, `building.assemblyThermal`, `building.materials`, `building.spaceBoundaries`, `building.envelopeAudit`, `building.siteLocation`, `mechanical.envelopeSchedule`, `mechanical.setSpaceThermalLoads`
+
+## Performance curves, operating schedules & composable part sections
+
+Task: performance curves schedules part sections
+
+Author trade-neutral `PerformanceCurve` maps (`table_lookup`, `table_lookup_nd`, `quadratic`, `cubic`, `biquadratic`), `OperatingSchedule` profiles, and ordered `PartTypeDefinition.sections` (`parts:sections_1`) that compile directly to EnergyPlus 26.1 `Table:Lookup`, `Curve:*`, and `Schedule:Compact` objects.
+
+1. Define equipment performance maps with the kernel `PerformanceCurve` union: `table_lookup` (1D `points` with `linear` or Fritsch-Carlson `cubic` interpolation + `clamp`/`linear` extrapolation), `table_lookup_nd` (1D–4D `axes` + row-major `values`), `quadratic` (`[c0, c1, c2]`), `cubic` (`[c0, c1, c2, c3]`), or `biquadratic` (`[c1..c6]` in `(x, y)`). Store reusable curves in firm libraries (`performance_curve`) or inline on a part type's `curves`.
+2. Define hourly/day-type/seasonal `OperatingSchedule` profiles (`valueType`: `fraction | temperature | on_off | control_type | activity_level | number`) using seasonal `rules` (`throughMonth`, `throughDay`, `dayTypes`: `weekday | saturday | sunday | holiday | summer_design_day | winter_design_day | all_days | all_other_days`) with either explicit `periods` ending at `24:00` or a 24-element `hourly` shorthand. Store reusable schedules in firm libraries (`operating_schedule`) and reference them by `scheduleKey`.
+3. Model multi-section assemblies (AHUs, rooftop units, chiller skids, switchgear lineups) via `PartTypeDefinition.sections`: ordered `PartSection` entries (`id`, `name`, `role`, `order`, `quantity`, `partTypeId`, `connectorIds`, `classification`, `params`, `curves`, `scheduleKey`). Kernel `partTypeIssues` validates connector bindings and curve math, `partSectionBomLines` projects sub-component BOM rollups, and `partTypeProtocolFeatures` automatically advertises `parts:sections_1`.
+
+Uses: `parts.part`, `ctx.parts.define`

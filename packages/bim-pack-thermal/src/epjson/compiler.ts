@@ -6,7 +6,6 @@ import {
   elementsOfKind,
   extractModelAnalyticalBoundaries,
   loadAnchorOf,
-  materialOf,
   parseThermalTextValue,
   payloadDigest,
   siteBarometricPressurePa,
@@ -16,7 +15,6 @@ import {
   type AnalyticalSubSurface,
   type AnalyticalSurface,
   type ElementId,
-  type MaterialDef,
   type MaterialLayerSet,
   type ModelAnalyticalBoundaries,
   type ModelState,
@@ -37,17 +35,57 @@ import {
   type LoadAssumptionSource,
   type ResolvedSpaceInternalLoads,
 } from "../internal-loads";
+import {
+  DEFAULT_CEILING_R_SI,
+  DEFAULT_EXTERIOR_WALL_R_SI,
+  DEFAULT_GROUND_FLOOR_R_SI,
+  DEFAULT_INTERIOR_FLOOR_R_SI,
+  DEFAULT_INTERIOR_WALL_R_SI,
+  DEFAULT_ROOF_R_SI,
+  R_AIR_FILMS_SI,
+  defaultConstructionForCategory,
+  defaultMaterialRSiForCategory,
+  energyPlusRoughnessOf,
+  extractMassBearingMaterialProps,
+  resolveSurfaceAuthoredMaterialId,
+  resolveSurfaceThermalAssembly,
+  resolveSurfaceThicknessMm,
+  type EnergyPlusRoughness,
+  type MassBearingMaterialProps,
+  type ResolvedSurfaceThermalAssembly,
+  type ResolvedThermalMassLayer,
+  type ThermalMassMode,
+} from "./thermal-mass";
 
 export {
+  DEFAULT_CEILING_R_SI,
   DEFAULT_EQUIPMENT_W_PER_M2,
+  DEFAULT_EXTERIOR_WALL_R_SI,
+  DEFAULT_GROUND_FLOOR_R_SI,
   DEFAULT_INFILTRATION_ACH,
+  DEFAULT_INTERIOR_FLOOR_R_SI,
+  DEFAULT_INTERIOR_WALL_R_SI,
   DEFAULT_LIGHTING_W_PER_M2,
   DEFAULT_OA_M3S_PER_M2,
   DEFAULT_OA_M3S_PER_PERSON,
   DEFAULT_OCCUPANTS_PER_M2,
+  DEFAULT_ROOF_R_SI,
+  R_AIR_FILMS_SI,
+  defaultConstructionForCategory,
+  defaultMaterialRSiForCategory,
+  energyPlusRoughnessOf,
+  extractMassBearingMaterialProps,
   resolveSpaceInternalLoads,
+  resolveSurfaceAuthoredMaterialId,
+  resolveSurfaceThermalAssembly,
+  resolveSurfaceThicknessMm,
+  type EnergyPlusRoughness,
   type LoadAssumptionSource,
+  type MassBearingMaterialProps,
   type ResolvedSpaceInternalLoads,
+  type ResolvedSurfaceThermalAssembly,
+  type ResolvedThermalMassLayer,
+  type ThermalMassMode,
 };
 
 /**
@@ -107,10 +145,14 @@ export interface EpJsonCompileResult {
   readonly counts: EpJsonCompileCounts;
   /** Exact EnergyPlus `Construction` name emitted for each analytical surface id. */
   readonly surfaceConstructionNames: ReadonlyMap<string, string>;
+  /** Resolved thermal-mass assembly metadata (mode, layers, areal heat capacity, R/U) per analytical surface id. */
+  readonly surfaceThermalAssemblies: ReadonlyMap<string, ResolvedSurfaceThermalAssembly>;
   /** Exact EnergyPlus `Construction` name emitted for each analytical sub-surface id. */
   readonly subSurfaceConstructionNames: ReadonlyMap<string, string>;
   /** Resolved EnergyPlus `Building.solar_distribution` mode. */
   readonly solarDistribution: "FullExterior" | "FullInteriorAndExterior";
+  /** Authoritative `Building.north_axis` (deg) emitted from `SiteElement.trueNorthDeg`. */
+  readonly buildingNorthAxisDeg: number;
 }
 
 /** Fallback design days when a site has no authored `designConditions`. */
@@ -148,14 +190,10 @@ export const DEFAULT_DESIGN_CONDITIONS: readonly SiteDesignCondition[] = [
 export const DEFAULT_WINDOW_U_SI = 2.27; // ~0.40 Btu/(h·ft²·°F) double low-e
 export const DEFAULT_WINDOW_SHGC = 0.38;
 export const DEFAULT_DOOR_U_SI = 2.2;
-export const DEFAULT_EXTERIOR_WALL_R_SI = 2.6; // ~R-15 IP + air films
-export const DEFAULT_ROOF_R_SI = 5.1; // ~R-30 IP + air films
-export const DEFAULT_GROUND_FLOOR_R_SI = 1.5;
 export const DEFAULT_COOLING_SETPOINT_C = 23.9; // 75 °F
 export const DEFAULT_HEATING_SETPOINT_C = 21.1; // 70 °F
 export const DEFAULT_COOLING_SIZING_FACTOR = 1.15;
 export const DEFAULT_HEATING_SIZING_FACTOR = 1.25;
-export const R_AIR_FILMS_SI = 0.17; // 0.13 interior + 0.04 exterior
 
 function byLex(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -328,27 +366,6 @@ function surfaceTypeOf(category: AnalyticalSurface["category"]): "Wall" | "Floor
   }
 }
 
-function defaultConstructionForCategory(category: AnalyticalSurface["category"]): string {
-  switch (category) {
-    case "exterior_wall":
-      return "Const_ExteriorWall_Default";
-    case "interior_wall":
-    case "air_wall":
-      return "Const_InteriorWall_Default";
-    case "floor_ground":
-      return "Const_FloorGround_Default";
-    case "floor_interior":
-    case "floor_exterior":
-      return "Const_FloorInterior_Default";
-    case "roof":
-      return "Const_Roof_Default";
-    case "ceiling":
-      return "Const_Ceiling_Default";
-    case "shading":
-      return "Const_ExteriorWall_Default";
-  }
-}
-
 interface MaterialRegistry {
   readonly materials: Record<string, Record<string, unknown>>;
   readonly noMass: Record<string, Record<string, unknown>>;
@@ -455,100 +472,46 @@ function recordLegacyThermalWarning(reg: MaterialRegistry, elementId: string | u
   }
 }
 
-function ensureMaterialLayer(reg: MaterialRegistry, materialId: string, thicknessMm: number): string {
-  const mat: MaterialDef | null = materialOf(materialId);
-  const thicknessM = roundN(Math.max(0.001, thicknessMm / 1000), 4);
-  const safeMatId = sanitizeEpName(`${materialId}_t${Math.round(thicknessMm)}`);
-  if (mat && typeof mat.thermalConductivityWPerMK === "number" && mat.thermalConductivityWPerMK > 0) {
-    if (!reg.materials[safeMatId]) {
-      const solarAbs = mat.reflectance !== undefined ? roundN(Math.max(0.05, Math.min(0.98, 1 - mat.reflectance)), 3) : 0.7;
-      reg.materials[safeMatId] = {
-        roughness: (mat.roughness ?? 0.8) > 0.7 ? "MediumRough" : "MediumSmooth",
-        thickness: thicknessM,
-        conductivity: roundN(mat.thermalConductivityWPerMK, 4),
-        density: roundN(mat.densityKgPerM3 ?? 1600, 1),
-        specific_heat: roundN(mat.specificHeatJPerKgK ?? 1000, 1),
-        thermal_absorptance: 0.9,
-        solar_absorptance: solarAbs,
-        visible_absorptance: solarAbs,
-      };
-    }
-    return safeMatId;
-  }
-  const fallbackName = `NoMass_${safeMatId}`;
-  if (!reg.noMass[fallbackName]) {
-    reg.noMass[fallbackName] = {
-      roughness: "MediumRough",
-      thermal_resistance: roundN(Math.max(0.05, thicknessM / 0.5), 4),
-      thermal_absorptance: 0.9,
-      solar_absorptance: 0.7,
-      visible_absorptance: 0.7,
-    };
-    reg.warnings.push(`Material "${materialId}" has no thermalConductivityWPerMK; synthesized Material:NoMass "${fallbackName}".`);
-  }
-  return fallbackName;
-}
-
 function resolveSurfaceConstruction(
   reg: MaterialRegistry,
+  model: ModelState,
   surface: AnalyticalSurface,
   layerSets?: ReadonlyMap<string, MaterialLayerSet>,
-): string {
+): ResolvedSurfaceThermalAssembly {
   recordLegacyThermalWarning(reg, surface.sourceElementId, surface.id, surface.uValue);
   recordLegacyThermalWarning(reg, surface.sourceElementId, surface.id, surface.rValue);
 
-  if (surface.materialLayerSetId && layerSets) {
-    const set = layerSets.get(surface.materialLayerSetId);
-    if (set && set.layers.length > 0) {
-      const constName = sanitizeEpName(`Const_LayerSet_${set.id}`);
-      if (!reg.constructions[constName]) {
-        const layerNames: string[] = [];
-        for (const layer of set.layers) {
-          if (layer.thicknessMm <= 0) continue;
-          layerNames.push(ensureMaterialLayer(reg, layer.materialId, layer.thicknessMm));
-        }
-        if (layerNames.length > 0) {
-          const entry: Record<string, unknown> = { outside_layer: layerNames[0] };
-          for (let i = 1; i < Math.min(layerNames.length, 10); i++) {
-            entry[`layer_${i + 1}`] = layerNames[i];
-          }
-          reg.constructions[constName] = entry;
-        }
+  const resolved = resolveSurfaceThermalAssembly(model, surface, {
+    ...(layerSets ? { layerSets } : {}),
+  });
+
+  for (const w of resolved.warnings) {
+    const key = `thermal_mass:${w}`;
+    if (!reg.warnedLegacyKeys.has(key)) {
+      reg.warnedLegacyKeys.add(key);
+      reg.warnings.push(w);
+    }
+  }
+
+  for (const layer of resolved.layers) {
+    if (layer.kind === "material") {
+      if (!reg.materials[layer.epMaterialName]) {
+        reg.materials[layer.epMaterialName] = layer.epObject;
       }
-      if (reg.constructions[constName]) return constName;
+    } else if (!reg.noMass[layer.epMaterialName]) {
+      reg.noMass[layer.epMaterialName] = layer.epObject;
     }
   }
 
-  // Explicit R-value or U-value on the surface/assembly
-  let rSi: number | null = null;
-  if (surface.rValue?.parsedNumericSi !== undefined && surface.rValue.parsedNumericSi > 0) {
-    rSi = surface.rValue.parsedNumericSi;
-  } else if (surface.uValue?.parsedNumericSi !== undefined && surface.uValue.parsedNumericSi > 0) {
-    rSi = Math.max(0.05, 1 / surface.uValue.parsedNumericSi - R_AIR_FILMS_SI);
-  } else if (surface.assemblyThermal && surface.assemblyThermal.rSiM2KPerW > 0) {
-    rSi = Math.max(0.05, surface.assemblyThermal.rSiM2KPerW - R_AIR_FILMS_SI);
+  if (resolved.layers.length > 0 && !reg.constructions[resolved.constructionName]) {
+    const entry: Record<string, unknown> = { outside_layer: resolved.layers[0]!.epMaterialName };
+    for (let i = 1; i < Math.min(resolved.layers.length, 10); i++) {
+      entry[`layer_${i + 1}`] = resolved.layers[i]!.epMaterialName;
+    }
+    reg.constructions[resolved.constructionName] = entry;
   }
 
-  if (rSi !== null && Number.isFinite(rSi)) {
-    const rRounded = roundN(rSi, 3);
-    const matName = `Mat_NoMass_R${String(rRounded).replace(".", "_")}`;
-    const constName = `Const_NoMass_R${String(rRounded).replace(".", "_")}`;
-    if (!reg.noMass[matName]) {
-      reg.noMass[matName] = {
-        roughness: "MediumRough",
-        thermal_resistance: Math.max(0.05, rRounded),
-        thermal_absorptance: 0.9,
-        solar_absorptance: 0.7,
-        visible_absorptance: 0.7,
-      };
-    }
-    if (!reg.constructions[constName]) {
-      reg.constructions[constName] = { outside_layer: matName };
-    }
-    return constName;
-  }
-
-  return defaultConstructionForCategory(surface.category);
+  return resolved;
 }
 
 function resolveSubSurfaceConstruction(
@@ -728,6 +691,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     },
   };
   const surfaceConstructionNames = new Map<string, string>();
+  const surfaceThermalAssemblies = new Map<string, ResolvedSurfaceThermalAssembly>();
   const subSurfaceConstructionNames = new Map<string, string>();
 
   const spaceToZoneName = new Map<ElementId, string>();
@@ -767,8 +731,10 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
         continue;
       }
       const surfName = makeUniqueName(`${zoneName}_${s.id}`, usedSurfaceNames);
-      const constructionName = resolveSurfaceConstruction(matReg, s, opts.materialLayerSets);
+      const resolvedAssembly = resolveSurfaceConstruction(matReg, model, s, opts.materialLayerSets);
+      const constructionName = resolvedAssembly.constructionName;
       surfaceConstructionNames.set(s.id, constructionName);
+      surfaceThermalAssemblies.set(s.id, resolvedAssembly);
       const pending: PendingSurface = {
         name: surfName,
         spaceId: sp.spaceId,
@@ -930,14 +896,21 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   const pairedPartner = new Map<string, string>();
   for (const ps of pendingSurfaces) {
     if (pairedPartner.has(ps.name)) continue;
-    if (ps.surface.adjacency.kind !== "surface") continue;
-    const adjList = pendingBySpace.get(ps.surface.adjacency.adjacentSpaceId);
+    if (ps.surface.adjacency.kind !== "surface" && ps.surface.adjacency.kind !== "air_boundary") continue;
+    const adjSpaceId = ps.surface.adjacency.adjacentSpaceId;
+    if (!adjSpaceId) continue;
+    const adjList = pendingBySpace.get(adjSpaceId);
     if (!adjList) continue;
     let best: PendingSurface | null = null;
     let bestDist = Infinity;
     for (const cand of adjList) {
       if (pairedPartner.has(cand.name)) continue;
-      if (cand.surface.adjacency.kind !== "surface" || cand.surface.adjacency.adjacentSpaceId !== ps.spaceId) continue;
+      if (
+        (cand.surface.adjacency.kind !== "surface" && cand.surface.adjacency.kind !== "air_boundary") ||
+        cand.surface.adjacency.adjacentSpaceId !== ps.spaceId
+      ) {
+        continue;
+      }
       const sameSource = ps.surface.sourceElementId !== undefined && ps.surface.sourceElementId === cand.surface.sourceElementId;
       const opposing = dot3(ps.surface.normal, cand.surface.normal) < -0.85;
       const d = dist3(ps.centroid, cand.centroid);
@@ -964,8 +937,11 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       sunExposure: "SunExposed" | "NoSun";
       windExposure: "WindExposed" | "NoWind";
       outsideBoundaryConditionObject: string | undefined;
+      useAirBoundaryConstruction: boolean;
     }
   >();
+  let usedAirBoundaryConstruction = false;
+  const AIR_BOUNDARY_CONSTRUCTION_NAME = "Const_AirBoundary";
   // Map `surfaceName::elementId` -> pre-allocated fenestration name for reciprocal interzone pairing.
   const subNameBySurfaceAndElement = new Map<string, string>();
   const pendingSubNames = new Map<string, Map<string, string>>();
@@ -976,6 +952,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     let sunExposure: "SunExposed" | "NoSun" = "NoSun";
     let windExposure: "WindExposed" | "NoWind" = "NoWind";
     let outsideBoundaryConditionObject: string | undefined;
+    let useAirBoundaryConstruction = false;
 
     switch (surface.adjacency.kind) {
       case "outside":
@@ -989,6 +966,21 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       case "adiabatic":
         outsideBoundaryCondition = "Adiabatic";
         break;
+      case "air_boundary": {
+        const partner = pairedPartner.get(ps.name);
+        if (partner) {
+          outsideBoundaryCondition = "Surface";
+          outsideBoundaryConditionObject = partner;
+          useAirBoundaryConstruction = true;
+          usedAirBoundaryConstruction = true;
+        } else {
+          outsideBoundaryCondition = "Adiabatic";
+          warnings.push(
+            `Air-boundary surface ${ps.name} has no reciprocal partner surface; degraded boundary condition to Adiabatic.`,
+          );
+        }
+        break;
+      }
       case "surface": {
         const partner = pairedPartner.get(ps.name);
         if (partner) {
@@ -1008,6 +1000,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       sunExposure,
       windExposure,
       outsideBoundaryConditionObject,
+      useAirBoundaryConstruction,
     });
 
     // Adiabatic / Ground base surfaces cannot host FenestrationSurface:Detailed in EnergyPlus.
@@ -1031,11 +1024,11 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   for (const ps of pendingSurfaces) {
     const { surface } = ps;
     const bc = surfaceBc.get(ps.name)!;
-    const { outsideBoundaryCondition, sunExposure, windExposure, outsideBoundaryConditionObject } = bc;
+    const { outsideBoundaryCondition, sunExposure, windExposure, outsideBoundaryConditionObject, useAirBoundaryConstruction } = bc;
 
     const surfEntry: Record<string, unknown> = {
       surface_type: surfaceTypeOf(surface.category),
-      construction_name: ps.constructionName,
+      construction_name: useAirBoundaryConstruction ? AIR_BOUNDARY_CONSTRUCTION_NAME : ps.constructionName,
       zone_name: ps.zoneName,
       outside_boundary_condition: outsideBoundaryCondition,
       sun_exposure: sunExposure,
@@ -1110,6 +1103,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   // so do_system_sizing_calculation stays "No" and no orphan Sizing:System objects are emitted.
   const coolingSetpointC = roundN(opts.coolingSetpointC ?? 23.9, 2);
   const heatingSetpointC = roundN(opts.heatingSetpointC ?? 21.1, 2);
+  const buildingNorthAxisDeg = roundN(site.trueNorthDeg, 4);
 
   const rawDoc: Record<string, unknown> = {
     Version: {
@@ -1128,7 +1122,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     },
     Building: {
       [sanitizeEpName(model.modelId || "MutinyBIM_Building")]: {
-        north_axis: roundN(site.trueNorthDeg, 4),
+        north_axis: buildingNorthAxisDeg,
         terrain: opts.terrain ?? "Suburbs",
         loads_convergence_tolerance_value: 0.04,
         temperature_convergence_tolerance_value: 0.4,
@@ -1207,6 +1201,17 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     "Material:NoMass": matReg.noMass,
     "WindowMaterial:SimpleGlazingSystem": matReg.simpleGlazing,
     Construction: matReg.constructions,
+    ...(usedAirBoundaryConstruction
+      ? {
+          "Construction:AirBoundary": {
+            [AIR_BOUNDARY_CONSTRUCTION_NAME]: {
+              air_exchange_method: "SimpleMixing",
+              simple_mixing_air_changes_per_hour: 0.5,
+              simple_mixing_schedule_name: "AlwaysOn",
+            },
+          },
+        }
+      : {}),
     Zone: zonesObj,
     "BuildingSurface:Detailed": surfacesObj,
     ...(Object.keys(fenestrationsObj).length > 0 ? { "FenestrationSurface:Detailed": fenestrationsObj } : {}),
@@ -1266,8 +1271,10 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
     warnings,
     counts,
     surfaceConstructionNames,
+    surfaceThermalAssemblies,
     subSurfaceConstructionNames,
     solarDistribution,
+    buildingNorthAxisDeg,
   };
 }
 

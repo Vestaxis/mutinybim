@@ -11,7 +11,7 @@ import { BLOCKS_CALC_FEATURE, DIAGRAM_FAULT_CURRENT_FEATURE, DIAGRAM_FILTERS_FEA
 import { PACKS_OUTSIDE_PINS_FEATURE } from "@permitzip/bim-kernel/packs";
 import { PARTS_FORMULA_INVERSE_TRIG_FEATURE } from "@permitzip/bim-kernel";
 import { DIAGRAM_OPEN_KINDS_FEATURE, LIBRARY_ADDON_ROWS_FEATURE, ROUTING_INSERT_PART_FEATURE, ROUTING_TAP_OFFSET_FEATURE } from "@permitzip/bim-kernel";
-import { DOCUMENTS_SHEET_SETS_FEATURE, GEOMETRY_PART_MECHANISM_1_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_CLASS_SOLIDS_FEATURE, PARTS_POSITION_VALUES_FEATURE, PROJECT_PARAMETERS_FEATURE, ROUTING_CONNECT_INTO_FEATURE, ROUTING_PLUS_EVERY_RUN_FEATURE, SCHEDULES_EDIT_STEPS_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE, WALLS_SURFACE_BINDING_FEATURE, WALLS_END_ATTACHMENT_FEATURE, ANNOTATION_LINKED_ANCHORS_FEATURE, ELEMENTS_LINKED_COPY_FEATURE } from "@permitzip/bim-kernel";
+import { DOCUMENTS_SHEET_SETS_FEATURE, GEOMETRY_PART_MECHANISM_1_FEATURE, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_CLASS_SOLIDS_FEATURE, PARTS_POSITION_VALUES_FEATURE, PARTS_SECTIONS_FEATURE, PROJECT_PARAMETERS_FEATURE, ROUTING_CONNECT_INTO_FEATURE, ROUTING_PLUS_EVERY_RUN_FEATURE, SCHEDULES_EDIT_STEPS_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE, WALLS_SURFACE_BINDING_FEATURE, WALLS_END_ATTACHMENT_FEATURE, ANNOTATION_LINKED_ANCHORS_FEATURE, ELEMENTS_LINKED_COPY_FEATURE } from "@permitzip/bim-kernel";
 import { DOCUMENTS_PRINT_BLACK_ONLY_FEATURE, LEVELS_STARTER_FEATURE } from "@permitzip/bim-kernel";
 import { ANNOTATION_TEXT_STYLES_FEATURE, DRAFTING_CAD_STANDARDS_FEATURE, DRAFTING_CALLOUTS_FEATURE, SCHEDULES_COLUMN_WIDTHS_FEATURE, SITE_CRS_FEATURE, TAGS_MASK_LEADER_FEATURE, TAGS_SLOPE_ARROW_FEATURE, VIEW_PROFILE_FEATURE } from "@permitzip/bim-kernel";
 import { ELEMENTS_CREATE_FEATURE, PIPES_OPEN_SPECS_FEATURE, ROUTING_PROFILE_FEATURE, ROUTING_TAP_FACES_FEATURE, SPACES_BOUNDED_FEATURE, SPACES_NESTED_FEATURE, SPACES_SEPARATORS_FEATURE } from "@permitzip/bim-kernel";
@@ -280,6 +280,8 @@ export const PROTOCOL_FEATURES = {
   underlaysCad3d: UNDERLAYS_CAD_3D_FEATURE,
   /** `asin`, `acos`, `atan` and `atan2` in part formulas. A peer from before them can't evaluate such a formula, so writers refuse to store one while it is connected, and a model server doesn't send one to it. Advertised by both peers. */
   partsFormulaInverseTrig: PARTS_FORMULA_INVERSE_TRIG_FEATURE,
+  /** Composable ordered sub-component sections, inline performance curves, and schedule keys on `PartTypeDefinition`. */
+  partsSections: PARTS_SECTIONS_FEATURE,
 } as const;
 
 /** The feature a gated record step names: readers of `<kind>` at `<version>`. */
@@ -313,10 +315,10 @@ export const SERVER_FEATURES: readonly string[] = [PROTOCOL_FEATURES.scriptExact
 
 /** This client's protocol: the release's features plus every gated record shape its kernel registered (it reads them). */
 export function clientProtocol(extra: readonly string[] = []): Protocol {
-  return { version: PROTOCOL_VERSION, features: [...new Set([...CLIENT_FEATURES, PROTOCOL_FEATURES.spacesReferenceMeasurements, PROTOCOL_FEATURES.exactBatchRevision, ...gatedRecordFeatures(), ...extra])] };
+  return { version: PROTOCOL_VERSION, features: [...new Set([...CLIENT_FEATURES, PROTOCOL_FEATURES.spacesReferenceMeasurements, PROTOCOL_FEATURES.exactBatchRevision, PROTOCOL_FEATURES.partsSections, ...gatedRecordFeatures(), ...extra])] };
 }
 
 /** This server's protocol: the release's features plus every gated record shape its kernel registered (it stores and forwards them). */
 export function serverProtocol(extra: readonly string[] = []): Protocol {
-  return { version: PROTOCOL_VERSION, features: [...new Set([...SERVER_FEATURES, PROTOCOL_FEATURES.spacesReferenceMeasurements, PROTOCOL_FEATURES.exactBatchRevision, ...gatedRecordFeatures(), ...extra])] };
+  return { version: PROTOCOL_VERSION, features: [...new Set([...SERVER_FEATURES, PROTOCOL_FEATURES.spacesReferenceMeasurements, PROTOCOL_FEATURES.exactBatchRevision, PROTOCOL_FEATURES.partsSections, ...gatedRecordFeatures(), ...extra])] };
 }

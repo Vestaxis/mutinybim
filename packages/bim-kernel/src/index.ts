@@ -276,6 +276,8 @@ export * from "./annotation/survey-primitives";
 export * from "./analysis";
 // Generic 1D/2D piecewise-linear lookup tables (`TableLookup`).
 export * from "./math/table-lookup";
+export * from "./performance";
+export * from "./part-model/sections";
 export * from "./drawing/reviewed-title-block";
 export * from "./drawing/audience-issue";
 export * from "./drawing/external-plot";

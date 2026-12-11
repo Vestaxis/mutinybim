@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { COMMAND_POINT, SERVICE_LINE_CODE_POINT, activeServiceRegistry, commandSchema, connectorEndTypeTable, type ConnectorEndTypeItem } from "@permitzip/bim-kernel";
+import { COMMAND_POINT, LOCKABLE_CATEGORIES, SERVICE_LINE_CODE_POINT, activeServiceRegistry, commandSchema, connectorEndTypeTable, type ConnectorEndTypeItem } from "@permitzip/bim-kernel";
 import { PACK_READ_POINT, activePackSet, isFirstPartyPackId } from "@permitzip/bim-kernel/packs";
 import { KIT_EXAMPLES, KIT_EXAMPLES_PATH } from "./examples";
 import { OPT_IN_EXAMPLE_SOURCES } from "./examples.generated";
@@ -33,7 +33,113 @@ const EXTRA_PLUMBING_ENTRIES: readonly KitEntry[] = [
   },
 ];
 
-export const KIT_ENTRIES: readonly KitEntry[] = [...BASE_KIT_ENTRIES, ...EXTRA_PLUMBING_ENTRIES];
+const EXTRA_BUILDING_ENTRIES: readonly KitEntry[] = [
+  {
+    name: "building.lockableCategories",
+    summary: `List every canonical view category accepted by \`building.lockCategory\` and \`lock_category\`: ${LOCKABLE_CATEGORIES.join(", ")}.`,
+    topics: ["lock", "category", "lockable", "freeze", "protect", "sections", "elevations", "callouts", "canonical"],
+    signature: "lockableCategories(): readonly LockableCategory[]",
+    example: `import { defineScript, building } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    const cats = building.lockableCategories();\n    ctx.report("Lockable categories", cats);\n  },\n});\n`,
+  },
+  {
+    name: "building.inspectAssembly",
+    summary: "Inspect the resolved envelope assembly & thermal metadata of a wall, slab, roof, ceiling, opening, or `element_type` (authored U-factor, R-value, SHGC, material conductivity/density/specific heat, layer-set id, `boundary.condition` override, and any incomplete/defaulted or legacy-text fields).",
+    topics: ["envelope", "assembly", "thermal", "inspect", "r-value", "u-value", "shgc", "material", "thermal mass", "layers", "incomplete", "boundary", "energyplus", "architecture"],
+    signature: "inspectAssembly(ctx: ScriptContext, elementOrTypeId: string): AssemblyThermalInspection",
+    example: `import { defineScript, building, units } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true, kinds: ["wall", "element_type"] },\n  parameters: {},\n  run(ctx) {\n    const wallId = building.wall(ctx, { level: "L1", from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(20), y: units.ft(0) }, thickness: units.in(8), material: "architecture.cmu_8" });\n    const info = building.inspectAssembly(ctx, wallId);\n    ctx.report("Assembly thermal", { materialId: info.materialId, incompleteFields: info.incompleteFields });\n  },\n});\n`,
+  },
+];
+
+const UPDATED_ENTRY_OVERRIDES: ReadonlyMap<string, KitEntry> = new Map<string, KitEntry>([
+  [
+    "building.materials",
+    {
+      name: "building.materials",
+      summary: "List every material registered in the active add-ons (`kernel.material`), with visual poché and building-envelope thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`, `shgc`).",
+      signature: "materials(): readonly { readonly id: string; readonly name: string; readonly category?: string; readonly color: string; readonly pattern?: string; readonly thermalConductivityWPerMK?: number; readonly densityKgPerM3?: number; readonly specificHeatJPerKgK?: number; readonly shgc?: number }[]",
+      example: `import { defineScript, building } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    const mats = building.materials();\n    if (mats.length === 0) throw new Error("expected architectural materials");\n    ctx.report("Materials", { count: mats.length });\n  },\n});\n`,
+      topics: ["material", "color", "texture", "poche", "thermal", "thermal mass", "specific heat", "density", "conductivity", "envelope", "architecture"],
+    },
+  ],
+  [
+    "building.lockCategory",
+    {
+      name: "building.lockCategory",
+      summary: `Lock or unlock an entire canonical view category across the model. Validated up front against \`building.lockableCategories()\` (${LOCKABLE_CATEGORIES.join(", ")}) with "Did you mean ...?" hints on typos.`,
+      signature: "lockCategory(ctx: ScriptContext, category: string, locked?: boolean): void",
+      example: `import { defineScript, building } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    building.lockCategory(ctx, "lighting_fixtures", true);\n    building.lockCategory(ctx, "sections", true);\n  },\n});\n`,
+      topics: ["lock", "category", "freeze", "protect", "sections", "elevations", "callouts", "canonical", "lockable"],
+    },
+  ],
+  [
+    "building.siteLocation",
+    {
+      name: "building.siteLocation",
+      summary: "Reads the model's site geographic location, climate/weather reference, design-day conditions, Plan North vs True North (`trueNorthDeg`, `planNorthLabel`, `isRotatedFromTrueNorth`), and derived ISA barometric pressure.",
+      signature: "siteLocation(ctx: ScriptContext): SiteLocationReport",
+      example: `import { defineScript, building } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    const site = building.siteLocation(ctx);\n    ctx.report("Site", { trueNorthDeg: site.trueNorthDeg, planNorthLabel: site.planNorthLabel, barometricPressurePa: site.barometricPressurePa });\n  },\n});\n`,
+      topics: ["site", "location", "latitude", "longitude", "elevation", "climate", "weather", "epw", "design day", "barometric pressure", "plan north", "true north", "orientation", "thermal"],
+    },
+  ],
+  [
+    "building.spaceBoundaries",
+    {
+      name: "building.spaceBoundaries",
+      summary: "Extracts deterministic 3D analytical space boundaries (walls, floors, roofs/ceilings, virtual air-walls / adiabatic overrides via `boundaryOverride` & `adjacency.kind === \"air_boundary\"`, Open-to-Below voids via `spaceRole === \"void_open_to_below\"` + `verticalVoidLinks` + `excludedVoidAreaM2` / `occupiedFloorAreaM2`, hosted window/door sub-surfaces, outward normals, net/gross areas, WWR, watertight closure, reflex corners, and shading overhangs) for one space or the whole model.",
+      signature: "spaceBoundaries<T extends string | undefined = undefined>(ctx: ScriptContext, spaceId?: T): T extends string ? SpaceAnalyticalBoundaries : BuildingSpaceBoundariesReport",
+      example: `import { defineScript, building } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true, kinds: ["space", "wall", "slab", "opening"] },\n  parameters: {},\n  run(ctx) {\n    const bounds = building.spaceBoundaries(ctx);\n    ctx.report("Envelope totals", { totals: bounds.totals, verticalVoidLinks: bounds.verticalVoidLinks.length });\n  },\n});\n`,
+      topics: ["space", "boundaries", "3d surfaces", "envelope", "wwr", "window to wall ratio", "watertight", "convexity", "shading", "energyplus", "thermal", "air wall", "air_boundary", "adiabatic", "open to below", "void_open_to_below", "boundaryOverride"],
+    },
+  ],
+  [
+    "mechanical.envelopeSchedule",
+    {
+      name: "mechanical.envelopeSchedule",
+      summary: "Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (`assemblies` with U-factor, R-eff, SHGC, `thermalMassMode`, `heatCapacityJPerM2K`, EnergyPlus construction names, `byOrientation` and per-surface `surfaces` separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal`, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, EPD, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest).",
+      signature: "envelopeSchedule(ctx: ScriptContext, spec?: BuildingEnvelopeScheduleSpec): BuildingEnvelopeScheduleResult",
+      example: `import { defineScript, mechanical } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { levels: true, kinds: ["space", "zone", "wall", "opening", "slab", "architecture.roof", "load_point"], calc: ["mech.building_envelope_summary"] },\n  parameters: {},\n  run(ctx) {\n    const env = mechanical.envelopeSchedule(ctx);\n    ctx.report("Envelope & EnergyPlus basis", { wwrPct: env.overallWwrPct, uaBtuhF: env.totalUaBtuhPerF, assemblies: env.assemblies.length });\n  },\n});\n`,
+      topics: ["mechanical", "hvac", "envelope", "ashrae 90.1", "ashrae 183", "wwr", "u-factor", "r-value", "shgc", "thermal mass", "thermalMassMode", "heatCapacityJPerM2K", "plan north", "true north", "trueAzimuthDeg", "surfaces", "energyplus", "load assumptions", "infiltration", "lpd", "epd", "plug load"],
+    },
+  ],
+]);
+
+const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
+  {
+    name: "ctx.analyze",
+    summary: "Queue an external host-executed simulation or analysis run (e.g. `engine: \"energyplus_native\"`) with optional model writeback; up to 4 analyses per script.",
+    topics: ["analyze", "analysis", "simulation", "energyplus", "thermal", "external", "worker", "writeback"],
+    signature: "analyze(request: ScriptAnalysisRequest): void",
+    example: `import { defineScript } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    ctx.analyze({ engine: "energyplus_native", label: "Design-day load check", options: { designDayOnly: true }, writeback: false });\n  },\n});\n`,
+  },
+  {
+    name: "thermal.compileEpJson",
+    summary: "Compile the current working model into a deterministic EnergyPlus 26.1 epJSON document with thermal-mass constructions, True North orientation, virtual/open-to-below boundaries, and a capped report-safe summary.",
+    topics: ["thermal", "energyplus", "epjson", "compile", "envelope", "hvac", "loads", "thermal mass", "true north"],
+    signature: "compileEpJson(ctx: ScriptContext, spec?: CompileEpJsonSpec): CompileEpJsonResult",
+    example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const compiled = thermal.compileEpJson(ctx, { includeEpJson: false });\n    ctx.report("epJSON summary", { digest: compiled.summary.digest, valid: compiled.summary.valid, zones: compiled.summary.zoneNames.length, northAxisDeg: compiled.buildingNorthAxisDeg });\n  },\n});\n`,
+  },
+  {
+    name: "thermal.exportEpJson",
+    summary: "Queue a downloadable EnergyPlus 26.1 `.epjson` file export via `EXPORT_TARGET_POINT` (`target: \"epjson\"`) for the whole model or a single level.",
+    topics: ["thermal", "energyplus", "epjson", "export", "download", "hvac", "simulation"],
+    signature: "exportEpJson(ctx: ScriptContext, spec?: ExportEpJsonSpec): ScriptExportRequest",
+    example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    thermal.exportEpJson(ctx, { fileName: "building-model.epjson" });\n  },\n});\n`,
+  },
+  {
+    name: "thermal.runEnergyPlus",
+    summary: "Queue a host-executed native EnergyPlus 26.1 simulation (`engine: \"energyplus_native\"`) with design-day or weather-file run periods and optional approval-gated per-space load writeback (`calculationMethod: \"energyplus_native\"`).",
+    topics: ["thermal", "energyplus", "run", "simulate", "hvac", "loads", "cooling", "heating", "writeback", "design day", "epw", "weather"],
+    signature: "runEnergyPlus(ctx: ScriptContext, spec?: RunEnergyPlusSpec): ScriptAnalysisRequest",
+    example: `import { defineScript, thermal } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    thermal.runEnergyPlus(ctx, { label: "Peak cooling/heating sizing", designDayOnly: true, writeback: true });\n  },\n});\n`,
+  },
+];
+
+export const KIT_ENTRIES: readonly KitEntry[] = [
+  ...BASE_KIT_ENTRIES.map((e) => UPDATED_ENTRY_OVERRIDES.get(e.name) ?? e),
+  ...EXTRA_PLUMBING_ENTRIES,
+  ...EXTRA_BUILDING_ENTRIES,
+  ...EXTRA_THERMAL_ENTRIES,
+];
 
 export { KIT_RECIPES, type KitEntry, type KitRecipe };
 
@@ -718,9 +824,194 @@ export function nearCommandNames(guess: string, limit = 6): readonly string[] {
   return [...new Set([...(exact ? [exact] : []), ...spelled, ...searchCommands(typed, limit).map((c) => c.type)])].slice(0, limit);
 }
 
-/** Every recipe the kit serves, including kernel-generated recipes for active connector endTypes and service kinds. */
+/** Live recipe listing every canonical lockable category from `@permitzip/bim-kernel`. */
+export function lockableCategoriesRecipe(): KitRecipe {
+  return {
+    name: "Locking view categories (canonical ids)",
+    task: "lock categories",
+    summary: `Lock or unlock whole model categories with \`building.lockCategory(ctx, category, locked)\`. Validated against \`building.lockableCategories()\`: ${LOCKABLE_CATEGORIES.join(", ")}.`,
+    steps: [
+      `Call \`building.lockableCategories()\` to list every canonical lockable category programmatically (${LOCKABLE_CATEGORIES.join(", ")}).`,
+      "Call `building.lockCategory(ctx, category, true)` to freeze a category against accidental edits or agent moves, or `false` to unlock it. Unknown spellings fail fast with a \"Did you mean ...?\" hint matching the kernel `lock_category` command.",
+      "Display-only overlays (`tags`, `dimensions`, `rooms`, `insulation`, `opening_tags`, `run_labels`, `part_marks`, `space_labels`) are excluded from the quick-lock toolbar; view markers (`sections`, `elevations`, `callouts`) are first-class lockable categories.",
+    ],
+    uses: ["building.lockCategory", "building.lockableCategories", "building.lock", "building.unlock"],
+    topics: ["lock", "category", "lock_category", "lockable", "freeze", "protect", "sections", "elevations", "callouts", "canonical"],
+    example: `import { defineScript, building } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const valid = building.lockableCategories();
+    building.lockCategory(ctx, "lighting_fixtures", true);
+    building.lockCategory(ctx, "sections", true);
+    ctx.report("Locked categories", { validCount: valid.length });
+  },
+});
+`,
+  };
+}
+
+/** Envelope thermal inspection, Plan vs True North, virtual/void boundaries, and script-first EnergyPlus 26.1 workflow. */
+export function envelopeAndEnergyPlusRecipe(): KitRecipe {
+  return {
+    name: "Envelope thermal inspection & EnergyPlus 26.1 workflow",
+    task: "energyplus thermal envelope",
+    summary: "Inspect wall/roof/slab/window assembly layers, thermal mass (`thermalMassMode`, `heatCapacityJPerM2K`), Plan North vs True North bearings, virtual air-wall/adiabatic boundaries, and Open-to-Below voids before compiling or running EnergyPlus 26.1.",
+    steps: [
+      "Inspect individual walls, roofs, slabs, openings, or `element_type` records with `building.inspectAssembly(ctx, id)` to see authored U-value/R-value/SHGC, material thermal-mass properties (`thermalConductivityWPerMK`, `densityKgPerM3`, `specificHeatJPerKgK`), `materialLayerSetId`, `boundary.condition`, and any `incompleteFields` falling back to ASHRAE defaults or legacy text.",
+      "Compute steady-state ISO 6946 / ASHRAE R-values and U-factors for a proposed buildup with `building.assemblyThermal(layers, { includeAirFilms })` using registered `building.materials()`.",
+      "Audit 3D analytical boundaries with `building.spaceBoundaries(ctx)` and `building.envelopeAudit(ctx)`: check watertightness, non-convex reflex corners, virtual air-wall / adiabatic edge overrides (`space.edge_boundaries` / `boundary.condition`: `exterior | adiabatic | air_boundary | interior_virtual` surfaced as `boundaryOverride` and `adjacency.kind === \"air_boundary\"`), and multi-story Open-to-Below voids (`space.role: \"void_open_to_below\"` surfaced via `verticalVoidLinks`, `occupiedFloorAreaM2`, and `excludedVoidAreaM2`).",
+      "Inspect the EnergyPlus-synced envelope schedule with `mechanical.envelopeSchedule(ctx)`: review `assemblies` (`thermalMassMode`: `layered_mass | material_mass | composite_mass | no_mass | default`, `heatCapacityJPerM2K`, U/R/SHGC, ASHRAE 90.1 compliance), per-surface `surfaces` and `byOrientation` (separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal` / `orientationDisplayLabel`), and `simulationBasis` (`trueNorthDeg`, `planNorthLabel`, `epJsonDigest`).",
+      "Run EnergyPlus 26.1 script-first via the `thermal` kit: compile deterministic epJSON (`thermal.compileEpJson`), export `.epJSON` artifacts (`thermal.exportEpJson`), or queue a host-executed native EnergyPlus run (`thermal.runEnergyPlus(ctx, { writeback: true })` backed by `ctx.analyze`) so verified cooling/heating loads write back cleanly as `calculationMethod: \"energyplus_native\"` with provenance.",
+    ],
+    uses: [
+      "building.inspectAssembly",
+      "building.assemblyThermal",
+      "building.materials",
+      "building.spaceBoundaries",
+      "building.envelopeAudit",
+      "building.siteLocation",
+      "mechanical.envelopeSchedule",
+      "mechanical.setSpaceThermalLoads",
+    ],
+    topics: [
+      "energyplus",
+      "epjson",
+      "thermal",
+      "envelope",
+      "assembly",
+      "thermal mass",
+      "thermalMassMode",
+      "heatCapacityJPerM2K",
+      "surfaces",
+      "planNorthLabel",
+      "trueNorthAzimuthDeg",
+      "trueAzimuthDeg",
+      "plan north",
+      "true north",
+      "air_boundary",
+      "air wall",
+      "adiabatic",
+      "boundarySemantic",
+      "boundaryOverride",
+      "openToBelow",
+      "void_open_to_below",
+      "compileEpJson",
+      "exportEpJson",
+      "runEnergyPlus",
+      "energyplus_native",
+      "writeback",
+    ],
+    example: `import { defineScript, building, mechanical } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["space", "zone", "wall", "opening", "slab", "architecture.roof", "element_type", "load_point"], calc: ["mech.building_envelope_summary"] },
+  parameters: {},
+  run(ctx) {
+    const site = building.siteLocation(ctx);
+    const audit = building.envelopeAudit(ctx);
+    const bounds = building.spaceBoundaries(ctx);
+    const env = mechanical.envelopeSchedule(ctx);
+    ctx.report("Envelope & EnergyPlus readiness", {
+      trueNorthDeg: site.trueNorthDeg,
+      planNorthLabel: site.planNorthLabel,
+      occupiedFloorAreaM2: bounds.totals.occupiedFloorAreaM2,
+      excludedVoidAreaM2: bounds.totals.excludedVoidAreaM2,
+      verticalVoidLinks: bounds.verticalVoidLinks.length,
+      legacyThermalCount: audit.legacyThermalValues.length,
+      wwrPct: env.overallWwrPct,
+      assemblies: env.assemblies.length,
+    });
+  },
+});
+`,
+  };
+}
+
+/** Composable equipment part sections, performance curves, and operating schedules (`parts:sections_1`). */
+export function performanceCurvesAndSectionsRecipe(): KitRecipe {
+  return {
+    name: "Performance curves, operating schedules & composable part sections",
+    task: "performance curves schedules part sections",
+    summary: "Author trade-neutral `PerformanceCurve` maps (`table_lookup`, `table_lookup_nd`, `quadratic`, `cubic`, `biquadratic`), `OperatingSchedule` profiles, and ordered `PartTypeDefinition.sections` (`parts:sections_1`) that compile directly to EnergyPlus 26.1 `Table:Lookup`, `Curve:*`, and `Schedule:Compact` objects.",
+    steps: [
+      "Define equipment performance maps with the kernel `PerformanceCurve` union: `table_lookup` (1D `points` with `linear` or Fritsch-Carlson `cubic` interpolation + `clamp`/`linear` extrapolation), `table_lookup_nd` (1D–4D `axes` + row-major `values`), `quadratic` (`[c0, c1, c2]`), `cubic` (`[c0, c1, c2, c3]`), or `biquadratic` (`[c1..c6]` in `(x, y)`). Store reusable curves in firm libraries (`performance_curve`) or inline on a part type's `curves`.",
+      "Define hourly/day-type/seasonal `OperatingSchedule` profiles (`valueType`: `fraction | temperature | on_off | control_type | activity_level | number`) using seasonal `rules` (`throughMonth`, `throughDay`, `dayTypes`: `weekday | saturday | sunday | holiday | summer_design_day | winter_design_day | all_days | all_other_days`) with either explicit `periods` ending at `24:00` or a 24-element `hourly` shorthand. Store reusable schedules in firm libraries (`operating_schedule`) and reference them by `scheduleKey`.",
+      "Model multi-section assemblies (AHUs, rooftop units, chiller skids, switchgear lineups) via `PartTypeDefinition.sections`: ordered `PartSection` entries (`id`, `name`, `role`, `order`, `quantity`, `partTypeId`, `connectorIds`, `classification`, `params`, `curves`, `scheduleKey`). Kernel `partTypeIssues` validates connector bindings and curve math, `partSectionBomLines` projects sub-component BOM rollups, and `partTypeProtocolFeatures` automatically advertises `parts:sections_1`.",
+    ],
+    uses: ["parts.part", "ctx.parts.define"],
+    topics: [
+      "performance curve",
+      "PerformanceCurve",
+      "table_lookup",
+      "table_lookup_nd",
+      "quadratic",
+      "cubic",
+      "biquadratic",
+      "operating schedule",
+      "OperatingSchedule",
+      "Schedule:Compact",
+      "Table:Lookup",
+      "part sections",
+      "PartSection",
+      "parts:sections_1",
+      "composable equipment",
+      "ahu",
+      "bom",
+    ],
+    example: `import { defineScript, parts, units } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "part",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    const b = parts.part("Modular Air Handler", { type: "AHU-10K", category: "mechanical_equipment" });
+    b.box({ length: units.ft(12), width: units.ft(6), height: units.ft(6) });
+    b.connector("right", { id: "supply", label: "Supply air", domain: "duct", systemKind: "supply_air", shape: "rect", width: units.in(36), height: units.in(24), endType: "mechanical.flanged" });
+    const def = {
+      ...b.build(),
+      scheduleKey: "firm:office_hvac_availability",
+      sections: [
+        { id: "filter", name: "MERV-13 Filter Bank", role: "filter", order: 1, params: { cleanPdInWc: 0.35 } },
+        { id: "coil", name: "Chilled Water Cooling Coil", role: "coil", order: 2, params: { ratedMbh: 360 } },
+        {
+          id: "fan",
+          name: "Supply Fan Array",
+          role: "blower",
+          order: 3,
+          connectorIds: ["supply"],
+          curves: {
+            part_load_power: {
+              kind: "cubic" as const,
+              independentVar: "flow_fraction",
+              dependentVar: "power_fraction",
+              coefficients: [0.04, 0.15, -0.05, 0.86] as [number, number, number, number],
+              minX: 0.2,
+              maxX: 1.0,
+            },
+          },
+        },
+      ],
+    };
+    ctx.parts.define("sample.ahu.10k", def);
+  },
+});
+`,
+  };
+}
+
+/** Every recipe the kit serves, including kernel-generated recipes for active connector endTypes, service kinds, lockable categories, envelope/EnergyPlus inspection, and composable part performance. */
 export function allKitRecipes(): readonly KitRecipe[] {
-  return [...KIT_RECIPES, connectorEndTypesRecipe(), systemKindsRecipe()];
+  return [
+    ...KIT_RECIPES,
+    connectorEndTypesRecipe(),
+    systemKindsRecipe(),
+    lockableCategoriesRecipe(),
+    envelopeAndEnergyPlusRecipe(),
+    performanceCurvesAndSectionsRecipe(),
+  ];
 }
 
 const NAMESPACE_TOPIC_STOP = new Set([
@@ -1506,6 +1797,7 @@ export type WallTop = { level: string; offset?: Measure } | TopSurface | { to: T
 export type WallBase = { offset: Measure } | "slab below" | { to: "slab below"; offset?: Measure };
 export interface ChainSpec { level: string; points: readonly PlanPoint[]; closed?: boolean; typeId?: string; thickness?: Measure; height?: Measure; top?: WallTop; base?: WallBase; topLevel?: string; topOffset?: Measure; material?: string; values?: Record<string, string | number | boolean>; label?: string; id?: string }
 export interface WallSpec { level: string; from: PlanPoint; to: PlanPoint; typeId?: string; thickness?: Measure; height?: Measure; top?: WallTop; base?: WallBase; topLevel?: string; topOffset?: Measure; material?: string; values?: Record<string, string | number | boolean>; label?: string; id?: string }
+export type LockableCategory = string;
 export interface AssemblyThermalSummary {
   readonly totalThicknessMm: number;
   readonly rSiM2KPerW: number;
@@ -1513,6 +1805,30 @@ export interface AssemblyThermalSummary {
   readonly uValueWPerM2K: number;
   readonly uValueImperial: number;
   readonly missingThermalMaterials: readonly string[];
+}
+export interface AssemblyThermalInspection {
+  readonly elementId: string;
+  readonly kind: string;
+  readonly name: string;
+  readonly typeId?: string;
+  readonly typeName?: string;
+  readonly thicknessMm?: number;
+  readonly materialId?: string;
+  readonly material?: {
+    readonly id: string;
+    readonly name: string;
+    readonly category?: string;
+    readonly thermalConductivityWPerMK?: number;
+    readonly densityKgPerM3?: number;
+    readonly specificHeatJPerKgK?: number;
+    readonly shgc?: number;
+  };
+  readonly materialLayerSetId?: string;
+  readonly boundaryCondition?: string;
+  readonly uValue: ParsedThermalValue;
+  readonly rValue: ParsedThermalValue;
+  readonly shgc: ParsedThermalValue;
+  readonly incompleteFields: readonly string[];
 }
 export interface ChainHandle { readonly prefix: string; element(n: number): string }
 export type DoorOperation = "SINGLE_SWING_LEFT" | "SINGLE_SWING_RIGHT" | "DOUBLE_DOOR_SINGLE_SWING" | "DOUBLE_SWING_LEFT" | "DOUBLE_SWING_RIGHT" | "DOUBLE_DOOR_DOUBLE_SWING" | "SLIDING_TO_LEFT" | "SLIDING_TO_RIGHT" | "DOUBLE_DOOR_SLIDING" | "FOLDING_TO_LEFT" | "FOLDING_TO_RIGHT" | "DOUBLE_DOOR_FOLDING" | "REVOLVING" | "ROLLINGUP" | "SWING_FIXED_LEFT" | "SWING_FIXED_RIGHT" | "USERDEFINED" | "NOTDEFINED" | "single_left" | "single_right" | "double" | "double_swing" | "double_acting_left" | "double_acting_right" | "double_acting_pair" | "sliding_left" | "sliding_right" | "sliding_double" | "folding_left" | "folding_right" | "folding_double" | "bifold_left" | "bifold_right" | "bifold_double" | "overhead" | "rolling" | "revolving" | "swing_fixed_left" | "swing_fixed_right";
@@ -1695,7 +2011,8 @@ export interface SetSiteLocationSpec {
   readonly designConditions?: readonly SiteDesignConditionSpec[] | null;
 }
 export interface SiteLocationReport {
-  readonly trueNorthDeg: number; readonly elevationMm: number; readonly barometricPressurePa: number;
+  readonly trueNorthDeg: number; readonly planNorthLabel: string; readonly isRotatedFromTrueNorth: boolean;
+  readonly elevationMm: number; readonly barometricPressurePa: number;
   readonly location?: { readonly latitudeDeg: number; readonly longitudeDeg: number; readonly elevationMm?: number; readonly timeZoneOffsetHours?: number; readonly label?: string };
   readonly climate?: SiteClimateRef;
   readonly designConditions: readonly { readonly id: string; readonly label: string; readonly season: "summer" | "winter" | (string & {}); readonly dryBulbC: number; readonly wetBulbC?: number; readonly dailyRangeC?: number; readonly month?: number; readonly day?: number; readonly windSpeedMPerS?: number; readonly windDirectionDeg?: number; readonly skyClearness?: number }[];
@@ -2633,11 +2950,22 @@ export interface AnalyticalSubSurface {
   readonly uValue: ParsedThermalValue;
   readonly shgc: ParsedThermalValue;
 }
+export type BoundaryConditionOverride = "exterior" | "adiabatic" | "air_boundary" | "interior_virtual";
+export type SpaceRole = "occupied" | "void_open_to_below" | "plenum" | "shaft" | "unconditioned";
+export interface VerticalVoidLink {
+  readonly upperSpaceId: string;
+  readonly lowerSpaceId: string;
+  readonly overlapAreaM2: number;
+  readonly upperSurfaceAdjacency: { readonly kind: "air_boundary"; readonly adjacentSpaceId: string };
+  readonly lowerSurfaceAdjacency: { readonly kind: "air_boundary"; readonly adjacentSpaceId: string };
+  readonly boundaryOverride: "air_boundary";
+}
 export interface AnalyticalSurface {
   readonly id: string;
   readonly spaceId?: string;
   readonly category: "exterior_wall" | "interior_wall" | "air_wall" | "floor_ground" | "floor_interior" | "floor_exterior" | "roof" | "ceiling" | "shading";
-  readonly adjacency: { readonly kind: "outside" } | { readonly kind: "ground" } | { readonly kind: "adiabatic" } | { readonly kind: "surface"; readonly adjacentSpaceId: string };
+  readonly adjacency: { readonly kind: "outside" } | { readonly kind: "ground" } | { readonly kind: "adiabatic" } | { readonly kind: "surface"; readonly adjacentSpaceId: string } | { readonly kind: "air_boundary"; readonly adjacentSpaceId?: string };
+  readonly boundaryOverride?: BoundaryConditionOverride;
   readonly verticesMm: readonly (readonly [number, number, number])[];
   readonly normal: readonly [number, number, number];
   readonly grossAreaM2: number;
@@ -2655,6 +2983,7 @@ export interface SpaceAnalyticalBoundaries {
   readonly spaceId: string;
   readonly spaceNumber: string;
   readonly spaceName: string;
+  readonly spaceRole: SpaceRole;
   readonly levelId?: string;
   readonly verticalBounds: SpaceVerticalBounds;
   readonly surfaces: readonly AnalyticalSurface[];
@@ -2662,6 +2991,7 @@ export interface SpaceAnalyticalBoundaries {
   readonly watertight: boolean;
   readonly volumeM3: number;
   readonly floorAreaM2: number;
+  readonly excludedVoidAreaM2: number;
   readonly exteriorWallGrossAreaM2: number;
   readonly exteriorWallNetAreaM2: number;
   readonly windowAreaM2: number;
@@ -2672,9 +3002,12 @@ export interface SpaceAnalyticalBoundaries {
 export interface BuildingSpaceBoundariesReport {
   readonly spaces: readonly SpaceAnalyticalBoundaries[];
   readonly shadingSurfaces: readonly AnalyticalSurface[];
+  readonly verticalVoidLinks: readonly VerticalVoidLink[];
   readonly totals: {
     readonly spaceCount: number;
     readonly floorAreaM2: number;
+    readonly occupiedFloorAreaM2: number;
+    readonly excludedVoidAreaM2: number;
     readonly volumeM3: number;
     readonly exteriorWallGrossAreaM2: number;
     readonly exteriorWallNetAreaM2: number;
@@ -2810,9 +3143,14 @@ export interface BuildingEnvelopeScheduleResult {
   readonly roofFt2: number;
   readonly groundSlabFt2: number;
   readonly totalUaBtuhPerF: number;
+  /** Assembly rows including uValueSi, uValueIp, rValueSi, rValueIp, shgc, thermalMassMode, heatCapacityJPerM2K, epConstructionName, planCardinals, trueCardinals, trueAzimuthsDeg, compliance. */
   readonly assemblies: readonly Record<string, unknown>[];
+  /** Cardinal orientation breakdown separating Plan North (orientation, planCardinal) from True North (trueCardinal, trueAzimuthDeg, displayLabel). */
   readonly byOrientation: readonly Record<string, unknown>[];
+  /** Per-surface envelope details (thermalMassMode, heatCapacityJPerM2K, planOrientation, trueCardinal, trueAzimuthDeg, orientationDisplayLabel) when present in raw.detail. */
+  readonly surfaces?: readonly Record<string, unknown>[];
   readonly spaceAssumptions: readonly Record<string, unknown>[];
+  /** Simulation basis including trueNorthDeg, planNorthLabel, isRotatedFromTrueNorth, climateZone, epJsonDigest, designDays, and solverProvenance. */
   readonly simulationBasis: Record<string, unknown> | null;
   readonly totals: Record<string, unknown> | null;
   readonly issues: readonly { readonly severity: string; readonly message: string }[];
@@ -3229,6 +3567,84 @@ export interface CodeReferenceSummary {
   readonly id: string; readonly provider: string; readonly ruleId: string; readonly title: string;
   readonly summary: string; readonly discipline: string; readonly citation: string; readonly verification: string;
   readonly anchorIds: readonly string[]; readonly linksCount: number; readonly evidenceCount: number;
+}
+export interface ScriptAnalysisRequest {
+  readonly engine: string;
+  readonly label?: string;
+  readonly options?: Readonly<Record<string, unknown>>;
+  readonly writeback?: boolean;
+}
+export type BuildingTerrain = "Country" | "Suburbs" | "City" | "Ocean" | "Urban";
+export type ThermalMassMode = "layered_mass" | "material_mass" | "composite_mass" | "no_mass" | "default";
+export interface CompileEpJsonSpec {
+  readonly version?: string;
+  readonly terrain?: BuildingTerrain;
+  readonly timestepsPerHour?: number;
+  readonly runWeatherFilePeriod?: boolean;
+  readonly level?: string;
+  readonly coolingSetpointC?: number;
+  readonly heatingSetpointC?: number;
+  readonly includeEpJson?: boolean;
+  readonly maxAssemblies?: number;
+  readonly maxWarnings?: number;
+}
+export interface CompiledSurfaceThermalAssemblySummary {
+  readonly constructionName: string;
+  readonly thermalMassMode: ThermalMassMode;
+  readonly layerCount: number;
+  readonly materialRSiM2KPerW: number;
+  readonly totalRSiM2KPerW: number;
+  readonly uValueWPerM2K: number;
+  readonly heatCapacityJPerM2K: number;
+  readonly massThicknessMm: number;
+  readonly primaryMaterialId?: string;
+}
+export interface CompileEpJsonSummary {
+  readonly version: string;
+  readonly digest: string;
+  readonly jsonBytes: number;
+  readonly valid: boolean;
+  readonly validationErrors: readonly string[];
+  readonly counts: Readonly<Record<string, number>>;
+  readonly solarDistribution: "FullExterior" | "FullInteriorAndExterior";
+  readonly buildingNorthAxisDeg: number;
+  readonly zoneNames: readonly string[];
+  readonly designDayIds: readonly string[];
+  readonly totalSurfaceAssemblies: number;
+  readonly truncatedAssemblies: boolean;
+}
+export interface CompileEpJsonResult {
+  readonly epJson?: Record<string, unknown>;
+  readonly summary: CompileEpJsonSummary;
+  readonly warnings: readonly string[];
+  readonly surfaceThermalAssemblies: Readonly<Record<string, CompiledSurfaceThermalAssemblySummary>>;
+  readonly buildingNorthAxisDeg: number;
+}
+export interface ExportEpJsonSpec {
+  readonly level?: string;
+  readonly label?: string;
+  readonly fileName?: string;
+}
+export interface EnergyPlusRunPeriodSpec {
+  readonly beginMonth: number;
+  readonly beginDay: number;
+  readonly endMonth: number;
+  readonly endDay: number;
+}
+export interface RunEnergyPlusSpec {
+  readonly label?: string;
+  readonly weatherId?: string;
+  readonly epwText?: string;
+  readonly designDayOnly?: boolean;
+  readonly runPeriod?: EnergyPlusRunPeriodSpec;
+  readonly level?: string;
+  readonly indoorCoolingTempC?: number;
+  readonly indoorHeatingTempC?: number;
+  readonly indoorRelativeHumidity?: number;
+  readonly supplyAirDeltaTC?: number;
+  readonly infiltrationAch?: number;
+  readonly timeoutMs?: number;
+  readonly writeback?: boolean;
 }
 `;
 

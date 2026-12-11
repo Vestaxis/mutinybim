@@ -6,6 +6,7 @@ import { TrackedReader } from "../model";
 import { draftElements, elementOrder, elementValues, isFrozenElements } from "../store";
 import { organizationMembersOf } from "./members";
 import { phaseName, phaseOrderProblem } from "./phase-order";
+import { isLockableCategory, LOCKABLE_CATEGORIES, nearestLockableCategory } from "../categories/locks";
 import { asElementId, type BimElement, type ElementId, type ModelState } from "../types";
 import {
   ANNOTATION_TEXT_STYLES_FEATURE,
@@ -620,6 +621,11 @@ export function executeOrganizationCommand(model: ModelState, command: Organizat
         if (!peerReads(ORGANIZATION_ELEMENT_LOCKS_FEATURE)) refuse("invalid_value", "Category locking can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
         const next = new Set(org.lockedCategories);
         const had = next.has(command.category);
+        if (!isLockableCategory(command.category) && !(command.locked === false && had)) {
+          const suggestion = nearestLockableCategory(command.category);
+          const hint = suggestion ? ` Did you mean "${suggestion}"?` : "";
+          refuse("invalid_value", `Unknown category "${command.category}".${hint} Valid categories: ${LOCKABLE_CATEGORIES.join(", ")}.`, []);
+        }
         if (command.locked === had) return edit.done([`Category "${command.category}" is already ${command.locked ? "locked" : "unlocked"}`]);
         if (command.locked) next.add(command.category);
         else next.delete(command.category);
