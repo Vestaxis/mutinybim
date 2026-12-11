@@ -1,0 +1,171 @@
+[
+  {
+    "id": "bs_cert_infra_rail_ifc43",
+    "tier": 1,
+    "category": "certification-rail",
+    "file": "bs_cert_infra_rail_ifc43.ifc",
+    "url": "https://raw.githubusercontent.com/buildingSMART/Sample-Test-Files/main/IFC%204.3.2.0%20(IFC%204.3%20ADD2)/Simple-Scene/Infra-Rail.ifc",
+    "schema": "IFC4X3_ADD2",
+    "capabilities": [
+      "ifc-railway",
+      "track",
+      "alignment"
+    ],
+    "bytes": 161670,
+    "sha256": "c9073051e17796b8b59f96cf268207f4011c08eedeaa791774480c33e9defbb3"
+  },
+  {
+    "id": "bs_cert_infra_electrical_ifc43",
+    "tier": 1,
+    "category": "certification-electrical",
+    "file": "bs_cert_infra_electrical_ifc43.ifc",
+    "url": "https://raw.githubusercontent.com/buildingSMART/Sample-Test-Files/main/IFC%204.3.2.0%20(IFC%204.3%20ADD2)/Simple-Scene/Infra-Electrical.ifc",
+    "schema": "IFC4X3_ADD2",
+    "capabilities": [
+      "ole",
+      "electrical",
+      "linear-placement"
+    ],
+    "bytes": 120043,
+    "sha256": "39eebb4612c303e5db5adbab54cdf31ab5f04e02b1887ee49953257fa903a544"
+  },
+  {
+    "id": "bs_rwr_lp_1_ggym",
+    "tier": 1,
+    "category": "linear-placement",
+    "file": "bs_rwr_lp_1_ggym.ifc",
+    "url": "https://raw.githubusercontent.com/bSI-RailwayRoom/IFC-Rail-Sample-Files/main/2_Linear%20Placement%20(LP)/UT_LP_1/IFC%20reference%20files/UT_LP_1_GeometryGym.ifc",
+    "schema": "IFC4X3",
+    "capabilities": [
+      "linear-placement",
+      "referent",
+      "alignment"
+    ],
+    "bytes": 309625,
+    "sha256": "272ebcbe76c5de3ec04ad2c26f362fe19f661864f96f9fafc789779859a75019"
+  },
+  {
+    "id": "bs_rwr_sas_3_acca",
+    "tier": 1,
+    "category": "swept-rail",
+    "file": "bs_rwr_sas_3_acca.ifc",
+    "url": "https://raw.githubusercontent.com/bSI-RailwayRoom/IFC-Rail-Sample-Files/main/3_Swept%20Area%20Solid%20(SAS)/UT_SAS_3/IFC%20files%20from%20implementers/ACCA/UT_SAS_3_ACCA.ifc",
+    "schema": "IFC4X3",
+    "capabilities": [
+      "sectioned-solid-horizontal",
+      "cant",
+      "rail"
+    ],
+    "bytes": 109354,
+    "sha256": "68d772704fcc84975bdeda52a799a6688c6ae794b3b6a16cd1a2a3eb037176db"
+  },
+  {
+    "id": "bs_rwr_pcc_1",
+    "tier": 2,
+    "category": "ports-connectivity",
+    "file": "bs_rwr_pcc_1.ifc",
+    "url": "https://raw.githubusercontent.com/bSI-RailwayRoom/IFC-Rail-Sample-Files/main/6_Port%20and%20Connectivity%20(PCC)/UT_PCC_1/IFC%20reference%20files/UT_PCC_1.ifc",
+    "schema": "IFC4X3",
+    "capabilities": [
+      "ports",
+      "signaling",
+      "ole"
+    ],
+    "bytes": 1604915,
+    "sha256": "661ee419c39dd35658ecb87e12988723efaf9ebb33e0b89747f46a7bdd2e6f3c"
+  },
+  {
+    "id": "bs_rwr_dpe_5_signaling_track",
+    "tier": 2,
+    "category": "signaling-track-georef",
+    "file": "bs_rwr_dpe_5_signaling_track.ifc",
+    "url": "https://raw.githubusercontent.com/bSI-RailwayRoom/IFC-Rail-Sample-Files/main/7_Domain%20Physical%20Elements%20(DPE)/UT_DPE_5/IFC%20reference%20files/Draft/Signaling_LC_incl_Track_Cables_Georef.ifc",
+    "schema": "IFC4X3",
+    "capabilities": [
+      "signaling",
+      "track",
+      "cables",
+      "georeferencing"
+    ],
+    "bytes": 5611185,
+    "sha256": "2111401d5cc79efd8e50b1d728cdeabd4c058619fef93c9902994cb7b43dcba3"
+  },
+  {
+    "id": "bs_if_rfi_awc",
+    "tier": 2,
+    "category": "rfi-alignment-cant",
+    "file": "bs_if_rfi_awc.ifc",
+    "url": "https://raw.githubusercontent.com/buildingSMART/IFC4.x-IF/main/IFC-files/ACCA/Railway-for-RFI-Storyline/ACCA%20-%20AWC%20-%20RFI%20Acquisition%20and%20Upgrade%20of%20an%20Existing%20Railway%20Line.ifc",
+    "schema": "IFC4X3",
+    "capabilities": [
+      "alignment-3d",
+      "cant"
+    ],
+    "bytes": 561143,
+    "sha256": "823ba50065a8d952b9d40dc9a2cdb03af31d2c723ceea51083a52177ac162c40"
+  },
+  {
+    "id": "bs_if_rfi_track_01",
+    "tier": 3,
+    "category": "rfi-track-corridor",
+    "file": "bs_if_rfi_track_01.zip",
+    "extractedIfc": "bs_if_rfi_track_01.ifc",
+    "url": "https://raw.githubusercontent.com/buildingSMART/IFC4.x-IF/main/IFC-files/ACCA/Railway-for-RFI-Storyline/01%20-%20ACCA%20-%20RFI%20-%20Track%20-%20Cancello%20-%20San%20Felice%20a%20Cancello.zip",
+    "schema": "IFC4X3",
+    "capabilities": [
+      "ifc-railway",
+      "track",
+      "sleepers",
+      "ballast"
+    ],
+    "bytes": 3660483,
+    "sha256": "a3658f5384ebfa12159503ad009c8a3947347619eaadeaf3e2e16889a50ce008"
+  },
+  {
+    "id": "bs_if_rfi_signalling",
+    "tier": 2,
+    "category": "rfi-signalling",
+    "file": "bs_if_rfi_signalling.zip",
+    "extractedIfc": "bs_if_rfi_signalling.ifc",
+    "url": "https://raw.githubusercontent.com/buildingSMART/IFC4.x-IF/main/IFC-files/ACCA/Railway-for-RFI-Storyline/ACCA%20-%20RFI%20-%20Signalling.zip",
+    "schema": "IFC4X3",
+    "capabilities": [
+      "signaling",
+      "balise",
+      "linear-placement"
+    ],
+    "bytes": 476499,
+    "sha256": "b39033c17350601c57e72b93e887bb0edfe0c3a81d9f9726878613fe5c14e898"
+  },
+  {
+    "id": "bs_if_rfi_telecom",
+    "tier": 2,
+    "category": "rfi-telecom",
+    "file": "bs_if_rfi_telecom.zip",
+    "extractedIfc": "bs_if_rfi_telecom.ifc",
+    "url": "https://raw.githubusercontent.com/buildingSMART/IFC4.x-IF/main/IFC-files/ACCA/Railway-for-RFI-Storyline/ACCA%20-%20RFI%20-%20Telecom.zip",
+    "schema": "IFC4X3",
+    "capabilities": [
+      "telecom",
+      "linear-placement"
+    ],
+    "bytes": 277137,
+    "sha256": "6fa03d0c6f30bf0cbb5ffc3578562bb3ee434896dcddd9d0479c9c5f6f3a6bc2"
+  },
+  {
+    "id": "bs_if_rfi_energy",
+    "tier": 3,
+    "category": "rfi-energy-ole",
+    "file": "bs_if_rfi_energy.zip",
+    "extractedIfc": "bs_if_rfi_energy.ifc",
+    "url": "https://raw.githubusercontent.com/buildingSMART/IFC4.x-IF/main/IFC-files/ACCA/Railway-for-RFI-Storyline/ACCA%20-%20RFI%20-%20Energy.zip",
+    "schema": "IFC4X3",
+    "capabilities": [
+      "ole",
+      "catenary",
+      "traction-power"
+    ],
+    "bytes": 24680697,
+    "sha256": "d3318f73c058ce1b23a39451f84acd9ed46b72faaee8509f6036136260537539"
+  }
+]
