@@ -28,7 +28,8 @@ import {
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import type { ScriptContext } from "./context";
 import { ScriptReadError } from "./slice";
-import { onCompleteWorking, onWorkingWithTouched } from "./working";
+import { onCompleteWorking, onWorking, onWorkingWithTouched } from "./working";
+import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
 
 /**
  * `checks`: the coordination check (clashes, clearances, documents) on the
@@ -370,6 +371,16 @@ export function evaluateOpenEnds(model: ModelState, spec: OpenEndsSpec = {}, tou
 }
 
 export const checks = {
+  /**
+   * Segments and fittings that reach no equipment: by default no part joined
+   * to a run of `system`, directly (`run_segment.links`) or through a fitting
+   * port (`run_fitting.ports[].link`). Check this before deleting "orphan"
+   * runs. Reads: `part`, `run_segment`, `run_fitting` (and `mep_system` to name
+   * a system).
+   */
+  orphanRuns(ctx: ScriptContext, options: OrphanRunsOptions = {}): OrphanRunsReport {
+    return onWorking(ctx, "checks.orphanRuns", (model) => orphanRuns(model, options));
+  },
   /** Every matching finding (worst first): rule, elements, location and fix hint. Supports filtering by `types`, `minSeverity`, `scope`, tolerances, and `maxFindings`. */
   clashes(ctx: ScriptContext, spec: ClashCheckSpec = {}): readonly Finding[] {
     const raw = toRawOptions(spec);

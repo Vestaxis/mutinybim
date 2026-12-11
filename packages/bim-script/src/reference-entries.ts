@@ -249,9 +249,9 @@ export default defineScript({
   },
   {
     name: "cost.price",
-    summary: "Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Rates can target either `classification` codes OR native model selectors (`classId`, `groupKey`, `typeId`) with optional specificity filters (`sizeGroup`, `systemId`, `systemKind`, `stageId`, `typeId`). When measured takeoff groups exist but none match the book, `coverage.status` reports `\"unpriced\"` (never false-positive `\"complete\"`). Nothing is ever written to the model.",
+    summary: "Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Rates can target either `classification` codes OR native model selectors (`classId`, `groupKey`, `typeId`) with optional specificity filters (`sizeGroup`, `systemId`, `systemKind`, `stageId`, `typeId`). Reports `breakdownGaps` whenever a priced rate's breakdown does not sum to its `unitRate` within one minor unit (pricing still uses `unitRate`), and reports `coverage.status: \"unpriced\"` when measured takeoff groups exist but none match the book. Nothing is ever written to the model.",
     signature: "price(ctx: ScriptContext, sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedTakeoff",
-    topics: ["cost", "price", "labor", "material", "breakdown", "takeoff", "5d", "classId", "systemKind", "sizeGroup", "coverage"],
+    topics: ["cost", "price", "labor", "material", "breakdown", "breakdownGaps", "rate breakdown", "takeoff", "5d", "classId", "systemKind", "sizeGroup", "coverage"],
     example: `import { cost, defineScript } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
@@ -414,7 +414,7 @@ export default defineScript({
   },
   {
     name: "schedule.analyzeGantt",
-    summary: "Run the kernel Critical Path Method (CPM) engine on the working model: computes critical path, total/free float, WBS parent Design Phase summary rollups, baseline slippage, unscheduled stages, dependency violations, and cycle checks.",
+    summary: "Run the kernel Critical Path Method (CPM) engine on the working model: computes critical path, total/free float, WBS parent Design Phase summary rollups, baseline slippage, unscheduled stages, dependency violations, and cycle checks. `dataDate` is the option, else 35% through the planned span, else null with `dataDateSource: \"none\"`; the kit never reads the clock.",
     signature: "analyzeGantt(ctx: ScriptContext, options?: { readonly dataDate?: string }): GanttScheduleAnalysis",
     topics: ["schedule", "4d", "gantt", "cpm", "critical path", "float", "wbs", "baseline", "variance"],
     example: `import { defineScript, schedule } from "@permitzip/bim-script";
@@ -423,7 +423,7 @@ export default defineScript({
   reads: { kinds: ["construction_stage", "organization", "part"] },
   parameters: {},
   run(ctx) {
-    const analysis = schedule.analyzeGantt(ctx);
+    const analysis = schedule.analyzeGantt(ctx, { dataDate: "2026-08-15" });
     ctx.report("CPM summary", { stages: analysis.stages.length, critical: analysis.criticalStageIds.length, violations: analysis.dependencyViolations.length });
   },
 });
@@ -799,6 +799,24 @@ export default defineScript({
     topics: ["system graphics", "line pattern", "line weight", "line code", "schematic", "colour", "piping style"],
   },
   {
+    name: "routes.reachableFrom",
+    summary: "Every part, segment and fitting reachable from `seeds`, and the segments and fittings (of `system`, when given) none of them reaches. Walks part.links, run_fitting.ports[].link, run_fitting.host and run_segment.links/branches both ways, so equipment joined through a fitting port counts as connected. Reads part, run_segment, run_fitting (and mep_system to name a system).",
+    signature: "reachableFrom(ctx: ScriptContext, options: ReachableFromOptions): RunReachability",
+    topics: ["reachability", "connectivity", "orphan", "disconnected", "fitting port", "run graph", "routes"],
+    example: `import { defineScript, routes } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["part", "run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    const seeds = ctx.model.ofKind("part").map((p) => p.id);
+    const r = routes.reachableFrom(ctx, { seeds });
+    ctx.report("Reachability", { reached: r.reachable.length, unreachable: r.unreachable });
+  },
+});
+`,
+  },
+  {
     name: "parts.previewTypeReload",
     summary: "Review one explicitly selected instance before replacing its current project part type with a supplied native library definition. Reports changed defaults, which stored instance overrides still apply, resolved connector changes and known route/service references. Unread or unconfirmed links are marked and the native connected-run refusal is shown when known. This is selected-instance evidence, not a whole-model save verdict, and stages nothing.",
     signature: "previewTypeReload(ctx: ScriptContext, spec: PartTypeReloadSpec): PartReloadImpact",
@@ -839,10 +857,10 @@ export default defineScript({
   },
   {
     name: "PartBuilder.planSymbol",
-    summary: "Adds 2D plan symbol primitives (`circle`, `rect`, `line`, `arc`, `polyline`, `text`) with `units: \"paper\"` (pure annotative symbols like receptacles/switches), `units: \"model\"` (true 1:1 scale like 2×4 fixtures/equipment, with proportional text `heightMm / viewScale`), `minPaperMm` (hybrid floor that uniformly scales geometry + embedded text together on small-scale 1/8\" plans), `detailLevels`, `fill: \"mask\" | \"solid\"`, conditional `when` rules, `mask: true` text wipeouts, and `upright` / `uprightOffset` wall-safe subscripts. `polyline` defaults `closed` to `false` when omitted; `rect` also accepts `{ min: [x1, y1], max: [x2, y2] }` as a shorthand for `center` + `size`.",
+    summary: "Adds 2D plan symbol primitives (`circle`, `rect`, `line`, `arc`, `polyline`, `text`) with `units: \"paper\"` (pure annotative symbols like receptacles/switches), `units: \"model\"` (true 1:1 scale like 2×4 fixtures/equipment, with proportional text `heightMm / viewScale`), `minPaperMm` (hybrid floor that uniformly scales geometry + embedded text together on small-scale 1/8\" plans), `detailLevels`, `fill: \"mask\" | \"solid\"`, conditional `when` rules, `mask: true` text wipeouts, `orientation: \"upright\" | \"with_part\"` on `text` (so glyphs like wall-switch symbols can rotate with the element), and `upright` / `uprightOffset` wall-safe subscripts/superscripts. `polyline` defaults `closed` to `false` when omitted; `rect` also accepts `{ min: [x1, y1], max: [x2, y2] }` as a shorthand for `center` + `size`.",
     signature: "planSymbol(primitives: readonly PlanSymbolPrimitive[]): PartBuilder",
     example: part(`    const b = parts.part("Wall Sensor", { type: "24V", category: "electrical_device", hosting: "wall_face" });\n    b.box({ length: units.in(3), width: units.in(1), height: units.in(4.5) });\n    b.planSymbol([{ kind: "line", from: [0, 0], to: [0, 1.4], pen: "medium", units: "paper" }, { kind: "circle", center: [0, 2.8], radius: 1.4, fill: "mask", pen: "medium", units: "paper" }, { kind: "text", at: [0, 2.8], text: "WS", heightMm: 1.5, mask: true, units: "paper" }]);\n    ctx.parts.define("acme.wall_sensor.24v", b.build());`),
-    topics: ["plan symbol", "annotative", "paper units", "minPaperMm", "conditional symbol", "when", "mask", "circle", "wall_face"],
+    topics: ["plan symbol", "annotative", "paper units", "minPaperMm", "conditional symbol", "when", "mask", "circle", "wall_face", "orientation", "with_part", "rotate text"],
   },
   {
     name: "parts.setPlanSymbol",
@@ -2451,6 +2469,23 @@ export default defineScript({
       'collapseHistoryRows(ctx: ScriptContext, spec: { nodes: readonly Record<string, unknown>[]; edges: readonly Record<string, unknown>[]; minRunLength?: number; expandedGroupIds?: readonly string[] }): { rows: readonly Record<string, unknown>[]; rowIndexByNodeId: Record<string, number> }',
     example: layout(`    const graph = checks.historyGraph(ctx, { mainModelId: "showcase-demo", mainHead: 1920, mainCommits: [], branches: [], branchCommits: {}, versions: [] });\n    const collapsed = checks.collapseHistoryRows(ctx, { nodes: graph.nodes, edges: graph.edges });\n    ctx.report("rows", { count: collapsed.rows.length });`),
     topics: ["history graph", "collapse commits", "commit groups", "branch history"],
+  },
+  {
+    name: "checks.orphanRuns",
+    summary: "Segments and fittings that reach no equipment: by default no part joined to a run of `system`, directly (run_segment.links) or through a fitting port (run_fitting.ports[].link). Check this before deleting 'orphan' runs. Note: ctx.model.ofKind records are flat (mark, typeId, levelId, position, values, links on parts; shape, points, tag on drawing items) — there is no `facts` object as in bim_query_elements.",
+    signature: "orphanRuns(ctx: ScriptContext, options?: OrphanRunsOptions): OrphanRunsReport",
+    topics: ["orphan runs", "disconnected", "unconnected", "dead runs", "cleanup", "reachability", "fitting port"],
+    example: `import { defineScript, checks } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["part", "run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    const r = checks.orphanRuns(ctx);
+    ctx.report("Orphan runs", { segments: r.segments, fittings: r.fittings });
+  },
+});
+`,
   },
   {
     name: "documents.scheduleRows",

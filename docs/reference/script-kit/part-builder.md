@@ -8,7 +8,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 
 - [`PartBuilder.mechanism`](#partbuildermechanism): Groups named solid features into rigid bodies and gives them fixed, revolute or prismatic joints.
 - [`PartBuilder.position`](#partbuilderposition): Names a parked pose with instance parameter values, or a travel with an instance parameter and its sweep range.
-- [`PartBuilder.planSymbol`](#partbuilderplansymbol): Adds 2D plan symbol primitives (`circle`, `rect`, `line`, `arc`, `polyline`, `text`) with `units: "paper"` (pure annotative symbols like receptacles/switches), `units: "model"` (true 1:1 scale like 2×4 fixtures/equipment, with proportional text `heightMm / viewScale`), `minPaperMm` (hybrid floor that uniformly scales geometry + embedded text together on small-scale 1/8" plans), `detailLevels`, `fill: "mask" | "solid"`, conditional `when` rules, `mask: true` text wipeouts, and `upright` / `uprightOffset` wall-safe subscripts. `polyline` defaults `closed` to `false` when omitted; `rect` also accepts `{ min: [x1, y1], max: [x2, y2] }` as a shorthand for `center` + `size`.
+- [`PartBuilder.planSymbol`](#partbuilderplansymbol): Adds 2D plan symbol primitives (`circle`, `rect`, `line`, `arc`, `polyline`, `text`) with `units: "paper"` (pure annotative symbols like receptacles/switches), `units: "model"` (true 1:1 scale like 2×4 fixtures/equipment, with proportional text `heightMm / viewScale`), `minPaperMm` (hybrid floor that uniformly scales geometry + embedded text together on small-scale 1/8" plans), `detailLevels`, `fill: "mask" | "solid"`, conditional `when` rules, `mask: true` text wipeouts, `orientation: "upright" | "with_part"` on `text` (so glyphs like wall-switch symbols can rotate with the element), and `upright` / `uprightOffset` wall-safe subscripts/superscripts. `polyline` defaults `closed` to `false` when omitted; `rect` also accepts `{ min: [x1, y1], max: [x2, y2] }` as a shorthand for `center` + `size`.
 - [`PartBuilder.param`](#partbuilderparam): A type parameter; pass the returned dimension to a body or connector and it follows the parameter on every size.
 - [`PartBuilder.box`](#partbuilderbox): A box standing on the base.
 - [`PartBuilder.cylinder`](#partbuildercylinder): A cylinder along x, y or z (default "z", standing on the base): a tank, a water heater, a fan.
@@ -136,13 +136,13 @@ export default defineScript({
 
 ## PartBuilder.planSymbol
 
-Adds 2D plan symbol primitives (`circle`, `rect`, `line`, `arc`, `polyline`, `text`) with `units: "paper"` (pure annotative symbols like receptacles/switches), `units: "model"` (true 1:1 scale like 2×4 fixtures/equipment, with proportional text `heightMm / viewScale`), `minPaperMm` (hybrid floor that uniformly scales geometry + embedded text together on small-scale 1/8" plans), `detailLevels`, `fill: "mask" | "solid"`, conditional `when` rules, `mask: true` text wipeouts, and `upright` / `uprightOffset` wall-safe subscripts. `polyline` defaults `closed` to `false` when omitted; `rect` also accepts `{ min: [x1, y1], max: [x2, y2] }` as a shorthand for `center` + `size`.
+Adds 2D plan symbol primitives (`circle`, `rect`, `line`, `arc`, `polyline`, `text`) with `units: "paper"` (pure annotative symbols like receptacles/switches), `units: "model"` (true 1:1 scale like 2×4 fixtures/equipment, with proportional text `heightMm / viewScale`), `minPaperMm` (hybrid floor that uniformly scales geometry + embedded text together on small-scale 1/8" plans), `detailLevels`, `fill: "mask" | "solid"`, conditional `when` rules, `mask: true` text wipeouts, `orientation: "upright" | "with_part"` on `text` (so glyphs like wall-switch symbols can rotate with the element), and `upright` / `uprightOffset` wall-safe subscripts/superscripts. `polyline` defaults `closed` to `false` when omitted; `rect` also accepts `{ min: [x1, y1], max: [x2, y2] }` as a shorthand for `center` + `size`.
 
 ```ts
 planSymbol(primitives: readonly PlanSymbolPrimitive[]): PartBuilder
 ```
 
-Topics: plan symbol, annotative, paper units, minPaperMm, conditional symbol, when, mask, circle, wall_face
+Topics: plan symbol, annotative, paper units, minPaperMm, conditional symbol, when, mask, circle, wall_face, orientation, with_part, rotate text
 
 <details><summary>Example script</summary>
 

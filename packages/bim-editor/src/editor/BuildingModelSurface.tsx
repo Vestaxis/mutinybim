@@ -165,6 +165,7 @@ import { ViewerStatsFeed, ViewerStatsReadout } from './ViewerStatsReadout'
 import { CropBoxOverlay } from './views-sheets/CropBoxOverlay'
 import { useCrop3d } from './views-sheets/use-crop-3d'
 import { linkDescription, linkSourcesOf, linkUnavailableReason } from './linked-api'
+import { drawingSetsUnavailableReason, ifcExportUnavailableReason } from './host-capability-reasons'
 import { useLinkedDisplay } from './linked-display/use-linked-display'
 import { useLinkedReferenceLoader } from './linked-reference/use-linked-reference'
 import { clipOf, copiedHint, currentClip, pasteBlocked, pasteIds, pasteNear, rememberClip, subscribeClip, typingIn } from './views-sheets/draft/copy-paste'
@@ -3665,6 +3666,8 @@ export function BuildingModelSurface({ projectId, projectName, projectNumber, us
     openLink: () => setLinkOpen(true),
     linkDescription: linkDescription(linkSources),
     linkUnavailableReason: linkUnavailableReason(linkSources, hostCapabilities.hostName),
+    ifcExportUnavailableReason: ifcExportUnavailableReason(host.data, hostCapabilities),
+    drawingSetsUnavailableReason: drawingSetsUnavailableReason(host.data, hostCapabilities),
     openConnectAgent: () => setConnectAgentOpen(true),
     addLevel: () => setLevelRequest('add'),
     addMountingPlane: () => setPlaneDialogOpen(true),

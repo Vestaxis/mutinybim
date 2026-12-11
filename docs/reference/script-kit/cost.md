@@ -307,13 +307,13 @@ export default defineScript({
 
 ## cost.price
 
-Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Rates can target either `classification` codes OR native model selectors (`classId`, `groupKey`, `typeId`) with optional specificity filters (`sizeGroup`, `systemId`, `systemKind`, `stageId`, `typeId`). When measured takeoff groups exist but none match the book, `coverage.status` reports `"unpriced"` (never false-positive `"complete"`). Nothing is ever written to the model.
+Price the working model's QTO quantities in-memory with one party's private CostSourceDef (supports Material, Crew Labor Hours, Equipment, Subcontract, Indirects & OH&P breakdowns). Rates can target either `classification` codes OR native model selectors (`classId`, `groupKey`, `typeId`) with optional specificity filters (`sizeGroup`, `systemId`, `systemKind`, `stageId`, `typeId`). Reports `breakdownGaps` whenever a priced rate's breakdown does not sum to its `unitRate` within one minor unit (pricing still uses `unitRate`), and reports `coverage.status: "unpriced"` when measured takeoff groups exist but none match the book. Nothing is ever written to the model.
 
 ```ts
 price(ctx: ScriptContext, sourceId: string, reader: ReaderParty, options?: PriceTakeoffOptions): PricedTakeoff
 ```
 
-Topics: cost, price, labor, material, breakdown, takeoff, 5d, classId, systemKind, sizeGroup, coverage
+Topics: cost, price, labor, material, breakdown, breakdownGaps, rate breakdown, takeoff, 5d, classId, systemKind, sizeGroup, coverage
 
 <details><summary>Example script</summary>
 

@@ -96,6 +96,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Serves relationships | 1 |
 | Service inline codes | 12 |
 | Services | 15 |
+| Sheet chart kinds | 2 |
 | Starter connection types | 47 |
 | System words | 1 |
 | Tag style presets | 10 |
