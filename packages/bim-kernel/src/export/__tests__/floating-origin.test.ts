@@ -1,55 +1,106 @@
-import { asElementId, asRevision, DEFAULT_SETTINGS, executeCommand, type Command, type Level, type ModelState } from "../../index";
+import { asElementId, asRevision, DEFAULT_SETTINGS, type BimElement, type Level, type ModelState } from "../../index";
+import { contribute, definePack, PackSet, withPackSet } from "../../packs";
+import { ELEMENT_KIND_POINT } from "../../registry/element-kind-point";
 import { extractExportScene } from "../mesh-scene";
-import { PackSet, withPackSet } from "@permitzip/bim-pack";
-import { BRIDGE_COMMAND, BRIDGE_PACK } from "@permitzip/bim-pack-bridge";
 
-function makeModel(): ModelState {
-  const lv: Level = { id: asElementId("lv-0"), kind: "level", version: 1, authoredRev: {}, name: "Viaduct", elevationMm: 50_000 };
+interface TestPrismRecord {
+  readonly id: ReturnType<typeof asElementId>;
+  readonly kind: "test_float.prism";
+  readonly version: number;
+  readonly authoredRev: Readonly<Record<string, number>>;
+  readonly levelId: string;
+  readonly outline: readonly { readonly x: number; readonly y: number }[];
+  readonly z0: number;
+  readonly z1: number;
+}
+
+interface TestDetailBarRecord {
+  readonly id: ReturnType<typeof asElementId>;
+  readonly kind: "test_float.detail_bar";
+  readonly version: number;
+  readonly authoredRev: Readonly<Record<string, number>>;
+  readonly levelId: string;
+  readonly radiusMm: number;
+  readonly pointsMm: readonly { readonly x: number; readonly y: number; readonly z: number }[];
+}
+
+const TEST_FLOATING_ORIGIN_PACK = definePack(
+  { id: "test_float", name: "Test Floating Origin", version: "1.0.0", kernel: "*" },
+  [
+    contribute(ELEMENT_KIND_POINT, [
+      {
+        kind: "test_float.prism",
+        label: "Test Prism",
+        viewCategory: "structure",
+        nature: "physical",
+        anchor: (el) => (el as unknown as TestPrismRecord).outline[0] ?? { x: 0, y: 0 },
+        solid: (el) => {
+          const r = el as unknown as TestPrismRecord;
+          return { form: "prism", outline: r.outline, z0: r.z0, z1: r.z1, category: "structure", role: "architecture" };
+        },
+      },
+      {
+        kind: "test_float.detail_bar",
+        label: "Test Detail Bar",
+        viewCategory: "structure",
+        nature: "physical",
+        anchor: (el) => {
+          const p = (el as unknown as TestDetailBarRecord).pointsMm[0];
+          return p ? { x: p.x, y: p.y } : { x: 0, y: 0 };
+        },
+        solid: (el, ctx) => {
+          if (ctx.detail === "coarse" && !ctx.whole) return null;
+          const r = el as unknown as TestDetailBarRecord;
+          return {
+            form: "swept_disk",
+            paths: [{ radiusMm: r.radiusMm, pointsMm: r.pointsMm }],
+            radialSegments: 10,
+            category: "structure",
+            role: "mep",
+          };
+        },
+      },
+    ]),
+  ],
+);
+
+function makeModel(extra: Record<string, BimElement>): ModelState {
+  const lv: Level = { id: asElementId("lv-0"), kind: "level", version: 1, authoredRev: {}, name: "Datum", elevationMm: 50_000 };
   return {
     modelId: "floating-origin-test",
     revision: asRevision(0),
-    elements: { [lv.id]: lv },
+    elements: { [lv.id]: lv, ...extra },
     connections: [],
     settings: DEFAULT_SETTINGS,
   };
 }
 
-function exec(model: ModelState, cmd: Record<string, unknown>): ModelState {
-  const res = executeCommand(model, cmd as unknown as Command);
-  if (!res.ok) throw new Error(`Command failed: ${JSON.stringify(res)}`);
-  return res.model;
-}
-
 describe("floating-origin 3D mesh rebasing and KindSolidContext LOD", () => {
-  const packSet = PackSet.create([BRIDGE_PACK]);
+  const packSet = PackSet.create([TEST_FLOATING_ORIGIN_PACK]);
 
   it("preserves sub-mm Float32Array precision at km-scale OSGB36/UTM coordinates (450km E, 200km N)", () => {
     withPackSet(packSet, () => {
-      let model = makeModel();
-      // Place a 2m x 1m pier at 450 km Easting, 200 km Northing, 50 m AOD — where raw Float32 ULP is 32 mm!
+      // Place a 2000.5 mm x 1001.0 mm pier at 450 km Easting, 200 km Northing, 50 m AOD — where raw Float32 ULP is 32 mm!
       const E = 450_000_000;
       const N = 200_000_000;
-      model = exec(model, {
-        type: BRIDGE_COMMAND.placeSubstructure,
-        id: "pier-osgb",
+      const prism: TestPrismRecord = {
+        id: asElementId("pier-osgb"),
+        kind: "test_float.prism",
+        version: 1,
+        authoredRev: {},
         levelId: "lv-0",
-        name: "OSGB36 Pier",
-        role: "pier",
-        baseOutlineMm: [
+        outline: [
           { x: E - 1000.25, y: N - 500.5 },
           { x: E + 1000.25, y: N - 500.5 },
           { x: E + 1000.25, y: N + 500.5 },
           { x: E - 1000.25, y: N + 500.5 },
         ],
-        baseZMm: 50_000,
-        topZMm: 58_000,
-      });
+        z0: 50_000,
+        z1: 58_000,
+      };
+      const model = makeModel({ [prism.id]: prism as unknown as BimElement });
 
-      const scene = extractExportScene(
-        model,
-        { kind: "model" },
-        { autoRebaseThresholdMm: 1_000_000, detail: "fine" },
-      );
+      const scene = extractExportScene(model, { kind: "model" }, { autoRebaseThresholdMm: 1_000_000, detail: "fine" });
 
       expect(scene.centered).toBe(true);
       expect(scene.facts.originMm).not.toBeNull();
@@ -67,26 +118,21 @@ describe("floating-origin 3D mesh rebasing and KindSolidContext LOD", () => {
     });
   });
 
-  it("omits fine tendons at coarse LOD while including them at fine LOD", () => {
+  it("omits fine swept-disk elements at coarse LOD while including them at fine LOD", () => {
     withPackSet(packSet, () => {
-      let model = makeModel();
-      model = exec(model, {
-        type: BRIDGE_COMMAND.placeTendon,
-        id: "pt-lod",
+      const bar: TestDetailBarRecord = {
+        id: asElementId("pt-lod"),
+        kind: "test_float.detail_bar",
+        version: 1,
+        authoredRev: {},
         levelId: "lv-0",
-        mark: "T-LOD",
-        paths: [
-          {
-            radiusMm: 40,
-            pointsMm: [
-              { x: 0, y: 0, z: 50_500 },
-              { x: 20_000, y: 0, z: 50_000 },
-            ],
-          },
+        radiusMm: 40,
+        pointsMm: [
+          { x: 0, y: 0, z: 50_500 },
+          { x: 20_000, y: 0, z: 50_000 },
         ],
-        nominalDiameterMm: 15.7,
-        strandCount: 12,
-      });
+      };
+      const model = makeModel({ [bar.id]: bar as unknown as BimElement });
 
       const fine = extractExportScene(model, { kind: "model" }, { detail: "fine" });
       const coarse = extractExportScene(model, { kind: "model" }, { detail: "coarse" });
