@@ -1,0 +1,410 @@
+import { evaluateAlignmentFrame, evaluateHorizontal2d } from "@permitzip/bim-kernel";
+import { qty, to } from "@permitzip/bim-units";
+import type { BimElement, RuleContext, RuleDef } from "@permitzip/bim-pack/runtime";
+import {
+  computeCurveVersineMm,
+  decodeRailClearanceEnvelope,
+  decodeRailOleStructure,
+  decodeRailOleWire,
+  decodeRailSignalingAsset,
+  decodeRailTrackCorridor,
+  decodeRailTurnout,
+  findAlignmentSpec,
+  type RailAssetMetadata,
+} from "./elements";
+import { RAIL_KIND, RAIL_LINT, RAIL_PACK_ID } from "./ids";
+
+const ft = (mm: number): number => to(qty("length", mm, "mm"), "ft");
+const UNICLASS_RE = /^(Ac|Co|En|EF|Pr|SL|Ss|Te|PM|FI|Ro|ZZ|Ci)_[0-9]{2}(_[0-9]{2}){0,3}$/;
+
+function emitPoint(
+  ctx: RuleContext,
+  el: BimElement,
+  rule: string,
+  severity: "error" | "warning",
+  xMm: number,
+  yMm: number,
+  zMm: number,
+  message: string,
+): void {
+  ctx.emit({
+    rule,
+    severity,
+    elementIds: [el.id],
+    at: { level: ctx.levelNameOf(el), x_ft: ft(xMm), y_ft: ft(yMm), z_ft: ft(zMm) },
+    message,
+  });
+}
+
+interface ObstacleBox {
+  readonly id: string;
+  readonly label: string;
+  readonly minX: number;
+  readonly minY: number;
+  readonly minZ: number;
+  readonly maxX: number;
+  readonly maxY: number;
+  readonly maxZ: number;
+}
+
+const IGNORED_OBSTACLE_KINDS = new Set<string>([
+  RAIL_KIND.trackCorridor,
+  RAIL_KIND.clearanceEnvelope,
+  RAIL_KIND.oleWire,
+  RAIL_KIND.turnout,
+  "bridge.alignment",
+  "level",
+]);
+
+function extractObstacleBox(el: BimElement): ObstacleBox | null {
+  if (IGNORED_OBSTACLE_KINDS.has(el.kind)) return null;
+
+  const deck: unknown = Reflect.get(el, "bridgeDeck");
+  if (typeof deck === "object" && deck !== null) {
+    const b = Reflect.get(deck, "boundsMm") as
+      | { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number }
+      | undefined;
+    if (b) return { id: el.id, label: String(Reflect.get(deck, "name") ?? el.id), ...b };
+  }
+
+  const sub: unknown = Reflect.get(el, "bridgeSubstructure");
+  if (typeof sub === "object" && sub !== null) {
+    const base = Reflect.get(sub, "baseOutlineMm") as readonly { x: number; y: number }[] | undefined;
+    const baseZ = Number(Reflect.get(sub, "baseZMm"));
+    const topZ = Number(Reflect.get(sub, "topZMm"));
+    if (Array.isArray(base) && base.length >= 3 && Number.isFinite(baseZ) && Number.isFinite(topZ)) {
+      let minX = Infinity;
+      let minY = Infinity;
+      let maxX = -Infinity;
+      let maxY = -Infinity;
+      for (const p of base) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+      }
+      return { id: el.id, label: String(Reflect.get(sub, "name") ?? el.id), minX, minY, minZ: baseZ, maxX, maxY, maxZ: topZ };
+    }
+  }
+
+  const ole = decodeRailOleStructure(el);
+  if (ole) {
+    const o = ole.railOle;
+    const hw = (o.mastWidthMm ?? 320) / 2;
+    return {
+      id: el.id,
+      label: o.mark,
+      minX: o.xMm - hw,
+      maxX: o.xMm + hw,
+      minY: o.yMm - hw,
+      maxY: o.yMm + hw,
+      minZ: o.baseZMm,
+      maxZ: o.baseZMm + o.mastHeightMm,
+    };
+  }
+
+  return null;
+}
+
+const kinematicClearanceRule: RuleDef = {
+  id: RAIL_LINT.kinematicClearance,
+  version: 1,
+  pack: RAIL_PACK_ID,
+  severity: "error",
+  title: "Kinematic structure-gauge clearance clash",
+  scope: "element",
+  kinds: [RAIL_KIND.clearanceEnvelope],
+  run(ctx, el): void {
+    const rec = decodeRailClearanceEnvelope(el);
+    if (!rec) return;
+    const env = rec.railEnvelope;
+    const alignment = findAlignmentSpec(ctx.model.elements, env.alignmentId);
+    if (!alignment) return;
+
+    const obstacles: ObstacleBox[] = [];
+    for (const cand of Object.values(ctx.model.elements)) {
+      if (cand.id === el.id) continue;
+      const box = extractObstacleBox(cand);
+      if (box) obstacles.push(box);
+    }
+    if (obstacles.length === 0) return;
+
+    const stepMm = Math.max(1000, env.stepMm ?? 5000);
+    const halfStep = stepMm / 2;
+    const count = Math.max(2, Math.ceil((env.endDistanceMm - env.startDistanceMm) / stepMm) + 1);
+    const reportedObstacles = new Set<string>();
+
+    // Spatial XY grid over obstacle AABBs (50 m cells) so clearance checks scale O(stations) on 20 km corridors.
+    const CELL_MM = 50_000;
+    const grid = new Map<string, ObstacleBox[]>();
+    for (const ob of obstacles) {
+      const x0 = Math.floor(ob.minX / CELL_MM);
+      const x1 = Math.floor(ob.maxX / CELL_MM);
+      const y0 = Math.floor(ob.minY / CELL_MM);
+      const y1 = Math.floor(ob.maxY / CELL_MM);
+      for (let gx = x0; gx <= x1; gx++) {
+        for (let gy = y0; gy <= y1; gy++) {
+          const key = `${gx},${gy}`;
+          let cell = grid.get(key);
+          if (!cell) {
+            cell = [];
+            grid.set(key, cell);
+          }
+          cell.push(ob);
+        }
+      }
+    }
+
+    for (let i = 0; i < count; i++) {
+      const s = env.startDistanceMm + ((env.endDistanceMm - env.startDistanceMm) * i) / (count - 1);
+      const frame = evaluateAlignmentFrame(alignment, s, { cantMode: "follow" });
+      const horiz = evaluateHorizontal2d(alignment.horizontal, s);
+      const absK = Math.abs(horiz.curvaturePerMm);
+      const radiusMm = absK > 1e-11 ? 1 / absK : Infinity;
+      const versineMm = Number.isFinite(radiusMm) ? computeCurveVersineMm(env.bogieCentersMm, radiusMm) : 0;
+      const hw = env.halfWidthMm + versineMm + env.lateralMarginMm;
+      const topZ = env.heightMm + env.verticalMarginMm;
+      const ox = frame.origin.x;
+      const oy = frame.origin.y;
+      const oz = frame.origin.z;
+
+      const pad = Math.max(hw, topZ) + halfStep + 1000;
+      const gx0 = Math.floor((ox - pad) / CELL_MM);
+      const gx1 = Math.floor((ox + pad) / CELL_MM);
+      const gy0 = Math.floor((oy - pad) / CELL_MM);
+      const gy1 = Math.floor((oy + pad) / CELL_MM);
+      const visitedStation = new Set<string>();
+
+      for (let gx = gx0; gx <= gx1; gx++) {
+        for (let gy = gy0; gy <= gy1; gy++) {
+          const cell = grid.get(`${gx},${gy}`);
+          if (!cell) continue;
+          for (const ob of cell) {
+            if (reportedObstacles.has(ob.id) || visitedStation.has(ob.id)) continue;
+            visitedStation.add(ob.id);
+            if (ob.maxX < ox - pad || ob.minX > ox + pad || ob.maxY < oy - pad || ob.minY > oy + pad || ob.maxZ < oz - 500 || ob.minZ > oz + topZ + 1000) {
+              continue;
+            }
+            let minLon = Infinity;
+            let maxLon = -Infinity;
+            let minLat = Infinity;
+            let maxLat = -Infinity;
+            let minVert = Infinity;
+            let maxVert = -Infinity;
+            for (const x of [ob.minX, ob.maxX]) {
+              for (const y of [ob.minY, ob.maxY]) {
+                for (const z of [ob.minZ, ob.maxZ]) {
+                  const dx = x - ox;
+                  const dy = y - oy;
+                  const dz = z - oz;
+                  const lon = dx * frame.tangent.x + dy * frame.tangent.y + dz * frame.tangent.z;
+                  const lat = dx * frame.lateral.x + dy * frame.lateral.y + dz * frame.lateral.z;
+                  const vert = dx * frame.up.x + dy * frame.up.y + dz * frame.up.z;
+                  if (lon < minLon) minLon = lon;
+                  if (lon > maxLon) maxLon = lon;
+                  if (lat < minLat) minLat = lat;
+                  if (lat > maxLat) maxLat = lat;
+                  if (vert < minVert) minVert = vert;
+                  if (vert > maxVert) maxVert = vert;
+                }
+              }
+            }
+            if (maxLon >= -halfStep && minLon <= halfStep && maxLat >= -hw && minLat <= hw && maxVert >= 100 && minVert <= topZ) {
+              reportedObstacles.add(ob.id);
+              const latIntrusion = Math.round(hw - Math.min(Math.abs(minLat), Math.abs(maxLat)));
+              const vertIntrusion = Math.round(topZ - minVert);
+              emitPoint(
+                ctx,
+                el,
+                RAIL_LINT.kinematicClearance,
+                "error",
+                ox,
+                oy,
+                oz,
+                `Structure-gauge clash: "${ob.label}" (${ob.id}) fouls ${env.gaugeStandard} kinematic envelope "${env.name}" at s=${(s / 1000).toFixed(1)} m (half-width ${Math.round(hw)} mm incl. ${Math.round(versineMm)} mm curve throw, height ${Math.round(topZ)} mm; lat overlap ${latIntrusion} mm, vert overlap ${vertIntrusion} mm).`,
+              );
+            }
+          }
+        }
+      }
+    }
+  },
+};
+
+const cantDeficiencyRule: RuleDef = {
+  id: RAIL_LINT.cantDeficiency,
+  version: 1,
+  pack: RAIL_PACK_ID,
+  severity: "error",
+  title: "Track cant deficiency / applied cant limit",
+  scope: "element",
+  kinds: [RAIL_KIND.trackCorridor],
+  run(ctx, el): void {
+    const rec = decodeRailTrackCorridor(el);
+    if (!rec) return;
+    const t = rec.railTrack;
+    const alignment = findAlignmentSpec(ctx.model.elements, t.alignmentId);
+    if (!alignment) return;
+
+    const maxDefMm = t.maxCantDeficiencyMm ?? 110;
+    const maxAppliedCantMm = 180;
+    const railHeadDistMm = alignment.railHeadDistanceMm ?? t.gaugeMm + 65;
+    const vKmh = t.designSpeedKmh;
+    const samples = Math.max(5, Math.min(80, Math.ceil((t.endDistanceMm - t.startDistanceMm) / 5000)));
+    let worstDef = 0;
+    let worstDefStationMm = t.startDistanceMm;
+    let worstDefRadiusM = 0;
+    let worstCant = 0;
+
+    for (let i = 0; i <= samples; i++) {
+      const s = t.startDistanceMm + ((t.endDistanceMm - t.startDistanceMm) * i) / samples;
+      const h = evaluateHorizontal2d(alignment.horizontal, s);
+      const frame = evaluateAlignmentFrame(alignment, s);
+      const appliedCantMm = Math.abs(Math.sin(frame.cantRad) * railHeadDistMm);
+      if (appliedCantMm > worstCant) worstCant = appliedCantMm;
+
+      const absK = Math.abs(h.curvaturePerMm);
+      if (absK > 1e-11) {
+        const radiusM = 1 / absK / 1000;
+        const dEqMm = (railHeadDistMm / 1500) * (11.8 * vKmh * vKmh) / radiusM;
+        const defMm = dEqMm - appliedCantMm;
+        if (defMm > worstDef) {
+          worstDef = defMm;
+          worstDefStationMm = s;
+          worstDefRadiusM = radiusM;
+        }
+      }
+    }
+
+    const pt = evaluateAlignmentFrame(alignment, worstDefStationMm).origin;
+    if (worstCant > maxAppliedCantMm + 0.5) {
+      emitPoint(
+        ctx,
+        el,
+        RAIL_LINT.cantDeficiency,
+        "error",
+        pt.x,
+        pt.y,
+        pt.z,
+        `Track "${t.name}" applied cant ${Math.round(worstCant)} mm exceeds maximum ${maxAppliedCantMm} mm.`,
+      );
+    }
+    if (worstDef > maxDefMm + 0.5) {
+      emitPoint(
+        ctx,
+        el,
+        RAIL_LINT.cantDeficiency,
+        "error",
+        pt.x,
+        pt.y,
+        pt.z,
+        `Track "${t.name}" cant deficiency ${Math.round(worstDef)} mm at s=${(worstDefStationMm / 1000).toFixed(1)} m (V=${vKmh} km/h, R=${Math.round(worstDefRadiusM)} m) exceeds limit ${maxDefMm} mm.`,
+      );
+    }
+  },
+};
+
+const oleStaggerHeightRule: RuleDef = {
+  id: RAIL_LINT.oleStaggerHeight,
+  version: 1,
+  pack: RAIL_PACK_ID,
+  severity: "error",
+  title: "OLE contact wire height and stagger envelope",
+  scope: "element",
+  kinds: [RAIL_KIND.oleWire],
+  run(ctx, el): void {
+    const rec = decodeRailOleWire(el);
+    if (!rec) return;
+    const w = rec.railWire;
+    const maxStagger = w.maxStaggerMm ?? 300;
+    const minH = w.minContactHeightMm ?? 4700;
+    const maxH = w.maxContactHeightMm ?? 5800;
+    const p0 = w.paths[0]?.pointsMm[0] ?? { x: 0, y: 0, z: w.contactHeightMm };
+    if (Math.abs(w.staggerMm) > maxStagger) {
+      emitPoint(
+        ctx,
+        el,
+        RAIL_LINT.oleStaggerHeight,
+        "error",
+        p0.x,
+        p0.y,
+        p0.z,
+        `OLE span "${w.name}" stagger ±${w.staggerMm} mm exceeds pantograph dewirement limit ±${maxStagger} mm.`,
+      );
+    }
+    if (w.contactHeightMm < minH || w.contactHeightMm > maxH) {
+      emitPoint(
+        ctx,
+        el,
+        RAIL_LINT.oleStaggerHeight,
+        "error",
+        p0.x,
+        p0.y,
+        p0.z,
+        `OLE span "${w.name}" contact wire height ${w.contactHeightMm} mm is outside [${minH}, ${maxH}] mm.`,
+      );
+    }
+  },
+};
+
+function metaOf(el: BimElement): { readonly meta?: RailAssetMetadata; readonly x: number; readonly y: number; readonly z: number } | null {
+  const tr = decodeRailTrackCorridor(el);
+  if (tr) return { meta: tr.railTrack.meta, x: 0, y: 0, z: 0 };
+  const to = decodeRailTurnout(el);
+  if (to) return { meta: to.railTurnout.meta, x: to.railTurnout.xMm, y: to.railTurnout.yMm, z: to.railTurnout.zMm };
+  const ole = decodeRailOleStructure(el);
+  if (ole) return { meta: ole.railOle.meta, x: ole.railOle.xMm, y: ole.railOle.yMm, z: ole.railOle.baseZMm };
+  const wire = decodeRailOleWire(el);
+  if (wire) {
+    const p = wire.railWire.paths[0]?.pointsMm[0];
+    return { meta: wire.railWire.meta, x: p?.x ?? 0, y: p?.y ?? 0, z: p?.z ?? 0 };
+  }
+  const sig = decodeRailSignalingAsset(el);
+  if (sig) return { meta: sig.railSignal.meta, x: sig.railSignal.xMm, y: sig.railSignal.yMm, z: sig.railSignal.zMm };
+  const env = decodeRailClearanceEnvelope(el);
+  if (env) return { meta: env.railEnvelope.meta, x: 0, y: 0, z: 0 };
+  return null;
+}
+
+const uniclassAssetDataRule: RuleDef = {
+  id: RAIL_LINT.uniclassAssetData,
+  version: 1,
+  pack: RAIL_PACK_ID,
+  severity: "error",
+  title: "Railway ISO 19650 / Uniclass asset metadata",
+  scope: "element",
+  kinds: [
+    RAIL_KIND.trackCorridor,
+    RAIL_KIND.turnout,
+    RAIL_KIND.oleStructure,
+    RAIL_KIND.oleWire,
+    RAIL_KIND.signalingAsset,
+    RAIL_KIND.clearanceEnvelope,
+  ],
+  run(ctx, el): void {
+    const info = metaOf(el);
+    if (!info?.meta?.requireAssetData) return;
+    if (!info.meta.assetId || info.meta.assetId.trim().length < 3) {
+      emitPoint(ctx, el, RAIL_LINT.uniclassAssetData, "error", info.x, info.y, info.z, `Railway asset ${el.id} is missing a required ISO 19650 Asset ID.`);
+    }
+    if (!info.meta.uniclassCode || !UNICLASS_RE.test(info.meta.uniclassCode.trim())) {
+      emitPoint(
+        ctx,
+        el,
+        RAIL_LINT.uniclassAssetData,
+        "error",
+        info.x,
+        info.y,
+        info.z,
+        `Railway asset ${el.id} has missing or malformed Uniclass 2015 code "${info.meta.uniclassCode ?? ""}".`,
+      );
+    }
+  },
+};
+
+export const RAIL_LINT_RULES: readonly RuleDef[] = [
+  kinematicClearanceRule,
+  cantDeficiencyRule,
+  oleStaggerHeightRule,
+  uniclassAssetDataRule,
+];
