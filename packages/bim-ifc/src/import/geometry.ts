@@ -1,5 +1,8 @@
-import { OUTLINE_WITH_HOLES, sampleSweptDiskCenterline, type ImportExtrusion, type ImportPoint, type ImportSweptDisk } from "@permitzip/bim-kernel";
+import { MESH_GEOMETRY, OUTLINE_WITH_HOLES, sampleSweptDiskCenterline, type ImportExtrusion, type ImportMesh, type ImportPoint, type ImportSweptDisk } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
+import { readFacetedBrep, readPolygonalFaceSet, readShellBasedSurfaceModel, readTriangulatedFaceSet } from "./mesh-geometry";
+import { resolveAxis2PlacementLinear, resolveLinearPlacement, type AlignmentCurveCache } from "./alignment-reader";
+import { readDirectrixSweptAreaSolid, readSectionedSolidHorizontal } from "./sectioned-solid-reader";
 
 /**
  * Placements and the solids the importer reads exactly (round 9 I9): local
@@ -51,6 +54,7 @@ export function hostFrame(placement: { readonly dx: number; readonly dy: number;
 export interface ShapeReading {
   readonly extrusions: ImportExtrusion[];
   readonly sweptDisks: ImportSweptDisk[];
+  readonly meshes: ImportMesh[];
   readonly points: ImportPoint[];
   unread: string | null;
   /** An outline with holes was read, holes and all. Only that: `unread` says anything else that wasn't read. */
@@ -65,10 +69,11 @@ function numberList(token: StepToken | undefined, dimensions: 2 | 3): token is {
 export class GeometryReader {
   private readonly placements = new Map<number, Frame>();
   private readonly measuredPlacements = new Map<number, boolean>();
+  readonly curveCache: AlignmentCurveCache = new Map();
 
   constructor(
-    private readonly file: StepFile,
-    private readonly scale: number,
+    readonly file: StepFile,
+    readonly scale: number,
   ) {}
 
   entity(t: StepToken | undefined): ReadEntity | null {
@@ -100,10 +105,13 @@ export class GeometryReader {
     return norm({ x: x ?? 0, y: y ?? 0, z: z ?? 0 });
   }
 
-  /** IfcAxis2Placement3D / 2D as a frame (absent: identity). */
+  /** IfcAxis2Placement3D / 2D / Linear as a frame (absent: identity). */
   axis2(t: StepToken | undefined): Frame {
     const e = this.entity(t);
     if (!e) return IDENTITY;
+    if (e.type === "IFCAXIS2PLACEMENTLINEAR") {
+      return resolveAxis2PlacementLinear(this.file, e, this.scale, this.curveCache) ?? IDENTITY;
+    }
     const o = this.point(e.args[0]) ?? { x: 0, y: 0, z: 0 };
     if (e.type === "IFCAXIS2PLACEMENT2D") {
       const x = this.direction(e.args[1], { x: 1, y: 0, z: 0 });
@@ -115,14 +123,16 @@ export class GeometryReader {
     return { o, x, y: cross(z, x), z };
   }
 
-  /** An object placement in the file's world frame. Grid and linear placements read as identity (noted by the caller). */
+  /** An object placement in the file's world frame (`IfcLocalPlacement` and IFC 4.3 `IfcLinearPlacement`). */
   placement(t: StepToken | undefined): Frame {
     const e = this.entity(t);
-    if (!e || e.type !== "IFCLOCALPLACEMENT") return IDENTITY;
+    if (!e || (e.type !== "IFCLOCALPLACEMENT" && e.type !== "IFCLINEARPLACEMENT")) return IDENTITY;
     const memo = this.placements.get(e.id);
     if (memo) return memo;
-    const rel = this.entity(e.args[0]) ? this.placement(e.args[0]) : IDENTITY;
-    const world = compose(rel, this.axis2(e.args[1]));
+    const world =
+      e.type === "IFCLINEARPLACEMENT"
+        ? resolveLinearPlacement(this.file, e, this.scale, this.curveCache, (p) => this.placement(p), (a) => this.axis2(a))
+        : compose(this.entity(e.args[0]) ? this.placement(e.args[0]) : IDENTITY, this.axis2(e.args[1]));
     this.placements.set(e.id, world);
     return world;
   }
@@ -188,7 +198,7 @@ export class GeometryReader {
 
   /** Read a product's (or a type's) representation items under `frame`. */
   readShape(representation: StepToken | undefined, frame: Frame): ShapeReading {
-    const out: ShapeReading = { extrusions: [], sweptDisks: [], points: [], unread: null };
+    const out: ShapeReading = { extrusions: [], sweptDisks: [], meshes: [], points: [], unread: null };
     const shape = this.entity(representation);
     if (!shape) return out;
     const reps = shape.args[2]?.kind === "list" ? shape.args[2].items : [];
@@ -299,20 +309,51 @@ export class GeometryReader {
         return;
       }
       case "IFCTRIANGULATEDFACESET":
+      case "IFCTRIANGULATEDIRREGULARNETWORK": {
+        const mesh = readTriangulatedFaceSet(this.file, e, this.scale, frame, out.points);
+        if (mesh) out.meshes.push(mesh);
+        out.unread ??= MESH_GEOMETRY;
+        return;
+      }
       case "IFCPOLYGONALFACESET": {
-        const list = this.entity(e.args[0]);
-        const coords = list?.args[0]?.kind === "list" ? list.args[0].items : [];
-        for (const c of coords) {
-          if (c.kind !== "list") continue;
-          const [x, y, z] = c.items.map((i) => (this.num(i) ?? 0) * this.scale);
-          out.points.push(apply(frame, { x: x ?? 0, y: y ?? 0, z: z ?? 0 }));
-        }
-        out.unread ??= "a mesh";
+        const mesh = readPolygonalFaceSet(this.file, e, this.scale, frame, out.points);
+        if (mesh) out.meshes.push(mesh);
+        out.unread ??= MESH_GEOMETRY;
         return;
       }
       case "IFCFACETEDBREP": {
-        this.brepPoints(e.args[0], frame, out);
-        out.unread ??= "a mesh";
+        const mesh = readFacetedBrep(this.file, e, this.scale, frame, out.points);
+        if (mesh) out.meshes.push(mesh);
+        else this.brepPoints(e.args[0], frame, out);
+        out.unread ??= MESH_GEOMETRY;
+        return;
+      }
+      case "IFCSHELLBASEDSURFACEMODEL":
+      case "IFCFACEBASEDSURFACEMODEL": {
+        const mesh = readShellBasedSurfaceModel(this.file, e, this.scale, frame, out.points);
+        if (mesh) out.meshes.push(mesh);
+        out.unread ??= MESH_GEOMETRY;
+        return;
+      }
+      case "IFCSECTIONEDSOLIDHORIZONTAL": {
+        const mesh = readSectionedSolidHorizontal(this, e, frame, out.points);
+        if (mesh) {
+          out.meshes.push(mesh);
+          out.unread ??= MESH_GEOMETRY;
+        } else {
+          out.unread ??= "a sectionedsolidhorizontal shape";
+        }
+        return;
+      }
+      case "IFCFIXEDREFERENCESWEPTAREASOLID":
+      case "IFCDIRECTRIXDERIVEDREFERENCESWEPTAREASOLID": {
+        const mesh = readDirectrixSweptAreaSolid(this, e, frame, out.points);
+        if (mesh) {
+          out.meshes.push(mesh);
+          out.unread ??= MESH_GEOMETRY;
+        } else {
+          out.unread ??= `a ${e.type.replace(/^IFC/, "").toLowerCase()} shape`;
+        }
         return;
       }
       default:

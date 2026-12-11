@@ -1,6 +1,7 @@
-import { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, paramUnitBinding, recordImportObjectEvidence, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportStorey, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
+import { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, paramUnitBinding, recordImportObjectEvidence, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
 import { fromCanonical, fromSI, isUnitCode, toSI, unitAllowed, type Quantity, type UnitCode } from "@permitzip/bim-units";
 import { isIfcGuid } from "../guid";
+import { collectSpatialLevels } from "../facility-tree";
 import { generalEntitiesOf } from "../mapping";
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "../read";
 import { fittingMakeOf } from "../fitting-params";
@@ -9,7 +10,8 @@ import { isParameterKeysSet, parameterKeys, type KeyCandidate } from "../paramet
 import { UNMAPPED_PARAMETER_SET, baselinePartParameter } from "../properties";
 import { fileUnitCode, isRatioMeasure, measureOf, unitTypeOfMeasure } from "../units";
 import { ifcEntityName, isInstantiableEntity, ownAttributes, type StatedEnumAttribute } from "../schema-ifc4x3";
-import { GeometryReader, apply, boundsIn, boundsOf, compose, hostFrame, type Frame } from "./geometry";
+import { GeometryReader, boundsIn, boundsOf, compose, hostFrame, type Frame } from "./geometry";
+import { buildAlignmentNestsIndex, planeAngleToRad, readSemanticAlignment, type AlignmentCurveCache } from "./alignment-reader";
 
 /**
  * Read a linked IFC model into the importer's neutral products (round 9
@@ -44,6 +46,7 @@ const NOT_PRODUCTS = new Set([
   "IFCSITE", "IFCBUILDING", "IFCBUILDINGSTOREY", "IFCFACILITY", "IFCFACILITYPART", "IFCBRIDGE", "IFCBRIDGEPART", "IFCROAD", "IFCROADPART",
   "IFCRAILWAY", "IFCRAILWAYPART", "IFCMARINEFACILITY", "IFCMARINEPART", "IFCTUNNEL", "IFCTUNNELPART", "IFCOPENINGELEMENT", "IFCOPENINGSTANDARDCASE",
   "IFCVOIDINGFEATURE", "IFCDISTRIBUTIONPORT", "IFCVIRTUALELEMENT", "IFCANNOTATION", "IFCGRIDAXIS",
+  "IFCALIGNMENTHORIZONTAL", "IFCALIGNMENTVERTICAL", "IFCALIGNMENTCANT", "IFCALIGNMENTSEGMENT",
 ]);
 
 const PLACEMENTS = new Set(["IFCLOCALPLACEMENT", "IFCGRIDPLACEMENT", "IFCLINEARPLACEMENT"]);
@@ -333,17 +336,17 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   };
   const world = (placement: StepToken | undefined): Frame => compose(host, geo.placement(placement));
 
-  // Storeys, and what each spatial element sits in.
-  const storeys: ImportStorey[] = all("IFCBUILDINGSTOREY").flatMap((s) => {
-    const id = globalIdOf(s);
-    if (!id) return [];
-    return [{ sourceId: id, name: str(s.args[2]) ?? str(s.args[7]) ?? "Storey", elevationMm: apply(world(s.args[5]), { x: 0, y: 0, z: 0 }).z }];
-  });
-  const storeyIds = new Set(all("IFCBUILDINGSTOREY").map((s) => s.id));
+  // Storeys (plus IFC 4.3 facility/bridge parts), and what each spatial element sits in.
   const parent = new Map<number, number>();
   for (const r of all("IFCRELAGGREGATES")) for (const child of refs(r.args[5])) parent.set(child, refs(r.args[4])[0] ?? -1);
   const container = new Map<number, number>();
-  for (const r of all("IFCRELCONTAINEDINSPATIALSTRUCTURE")) for (const child of refs(r.args[4])) container.set(child, refs(r.args[5])[0] ?? -1);
+  const containedContainerIds = new Set<number>();
+  for (const r of all("IFCRELCONTAINEDINSPATIALSTRUCTURE")) {
+    const target = refs(r.args[5])[0] ?? -1;
+    if (target >= 0) containedContainerIds.add(target);
+    for (const child of refs(r.args[4])) container.set(child, target);
+  }
+  const { storeys, spatialLevelIds: storeyIds } = collectSpatialLevels(file, all, world, containedContainerIds);
   const storeyOf = (id: number): string | null => {
     let at = container.get(id) ?? parent.get(id);
     for (let i = 0; i < 10 && at !== undefined; i++) {
@@ -813,6 +816,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   const unreadableObjects: ImportUnreadableObject[] | undefined = opts.collectObjectEvidence ? [] : undefined;
   const shapeless = new Map<string, number>();
   const noShape = "it has no shape of its own (its parts may come in on their own)";
+  let alignmentNests: ReadonlyMap<number, readonly number[]> | null = null;
+  let alignmentAngleToRad: number | null = null;
+  let alignmentCurveCache: AlignmentCurveCache | null = null;
   let seen = 0;
   for (const e of file.entities.values()) {
     if (NOT_PRODUCTS.has(e.type) || groupIds.has(e.id)) continue;
@@ -823,7 +829,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const placed = placement !== undefined && PLACEMENTS.has(placement.type);
     const entity = schemaEntity(e.type);
     // Without a placement, distinguish product occurrences from types, relationships and properties.
-    if (!placed && entity !== "IfcSpace" && entity !== "IfcGrid" && (entity.endsWith("Type") || !isInstantiableEntity(entity))) continue;
+    if (!placed && entity !== "IfcSpace" && entity !== "IfcGrid" && entity !== "IfcAlignment" && (entity.endsWith("Type") || !isInstantiableEntity(entity))) continue;
     if (++seen % 2000 === 0 && opts.isCancelled?.()) throw new IfcReadCancelled();
     const spatial = e.type === "IFCSPACE";
     const type = typeOf.get(e.id);
@@ -836,7 +842,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const objectType = str(e.args[4]) ?? (typed === "USERDEFINED" ? str(type?.args[TYPE_OWN_START - 1]) : null);
     const name = str(e.args[2]);
     const general = generalEntitiesOf(entity, predefinedType);
-    if (!placed) {
+    if (!placed && e.type !== "IFCALIGNMENT") {
       const label = name ? `${name} (${sourceId})` : sourceId;
       let reason = `${label} has no placement reference in the file`;
       if (placementRef?.kind === "ref") {
@@ -855,6 +861,18 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     }
     const frame = world(placementRef);
     const shape = geo.readShape(e.args[6], frame);
+    let semanticAlignment: ImportProduct["alignment"];
+    if (e.type === "IFCALIGNMENT") {
+      alignmentNests ??= buildAlignmentNestsIndex(file);
+      alignmentAngleToRad ??= planeAngleToRad(file);
+      alignmentCurveCache ??= new Map();
+      const parsed = readSemanticAlignment(file, e, scale, frame, alignmentAngleToRad, alignmentNests, alignmentCurveCache);
+      if (parsed) {
+        semanticAlignment = parsed.spec;
+        for (const p of parsed.boundsPoints) shape.points.push(p);
+        shape.unread = null;
+      }
+    }
     if (shape.extrusions.length === 0 && shape.sweptDisks.length === 0 && shape.points.length === 0 && type) {
       // No shape of its own: its type's representation maps, placed at the product.
       for (const m of refs(type.args[6])) {
@@ -862,9 +880,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
         if (map) geo.readRepresentation(map.args[1], compose(frame, geo.axis2(map.args[0])), shape);
       }
     }
-    const local = placement.type === "IFCLOCALPLACEMENT";
+    const local = !placed || placement?.type === "IFCLOCALPLACEMENT";
     if (!local) shape.unread ??= "placed on a grid or alignment";
-    const hasShape = shape.extrusions.length > 0 || shape.sweptDisks.length > 0 || shape.points.length > 0;
+    const hasShape = shape.extrusions.length > 0 || shape.sweptDisks.length > 0 || shape.points.length > 0 || semanticAlignment !== undefined;
     if (!hasShape && e.args[6]?.kind !== "ref") {
       shapeless.set(entity, (shapeless.get(entity) ?? 0) + 1);
       if (unreadableObjects && unreadableObjects.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(unreadableObjects, { sourceId, entity, name }, { outcome: "unreadable", reason: noShape });
@@ -962,10 +980,12 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       geometry: {
         extrusions: shape.extrusions,
         ...(shape.sweptDisks.length > 0 ? { sweptDisks: shape.sweptDisks } : {}),
+        ...(shape.meshes.length > 0 ? { meshes: shape.meshes } : {}),
         bounds: boundsOf(shape.points),
         unread: shape.unread ?? (shape.holed ? OUTLINE_WITH_HOLES : null),
       },
-      placement: local ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points) } : null,
+      ...(semanticAlignment ? { alignment: semanticAlignment } : {}),
+      placement: local || placement?.type === "IFCLINEARPLACEMENT" ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points) } : null,
       ...(lineFace ? { lineFace } : {}),
       ...(entity === "IfcColumn" && typeof topStorey === "string" && topStorey ? { topStoreyId: topStorey } : {}),
       ...(statedClassId ? { statedClassId } : {}),

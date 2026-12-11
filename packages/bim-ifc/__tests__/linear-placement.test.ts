@@ -1,0 +1,60 @@
+import { readIfcSource } from "../src";
+
+const LINEAR_PLACEMENT_IFC = `ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('ViewDefinition [Alignment-basedReferenceView]'),'2;1');
+FILE_NAME('linear-placement.ifc','2026-12-11T09:00:00',(''),(''),'','','');
+FILE_SCHEMA(('IFC4X3_ADD2'));
+ENDSEC;
+DATA;
+#1=IFCPROJECT('0000000000000000000001',$,'Bridge',$,$,$,$,(#2),#3);
+#2=IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-5,#4,$);
+#3=IFCUNITASSIGNMENT((#5));
+#4=IFCAXIS2PLACEMENT3D(#6,$,$);
+#5=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);
+#6=IFCCARTESIANPOINT((0.,0.,0.));
+#7=IFCSITE('0000000000000000000002',$,'Site',$,$,#8,$,$,.ELEMENT.,$,$,$,$,$);
+#8=IFCLOCALPLACEMENT($,#4);
+#9=IFCRELAGGREGATES('0000000000000000000003',$,$,$,#1,(#7));
+#10=IFCBRIDGE('0000000000000000000004',$,'Viaduct',$,$,#8,$,$,.ELEMENT.,.GIRDER.);
+#11=IFCRELAGGREGATES('0000000000000000000005',$,$,$,#7,(#10));
+#20=IFCCARTESIANPOINT((0.,0.));
+#21=IFCDIRECTION((1.,0.));
+#22=IFCAXIS2PLACEMENT2D(#20,#21);
+#23=IFCVECTOR(#21,1.);
+#24=IFCLINE(#20,#23);
+#25=IFCCURVESEGMENT(.CONTINUOUS.,#22,IFCLENGTHMEASURE(0.),IFCLENGTHMEASURE(100.),#24);
+#26=IFCCOMPOSITECURVE((#25),.F.);
+#30=IFCCARTESIANPOINT((0.,10.));
+#31=IFCDIRECTION((1.,0.05));
+#32=IFCAXIS2PLACEMENT2D(#30,#31);
+#33=IFCVECTOR(#31,1.);
+#34=IFCLINE(#30,#33);
+#35=IFCCURVESEGMENT(.CONTINUOUS.,#32,IFCLENGTHMEASURE(0.),IFCLENGTHMEASURE(100.),#34);
+#36=IFCGRADIENTCURVE((#35),.F.,#26,$);
+#40=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(50.),2.,-1.,0.,#36);
+#41=IFCAXIS2PLACEMENTLINEAR(#40,$,$);
+#42=IFCLINEARPLACEMENT(#8,#41,$);
+#50=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);
+#51=IFCEXTRUDEDAREASOLID(#50,$,#52,4.);
+#52=IFCDIRECTION((0.,0.,1.));
+#53=IFCSHAPEREPRESENTATION(#2,'Body','SweptSolid',(#51));
+#54=IFCPRODUCTDEFINITIONSHAPE($,$,(#53));
+#55=IFCCOLUMN('0000000000000000000055',$,'Pier-50m',$,$,#42,#54,$,.PIERSTEM.);
+#56=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000056',$,$,$,(#55),#10);
+ENDSEC;
+END-ISO-10303-21;`;
+
+describe("IFC 4.3 IfcLinearPlacement & alignment curve resolution", () => {
+  it("resolves IfcLinearPlacement with IfcGradientCurve + lateral/vertical offsets into world mm", () => {
+    const src = readIfcSource(LINEAR_PLACEMENT_IFC, { sourceId: "lp1", label: "lp1", disciplines: ["structural"] });
+    const pier = src.products.find((p) => p.entity === "IfcColumn");
+    expect(pier).toBeDefined();
+    expect(pier?.placement).not.toBeNull();
+    // Distance 50m along +X, grade +0.05 from z=10m -> z = 12.5m; +2m lateral (+Y), -1m along curve normal -> x ≈ 50050, y = 2000, z ≈ 11500
+    expect(pier!.placement!.origin.x).toBeCloseTo(50_050, -1);
+    expect(pier!.placement!.origin.y).toBeCloseTo(2_000, -1);
+    expect(pier!.placement!.origin.z).toBeCloseTo(11_500, -2);
+    expect(pier!.geometry.extrusions).toHaveLength(1);
+  });
+});
