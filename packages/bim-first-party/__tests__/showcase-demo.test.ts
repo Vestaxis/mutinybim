@@ -210,6 +210,39 @@ describe("createShowcaseDemoModel", () => {
     ]);
   });
 
+  it("shows the core wall meeting the Level 2 slab on A-201 and flags a shortened wall", () => {
+    const sheet = buildSheetSceneFor(model, "sheet-a201", { projectName: "Showcase" });
+    expect(sceneToSvg(sheet).replace(/\u00a0/g, " ")).toContain("At grid 2, its head meets the underside of the Level 2 slab.");
+
+    const wall = model.elements["w-l1-core"];
+    const slab = model.elements["slab-l2-main"];
+    const level = model.elements["L2"];
+    if (wall?.kind !== "wall" || wall.placement?.kind !== "line" || slab?.kind !== "slab" || level?.kind !== "level") {
+      throw new Error("Missing Showcase core wall or Level 2 slab");
+    }
+    expect(wall.placement.topSurface).toEqual({ to: "structure", elementId: slab.id });
+    expect(wall.height).toBe(level.elevationMm - slab.thickness);
+
+    const rule = "wall-top-slab-clearance";
+    const engine = new LintEngine(activeLintRules().filter(r => r.id === rule));
+    engine.build(model);
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG })).toEqual([]);
+
+    const shortWall = { ...wall, height: wall.height - 50 };
+    engine.build({
+      ...model,
+      elements: { ...model.elements, [wall.id]: shortWall },
+      settings: { ...model.settings, unitSystem: "metric" },
+    });
+    expect(engine.check({ config: DEFAULT_LINT_CONFIG })).toEqual([
+      expect.objectContaining({
+        rule, elementIds: [slab.id, wall.id],
+        message: expect.stringContaining("50 mm below the slab underside"),
+        at: expect.objectContaining({ z_ft: expect.closeTo(shortWall.height / 304.8, 4) }),
+      }),
+    ]);
+  });
+
   it("passes model validation cleanly with coordinated architecture and MEP elements", () => {
     expect(model.modelId).toBe("showcase-test");
     expect(validateModel(model)).toEqual([]);

@@ -603,6 +603,7 @@ export function showcaseDataHall(): readonly Command[] {
     { type: "place_part", partId: "cpiv-2", typeId: "civil-piv", levelId: "L1", discipline: "civil", position: pt(100 * FT, 49 * FT), offsetMm: Math.round(-5.60 * FT) + 1067, rotationDeg: 0, mark: "PIV-2" },
     { type: "place_part", partId: "cfh-2", typeId: "civil-fire-hydrant", levelId: "L1", discipline: "civil", position: pt(106 * FT, 45 * FT), offsetMm: Math.round(-5.60 * FT) + 1067, rotationDeg: -90, mark: "FH-2" },
     { type: "place_part", partId: "cfdc-2", typeId: "civil-fdc", levelId: "L1", discipline: "civil", position: pt(108 * FT, 56 * FT), offsetMm: Math.round(-5.60 * FT) + 1067, rotationDeg: 0, mark: "FDC-2" },
+    { type: "set_parameters", id: "cfdc-2", scope: "instance", connectorDispositions: { out: { status: "future", reason: "Future Bldg B fire-water loop tie-in stub" } } },
     {
       type: "route_run",
       idPrefix: "fm-201",

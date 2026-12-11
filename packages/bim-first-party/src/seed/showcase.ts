@@ -677,6 +677,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_element_type", typeId: "type-bm-w16x26", name: "Steel Beam — W16×26 (ASTM A992)", forKinds: ["beam"], values: { "struct.section": "W16x26", "struct.grade": "A992", "struct.elastic_modulus": 29000, "material.id": "architecture.charcoal_metal" } },
     { type: "create_element_type", typeId: "type-bm-w14x22", name: "Steel Roof Beam — W14×22 (ASTM A992)", forKinds: ["beam"], values: { "struct.section": "W14x22", "struct.grade": "A992", "struct.elastic_modulus": 29000, "material.id": "architecture.charcoal_metal" } },
     { type: "create_element_type", typeId: "type-bm-w12x26", name: "Steel Tie Beam — W12×26 (ASTM A992)", forKinds: ["beam"], values: { "struct.section": "W12x26", "struct.grade": "A992", "struct.elastic_modulus": 29000, "material.id": "architecture.charcoal_metal" } },
+    { type: "create_element_type", typeId: "type-bm-conc-300x500", name: "Concrete Beam — 300 × 500", forKinds: ["beam"], size: { widthMm: 300, depthMm: 500 }, values: { "material.id": "architecture.concrete_slab" } },
     { type: "create_element_type", typeId: "type-ftg-6x6", name: `Pad Footing — 6'-0" × 6'-0" × 20" (4000 PSI)`, forKinds: ["component"], values: { "struct.footing_thickness_mm": Math.round(20 * IN), "material.id": "architecture.concrete_slab" } },
     { type: "create_element_type", typeId: "type-ftg-5x5", name: `Pad Footing — 5'-0" × 5'-0" × 18" (4000 PSI)`, forKinds: ["component"], values: { "struct.footing_thickness_mm": Math.round(18 * IN), "material.id": "architecture.concrete_slab" } },
     { type: "create_element_type", typeId: "type-ftg-4x4", name: `Pad Footing — 4'-0" × 4'-0" × 16" (4000 PSI)`, forKinds: ["component"], values: { "struct.footing_thickness_mm": Math.round(16 * IN), "material.id": "architecture.concrete_slab" } },
@@ -765,7 +766,8 @@ function buildShowcase(modelId: string): ModelState {
       typeId: "type-wall-cmu",
       placement: { kind: "line", start: pt(W_WEST, 0), end: pt(W_WEST, D_ALL) },
       baseSurface: { to: "floor", elementId: "slab-l1-main", offsetMm: 0 },
-      size: { thicknessMm: CORE_T, heightMm: H1 },
+      topSurface: { to: "structure", elementId: "slab-l2-main" },
+      size: { thicknessMm: CORE_T },
     },
     wall("w-l1-wet", "L1", 0, Y_WET, W_WEST, Y_WET, WET_T, H1, "type-wall-wet"),
     wall("w-l1-studio-div", "L1", W_MAIN, 0, W_MAIN, D_ALL, INT_T, H1, "type-wall-interior"),
@@ -3009,6 +3011,7 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "Extend wall heads to the underside of the shed roof." }] },
         { runs: [{ text: "WEST WING — LEVEL 1", bold: true }] },
         { runs: [{ text: "Seat the core wall on the main ground-floor slab." }] },
+        { runs: [{ text: "At grid 2, its head meets the underside of the Level 2 slab." }] },
       ],
     },
 
@@ -4610,6 +4613,27 @@ function buildShowcase(modelId: string): ModelState {
     { type: "set_element_values", elementIds: ["cfh-1"], values: { [CIVIL_PARAM.rimElevation]: fh1GradeMm, [UTILITY_PARAM.designFlowGpm]: 1500 } },
     { type: "set_element_values", elementIds: ["ctsv-1"], values: { [CIVIL_PARAM.rimElevation]: tsv1GradeMm } },
     { type: "set_element_values", elementIds: ["csan-co-1"], values: { [CIVIL_PARAM.rimElevation]: sanCo1GradeMm } },
+    // Explicit connector dispositions (#844) on intentional utility tie-in boundaries, future knockouts, and capped cleanouts
+    { type: "set_parameters", id: "fco-1", scope: "instance", connectorDispositions: { w: { status: "capped", reason: "Threaded brass cleanout plug at finished grade" } } },
+    { type: "set_parameters", id: "cgv-1", scope: "instance", connectorDispositions: { in: { status: "open_as_designed", reason: "Existing municipal 8\" fire main tie-in boundary" } } },
+    {
+      type: "set_parameters",
+      id: "ctsv-1",
+      scope: "instance",
+      connectorDispositions: {
+        main_e: { status: "open_as_designed", reason: "Existing municipal 8\" water main east boundary" },
+        main_w: { status: "open_as_designed", reason: "Existing municipal 8\" water main west boundary" },
+      },
+    },
+    {
+      type: "set_parameters",
+      id: "csan-mh-1",
+      scope: "instance",
+      connectorDispositions: {
+        in_n: { status: "future", reason: "Future north pad sanitary lateral knockout" },
+        out: { status: "open_as_designed", reason: "Municipal sanitary sewer discharge boundary" },
+      },
+    },
   ]);
 
   // Site power duct bank DB-1 (sheet E-104): a 1 x 3 bank of 4" PVC conduit at 7.5" centres, 6'-3" below the floor datum to

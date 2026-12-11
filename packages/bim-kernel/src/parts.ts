@@ -330,6 +330,20 @@ export const connectorValuesSchema = z
   .record(z.string().max(REGISTRY_ID_MAX_LENGTH).regex(REGISTRY_ID_PATTERN, "a parameter key (plumb.bowl_length)"), paramValueSchema)
   .refine((v) => Object.keys(v).length <= 40, { message: "at most 40 connector values" });
 
+/** Whether a port acts as a network source, a consuming load, or an inline pass-through. */
+export const CONNECTOR_ROLES = ["source", "load", "passthrough"] as const;
+export type ConnectorRole = (typeof CONNECTOR_ROLES)[number];
+
+/** Why a placed port is intentionally left unconnected. */
+export const CONNECTOR_DISPOSITION_STATUSES = ["open_as_designed", "capped", "future"] as const;
+export type ConnectorDispositionStatus = (typeof CONNECTOR_DISPOSITION_STATUSES)[number];
+
+export const connectorDispositionSchema = z.object({
+  status: z.enum(CONNECTOR_DISPOSITION_STATUSES),
+  reason: z.string().trim().max(240).optional(),
+});
+export type ConnectorDisposition = z.infer<typeof connectorDispositionSchema>;
+
 export const connectorSchema = z.object({
   id: z.string().min(1).max(40),
   label: z.string().min(1).max(80),
@@ -355,6 +369,10 @@ export const connectorSchema = z.object({
   motorHp: dimSchema.optional(),
   /** Which way the system flows through it, seen from the part. */
   flowDirection: z.enum(["in", "out", "bidirectional"]).optional(),
+  /** Network role of this port: source (roots a system), load (draws from a system), or passthrough (inline). */
+  role: z.enum(CONNECTOR_ROLES).optional(),
+  /** True when this type's port is intentionally left unconnected by default (atmospheric relief, open discharge). */
+  openAsDesigned: z.boolean().optional(),
   /** Rectangular connectors: the local direction of the width (square to `direction`), completing the connector frame. */
   widthAxis: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
   /** Duct openings to outdoors: the weather hood, louver or screen this type ships with (part-model/intake-hood.ts). A placed part can change it. */
@@ -1212,6 +1230,8 @@ export interface ResolvedConnector {
   readonly loadClass?: string;
   readonly continuous?: boolean;
   readonly motorHp?: number;
+  readonly role?: ConnectorRole;
+  readonly openAsDesigned?: boolean;
   readonly intake?: IntakeKind;
   /** The connector's stored `values`, as typed (not resolved through parameters). */
   readonly values?: Readonly<Record<string, ParamValue>>;
@@ -1324,6 +1344,8 @@ export function resolveConnectors(def: PartTypeDefinition, values: Readonly<Reco
     ...(c.loadClass !== undefined ? { loadClass: c.loadClass } : {}),
     ...(c.continuous !== undefined ? { continuous: c.continuous } : {}),
     ...(c.motorHp !== undefined ? { motorHp: r(c.motorHp) } : {}),
+    ...(c.role !== undefined ? { role: c.role } : {}),
+    ...(c.openAsDesigned !== undefined ? { openAsDesigned: c.openAsDesigned } : {}),
     ...(c.intake !== undefined ? { intake: c.intake } : {}),
     ...(c.values !== undefined ? { values: c.values } : {}),
     ...(c.endType !== undefined ? { endType: c.endType } : {}),

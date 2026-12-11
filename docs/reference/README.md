@@ -6,20 +6,20 @@ Generated from the code on every change, for people and for agents. For guides a
 
 ## Writing scripts
 
-- [Example scripts](examples.md): 41 whole scripts to copy
-- [Recipes](recipes.md): 55 worked tasks
-- Script kit: 422 functions
+- [Example scripts](examples.md): 42 whole scripts to copy
+- [Recipes](recipes.md): 56 worked tasks
+- Script kit: 425 functions
   - [ctx: the script context](script-kit/ctx.md): 32 functions
   - [units](script-kit/units.md): 10 functions
-  - [building](script-kit/building.md): 54 functions
+  - [building](script-kit/building.md): 55 functions
   - [routes](script-kit/routes.md): 20 functions
   - [equipment](script-kit/equipment.md): 5 functions
-  - [parts](script-kit/parts.md): 11 functions
+  - [parts](script-kit/parts.md): 12 functions
   - [PartBuilder](script-kit/part-builder.md): 24 functions
   - [documents](script-kit/documents.md): 128 functions
   - [markups](script-kit/markups.md): 16 functions
   - [drafting](script-kit/drafting.md): 25 functions
-  - [checks](script-kit/checks.md): 6 functions
+  - [checks](script-kit/checks.md): 7 functions
   - [cost](script-kit/cost.md): 12 functions
   - [schedule](script-kit/schedule.md): 8 functions
   - [electrical](script-kit/electrical.md): 10 functions

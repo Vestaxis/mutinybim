@@ -37,7 +37,7 @@ commands, one undo step) or **part types**. The core tools are:
 | `bim_model_summary` | Start here: counts by kind, levels, zones and disciplines, systems with total airflow, open issues, `notPlacedYet` (parts that exist but are not drawn yet), open questions and the **revision** |
 | `bim_query_elements` | Elements by kind (any kernel kind, `space`, `zone`, `drawing_underlay` and `question` included), `class` (a registry class id and its subclasses), level, zone, discipline or ids, with sizes, positions, airflow and connector ids. An unknown class is refused with close ids |
 | `bim_inspect_network` | One element's connections and its path up to the equipment, with airflow per piece |
-| `bim_validation_issues` | Open issues (disconnected connectors, undersized branches…) and the elements involved |
+| `bim_validation_issues` | Model invariant issues (broken links, mismatched sizes, invalid slopes/values); for open run ends or unconnected part connectors, use `checks.openEnds(ctx)` or `checks.clashes(ctx, { ruleset: "issue" })` |
 
 ### The workflow: reference → write → check → preview → approve
 

@@ -169,9 +169,9 @@ Close the far end of a duct or pipe run with a cap: `capEnd: true` on the route 
 1. Draw the run with `capEnd: true`; its last point gets a cap. A branch: routes.branch({ …, capEnd: true }).
 2. There is no separate command or kit function that places a cap. The caps routes.fittingTypes lists (duct.cap.flat) are what capEnd places; ctx.edit's route_run takes the same capEnd.
 3. A run already in the model that ends open: continue it from that end with routes.along({ from: routes.atRunEnd(segmentId, "end"), points: […], capEnd: true }).
-4. bim_validation_issues doesn't list open ends. Run checks.clashes(ctx, { ruleset: "issue" }) for informational open-run-end findings, and say which ends are intentionally open.
+4. bim_validation_issues doesn't list open ends. Run checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: "issue" }) for open-run-end and open-part-connector findings, and mark intentionally open part ports with parts.setConnectorDisposition.
 
-Uses: `routes.along`, `routes.branch`, `routes.drop`, `routes.atRunEnd`, `checks.clashes`
+Uses: `routes.along`, `routes.branch`, `routes.drop`, `routes.atRunEnd`, `checks.openEnds`, `checks.clashes`
 
 ## Pipe routing
 
@@ -209,12 +209,25 @@ Task: lint and checks
 
 Find what is wrong with bim_validation_issues (a core read), then fix it in one script; a calculation can check a design before it is drawn.
 
-1. bim_validation_issues lists the model's own checks (a run not connected to equipment, a missing size, a slope below the minimum). It doesn't list an open duct or pipe end: to close one, route it with `capEnd: true` (bim_script_reference({ search: "cap" })).
+1. bim_validation_issues lists model-invariant checks (broken links, missing sizes, slopes below minimum). It doesn't list open duct/pipe ends or unconnected part connectors: inspect them with checks.openEnds(ctx) or checks.clashes(ctx, { ruleset: "issue" }), and close open run ends with `capEnd: true` (bim_script_reference({ search: "cap" })).
 2. One script fixes them (ctx.edit with the command that corrects each); ctx.calc checks a size or a slope before the script draws it.
 3. checks.clashes runs the coordination check (clashes, clearances) on the model as the script has it, so a script can route, check and move in one run.
 4. Accepting a coordination finding and lint settings are kept by the host app: not a script's job.
 
-Uses: `ctx.calc`, `checks.clashes`, `ctx.edit`, `ctx.model`
+Uses: `ctx.calc`, `checks.clashes`, `checks.openEnds`, `ctx.edit`, `ctx.model`
+
+## Open ends and connector dispositions
+
+Task: open ends and connectors
+
+Audit open run ends and unconnected placed-part connectors with checks.openEnds(ctx), declare per-connector source/load/passthrough roles and openAsDesigned ports on custom parts, and mark intentionally open ports on placed parts with parts.setConnectorDisposition.
+
+1. Call checks.openEnds(ctx) (or checks.clashes(ctx, { ruleset: "issue" })) to inspect every open run end and unconnected part connector across duct, pipe, and electrical domains.
+2. On custom part definitions, pass explicit role ("source" | "load" | "passthrough") on PartBuilder.connector and PartBuilder.connectorAt so flow and load propagation classify equipment inlets as loads and discharge ports as sources, and pass openAsDesigned: true on ports intentionally open to atmosphere or space.
+3. On placed parts, mark intentionally open ports via parts.setConnectorDisposition(ctx, partId, connectorId, { status: "open_as_designed" | "capped" | "future", reason }), or pass null to clear an instance disposition so open-end checks inspect it again.
+4. bim_inspect_network also returns openConnectors on placed parts showing each free port and its disposition.
+
+Uses: `checks.openEnds`, `parts.setConnectorDisposition`, `PartBuilder.connector`, `PartBuilder.connectorAt`, `checks.clashes`
 
 ## Imports
 

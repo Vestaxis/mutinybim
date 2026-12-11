@@ -12,7 +12,6 @@ import {
   RUNNER_CONTRACT,
   SLICE_FORMAT,
   ScriptOutputError,
-  KIT_ENTRIES,
   KIT_EXAMPLES,
   RECIPE_PACKS,
   RECIPE_STAGES,
@@ -37,6 +36,7 @@ import {
   queryKitNamespace,
   readsWarnings,
   recipesForStage,
+  referenceTopic as kitReferenceTopic,
   runFailureWords,
   scriptAddOnReadTopic,
   scriptAddOnReads,
@@ -466,14 +466,14 @@ function scopedSurfaceReader(helpers: ScriptToolHelpers, extra: unknown, args: M
       }
       const bound = surfaceBoundPlacement(element);
       if (!bound) return;
-      for (const id of [bound.topSurface?.elementId, bound.baseSurface?.elementId]) {
+      for (const [binding, slabRole] of [[bound.topSurface, "structure"], [bound.baseSurface, "floor"]] as const) {
         // Keep deletions made by a preview, even while the stored revision still contains the surface.
-        if (id === undefined) continue;
+        if (binding?.elementId === undefined) continue;
+        const id = binding.elementId;
         const target = model.elements[id];
         if (!target && !base.elements[id]) needed.add(id);
         // A slab within the area may still have a cut hosted outside it.
-        if (cutKinds.length > 0 && target?.kind === "slab" && base.elements[id] &&
-            bound.baseSurface?.to === "floor" && bound.baseSurface.elementId === id) needed.add(id);
+        if (cutKinds.length > 0 && target?.kind === "slab" && base.elements[id] && binding.to === slabRole) needed.add(id);
       }
     };
     for (const element of subjects) collect(element);
@@ -1090,13 +1090,10 @@ const SENDING_SCRIPTS = {
 
 const SENDING_WORDS = ["script id", "script_id", "replace", "replacement", "patch", "resend", "send a script", "sending", "fix a script", "apply by id", "inspect script", "read script", "script lines", "script grep"];
 
-/** One kit function, recipe or tool topic by its exact name (any case), whole; null when there is none. */
+/** One kit function, recipe or tool topic by its exact name or topic tag (any case), whole; null when there is none. */
 function kitTopic(key: string) {
   if (key === SENDING_SCRIPTS.name.toLowerCase()) return SENDING_SCRIPTS;
-  const recipe = allKitRecipes().find((r) => r.name.toLowerCase() === key || r.task.toLowerCase() === key);
-  if (recipe) return { kind: "recipe", name: recipe.name, task: recipe.task, summary: recipe.summary, steps: recipe.steps, uses: recipe.uses, example: recipe.example };
-  const entry = KIT_ENTRIES.find((e) => e.name.toLowerCase() === key);
-  return entry ? { kind: "function", name: entry.name, summary: entry.summary, signature: entry.signature, example: entry.example } : null;
+  return kitReferenceTopic(key);
 }
 
 /**

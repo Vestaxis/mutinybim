@@ -5,6 +5,7 @@ import {
   insulationLabel,
   len3,
   lengthText,
+  MARK_MAX_LENGTH,
   runInsulationSchema,
   runNeighbours,
   sameInsulation,
@@ -1512,7 +1513,7 @@ export const mechanical = {
             service: "heat_gain",
             basis: "calc",
             source,
-            mark: `TH-${num}`.slice(0, 40),
+            mark: `TH-${num}`.slice(0, MARK_MAX_LENGTH),
             note,
             values,
           });
