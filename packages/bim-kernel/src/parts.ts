@@ -222,14 +222,38 @@ export function paramStorageConversion(p: ParamDef): { readonly kind: Kind; read
 
 const dim3Schema = z.tuple([dimSchema, dimSchema, dimSchema]);
 const dim2Schema = z.tuple([dimSchema, dimSchema]);
+const primitiveMaterialSchema = z.string().trim().min(1).max(120).optional();
 
 export const primitiveSchema = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("box"), center: dim3Schema, size: dim3Schema }),
-  z.object({ kind: z.literal("cylinder"), center: dim3Schema, radius: dimSchema, height: dimSchema, axis: z.enum(["x", "y", "z"]) }),
+  z.object({ kind: z.literal("box"), center: dim3Schema, size: dim3Schema, material: primitiveMaterialSchema }),
+  z.object({ kind: z.literal("cylinder"), center: dim3Schema, radius: dimSchema, height: dimSchema, axis: z.enum(["x", "y", "z"]), material: primitiveMaterialSchema }),
   /** A plan profile pushed up from `z` by `height`. */
-  z.object({ kind: z.literal("extrusion"), profile: z.array(dim2Schema).min(3).max(64), z: dimSchema, height: dimSchema }),
+  z.object({ kind: z.literal("extrusion"), profile: z.array(dim2Schema).min(3).max(64), z: dimSchema, height: dimSchema, material: primitiveMaterialSchema }),
 ]);
 export type PartPrimitive = z.infer<typeof primitiveSchema>;
+
+const SAFE_VISUAL_ASSET_URI_RE = /^(?:https:\/\/[^\s]+|\/[^\s]+|data:model\/(?:gltf-binary|gltf\+json);base64,[A-Za-z0-9+/=]+)$/;
+const ASSET_DIGEST_RE = /^(?:sha384|sha512|sha256):[0-9a-f]{64,128}$/;
+
+/**
+ * Optional high-fidelity visual mesh representation (glTF 2.0 / binary GLB with full
+ * PBR materials, UVs, and textures) attached beside the part's parametric/clash body.
+ * Kept strictly visual: clash checks, schedules, 2D plans, and clearances always read
+ * the parametric geometry and connectors.
+ */
+export const partVisualAssetSchema = z.object({
+  format: z.enum(["glb", "gltf"]),
+  uri: z.string().min(1).max(2_000_000).regex(SAFE_VISUAL_ASSET_URI_RE, "visualAsset.uri must be https://, relative /..., or base64 data:model/gltf-binary|gltf+json"),
+  /** Optional content digest (`sha384:<hex>` / `sha512:<hex>`, or legacy `sha256:<hex>`). */
+  digest: z.string().regex(ASSET_DIGEST_RE, "visualAsset.digest must be sha384:<hex>, sha512:<hex>, or sha256:<hex>").optional(),
+  /** Uniform scale multiplier applied after converting glTF metres to model millimetres (default 1). */
+  scale: z.number().finite().positive().max(1000).optional(),
+  /** Local offset in model millimetres `[x, y, z]` in the part's own frame. */
+  offsetMm: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
+  /** Local Euler rotation in degrees `[rx, ry, rz]` applied in the part's frame. */
+  rotationDeg: z.tuple([z.number().finite(), z.number().finite(), z.number().finite()]).optional(),
+});
+export type PartVisualAsset = z.infer<typeof partVisualAssetSchema>;
 
 const symbolUnitsSchema = z.enum(["model", "paper"]);
 const symbolPenSchema = z.enum(["thin", "medium", "wide", "heavy"]);
@@ -444,6 +468,8 @@ export const partTypeDefinitionSchema = z.object({
   source: partSourceSchema,
   /** A modeled part: the part editor's reference planes, sketches, features and types table (part-model/schema.ts). */
   model: anyPartModelSchema.optional(),
+  /** Optional high-fidelity visual glTF/GLB asset rendered in 3D beside the parametric/clash body. */
+  visualAsset: partVisualAssetSchema.optional(),
   /** Space the part needs kept clear (service, combustibles, economizer, NEC 110.26 working space); never solid (part-model/clearance.ts). */
   clearances: clearanceZonesSchema.optional(),
   /** Named positions of a part that moves (open, closed, travel) and the space each takes; read like clearances (part-model/clearance.ts). */
@@ -1189,9 +1215,9 @@ export function resolveDim(def: PartTypeDefinition, values: Readonly<Record<stri
 export type Vec3 = readonly [number, number, number];
 
 export type ResolvedPrimitive =
-  | { readonly kind: "box"; readonly center: Vec3; readonly size: Vec3 }
-  | { readonly kind: "cylinder"; readonly center: Vec3; readonly radius: number; readonly height: number; readonly axis: "x" | "y" | "z" }
-  | { readonly kind: "extrusion"; readonly profile: readonly Vec2[]; readonly z: number; readonly height: number };
+  | { readonly kind: "box"; readonly center: Vec3; readonly size: Vec3; readonly material?: string }
+  | { readonly kind: "cylinder"; readonly center: Vec3; readonly radius: number; readonly height: number; readonly axis: "x" | "y" | "z"; readonly material?: string }
+  | { readonly kind: "extrusion"; readonly profile: readonly Vec2[]; readonly z: number; readonly height: number; readonly material?: string };
 
 export type SymbolUnits = "model" | "paper";
 export type SymbolPen = "thin" | "medium" | "wide" | "heavy";
@@ -1256,9 +1282,10 @@ export function resolveGeometry(def: PartTypeDefinition, values: Readonly<Record
   const r = (d: Dim) => resolveDim(def, values, d);
   const v3 = (t: readonly [Dim, Dim, Dim]): Vec3 => [r(t[0]), r(t[1]), r(t[2])];
   return def.geometry.map((p): ResolvedPrimitive => {
-    if (p.kind === "box") return { kind: "box", center: v3(p.center), size: v3(p.size) };
-    if (p.kind === "cylinder") return { kind: "cylinder", center: v3(p.center), radius: r(p.radius), height: r(p.height), axis: p.axis };
-    return { kind: "extrusion", profile: p.profile.map(([x, y]) => ({ x: r(x), y: r(y) })), z: r(p.z), height: r(p.height) };
+    const mat = p.material !== undefined ? { material: p.material } : {};
+    if (p.kind === "box") return { kind: "box", center: v3(p.center), size: v3(p.size), ...mat };
+    if (p.kind === "cylinder") return { kind: "cylinder", center: v3(p.center), radius: r(p.radius), height: r(p.height), axis: p.axis, ...mat };
+    return { kind: "extrusion", profile: p.profile.map(([x, y]) => ({ x: r(x), y: r(y) })), z: r(p.z), height: r(p.height), ...mat };
   });
 }
 

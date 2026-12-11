@@ -122,6 +122,7 @@ import { showcaseIntakeBriefs } from "./showcase-project-intake";
 import { actionReviewShowcaseCommands } from "./action-review-showcase";
 import {
   SHOWCASE_CAFE_ISLAND,
+  SHOWCASE_COFFEE_TABLE,
   SHOWCASE_CONF_TABLE,
   SHOWCASE_DIFFUSER,
   SHOWCASE_DOWNLIGHT_6,
@@ -131,6 +132,9 @@ import {
   SHOWCASE_INLINE_FAN,
   SHOWCASE_KITCHENETTE_COUNTER,
   SHOWCASE_LAV_UNDERMOUNT,
+  SHOWCASE_LOUNGE_ARMCHAIR,
+  SHOWCASE_LOUNGE_SOFA,
+  SHOWCASE_OLIVE_TREE,
   SHOWCASE_PART_TYPES,
   SHOWCASE_RTU,
   SHOWCASE_SINK_KITCHENETTE,
@@ -655,19 +659,19 @@ function buildShowcase(modelId: string): ModelState {
       ],
     },
 
-    // Architectural Element Types (Materials + ASHRAE 90.1-2019 Climate Zone 4A Envelope Thermal Props)
-    { type: "create_element_type", typeId: "type-wall-concrete", name: 'Exterior Wall — 10" Board-Formed Concrete', forKinds: ["wall"], values: { "material.id": "architecture.board_concrete", "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.28, "architecture.r_value": 3.40 } },
-    { type: "create_element_type", typeId: "type-wall-stucco", name: 'Exterior Wall — 10" Smooth White Stucco (R-24)', forKinds: ["wall"], values: { "material.id": "architecture.stucco_white", "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.22, "architecture.r_value": 4.38 } },
-    { type: "create_element_type", typeId: "type-wall-cedar", name: 'Exterior Wall — 10" Natural Cedar Slats (R-24)', forKinds: ["wall"], values: { "material.id": "architecture.cedar_siding", "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.24, "architecture.r_value": 4.00 } },
-    { type: "create_element_type", typeId: "type-wall-charcoal", name: 'Exterior Wall — 10" Charcoal Matte Metal', forKinds: ["wall"], values: { "material.id": "architecture.charcoal_metal", "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.23, "architecture.r_value": 4.18 } },
+    // Architectural Element Types (Multi-Face PBR Materials + ASHRAE 90.1-2019 Climate Zone 4A Envelope Thermal Props)
+    { type: "create_element_type", typeId: "type-wall-concrete", name: 'Exterior Wall — 10" Board-Formed Concrete', forKinds: ["wall"], values: { "material.layer_set": "architecture.ext_wall_precast_insulated", "material.id": "architecture.board_concrete", "material.exterior_id": "architecture.board_concrete", "material.interior_id": "architecture.plaster_warm", "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.28, "architecture.r_value": 3.40 } },
+    { type: "create_element_type", typeId: "type-wall-stucco", name: 'Exterior Wall — 10" Smooth White Stucco (R-24)', forKinds: ["wall"], values: { "material.layer_set": "architecture.ext_wall_stucco_r20", "material.id": "architecture.stucco_white", "material.exterior_id": "architecture.stucco_white", "material.interior_id": "architecture.plaster_warm", "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.22, "architecture.r_value": 4.38 } },
+    { type: "create_element_type", typeId: "type-wall-cedar", name: 'Exterior Wall — 10" Natural Cedar Slats (R-24)', forKinds: ["wall"], values: { "material.layer_set": "architecture.ext_wall_cedar_rainscreen", "material.id": "architecture.cedar_siding", "material.exterior_id": "architecture.cedar_siding", "material.interior_id": "architecture.plaster_warm", "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.24, "architecture.r_value": 4.00 } },
+    { type: "create_element_type", typeId: "type-wall-charcoal", name: 'Exterior Wall — 10" Charcoal Matte Metal', forKinds: ["wall"], values: { "material.id": "architecture.charcoal_metal", "material.exterior_id": "architecture.charcoal_metal", "material.interior_id": "architecture.plaster_warm", "architecture.wall_function": "EXTERIOR", "architecture.thermal_transmittance": 0.23, "architecture.r_value": 4.18 } },
     { type: "create_element_type", typeId: "type-wall-curtain", name: "Storefront Curtain Wall — Dark Bronze + Low-E Glass", forKinds: ["wall"], values: { "material.id": "architecture.curtain_wall_glass", "architecture.wall_function": "CURTAIN", "architecture.mullion_material": "architecture.bronze_mullion", "architecture.thermal_transmittance": 1.6, "architecture.shgc": 0.34 } },
     { type: "create_element_type", typeId: "type-wall-cmu", name: 'Core Wall — 8" 2-Hr Reinforced CMU', forKinds: ["wall"], values: { "material.id": "architecture.cmu_concrete", "architecture.wall_function": "SHEAR", "arch.fire_resistance": 2 } },
-    { type: "create_element_type", typeId: "type-wall-wet", name: 'Interior Wet Chase — 8" Double-Stud Plumbing Wall', forKinds: ["wall"], values: { "material.id": "architecture.gypsum_partition", "architecture.wall_function": "INTERIOR" } },
-    { type: "create_element_type", typeId: "type-wall-interior", name: 'Interior Partition — 5" Acoustic Gypsum', forKinds: ["wall"], values: { "material.id": "architecture.gypsum_partition", "architecture.wall_function": "INTERIOR" } },
+    { type: "create_element_type", typeId: "type-wall-wet", name: 'Interior Wet Chase — 8" Double-Stud Plumbing Wall', forKinds: ["wall"], values: { "material.layer_set": "architecture.int_partition_gypsum", "material.id": "architecture.gypsum_partition", "architecture.wall_function": "INTERIOR" } },
+    { type: "create_element_type", typeId: "type-wall-interior", name: 'Interior Partition — 5" Acoustic Gypsum', forKinds: ["wall"], values: { "material.layer_set": "architecture.int_partition_gypsum", "material.id": "architecture.gypsum_partition", "architecture.wall_function": "INTERIOR" } },
     { type: "create_element_type", typeId: "type-wall-stall", name: 'Commercial Restroom Stall Partition — 2" Powder-Coat', forKinds: ["wall"], values: { "material.id": "architecture.bronze_fixture", "architecture.wall_function": "INTERIOR" } },
-    { type: "create_element_type", typeId: "type-slab-terrazzo", name: 'Ground Floor Slab — 8" Honed Terrazzo (R-10 Perim.)', forKinds: ["slab"], values: { "material.id": "architecture.terrazzo", "architecture.thermal_transmittance": 0.42, "architecture.r_value": 1.76 } },
+    { type: "create_element_type", typeId: "type-slab-terrazzo", name: 'Ground Floor Slab — 8" Honed Terrazzo (R-10 Perim.)', forKinds: ["slab"], values: { "material.layer_set": "architecture.floor_terrazzo_on_concrete", "material.id": "architecture.terrazzo", "material.top_id": "architecture.terrazzo", "material.bottom_id": "architecture.concrete_slab", "architecture.thermal_transmittance": 0.42, "architecture.r_value": 1.76 } },
     { type: "create_element_type", typeId: "type-slab-concrete", name: 'Elevated Concrete Floor Slab — 8"', forKinds: ["slab"], values: { "material.id": "architecture.concrete_slab" } },
-    { type: "create_element_type", typeId: "type-slab-oak", name: 'Elevated Floor — Wide-Plank White Oak', forKinds: ["slab"], values: { "material.id": "architecture.wood_oak" } },
+    { type: "create_element_type", typeId: "type-slab-oak", name: 'Elevated Floor — Wide-Plank White Oak', forKinds: ["slab"], values: { "material.id": "architecture.wood_oak", "material.top_id": "architecture.wood_oak", "material.bottom_id": "architecture.plaster_warm" } },
     { type: "create_element_type", typeId: "type-slab-limestone", name: 'Terrace & Entry Apron — Honed Limestone Pavers', forKinds: ["slab"], values: { "material.id": "architecture.limestone" } },
 
     // Structural Element Types (AISC W-Shapes + Reinforced Concrete Pad Footings)
@@ -980,7 +984,7 @@ function buildShowcase(modelId: string): ModelState {
       levelId: "ROOF",
       placement: { kind: "area", outline: [pt(-2.5 * FT, -2.5 * FT), pt(W_MAIN + 2.5 * FT, -2.5 * FT), pt(W_MAIN + 2.5 * FT, D_ALL + 2.5 * FT), pt(-2.5 * FT, D_ALL + 2.5 * FT)] },
       size: { thicknessMm: Math.round(10 * IN) },
-      values: { "architecture.assembly_name": 'Standing-Seam Metal Shed Roof — 10" Polyiso (R-33)', "architecture.roof_form": "shed", "architecture.slope_rise": 2.0 / 12, "architecture.slope_direction_deg": 90, "material.id": "architecture.standing_seam_metal", "architecture.thermal_transmittance": 0.17, "architecture.r_value": 5.71 },
+      values: { "architecture.assembly_name": 'Standing-Seam Metal Shed Roof — 10" Polyiso (R-33)', "architecture.roof_form": "shed", "architecture.slope_rise": 2.0 / 12, "architecture.slope_direction_deg": 90, "material.layer_set": "architecture.roof_standing_seam_r30", "material.id": "architecture.standing_seam_metal", "architecture.thermal_transmittance": 0.17, "architecture.r_value": 5.71 },
     },
 
     // Level 2 Walls (main volume attached to sloped roof + East Studio 3'-0" parapet walls screening RTU-1 + Balcony glass guardrail!)
@@ -1344,6 +1348,16 @@ function buildShowcase(modelId: string): ModelState {
     { type: "place_part", partId: "tbl-studio-4", typeId: SHOWCASE_WORKTABLE.id, levelId: "L1", position: pt(50.0 * FT, 16.5 * FT), rotationDeg: 0, mark: "" },
     { type: "place_part", partId: "tbl-plotter-l1", typeId: SHOWCASE_WORKTABLE.id, levelId: "L1", position: pt(51.5 * FT, 25.5 * FT), rotationDeg: 0, mark: "" },
     { type: "place_part", partId: "tbl-conf-l2", typeId: SHOWCASE_CONF_TABLE.id, levelId: "L2", position: pt(9.0 * FT, 10.0 * FT), rotationDeg: 0, mark: "" },
+    // Sculpted GLB Lounge Seating, Marble Coffee Tables & Potted Olive Trees (Photorealistic Showcase Interiors — clear of NFPA 101 egress corridors)
+    { type: "place_part", partId: "sofa-studio-l1", typeId: SHOWCASE_LOUNGE_SOFA.id, levelId: "L1", position: pt(40.2 * FT, 25.4 * FT), rotationDeg: 180, mark: "", values: { room: "Design Studio 104" } },
+    { type: "place_part", partId: "coffee-studio-l1", typeId: SHOWCASE_COFFEE_TABLE.id, levelId: "L1", position: pt(40.2 * FT, 22.0 * FT), rotationDeg: 0, mark: "", values: { room: "Design Studio 104" } },
+    { type: "place_part", partId: "chair-studio-l1", typeId: SHOWCASE_LOUNGE_ARMCHAIR.id, levelId: "L1", position: pt(36.2 * FT, 22.2 * FT), rotationDeg: 35, mark: "", values: { room: "Design Studio 104" } },
+    { type: "place_part", partId: "tree-studio-l1", typeId: SHOWCASE_OLIVE_TREE.id, levelId: "L1", position: pt(53.8 * FT, 2.4 * FT), rotationDeg: 30, mark: "", values: { room: "Design Studio 104" } },
+    { type: "place_part", partId: "tree-conf-l2", typeId: SHOWCASE_OLIVE_TREE.id, levelId: "L2", position: pt(2.4 * FT, 2.6 * FT), rotationDeg: 15, mark: "", values: { room: "Conference 201" } },
+    { type: "place_part", partId: "sofa-mezzanine-l2", typeId: SHOWCASE_LOUNGE_SOFA.id, levelId: "L2", position: pt(26.0 * FT, 11.4 * FT), rotationDeg: 180, mark: "", values: { room: "Mezzanine Gallery 203" } },
+    { type: "place_part", partId: "coffee-mezzanine-l2", typeId: SHOWCASE_COFFEE_TABLE.id, levelId: "L2", position: pt(26.0 * FT, 7.8 * FT), rotationDeg: 0, mark: "", values: { room: "Mezzanine Gallery 203" } },
+    { type: "place_part", partId: "chair-mezzanine-l2", typeId: SHOWCASE_LOUNGE_ARMCHAIR.id, levelId: "L2", position: pt(21.8 * FT, 6.8 * FT), rotationDeg: 35, mark: "", values: { room: "Mezzanine Gallery 203" } },
+    { type: "place_part", partId: "tree-mezzanine-l2", typeId: SHOWCASE_OLIVE_TREE.id, levelId: "L2", position: pt(31.8 * FT, 2.4 * FT), rotationDeg: 45, mark: "", values: { room: "Mezzanine Gallery 203" } },
   ]);
 
   // =========================================================================
@@ -2710,7 +2724,7 @@ function buildShowcase(modelId: string): ModelState {
       props: { discipline: "plumbing", categoryOverrides: PLUMB_GAS_HIDE },
     },
 
-    // ---- Saved 3D Perspective Views (Hero Exterior + NW MEP Cutaway, with fovDeg!) ----
+    // ---- Saved 3D Perspective Views (Realistic Hero + Interior Walkthroughs + MEP Cutaways) ----
     {
       type: "create_3d_view",
       viewId: "view-3d-hero",
@@ -2724,6 +2738,63 @@ function buildShowcase(modelId: string): ModelState {
         orthoHeightMm: Math.round(110 * FT),
       },
     },
+    { type: "set_view_properties", viewId: "view-3d-hero", props: { discipline: "architecture", visualStyle: "realistic", detailLevel: "fine" } },
+    {
+      type: "create_3d_view",
+      viewId: "view-3d-realistic-exterior",
+      name: "3D Realistic — Building A Architectural Exterior Hero",
+      projection: "perspective",
+      camera: {
+        eye: { x: Math.round(74 * FT), y: Math.round(-34 * FT), z: Math.round(16 * FT) },
+        target: { x: Math.round(28 * FT), y: Math.round(14 * FT), z: Math.round(9 * FT) },
+        up: { x: 0, y: 0, z: 1 },
+        fovDeg: 42,
+        orthoHeightMm: Math.round(44 * FT),
+      },
+    },
+    { type: "set_view_properties", viewId: "view-3d-realistic-exterior", props: { discipline: "architecture", visualStyle: "realistic", detailLevel: "fine" } },
+    {
+      type: "create_3d_view",
+      viewId: "view-3d-walkthrough-reception",
+      name: "3D Walkthrough — Reception & Lounge (Realistic Eye-Level)",
+      projection: "perspective",
+      camera: {
+        eye: { x: Math.round(27.5 * FT), y: Math.round(2.6 * FT), z: Math.round(5.5 * FT) },
+        target: { x: Math.round(23.2 * FT), y: Math.round(18.5 * FT), z: Math.round(4.4 * FT) },
+        up: { x: 0, y: 0, z: 1 },
+        fovDeg: 62,
+        orthoHeightMm: Math.round(18 * FT),
+      },
+    },
+    { type: "set_view_properties", viewId: "view-3d-walkthrough-reception", props: { discipline: "architecture", visualStyle: "realistic", detailLevel: "fine" } },
+    {
+      type: "create_3d_view",
+      viewId: "view-3d-walkthrough-studio",
+      name: "3D Walkthrough — Design Studio Interior (Realistic Eye-Level)",
+      projection: "perspective",
+      camera: {
+        eye: { x: Math.round(35.8 * FT), y: Math.round(3.2 * FT), z: Math.round(5.5 * FT) },
+        target: { x: Math.round(48.5 * FT), y: Math.round(14.5 * FT), z: Math.round(4.6 * FT) },
+        up: { x: 0, y: 0, z: 1 },
+        fovDeg: 62,
+        orthoHeightMm: Math.round(20 * FT),
+      },
+    },
+    { type: "set_view_properties", viewId: "view-3d-walkthrough-studio", props: { discipline: "architecture", visualStyle: "realistic", detailLevel: "fine" } },
+    {
+      type: "create_3d_view",
+      viewId: "view-3d-walkthrough-conference",
+      name: "3D Walkthrough — Level 2 Conference & Mezzanine (Realistic)",
+      projection: "perspective",
+      camera: {
+        eye: { x: Math.round(15.5 * FT), y: Math.round(4.0 * FT), z: Math.round(17.5 * FT) },
+        target: { x: Math.round(6.5 * FT), y: Math.round(11.5 * FT), z: Math.round(15.6 * FT) },
+        up: { x: 0, y: 0, z: 1 },
+        fovDeg: 60,
+        orthoHeightMm: Math.round(18 * FT),
+      },
+    },
+    { type: "set_view_properties", viewId: "view-3d-walkthrough-conference", props: { discipline: "architecture", visualStyle: "realistic", detailLevel: "fine" } },
     {
       type: "create_3d_view",
       viewId: "view-3d-data-center",
@@ -2737,6 +2808,7 @@ function buildShowcase(modelId: string): ModelState {
         orthoHeightMm: Math.round(64 * FT),
       },
     },
+    { type: "set_view_properties", viewId: "view-3d-data-center", props: { discipline: "architecture", visualStyle: "realistic", detailLevel: "fine" } },
     {
       type: "create_3d_view",
       viewId: "view-3d-mep",
@@ -3836,6 +3908,7 @@ function buildShowcase(modelId: string): ModelState {
         scale: 64,
         discipline: "electrical",
         categoryOverrides: ELEC_LTG_HIDE,
+        hiddenElementIds: ["clg-l1-reception", "clg-l1-studio", "clg-l1-restroom"],
         circuitGraphics: { style: "off" },
         photometrics: { photometricsMode: "normal", showContours: true, showGridValues: true, gridSpacingFt: 2 },
       },

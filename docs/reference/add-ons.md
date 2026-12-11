@@ -174,7 +174,8 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | IFC import rules | 2 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |
-| Materials | 35 |
+| Material layer sets | 9 |
+| Materials | 41 |
 | Parameter sets | 1 |
 | Plan graphics by class | 2 |
 | Starter element types | 7 |

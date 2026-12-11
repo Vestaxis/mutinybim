@@ -157,6 +157,8 @@ export interface MaterialLayer {
 /** A wall, slab or roof build-up, exterior (or top) first. Referenced by id from a type's or an element's `values` (`elements/material-layers.ts`). */
 export interface MaterialLayerSet {
   readonly id: string;
+  /** Optional human-readable assembly name shown in pickers and schedules. */
+  readonly name?: string;
   readonly layers: readonly MaterialLayer[];
 }
 

@@ -587,6 +587,19 @@ Create, switch, and propose merges for hosted model branches in dedicated script
 
 Uses: `branches.current`, `branches.list`, `branches.create`, `branches.checkout`, `branches.rebaseFromMain`, `branches.proposeMerge`
 
+## Photorealistic rendering, PBR materials & walkthroughs
+
+Task: realistic rendering
+
+Assign PBR materials and multi-layer assemblies, attach GLB visual assets, and create realistic 3D hero or eye-level walkthrough views.
+
+1. Discover registered PBR materials via `rendering.materials(ctx, { pattern?, query? })` and multi-layer envelope assemblies (`kernel.material_layer_set`) via `rendering.layerSets(ctx, { query? })` (which includes total thickness and ISO 6946 R-value / U-value).
+2. Assign an assembly with `rendering.setLayerSet(ctx, elementIds, layerSetId)` (driving exterior/interior/top/bottom 3D finishes and thermal calcs from one source of truth), or override individual faces via `rendering.setFaceMaterials(ctx, elementIds, { exterior, interior, top, bottom })`.
+3. Bind optional glTF/GLB (including Draco/KTX2) presentation meshes to any `part_type` via `rendering.attachVisualAsset(ctx, partTypeId, { uri, format: "glb" })` while preserving kernel solids for clash/selection/photometrics.
+4. Create saved perspective views with `rendering.realisticView(ctx, { name, eye, target, fovDeg })` (activates physical sky / HDRI/EXR environment lighting, CSM cascaded sun shadows, and GTAO) or eye-level room walkthroughs via `rendering.walkthroughPreset(ctx, { roomName, eyeHeight, lookDirectionDeg })`.
+
+Uses: `rendering.materials`, `rendering.layerSets`, `rendering.setLayerSet`, `rendering.setFaceMaterials`, `rendering.attachVisualAsset`, `rendering.realisticView`, `rendering.walkthroughPreset`, `rendering.exportGlbSummary`
+
 ## Connector end types
 
 Task: connector end types

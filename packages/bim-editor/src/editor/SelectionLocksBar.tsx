@@ -11,7 +11,7 @@ import {
 } from '@permitzip/bim-kernel'
 import { Button } from '@permitzip/bim-ui'
 import type { SceneLightingPreset } from '@permitzip/bim-viewer-3d'
-import { BatteryCharging, Check, ChevronDown, Eye, Grid2x2, Lock, Moon, Sparkles, Sun, Sunrise, Sunset, Unlock } from 'lucide-react'
+import { BatteryCharging, Check, ChevronDown, Download, Eye, Grid2x2, Lock, Moon, Sparkles, Sun, Sunrise, Sunset, Unlock } from 'lucide-react'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import { toggleSelectionLock, useSelectionLocks } from './selection-locks'
 import { SNAP_GRID_OPTIONS, setSnapGridMm, snapGridLabel, useSnapGridMm } from './snap-grid'
@@ -29,9 +29,10 @@ const LOCKABLE_CATEGORIES: ReadonlyArray<{ readonly id: LockableCategory; readon
 interface ViewerLightingControls {
   setSun(azimuthDeg: number, elevationDeg: number): void
   setShadows(enabled: boolean): void
-  setRenderQuality(quality: 'draft' | 'standard' | 'high'): void
-  getRenderQuality?: () => 'draft' | 'standard' | 'high'
+  setRenderQuality(quality: 'draft' | 'standard' | 'high' | 'studio'): void
+  getRenderQuality?: () => 'draft' | 'standard' | 'high' | 'studio'
   setLightingPreset?(preset: SceneLightingPreset): void
+  exportGlb?: () => Promise<Uint8Array>
 }
 
 const LIGHTING_PRESETS: readonly {
@@ -50,8 +51,8 @@ const LIGHTING_PRESETS: readonly {
   { id: 'no_shadows', label: 'No shadows', azimuth: 135, elevation: 62, shadows: false, activeTone: false },
 ]
 
-const QUALITY_ORDER = ['draft', 'standard', 'high'] as const
-const QUALITY_LABEL: Record<(typeof QUALITY_ORDER)[number], string> = { draft: 'Draft', standard: 'Std', high: 'High' }
+const QUALITY_ORDER = ['draft', 'standard', 'high', 'studio'] as const
+const QUALITY_LABEL: Record<(typeof QUALITY_ORDER)[number], string> = { draft: 'Draft', standard: 'Std', high: 'High', studio: 'Studio' }
 
 interface Props {
   readonly hasSelection: boolean
@@ -63,6 +64,8 @@ interface Props {
   readonly viewer?: ViewerLightingControls | null
   readonly lightingPreset?: SceneLightingPreset
   readonly onLightingPresetChange?: (preset: SceneLightingPreset) => void
+  readonly realistic?: boolean
+  readonly onToggleRealistic?: () => void
   readonly is3d?: boolean
   readonly userId?: string
 }
@@ -88,6 +91,8 @@ export function SelectionLocksBar({
   viewer,
   lightingPreset,
   onLightingPresetChange,
+  realistic = false,
+  onToggleRealistic,
   is3d = false,
   userId,
 }: Props): ReactNode {
@@ -95,7 +100,8 @@ export function SelectionLocksBar({
   const snapGridMm = useSnapGridMm(userId)
   const snapLabel = snapGridLabel(snapGridMm)
   const [localPreset, setLocalPreset] = useState<SceneLightingPreset>('noon')
-  const [quality, setQuality] = useState<'draft' | 'standard' | 'high'>(() => viewer?.getRenderQuality?.() ?? 'standard')
+  const [quality, setQuality] = useState<'draft' | 'standard' | 'high' | 'studio'>(() => viewer?.getRenderQuality?.() ?? 'standard')
+  const [exportingGlb, setExportingGlb] = useState(false)
 
   useEffect(() => {
     const current = viewer?.getRenderQuality?.()
@@ -142,6 +148,25 @@ export function SelectionLocksBar({
     const next = QUALITY_ORDER[(QUALITY_ORDER.indexOf(quality) + 1) % QUALITY_ORDER.length]!
     setQuality(next)
     viewer?.setRenderQuality(next)
+  }
+
+  const downloadGlb = () => {
+    if (!viewer?.exportGlb || exportingGlb) return
+    setExportingGlb(true)
+    void viewer
+      .exportGlb()
+      .then((bytes) => {
+        const blob = new Blob([new Uint8Array(bytes)], { type: 'model/gltf-binary' })
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = 'mutinybim-scene.glb'
+        document.body.appendChild(link)
+        link.click()
+        link.remove()
+        setTimeout(() => URL.revokeObjectURL(url), 1000)
+      })
+      .finally(() => setExportingGlb(false))
   }
 
   return (
@@ -338,16 +363,46 @@ export function SelectionLocksBar({
                   : 'Normal'}
             </Button>
           )}
+          {onToggleRealistic && (
+            <Button
+              size="sm"
+              variant={realistic ? 'default' : 'outline'}
+              onClick={onToggleRealistic}
+              aria-pressed={realistic}
+              title={
+                realistic
+                  ? 'Realistic PBR rendering active (physical materials, procedural textures, physical sky, AO & bloom). Click for Shaded with edges.'
+                  : 'Switch 3D view to Realistic PBR rendering (physical materials, procedural textures, physical sky, AO & bloom)'
+              }
+              data-testid="realistic-style-toggle"
+            >
+              <Eye className="size-3" />
+              {realistic ? 'Realistic' : 'Shaded'}
+            </Button>
+          )}
           <Button
             size="sm"
-            variant={quality === 'high' ? 'default' : 'ghost'}
+            variant={quality === 'high' || quality === 'studio' ? 'default' : 'ghost'}
             onClick={cycleQuality}
-            title="Cycle 3D rendering quality (Draft / Standard / High 4K shadows)"
+            title="Cycle 3D rendering quality (Draft / Standard / High 4K shadows / Studio progressive accumulation)"
             data-testid="render-quality-toggle"
           >
             <Sparkles className="size-3" />
             {QUALITY_LABEL[quality]}
           </Button>
+          {viewer.exportGlb && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={downloadGlb}
+              disabled={exportingGlb}
+              title="Export current 3D scene as binary glTF 2.0 (.glb) for Blender, Unreal Engine, or Twinmotion"
+              data-testid="export-glb-button"
+            >
+              <Download className="size-3" />
+              {exportingGlb ? 'Exporting…' : 'GLB'}
+            </Button>
+          )}
         </>
       )}
     </div>

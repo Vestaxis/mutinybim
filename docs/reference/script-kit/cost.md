@@ -177,7 +177,7 @@ Topics: currency, exchange rate, cost receipt, approved budget
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, cost, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, cost, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: {},
@@ -210,7 +210,7 @@ Topics: currency, exchange rate, cost receipt, reopen
 <details><summary>Example script</summary>
 
 ```ts
-import { defineScript, cost, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, branches } from "@permitzip/bim-script";
+import { defineScript, cost, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
   reads: {},
