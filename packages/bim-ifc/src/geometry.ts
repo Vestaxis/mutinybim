@@ -1,5 +1,5 @@
 import { tiltedZ, type SweptDiskPath, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
-import { $, bool, en, int, list, real, str, typed, type StepGraph, type StepRef, type StepValue } from "./step";
+import { $, bool, en, int, list, raw, real, stepReal, str, typed, type StepGraph, type StepRef, type StepValue } from "./step";
 
 /**
  * Placements and simple bodies. Coordinates are millimetres (the project
@@ -173,13 +173,17 @@ export class GeometryWriter {
 
   /** One `IfcTriangulatedFaceSet`: corners (local mm, rounded to 0.01 mm) and zero-based triangle indices. */
   private faceSet(positions: ArrayLike<number>, indices: ArrayLike<number>, closed: boolean): StepRef {
-    const r = (n: number) => real(Math.round(n * 100) / 100);
-    const coords: StepValue[] = [];
-    for (let i = 0; i + 2 < positions.length; i += 3) coords.push(list([r(positions[i] ?? 0), r(positions[i + 1] ?? 0), r(positions[i + 2] ?? 0)]));
-    const tris: StepValue[] = [];
-    for (let t = 0; t + 2 < indices.length; t += 3) tris.push(list([int((indices[t] ?? 0) + 1), int((indices[t + 1] ?? 0) + 1), int((indices[t + 2] ?? 0) + 1)]));
-    const pts = this.g.add("IFCCARTESIANPOINTLIST3D", [list(coords), $]);
-    return this.g.add("IFCTRIANGULATEDFACESET", [pts, $, bool(closed), list(tris), $]);
+    const r = (n: number) => stepReal(Math.round(n * 100) / 100);
+    const coordParts: string[] = [];
+    for (let i = 0; i + 2 < positions.length; i += 3) {
+      coordParts.push(`(${r(positions[i] ?? 0)},${r(positions[i + 1] ?? 0)},${r(positions[i + 2] ?? 0)})`);
+    }
+    const triParts: string[] = [];
+    for (let t = 0; t + 2 < indices.length; t += 3) {
+      triParts.push(`(${(indices[t] ?? 0) + 1},${(indices[t + 1] ?? 0) + 1},${(indices[t + 2] ?? 0) + 1})`);
+    }
+    const pts = this.g.add("IFCCARTESIANPOINTLIST3D", [raw(`(${coordParts.join(",")})`), $]);
+    return this.g.add("IFCTRIANGULATEDFACESET", [pts, $, bool(closed), raw(`(${triParts.join(",")})`), $]);
   }
 
   private tessellated(...faceSets: StepRef[]): StepRef {

@@ -5,6 +5,7 @@
  * change here. Must not import any host app's code.
  */
 export { BIM_IFC_VERSION, IFC_SCHEMA, exportIfc, type IfcExportCounts, type IfcExportOptions, type IfcExportReport, type IfcExportResult, type IfcZoneHome } from "./export";
+export { type IfcFacilityExportSpec, type IfcFacilityKind, type IfcFacilityPartSpec, type IfcFacilityUsageType } from "./facility-tree";
 export { IFC_GUID_PATTERN, MUTINYBIM_IFC_NAMESPACE, derivedIfcGuid, ifcGuidToUuid, isIfcGuid, isUuid, projectNamespace, relationshipIfcGuid, sha1, uuidToIfcGuid, uuidV5 } from "./guid";
 export { PROXY, primaryClass, resolveIfcClass, type ResolvedIfcClass } from "./mapping";
 export { ParameterHomes, UNMAPPED_PARAMETER_SET, baselineParameterHomes, registryParameterHomes, type ParameterHome } from "./properties";
