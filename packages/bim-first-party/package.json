@@ -27,6 +27,7 @@
     "@permitzip/bim-pack-architecture": "*",
     "@permitzip/bim-pack-structural": "*",
     "@permitzip/bim-pack-civil": "*",
-    "@permitzip/bim-pack-rc": "*"
+    "@permitzip/bim-pack-rc": "*",
+    "@permitzip/bim-pack-bridge": "*"
   }
 }

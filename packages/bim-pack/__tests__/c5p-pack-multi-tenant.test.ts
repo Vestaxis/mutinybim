@@ -162,12 +162,13 @@ describe("c5p listing for Settings › MutinyBIM library › Add-ons", () => {
       ["struct", true, false],
       ["civil", true, false],
       ["rc", true, false],
+      ["bridge", true, false],
       ["zz", false, false],
       ["site", false, true],
     ]);
     const electrical = rows[0];
     expect(electrical?.contributes.find((c) => c.pointId === "kernel.network_adapter")?.count).toBe(1);
     expect(electrical?.contributes.find((c) => c.pointId === "kernel.derived_zone_rule")?.count).toBe(1);
-    expect(rows[8]?.contributes.map((c) => c.pointId)).toEqual(expect.arrayContaining(["kernel.network_adapter", "lint.rule", "calc.calc"]));
+    expect(rows[9]?.contributes.map((c) => c.pointId)).toEqual(expect.arrayContaining(["kernel.network_adapter", "lint.rule", "calc.calc"]));
   });
 });
