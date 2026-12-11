@@ -2,7 +2,9 @@
 
 import {
   MATERIAL_ID_KEY,
+  lengthText,
   materialOf,
+  unitSystemOf,
   type AnalyticalSurface,
   type BimElement,
   type MaterialDef,
@@ -524,8 +526,9 @@ export function resolveSurfaceThermalAssembly(
     const effectiveThicknessMm = Math.max(1, targetMaterialRSi * massProps.conductivityWPerMK * 1000);
     const massLayer = buildEpMaterialLayer(massProps.material.id, effectiveThicknessMm, massProps);
     const totalR = massLayer.rSiM2KPerW + R_AIR_FILMS_SI;
+    const displayUnits = unitSystemOf(model as Partial<ModelState>);
     warnings.push(
-      `Surface ${surface.id} material "${massProps.material.id}" bare thickness (${Math.round(thicknessMm)} mm, R=${roundN(bareRSi, 3)} m²·K/W) exceeds explicit target R=${roundN(targetMaterialRSi, 3)} m²·K/W; scaled mass layer to ${Math.round(effectiveThicknessMm)} mm to preserve target U-factor.`,
+      `Surface ${surface.id} material "${massProps.material.id}" bare thickness (${lengthText(thicknessMm, displayUnits)}, R=${roundN(bareRSi, 3)} m²·K/W) exceeds explicit target R=${roundN(targetMaterialRSi, 3)} m²·K/W; scaled mass layer to ${lengthText(effectiveThicknessMm, displayUnits)} to preserve target U-factor.`,
     );
     return {
       constructionName: sanitizeEpName(`Const_Mass_${massProps.material.id}_t${formatThicknessTag(effectiveThicknessMm)}`),

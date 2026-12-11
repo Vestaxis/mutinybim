@@ -104,7 +104,7 @@ export function nearestLockableCategory(raw: string): LockableCategory | null {
   if (isLockableCategory(singular)) return singular;
   if (isLockableCategory(plural)) return plural;
 
-  // Token/prefix match (e.g. "door" -> "doors_windows", "window" -> "doors_windows", "light" -> first *_fixtures).
+  // Token/prefix match (e.g. "door" -> "doors_windows", "window" -> "doors_windows", "light" -> first *_elements).
   const tokens = norm.split("_").filter((t) => t.length >= 3);
   for (const cat of LOCKABLE_CATEGORIES) {
     const parts = cat.split("_");

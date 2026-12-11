@@ -853,10 +853,8 @@ export default defineScript({
   };
 }
 
-/** Envelope thermal inspection, Plan vs True North, virtual/void boundaries, and script-first EnergyPlus 26.1 workflow. */
-export function envelopeAndEnergyPlusRecipe(): KitRecipe {
-  return {
-    name: "Envelope thermal inspection & EnergyPlus 26.1 workflow",
+const ENVELOPE_AND_ENERGYPLUS_RECIPE: KitRecipe = {
+  name: "Envelope thermal inspection & EnergyPlus 26.1 workflow",
     task: "energyplus thermal envelope",
     summary: "Inspect wall/roof/slab/window assembly layers, thermal mass (`thermalMassMode`, `heatCapacityJPerM2K`), Plan North vs True North bearings, virtual air-wall/adiabatic boundaries, and Open-to-Below voids before compiling or running EnergyPlus 26.1.",
     steps: [
@@ -927,13 +925,15 @@ export default defineScript({
   },
 });
 `,
-  };
+};
+
+/** Envelope thermal inspection, Plan vs True North, virtual/void boundaries, and script-first EnergyPlus 26.1 workflow. */
+export function envelopeAndEnergyPlusRecipe(): KitRecipe {
+  return ENVELOPE_AND_ENERGYPLUS_RECIPE;
 }
 
-/** Composable equipment part sections, performance curves, and operating schedules (`parts:sections_1`). */
-export function performanceCurvesAndSectionsRecipe(): KitRecipe {
-  return {
-    name: "Performance curves, operating schedules & composable part sections",
+const PERFORMANCE_CURVES_AND_SECTIONS_RECIPE: KitRecipe = {
+  name: "Performance curves, operating schedules & composable part sections",
     task: "performance curves schedules part sections",
     summary: "Author trade-neutral `PerformanceCurve` maps (`table_lookup`, `table_lookup_nd`, `quadratic`, `cubic`, `biquadratic`), `OperatingSchedule` profiles, and ordered `PartTypeDefinition.sections` (`parts:sections_1`) that compile directly to EnergyPlus 26.1 `Table:Lookup`, `Curve:*`, and `Schedule:Compact` objects.",
     steps: [
@@ -999,7 +999,11 @@ export default defineScript({
   },
 });
 `,
-  };
+};
+
+/** Composable equipment part sections, performance curves, and operating schedules (`parts:sections_1`). */
+export function performanceCurvesAndSectionsRecipe(): KitRecipe {
+  return PERFORMANCE_CURVES_AND_SECTIONS_RECIPE;
 }
 
 /** Every recipe the kit serves, including kernel-generated recipes for active connector endTypes, service kinds, lockable categories, envelope/EnergyPlus inspection, and composable part performance. */
