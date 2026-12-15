@@ -179,6 +179,44 @@ it("keeps a through-hole open and includes the second wall in a shared draw", ()
   expect(above(1)).toBeNull();
 });
 
+it("keeps millimetre details and pick ownership on distant walls sharing a level with local walls", () => {
+  const { view, hit } = fixture();
+  const log = twoLevels("distant joined walls");
+  for (const x of [0, 450_000_000]) {
+    const joint = { x, y: 0 };
+    const legs = [{ x: x + 5000, y: 0 }, { x, y: 5000 }];
+    for (const [i, end] of legs.entries()) {
+      log.ok({
+        type: "create_element", kind: "wall", elementId: `wall-${x}-${i}`, levelId: "L1",
+        size: { thicknessMm: 200, heightMm: 3000 }, placement: { kind: "line", start: joint, end },
+      });
+    }
+  }
+  view.setAuthored(log.head);
+  const pick = view as unknown as { hitElementId(h: THREE.Intersection): string | null };
+  // At 450 km the next representable Float32 world X is 31.25 mm away.
+  // The second leg's east face is 100 mm from the axis. Probe 1 mm either side.
+  for (const x of [0, 450_000]) {
+    const above = (dx: number) => hit(new THREE.Vector3(x + dx, 5, -2), new THREE.Vector3(0, -1, 0));
+    const inside = above(0.099);
+    expect(inside?.point.y).toBeCloseTo(3, 4);
+    expect(pick.hitElementId(inside!)).toBe(`wall-${x * 1000}-1`);
+    expect(above(0.101)).toBeNull();
+  }
+});
+
+it("draws explicitly shifted batches at their world location and leaves default batches unshifted", () => {
+  const { draw, hit } = fixture();
+  const wall = prismsSolid(asElementId("wall"), 1, "wall", [{ outline, z0: 0, z1: 160 }])!;
+  expect(batchMeshSolids([wall], () => "wall").batches[0]?.originM).toBeUndefined();
+  const batch = batchMeshSolids([wall], () => "wall", [5, 1, -3]).batches[0]!;
+  expect(batch.originM).toEqual([5, 1, -3]);
+  draw.drawBatch(batch);
+  const down = new THREE.Vector3(0, -1, 0);
+  expect(hit(new THREE.Vector3(0, 1, 0), down)?.point.y).toBeCloseTo(0.16, 5);
+  expect(hit(new THREE.Vector3(-5, 1, 3), down)).toBeNull();
+});
+
 it("uses the transformed instance, and repeated crop edits skip distant bins", () => {
   const { view, draw, nativeRoot, material, hit } = fixture();
   const remote: Solid = { ...beam, elementId: asElementId("remote"), center: [100, 0, 0] };

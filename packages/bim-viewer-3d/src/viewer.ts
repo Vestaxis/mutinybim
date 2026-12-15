@@ -1223,7 +1223,7 @@ export class ModelViewer3D {
       if (s.tint !== undefined || provisional.has(s.elementId) || tones.has(s.elementId) || needsIndividualSolid(s) || skip(s)) return null;
       if (beam) batchedBeams++;
       return `${el?.partition?.level ?? ""}:${s.group}:${s.materialId ?? ""}`;
-    });
+    }, "auto");
     const instance = rest.length + batchedBeams > INSTANCE_THRESHOLD;
     for (const b of batches) this.drawBatch(b, b.group === "wall" || !instance);
 
@@ -2476,6 +2476,8 @@ export class ModelViewer3D {
     geometry.computeVertexNormals();
     ensureBoxUVs(geometry);
     const mesh = new THREE.Mesh(geometry, this.material(b.group, undefined, b.materialId));
+    // Keep vertex data local. Rendering, picking and child outlines all use the same world transform.
+    if (b.originM) mesh.position.set(...b.originM);
     mesh.castShadow = true;
     mesh.receiveShadow = true;
     mesh.userData.group = b.group;
