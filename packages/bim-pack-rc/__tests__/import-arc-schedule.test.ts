@@ -115,3 +115,20 @@ END-ISO`);
     expect(buildBbsSchedule(modelFor(file).elements).totalMassKg).toBe(2.489);
   });
 });
+
+it("keeps an inconsistent diameter out of both the bar mark and the scheduled quantity", () => {
+  withPackSet(packs, () => {
+    const absent = file.replace("'B500B',16.", "'B500B',$");
+    for (const source of [
+      file.replace("'B500B',16.", "'B500B',32."),
+      file.replace("'B500B',16.", "'B500B',0."),
+      ...["#22,#27", "#27,#22"].map(items => absent
+        .replace("#23=IFCSHAPEREPRESENTATION", "#27=IFCSWEPTDISKSOLID(#21,6.,$,$,$);\n#23=IFCSHAPEREPRESENTATION")
+        .replace("AdvancedSweptSolid',(#22)", "AdvancedSweptSolid',(" + items + ")")),
+    ]) {
+      expect(read(source).report).toMatchObject({ converted: 0, stayLinked: 1 });
+      expect(buildBbsSchedule(modelFor(source).elements)).toMatchObject({ rows: [], totalMassKg: 0 });
+    }
+    expect(buildBbsSchedule(modelFor(absent).elements).rows).toMatchObject([{ diameterMm: 16, totalMassKg: 2.489 }]);
+  });
+});

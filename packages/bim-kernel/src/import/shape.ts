@@ -1,5 +1,5 @@
 import type { Vec2 } from "../types";
-import { OUTLINE_WITH_HOLES, type ImportExtrusion, type ImportGeometry, type ImportPoint, type ImportSweptDisk } from "./types";
+import { OUTLINE_WITH_HOLES, type ImportExtrusion, type ImportGeometry, type ImportPoint, type ImportProduct, type ImportSweptDisk } from "./types";
 
 /**
  * The few readings of a solid every import rule shares, trade-free: a
@@ -17,6 +17,14 @@ const len = (p: ImportPoint): number => Math.hypot(p.x, p.y, p.z);
  * This says nothing about the path or the completeness of the body. */
 export function isSolidSweptDisk(disk: ImportSweptDisk): boolean {
   return Number.isFinite(disk.radiusMm) && disk.radiusMm > 0 && disk.innerRadiusMm === undefined;
+}
+
+/** Paths only when the entire imported body consists of uncut solid circular
+ * sweeps. A separate opening is a cut even if all body items were readable. */
+export function completeSolidSweeps(product: Pick<ImportProduct, "geometry" | "openings">): readonly ImportSweptDisk[] | null {
+  const { sweptDisks, extrusions, meshes, unread } = product.geometry;
+  if (product.openings || unread || extrusions.length || meshes?.length || !sweptDisks?.length) return null;
+  return sweptDisks.every(isSolidSweptDisk) ? sweptDisks : null;
 }
 
 export interface VerticalPrism {
