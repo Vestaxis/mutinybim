@@ -122,6 +122,9 @@ interface BarSeg {
   readonly radiusMm: number;
   readonly a: RunPoint;
   readonly b: RunPoint;
+  /** Padded bounds used by both bucket insertion and candidate lookup. */
+  readonly min: RunPoint;
+  readonly max: RunPoint;
 }
 
 interface ClashIndex {
@@ -149,15 +152,14 @@ function clashIndexOf(elements: Elements): ClashIndex {
       for (let i = 0; i + 1 < pts.length; i++) {
         const a = pts[i]!;
         const b = pts[i + 1]!;
-        const seg: BarSeg = { setId: rec.id, barMark: rec.spec.barMark, radiusMm: p.radiusMm, a, b };
-        setSegs.push(seg);
         const r = p.radiusMm + 2;
-        const x0 = Math.floor((Math.min(a.x, b.x) - r) / cellMm);
-        const x1 = Math.floor((Math.max(a.x, b.x) + r) / cellMm);
-        const y0 = Math.floor((Math.min(a.y, b.y) - r) / cellMm);
-        const y1 = Math.floor((Math.max(a.y, b.y) + r) / cellMm);
-        const z0 = Math.floor((Math.min(a.z, b.z) - r) / cellMm);
-        const z1 = Math.floor((Math.max(a.z, b.z) + r) / cellMm);
+        const min = { x: Math.min(a.x, b.x) - r, y: Math.min(a.y, b.y) - r, z: Math.min(a.z, b.z) - r };
+        const max = { x: Math.max(a.x, b.x) + r, y: Math.max(a.y, b.y) + r, z: Math.max(a.z, b.z) + r };
+        const seg: BarSeg = { setId: rec.id, barMark: rec.spec.barMark, radiusMm: p.radiusMm, a, b, min, max };
+        setSegs.push(seg);
+        const x0 = Math.floor(min.x / cellMm), x1 = Math.floor(max.x / cellMm);
+        const y0 = Math.floor(min.y / cellMm), y1 = Math.floor(max.y / cellMm);
+        const z0 = Math.floor(min.z / cellMm), z1 = Math.floor(max.z / cellMm);
         // Guard against absurdly huge bounding boxes filling too many buckets.
         if ((x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 4000) {
           overflow.push(seg);
@@ -337,34 +339,37 @@ export const RC_BAR_CLASH_CONGESTION_RULE: RuleDef = {
     const reportedPairs = new Set<string>();
     const cellMm = index.cellMm;
     for (const seg of mySegs) {
-      const r = seg.radiusMm + 2;
-      const x0 = Math.floor((Math.min(seg.a.x, seg.b.x) - r) / cellMm);
-      const x1 = Math.floor((Math.max(seg.a.x, seg.b.x) + r) / cellMm);
-      const y0 = Math.floor((Math.min(seg.a.y, seg.b.y) - r) / cellMm);
-      const y1 = Math.floor((Math.max(seg.a.y, seg.b.y) + r) / cellMm);
-      const z0 = Math.floor((Math.min(seg.a.z, seg.b.z) - r) / cellMm);
-      const z1 = Math.floor((Math.max(seg.a.z, seg.b.z) + r) / cellMm);
+      const { min, max } = seg;
+      const x0 = Math.floor(min.x / cellMm), x1 = Math.floor(max.x / cellMm);
+      const y0 = Math.floor(min.y / cellMm), y1 = Math.floor(max.y / cellMm);
+      const z0 = Math.floor(min.z / cellMm), z1 = Math.floor(max.z / cellMm);
       // Scan the index once for a long diagonal. Short queries must also
       // visit unbucketed segments, regardless of which id owns the pair.
       const large = (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1) > 4000;
-      const candidates = new Set<BarSeg>(index.overflow);
+      const candidates = new Set<BarSeg>();
+      const collect = (list: readonly BarSeg[]) => {
+        for (const other of list) {
+          // Only the lower set id reports the pair. A bucket often contains
+          // several parallel layers whose padded extents never meet.
+          if (seg.setId >= other.setId || max.z < other.min.z || min.z > other.max.z ||
+              max.y < other.min.y || min.y > other.max.y || max.x < other.min.x || min.x > other.max.x) continue;
+          candidates.add(other);
+        }
+      };
+      collect(index.overflow);
       if (large) {
-        for (const list of index.segmentsBySet.values()) for (const other of list) candidates.add(other);
+        for (const list of index.segmentsBySet.values()) collect(list);
       } else {
         for (let cx = x0; cx <= x1; cx++) {
           for (let cy = y0; cy <= y1; cy++) {
             for (let cz = z0; cz <= z1; cz++) {
               const bucket = index.buckets.get(`${cx},${cy},${cz}`);
-              if (!bucket) continue;
-              for (const other of bucket) candidates.add(other);
+              if (bucket) collect(bucket);
             }
           }
         }
       }
       for (const other of candidates) {
-        if (other.setId === seg.setId) continue;
-        // Emit once per unordered pair of sets (lexicographically smaller id owns emission).
-        if (seg.setId > other.setId) continue;
         if (reportedPairs.has(other.setId)) continue;
         const { distMm, midMm } = segmentDistance3dMm(seg.a, seg.b, other.a, other.b);
         const minCenterDist = seg.radiusMm + other.radiusMm;

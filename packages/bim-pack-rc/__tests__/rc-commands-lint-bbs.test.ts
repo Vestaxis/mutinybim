@@ -802,6 +802,13 @@ describe("Reinforcement edit and geometry invariants", () => {
     expect(lap({ shapeCode: "11", dims: { A: 680, B: 400 } })).toEqual([]);
   });
 
+  it.each([[15.49, 1], [15.5, 0], [35, 0]])("checks adjacent layers %f mm apart across a bucket boundary", (gap, expected) => {
+    const upper = { ...bar, id: "a", barMark: "B2", frame: { ...bar.frame, originMm: pt(0, 0, 192 + gap) } };
+    const lower = { ...bar, id: "z", frame: { ...bar.frame, originMm: pt(0, 0, 192) } };
+    const model = applyOk(applyOk(empty(), lower), upper);
+    expect(runPackLint(model, PACK_SET).filter((f) => f.rule === RC_LINT.barClashCongestion)).toHaveLength(expected);
+  });
+
   it.each([["a", "z"], ["z", "a"]])("detects long diagonals independently of id order %s %s", (a, b) => {
     const diagonal = { ...bar, id: a, shapeCode: "99", dims: { pointsMm: [pt(0), pt(5000, 5000, 5000)] } };
     const cross = { ...diagonal, id: b, barMark: "B2", dims: { pointsMm: [pt(2000, 2500, 2500), pt(3000, 2500, 2500)] } };
