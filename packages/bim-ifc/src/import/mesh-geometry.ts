@@ -158,8 +158,8 @@ function pointIndex(positionsMm: Float64Array, map: StepToken | undefined) {
 
 /**
  * Triangulates a planar 3D polygon ring (indices into flat `positionsMm`) into
- * `outIndices`. Uses a constant-time split for triangles/quads and Newell-plane ear clipping
- * for arbitrary concave N-gons.
+ * `outIndices`. Keeps the constant-time triangle/quad splits. Project larger
+ * faces and voids onto their dominant plane for the shared profile triangulator.
  */
 function triangulatePolygonRing(
   ring: readonly number[],
@@ -190,89 +190,29 @@ function triangulatePolygonRing(
     return true;
   }
 
-  let nx = 0;
-  let ny = 0;
-  let nz = 0;
-  for (let i = 0; i < n; i++) {
-    const ia = ring[i]! * 3;
-    const ib = ring[(i + 1) % n]! * 3;
-    const ax = positionsMm[ia] ?? 0;
-    const ay = positionsMm[ia + 1] ?? 0;
-    const az = positionsMm[ia + 2] ?? 0;
-    const bx = positionsMm[ib] ?? 0;
-    const by = positionsMm[ib + 1] ?? 0;
-    const bz = positionsMm[ib + 2] ?? 0;
-    nx += (ay - by) * (az + bz);
-    ny += (az - bz) * (ax + bx);
-    nz += (ax - bx) * (ay + by);
+  // Compute the normal relative to one corner, so survey offsets do not
+  // dominate the cross products. Projected vertices retain their source ids.
+  const origin = 3 * ring[0]!;
+  const x = positionsMm[origin]!, y = positionsMm[origin + 1]!, z = positionsMm[origin + 2]!;
+  let nx = 0, ny = 0, nz = 0;
+  for (let i = 1; i + 1 < n; i++) {
+    const a = 3 * ring[i]!, b = 3 * ring[i + 1]!;
+    const ax = positionsMm[a]! - x, ay = positionsMm[a + 1]! - y, az = positionsMm[a + 2]! - z;
+    const bx = positionsMm[b]! - x, by = positionsMm[b + 1]! - y, bz = positionsMm[b + 2]! - z;
+    nx += ay * bz - az * by;
+    ny += az * bx - ax * bz;
+    nz += ax * by - ay * bx;
   }
-  const anx = Math.abs(nx);
-  const any = Math.abs(ny);
-  const anz = Math.abs(nz);
+  const anx = Math.abs(nx), any = Math.abs(ny), anz = Math.abs(nz);
   const dropAxis = anz >= anx && anz >= any ? 2 : any >= anx ? 1 : 0;
-  const uOff = dropAxis === 0 ? 1 : 0;
-  const vOff = dropAxis === 2 ? 1 : 2;
-  if (holes.length) {
-    const project = (loop: readonly number[]) => loop.map((id) => ({
-      x: positionsMm[3 * id + uOff]!, y: positionsMm[3 * id + vOff]!, id,
-    }));
-    const triangles = triangulateProfileLoops(project(ring), holes.map(project));
-    if (!triangles) return false;
-    for (const id of triangles) outIndices.push(id);
-    return true;
-  }
-  const u = new Float64Array(n);
-  const v = new Float64Array(n);
-  for (let i = 0; i < n; i++) {
-    const base = ring[i]! * 3;
-    u[i] = positionsMm[base + uOff] ?? 0;
-    v[i] = positionsMm[base + vOff] ?? 0;
-  }
-  let area2 = 0;
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n;
-    area2 += u[i]! * v[j]! - u[j]! * v[i]!;
-  }
-  const sign = area2 >= 0 ? 1 : -1;
-  const cross2 = (ia: number, ib: number, ic: number): number =>
-    sign * ((u[ib]! - u[ia]!) * (v[ic]! - v[ia]!) - (v[ib]! - v[ia]!) * (u[ic]! - u[ia]!));
-
-  const left: number[] = [];
-  for (let i = 0; i < n; i++) left.push(i);
-
-  let guard = n * n;
-  while (left.length > 3 && guard-- > 0) {
-    let clipped = false;
-    for (let k = 0; k < left.length; k++) {
-      const ia = left[(k + left.length - 1) % left.length]!;
-      const ib = left[k]!;
-      const ic = left[(k + 1) % left.length]!;
-      if (cross2(ia, ib, ic) <= 1e-9) continue;
-      let contains = false;
-      for (let m = 0; m < left.length; m++) {
-        const ip = left[m]!;
-        if (ip === ia || ip === ib || ip === ic) continue;
-        if (cross2(ia, ib, ip) >= -1e-9 && cross2(ib, ic, ip) >= -1e-9 && cross2(ic, ia, ip) >= -1e-9) {
-          contains = true;
-          break;
-        }
-      }
-      if (contains) continue;
-      outIndices.push(ring[ia]!, ring[ib]!, ring[ic]!);
-      left.splice(k, 1);
-      clipped = true;
-      break;
-    }
-    if (!clipped) break;
-  }
-
-  if (left.length === 3) {
-    outIndices.push(ring[left[0]!]!, ring[left[1]!]!, ring[left[2]!]!);
-  } else if (left.length > 3) {
-    for (let k = 1; k < left.length - 1; k++) {
-      outIndices.push(ring[left[0]!]!, ring[left[k]!]!, ring[left[k + 1]!]!);
-    }
-  }
+  const u = dropAxis === 0 ? 1 : 0;
+  const v = dropAxis === 2 ? 1 : 2;
+  const project = (loop: readonly number[]) => loop.map((id) => ({
+    x: positionsMm[3 * id + u]!, y: positionsMm[3 * id + v]!, id,
+  }));
+  const triangles = triangulateProfileLoops(project(ring), holes.map(project));
+  if (!triangles) return false;
+  for (const id of triangles) outIndices.push(id);
   return true;
 }
 
