@@ -251,6 +251,7 @@ Contract version: **1.14.0**
 - `type CommandBuilderDef`
 - `type CommandContext`
 - `compareLineages`
+- `completeSolidSweeps`
 - `computeSolarPosition`
 - `computeTriangleMeshVolumeM3`
 - `type ConformanceOptions`
@@ -490,6 +491,7 @@ Contract version: **1.14.0**
 - `type IntakeRowCell`
 - `isCalcUnit`
 - `isPackRefusal`
+- `isSolidSweptDisk`
 - `isSpaceSeparator`
 - `JOIN_STYLES`
 - `type JoinStyle`
