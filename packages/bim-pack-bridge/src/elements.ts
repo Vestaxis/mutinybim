@@ -3,7 +3,9 @@ import { asElementId, polygonAreaAndCentroid, type ElementId, type KindSolidShap
 import {
   alignment3dLengthMm,
   closedTriangleMeshVolumeM3,
+  isMeshOnlyBody,
   isSolidSweptDisk,
+  mergeImportMeshes,
   MESH_GEOMETRY,
   sampleAlignment3d,
   solidCylinder,
@@ -16,7 +18,6 @@ import {
   type ClassSolidPart,
   type ClassSolidsRow,
   type ElementKindItem,
-  type ImportMesh,
   type ImportProduct,
   type ImportRuleContext,
   type ImportRuleDef,
@@ -348,38 +349,6 @@ export function computePileVolumeM3(spec: BridgePileSpec): number {
   const lengthMm = pileLengthMm(spec);
   const r = Math.max(0, spec.diameterMm / 2);
   return Math.round(((Math.PI * r * r * lengthMm) / 1e9) * 1000) / 1000;
-}
-
-function mergeImportMeshes(meshes: readonly ImportMesh[] | undefined): BridgeStoredMesh | undefined {
-  if (!meshes || meshes.length === 0) return undefined;
-  if (meshes.length === 1) {
-    const m = meshes[0]!;
-    return m.indices.length >= 3 && m.positionsMm.length >= 9
-      ? { positionsMm: m.positionsMm, indices: m.indices }
-      : undefined;
-  }
-  let totalPos = 0;
-  let totalIdx = 0;
-  for (const m of meshes) {
-    const vCount = Math.floor(m.positionsMm.length / 3);
-    if (vCount === 0 || m.indices.length < 3) continue;
-    totalPos += vCount * 3;
-    totalIdx += m.indices.length;
-  }
-  if (totalIdx < 3) return undefined;
-  const positionsMm = new Float64Array(totalPos);
-  const indices = new Uint32Array(totalIdx);
-  let posOff = 0;
-  let idxOff = 0;
-  let vOff = 0;
-  for (const m of meshes) {
-    const vCount = Math.floor(m.positionsMm.length / 3);
-    if (vCount === 0 || m.indices.length < 3) continue;
-    for (let i = 0; i < vCount * 3; i++) positionsMm[posOff++] = m.positionsMm[i]!;
-    for (let i = 0; i < m.indices.length; i++) indices[idxOff++] = m.indices[i]! + vOff;
-    vOff += vCount;
-  }
-  return { positionsMm, indices };
 }
 
 function boundsCenterAndSize(product: ImportProduct): {
@@ -812,7 +781,7 @@ function bridgeConcreteVolumeM3(product: ImportProduct, mesh: BridgeStoredMesh |
   const { extrusions, sweptDisks, unread } = product.geometry;
   if (product.openings || (unread && unread !== MESH_GEOMETRY)) return undefined;
   // Neither volume calculation covers a mixture of solid types.
-  if (sweptDisks?.length || (mesh && extrusions.length)) return undefined;
+  if (sweptDisks?.length || (mesh && !isMeshOnlyBody(product))) return undefined;
   const calculated = importedVolumeM3(mesh);
   const authored = product.properties.MutinyBIM_Parameters?.[BRIDGE_PARAM.volumeM3];
   if (typeof authored !== "number" || !Number.isFinite(authored) || authored <= 0) return calculated;
@@ -873,6 +842,7 @@ function makeMeshDeckImportRule(
     convert(product: ImportProduct, ctx: ImportRuleContext) {
       const box = boundsCenterAndSize(product);
       const mesh = mergeImportMeshes(product.geometry.meshes);
+      if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
       const reason = missingBodyReason(product, mesh);
       if (reason) return { ok: false, reason };
       const level = ctx.level(product);
@@ -924,6 +894,7 @@ function makeAccessoryImportRule(classId: string, category: BridgeAccessorySpec[
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
       const mesh = mergeImportMeshes(product.geometry.meshes);
+      if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
       const inferredCategory: BridgeAccessorySpec["category"] =
         product.entity === "IfcMechanicalFastener"
           ? "fastener"
@@ -1042,6 +1013,7 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
       const mesh = mergeImportMeshes(product.geometry.meshes);
+      if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
       const reason = incompleteBearingReason(product, mesh);
       if (reason) return { ok: false, reason };
       const params = product.properties.MutinyBIM_Parameters;
@@ -1148,7 +1120,8 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
       const mesh = mergeImportMeshes(product.geometry.meshes);
-      if (!mesh && product.geometry.unread !== MESH_GEOMETRY) {
+      if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
+      if (!mesh || !isMeshOnlyBody(product)) {
         return { ok: false, reason: "it has no TIN or mesh geometry" };
       }
       const rec: BridgeGeotechStratumRecord = {
@@ -1179,6 +1152,7 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
     convert(product: ImportProduct, ctx: ImportRuleContext) {
       const box = boundsCenterAndSize(product);
       const mesh = mergeImportMeshes(product.geometry.meshes);
+      if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
       const reason = missingBodyReason(product, mesh);
       if (reason) return { ok: false, reason };
       const level = ctx.level(product);
