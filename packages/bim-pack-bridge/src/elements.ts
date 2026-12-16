@@ -1,3 +1,4 @@
+import { measureIn } from "@permitzip/bim-units";
 import { asElementId, polygonAreaAndCentroid, type ElementId, type KindSolidShape, type Level, type Vec2 } from "@permitzip/bim-kernel";
 import {
   alignment3dLengthMm,
@@ -160,7 +161,8 @@ export type BridgeBearingDof = "fixed" | "longitudinal_guided" | "transverse_gui
 export interface BridgeBearingSpec {
   readonly mark: string;
   readonly bearingType: BridgeBearingType;
-  readonly dof: BridgeBearingDof;
+  /** Absent on an imported shape with no movement data. Never assume restraint. */
+  readonly dof?: BridgeBearingDof;
   readonly xMm: number;
   readonly yMm: number;
   readonly seatingElevationMm: number;
@@ -173,6 +175,25 @@ export interface BridgeBearingSpec {
   readonly pierId?: string;
   readonly mesh?: BridgeStoredMesh;
   readonly meta?: BridgeAssetMetadata;
+}
+
+/** Keep authored edits and import/re-export on the same property contract. */
+export function bearingValues(b: BridgeBearingSpec): Record<string, string | number> {
+  return {
+    [BRIDGE_PARAM.bearingMark]: b.mark,
+    [BRIDGE_PARAM.bearingType]: b.bearingType,
+    [BRIDGE_PARAM.bearingSeatingMm]: b.seatingElevationMm,
+    ...(b.dof !== undefined ? { [BRIDGE_PARAM.bearingDof]: b.dof } : {}),
+    ...(b.presetOffsetMm !== undefined ? { [BRIDGE_PARAM.bearingPresetMm]: b.presetOffsetMm } : {}),
+    ...(b.designLoadKn !== undefined ? { [BRIDGE_PARAM.bearingLoadKn]: b.designLoadKn } : {}),
+    ...(b.maxMovementMm !== undefined ? { [BRIDGE_PARAM.bearingMaxMovementMm]: b.maxMovementMm } : {}),
+  };
+}
+
+function bearingQuantity(product: ImportProduct, key: string, unit: "mm" | "kN") {
+  const stated = product.measuredProperties?.MutinyBIM_Parameters?.[key];
+  if (stated === undefined) return product.properties.MutinyBIM_Parameters?.[key];
+  return stated?.kind === (unit === "mm" ? "length" : "force") ? measureIn(stated, unit) : null;
 }
 
 export interface BridgeBearingRecord {
@@ -1023,17 +1044,25 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       const mesh = mergeImportMeshes(product.geometry.meshes);
       const reason = incompleteBearingReason(product, mesh);
       if (reason) return { ok: false, reason };
-      const pt = (product.predefinedType ?? "POT").toLowerCase();
-      const bearingType: BridgeBearingType =
-        pt === "elastomeric" || pt === "spherical" || pt === "rocker" || pt === "roller" || pt === "guide" || pt === "cylindrical" || pt === "disk"
-          ? pt
-          : "pot";
       const params = product.properties.MutinyBIM_Parameters;
-      const dof = params?.[BRIDGE_PARAM.bearingDof] ?? "fixed";
-      const presetOffsetMm = params?.[BRIDGE_PARAM.bearingPresetMm];
-      const designLoadKn = params?.[BRIDGE_PARAM.bearingLoadKn];
-      const maxMovementMm = params?.[BRIDGE_PARAM.bearingMaxMovementMm];
-      if (dof !== "fixed" && dof !== "free" && dof !== "longitudinal_guided" && dof !== "transverse_guided") {
+      const pt = product.predefinedType?.toLowerCase();
+      const standard = pt === "userdefined" || pt === "notdefined" ? undefined : pt;
+      const bearingType = params?.[BRIDGE_PARAM.bearingType] ?? standard;
+      const mark = params?.[BRIDGE_PARAM.bearingMark] ?? product.tag ?? product.name ?? product.sourceId;
+      if ((standard && standard !== bearingType) ||
+          (bearingType !== "pot" && bearingType !== "elastomeric" && bearingType !== "spherical" && bearingType !== "rocker" &&
+           bearingType !== "roller" && bearingType !== "guide" && bearingType !== "cylindrical" && bearingType !== "disk")) {
+        return { ok: false, reason: "the bearing type is unknown or conflicts with its properties" };
+      }
+      if (typeof mark !== "string" || !mark.trim()) return { ok: false, reason: "the bearing mark is invalid" };
+      const dof = params?.[BRIDGE_PARAM.bearingDof];
+      const presetOffsetMm = bearingQuantity(product, BRIDGE_PARAM.bearingPresetMm, "mm");
+      const designLoadKn = bearingQuantity(product, BRIDGE_PARAM.bearingLoadKn, "kN");
+      const maxMovementMm = bearingQuantity(product, BRIDGE_PARAM.bearingMaxMovementMm, "mm");
+      if (dof === undefined && (presetOffsetMm !== undefined || maxMovementMm !== undefined)) {
+        return { ok: false, reason: "the bearing has movement data but no movement setting" };
+      }
+      if (dof !== undefined && dof !== "fixed" && dof !== "free" && dof !== "longitudinal_guided" && dof !== "transverse_guided") {
         return { ok: false, reason: "the bearing movement setting is unknown" };
       }
       if ((presetOffsetMm !== undefined && (typeof presetOffsetMm !== "number" || !Number.isFinite(presetOffsetMm))) ||
@@ -1041,6 +1070,20 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
           (maxMovementMm !== undefined && (typeof maxMovementMm !== "number" || !Number.isFinite(maxMovementMm) || maxMovementMm <= 0))) {
         return { ok: false, reason: "the bearing preset, load or movement limit is invalid" };
       }
+      const bridgeBearing: BridgeBearingSpec = {
+        mark, bearingType,
+        ...(dof !== undefined ? { dof } : {}),
+        ...(presetOffsetMm !== undefined ? { presetOffsetMm } : {}),
+        ...(designLoadKn !== undefined ? { designLoadKn } : {}),
+        ...(maxMovementMm !== undefined ? { maxMovementMm } : {}),
+        xMm: box.cx,
+        yMm: box.cy,
+        seatingElevationMm: box.minZ,
+        heightMm: box.h,
+        widthMm: box.w,
+        lengthMm: box.d,
+        ...(mesh ? { mesh } : {}),
+      };
       const rec: BridgeBearingRecord = {
         id: asElementId(ctx.idFor(product.sourceId)),
         kind: BRIDGE_KIND.bearing,
@@ -1048,29 +1091,8 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
         authoredRev: {},
         levelId: level.id,
         classId: BRIDGE_CLASS.bearing,
-        values: {
-          [BRIDGE_PARAM.bearingType]: bearingType,
-          [BRIDGE_PARAM.bearingDof]: dof,
-          ...(presetOffsetMm !== undefined ? { [BRIDGE_PARAM.bearingPresetMm]: presetOffsetMm } : {}),
-          ...(designLoadKn !== undefined ? { [BRIDGE_PARAM.bearingLoadKn]: designLoadKn } : {}),
-          ...(maxMovementMm !== undefined ? { [BRIDGE_PARAM.bearingMaxMovementMm]: maxMovementMm } : {}),
-          [BRIDGE_PARAM.bearingSeatingMm]: box.minZ,
-        },
-        bridgeBearing: {
-          mark: product.tag ?? product.name ?? product.sourceId,
-          bearingType,
-          dof,
-          ...(presetOffsetMm !== undefined ? { presetOffsetMm } : {}),
-          ...(designLoadKn !== undefined ? { designLoadKn } : {}),
-          ...(maxMovementMm !== undefined ? { maxMovementMm } : {}),
-          xMm: box.cx,
-          yMm: box.cy,
-          seatingElevationMm: box.minZ,
-          heightMm: box.h,
-          widthMm: box.w,
-          lengthMm: box.d,
-          ...(mesh ? { mesh } : {}),
-        },
+        values: bearingValues(bridgeBearing),
+        bridgeBearing,
       };
       return { ok: true, records: [importedElement(rec, product, ctx, level)] };
     },

@@ -89,7 +89,7 @@ export function buildBearingSchedule(elements: Readonly<Record<string, BimElemen
       elementId: rec.id,
       mark: b.mark,
       bearingType: b.bearingType,
-      dof: b.dof,
+      dof: b.dof ?? "unspecified",
       seatingElevationMm: b.seatingElevationMm,
       presetOffsetMm: b.presetOffsetMm ?? null,
       designLoadKn: b.designLoadKn ?? null,

@@ -97,6 +97,7 @@ export const BRIDGE_PARAM = {
   pileEccentricityMm: "bridge.pile_eccentricity_mm",
   bearingType: "bridge.bearing_type",
   bearingDof: "bridge.bearing_dof",
+  bearingMark: "bridge.bearing_mark",
   bearingSeatingMm: "bridge.bearing_seating_mm",
   bearingPresetMm: "bridge.bearing_preset_mm",
   bearingLoadKn: "bridge.bearing_load_kn",
