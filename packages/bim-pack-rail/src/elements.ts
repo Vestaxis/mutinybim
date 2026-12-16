@@ -339,6 +339,17 @@ export const RAIL_MASS_KG_PER_M: Readonly<Record<RailProfileCode, number>> = {
   BS113A: 56.39,
 };
 
+/** Shared by native authoring and schedule readback. Steel uses the displayed
+ * two-decimal length of the pair. Sleeper spacing uses the unrounded span. */
+export function trackQuantities(spanMm: number, profile: RailProfileCode, form: TrackFormKind, spacingMm: number) {
+  const trackLengthM = Math.round((spanMm / 1000) * 100) / 100;
+  return {
+    trackLengthM,
+    railSteelKg: Math.round(trackLengthM * 2 * RAIL_MASS_KG_PER_M[profile] * 10) / 10,
+    sleeperCount: form === "ballasted" ? Math.ceil(spanMm / spacingMm) : 0,
+  };
+}
+
 /** Duck-typed lookup so rail corridors share alignments with `bridge.alignment` or any alignment provider. */
 export function findAlignmentSpec(
   elements: Readonly<Record<string, BimElement>>,
@@ -721,8 +732,15 @@ function makeTrackImportRule(classId: string, label: string): ImportRuleDef {
       if (!properties.success || !mesh) return { ok: false, reason: "track geometry or schedule properties are incomplete" };
       const { [RAIL_PARAM.assetId]: assetId, [RAIL_PARAM.uniclassCode]: uniclassCode, ...values } = properties.data;
       const span = values[RAIL_PARAM.endDistanceMm] - values[RAIL_PARAM.startDistanceMm];
-      if (span <= 0 || Math.abs(span - values[RAIL_PARAM.trackLengthM] * 1000) > 5.001) {
+      const form = values[RAIL_PARAM.trackForm];
+      const expected = trackQuantities(span, values[RAIL_PARAM.railProfile], form, values[RAIL_PARAM.sleeperSpacingMm]);
+      if (span <= 0 || expected.trackLengthM !== values[RAIL_PARAM.trackLengthM]) {
         return { ok: false, reason: "track length disagrees with station limits" };
+      }
+      if (expected.railSteelKg !== values[RAIL_PARAM.railSteelKg] ||
+          expected.sleeperCount !== values[RAIL_PARAM.sleeperCount] ||
+          (form !== "ballasted" && values[RAIL_PARAM.ballastVolumeM3] !== 0)) {
+        return { ok: false, reason: "track quantities disagree with the rail profile, spacing or track form" };
       }
       const rec: RailTrackCorridorRecord = {
         id: asElementId(ctx.idFor(product.sourceId)),

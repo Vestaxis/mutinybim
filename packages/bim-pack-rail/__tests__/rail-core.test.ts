@@ -698,6 +698,34 @@ END-ISO`);
     });
   });
 
+  it("keeps contradictory track schedules linked instead of counting the supplied quantities", () => {
+    withPackSet(packs, () => {
+      const rows = (source: string) => buildRailTrackSchedule(Object.fromEntries(
+        importIfc(source, { ...opts, model: makeBaseModel() }).records.map(r => [r.id, r]),
+      ));
+      const slab = file(exec(line(), track));
+      expect(rows(slab)).toMatchObject([{ railSteelKg: 10954, sleeperCount: 0, ballastVolumeM3: 0 }]);
+      for (const [field, value] of [["rail_steel_kg", 109540], ["sleeper_count", 77], ["ballast_volume_m3", 1]] as const) {
+        const bad = slab.replace(new RegExp("'rail[.]" + field + "',[$],IFCREAL[(][^)]+[)]"), "'rail." + field + "',$,IFCREAL(" + value + ".)");
+        expect(bad).not.toEqual(slab);
+        expect(rows(bad)).toEqual([]);
+      }
+      const bed = file(exec(line(), { ...track, trackForm: "ballasted" }));
+      expect(rows(bed)).toMatchObject([{ sleeperCount: 167 }]);
+      expect(rows(bed.replace("IFCREAL(167.)", "IFCREAL(166.)"))).toEqual([]);
+    });
+  });
+
+  it("checks the last station before authoring a run or a point asset", () => {
+    withPackSet(packs, () => {
+      const model = line();
+      expect(() => exec(model, { ...track, endDistanceMm: 100001 })).toThrow(/alignment length/);
+      expect(() => exec(model, { ...mast, distanceAlongMm: 100001 })).toThrow(/alignment length/);
+      expect(() => exec(model, { ...mast, distanceAlongMm: 100000 })).not.toThrow();
+      expect(() => exec(model, { ...track, endDistanceMm: 0.1 })).toThrow(/rounds to zero/);
+    });
+  });
+
   it("keeps the track element class when importing a complete schedule and mesh", () => {
     withPackSet(packs, () => {
       const source = file(exec(line(), track)).replace("IFCRAIL(", "IFCTRACKELEMENT(");

@@ -30,7 +30,7 @@ import {
   oleWireLengthM,
   signalingCategorySchema,
   signalingClass,
-  RAIL_MASS_KG_PER_M,
+  trackQuantities,
   type RailClearanceEnvelopeRecord,
   type RailOleStructureRecord,
   type RailOleWireRecord,
@@ -186,9 +186,10 @@ function requireLevel(working: Record<string, BimElement>, levelId: string): voi
   if (!lv || lv.kind !== "level") refuse("invalid_value", `Level "${levelId}" does not exist.`);
 }
 
-function requireAlignment(working: Record<string, BimElement>, alignmentId: string) {
+function requireAlignment(working: Record<string, BimElement>, alignmentId: string, stationMm: number) {
   const spec = findAlignmentSpec(working, alignmentId);
   if (!spec) refuse("invalid_value", `Alignment "${alignmentId}" does not exist or has no horizontal alignmentSpec.`);
+  if (stationMm > alignment3dLengthMm(spec)) refuse("invalid_value", "The distance exceeds the alignment length.", [asElementId(alignmentId)]);
   return spec;
 }
 
@@ -219,13 +220,12 @@ function execCreateTrackCorridor(model: ModelState, command: PackCommand): Execu
   const working = draftElements(model.elements);
   const id = freshId(working, d.id);
   requireLevel(working, d.levelId);
-  const alignment = requireAlignment(working, d.alignmentId);
+  const alignment = requireAlignment(working, d.alignmentId, d.endDistanceMm);
 
-  const spanMm = d.endDistanceMm - d.startDistanceMm;
-  const trackLengthM = Math.round((spanMm / 1000) * 100) / 100;
-  const railMassPerM = RAIL_MASS_KG_PER_M[d.railProfile];
-  const railSteelKg = Math.round(trackLengthM * 2 * railMassPerM * 10) / 10;
-  const sleeperCount = d.trackForm === "ballasted" ? Math.ceil(spanMm / d.sleeperSpacingMm) : 0;
+  const { trackLengthM, railSteelKg, sleeperCount } = trackQuantities(
+    d.endDistanceMm - d.startDistanceMm, d.railProfile, d.trackForm, d.sleeperSpacingMm,
+  );
+  if (!trackLengthM) refuse("invalid_value", "The track length rounds to zero in the schedule.");
 
   // Trapezoidal ballast/slab bed cross-section below rail base (-172mm rail height - 210mm sleeper = -382mm to -382 - ballastDepth).
   const halfTop = d.ballastTopWidthMm / 2;
@@ -334,7 +334,7 @@ function execPlaceTurnout(model: ModelState, command: PackCommand): ExecuteResul
   const working = draftElements(model.elements);
   const id = freshId(working, d.id);
   requireLevel(working, d.levelId);
-  const alignment = requireAlignment(working, d.alignmentId);
+  const alignment = requireAlignment(working, d.alignmentId, d.distanceAlongMm);
   const frame = evaluateAlignmentFrame(alignment, d.distanceAlongMm);
 
   const rec: RailTurnoutRecord = {
@@ -380,7 +380,7 @@ function execPlaceOleStructure(model: ModelState, command: PackCommand): Execute
   const working = draftElements(model.elements);
   const id = freshId(working, d.id);
   requireLevel(working, d.levelId);
-  const alignment = requireAlignment(working, d.alignmentId);
+  const alignment = requireAlignment(working, d.alignmentId, d.distanceAlongMm);
   const frame = evaluateAlignmentFrame(alignment, d.distanceAlongMm, {
     lateralOffsetMm: d.offsetLateralMm,
     verticalOffsetMm: d.offsetVerticalMm,
@@ -433,7 +433,7 @@ function execCreateOleWireSpan(model: ModelState, command: PackCommand): Execute
   const working = draftElements(model.elements);
   const id = freshId(working, d.id);
   requireLevel(working, d.levelId);
-  const alignment = requireAlignment(working, d.alignmentId);
+  const alignment = requireAlignment(working, d.alignmentId, d.endDistanceMm);
 
   const spanMm = d.endDistanceMm - d.startDistanceMm;
   const mastCount = Math.max(1, Math.ceil(spanMm / d.mastSpacingMm));
@@ -531,7 +531,7 @@ function execPlaceSignalingAsset(model: ModelState, command: PackCommand): Execu
   const working = draftElements(model.elements);
   const id = freshId(working, d.id);
   requireLevel(working, d.levelId);
-  const alignment = requireAlignment(working, d.alignmentId);
+  const alignment = requireAlignment(working, d.alignmentId, d.distanceAlongMm);
   const frame = evaluateAlignmentFrame(alignment, d.distanceAlongMm, {
     lateralOffsetMm: d.offsetLateralMm,
     verticalOffsetMm: d.offsetVerticalMm,
@@ -587,8 +587,7 @@ function execMoveSignalingAsset(model: ModelState, command: PackCommand): Execut
   if (!existing || !placement || existing.railSignal.mesh) {
     refuse("invalid_value", "Only an alignment-based signaling asset can move along the track.", [id]);
   }
-  const alignment = requireAlignment(working, placement.alignmentId);
-  if (distanceAlongMm > alignment3dLengthMm(alignment)) refuse("invalid_value", "The distance exceeds the alignment length.", [id]);
+  const alignment = requireAlignment(working, placement.alignmentId, distanceAlongMm);
   const { origin } = evaluateAlignmentFrame(alignment, distanceAlongMm, {
     lateralOffsetMm: placement.offsetLateralMm, verticalOffsetMm: placement.offsetVerticalMm,
   });
@@ -615,7 +614,7 @@ function execCreateClearanceEnvelope(model: ModelState, command: PackCommand): E
   const working = draftElements(model.elements);
   const id = freshId(working, d.id);
   requireLevel(working, d.levelId);
-  const alignment = requireAlignment(working, d.alignmentId);
+  const alignment = requireAlignment(working, d.alignmentId, d.endDistanceMm);
 
   const specBase = {
     name: d.name,
