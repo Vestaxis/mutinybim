@@ -251,6 +251,7 @@ Contract version: **1.14.0**
 - `type CommandBuilderDef`
 - `type CommandContext`
 - `compareLineages`
+- `completeSolidSweeps`
 - `computeSolarPosition`
 - `computeTriangleMeshVolumeM3`
 - `type ConformanceOptions`
@@ -489,7 +490,9 @@ Contract version: **1.14.0**
 - `type IntakeProposal`
 - `type IntakeRowCell`
 - `isCalcUnit`
+- `isMeshOnlyBody`
 - `isPackRefusal`
+- `isSolidSweptDisk`
 - `isSpaceSeparator`
 - `JOIN_STYLES`
 - `type JoinStyle`
@@ -594,6 +597,7 @@ Contract version: **1.14.0**
 - `type MaterialTextureMaps`
 - `MECHANICAL_MANIFEST`
 - `type MemberCandidate`
+- `mergeImportMeshes`
 - `MESH_GEOMETRY`
 - `modelIdsOf`
 - `modelPackSet`
@@ -806,6 +810,7 @@ Contract version: **1.14.0**
 - `solarPositionForSite`
 - `type SolarPositionInput`
 - `SOLID_LOOKS`
+- `solidCylinder`
 - `type SolidLook`
 - `solveNetwork`
 - `SOURCE_SUPPLY_POINT`
