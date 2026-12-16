@@ -673,6 +673,14 @@ describe("Reinforcement edit and geometry invariants", () => {
   ])("agrees on a $providedLapMm mm lap for B$diameterMm in the calc, splice and joint", ({ diameterMm, providedLapMm, pass }) => {
     const calc = runPackCalc(PACK_SET, { calc: RC_CALC.lapLengthCheck, inputs: { diameterMm, providedLapMm } });
     expect(calc).toMatchObject({ ok: true, run: { detail: { pass } } });
+    if (calc.ok) {
+      expect(calc.run.values[0]).toMatchObject({
+        label: "Lap screening threshold", unit: "mm", value: Math.max(40 * diameterMm, 300),
+        cite: [{ source: "design_criteria" }],
+      });
+      expect(calc.run.steps[0]!.label).toMatch(/screening/);
+      expect(calc.run.issues.some(i => i.message.includes("licensed structural engineer"))).toBe(true);
+    }
     const lapFindings = (model: ModelState) => runPackLint(model, PACK_SET).filter((f) => f.rule === RC_LINT.lapLength);
 
     const receiver = applyOk(empty(), {
@@ -700,7 +708,10 @@ describe("Reinforcement edit and geometry invariants", () => {
         expect(imperial[0]!.message).toContain('"');
       }
       expect(findings).toHaveLength(pass ? 0 : 1);
-      if (!pass) expect(findings[0]!.message).toContain(`${providedLapMm} mm`);
+      if (!pass) {
+        expect(findings[0]!.message).toContain(`${providedLapMm} mm`);
+        expect(findings[0]!.message).toContain("lap screening threshold");
+      }
     }
   });
 
@@ -789,6 +800,13 @@ describe("Reinforcement edit and geometry invariants", () => {
       expect.objectContaining({ message: expect.stringContaining("620 mm") }),
     ]);
     expect(lap({ shapeCode: "11", dims: { A: 680, B: 400 } })).toEqual([]);
+  });
+
+  it.each([[15.49, 1], [15.5, 0], [35, 0]])("checks adjacent layers %f mm apart across a bucket boundary", (gap, expected) => {
+    const upper = { ...bar, id: "a", barMark: "B2", frame: { ...bar.frame, originMm: pt(0, 0, 192 + gap) } };
+    const lower = { ...bar, id: "z", frame: { ...bar.frame, originMm: pt(0, 0, 192) } };
+    const model = applyOk(applyOk(empty(), lower), upper);
+    expect(runPackLint(model, PACK_SET).filter((f) => f.rule === RC_LINT.barClashCongestion)).toHaveLength(expected);
   });
 
   it.each([["a", "z"], ["z", "a"]])("detects long diagonals independently of id order %s %s", (a, b) => {

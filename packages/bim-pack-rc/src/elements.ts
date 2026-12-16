@@ -1,6 +1,6 @@
 import { lengthText, asElementId, type ElementId, type KindSolidShape, type RunPoint, type Vec2 } from "@permitzip/bim-kernel";
 import {
-  isSolidSweptDisk,
+  completeSolidSweeps,
   sampleSweptDiskCenterline,
   sweptDiskPathLengthMm,
   type BimElement,
@@ -871,22 +871,23 @@ export const RC_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
     label: "Reinforcing bar sets",
     forKinds: [RC_KIND.rebarSet],
     convert(p: ImportProduct, ctx: ImportRuleContext) {
-      const disks = p.geometry.sweptDisks;
-      if (!disks || disks.length === 0) {
-        return { ok: false, reason: "no swept-disk bar geometry was found on this reinforcing element" };
-      }
-      if (p.geometry.unread || p.geometry.meshes?.length || p.geometry.extrusions.length) {
-        return { ok: false, reason: "the swept bars do not account for the complete reinforcing body" };
-      }
-      // The native bar schedule derives steel mass from the full circular area.
-      if (!disks.every(isSolidSweptDisk)) {
-        return { ok: false, reason: "the bar schedule requires solid circular sections throughout the set" };
+      const disks = completeSolidSweeps(p);
+      if (!disks) {
+        return { ok: false, reason: p.openings
+          ? "the file cuts openings in the bars that the bar schedule cannot represent"
+          : "the bar schedule requires a complete set of solid circular sweeps" };
       }
       const level = ctx.level(p);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
       const reinf = p.properties.IfcReinforcingBar ?? p.properties.IfcReinforcingMesh ?? {};
       const firstDisk = disks[0]!;
-      const diameterMm = typeof reinf.NominalDiameter === "number" && reinf.NominalDiameter > 0 ? reinf.NominalDiameter : firstDisk.radiusMm * 2;
+      // One mark and lap check use one diameter, while mass comes from each
+      // actual sweep. Never silently schedule a different size or a mixed set.
+      const diameterMm = reinf.NominalDiameter ?? firstDisk.radiusMm * 2;
+      if (typeof diameterMm !== "number" || !Number.isFinite(diameterMm) || diameterMm <= 0 ||
+          !disks.every(disk => Math.abs(disk.radiusMm * 2 - diameterMm) <= 1e-6)) {
+        return { ok: false, reason: "the swept bars and their stated size do not agree on one diameter for this mark" };
+      }
       const steelGrade = typeof reinf.SteelGrade === "string" && reinf.SteelGrade.trim() ? reinf.SteelGrade.trim() : "B500B";
       const barSurface = reinf.BarSurface === "PLAIN" ? "PLAIN" : "TEXTURED";
       const barMark = p.tag?.trim() || p.name?.trim() || p.sourceId.slice(0, 12);

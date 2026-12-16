@@ -13,7 +13,7 @@ import { computeBarMassKg, expandRebarSetBars, roundBs8666CutLengthMm, type Reba
  * - `rc.bbs_schedule`: BS 8666:2020 / ISO 3766 Bar Bending Schedule takeoff
  * - `rc.structure_summary`: concrete pour volumes (split at C.J.) + steel mass & kg/m³ ratio
  * - `rc.steel_concrete_ratio`: standalone calc with citation and worked example
- * - `rc.lap_length_check`: EN 1992-1-1 §8.7.3 basic lap-length calculation
+ * - `rc.lap_length_check`: lap-length screening against an assumed multiple of bar diameter
  */
 
 export interface BbsScheduleRow {
@@ -143,7 +143,7 @@ export function buildStructureSummary(elements: Readonly<Record<string, BimEleme
 export const RC_PACK_READS: readonly PackReadDef[] = [
   {
     id: RC_READ.bbsSchedule,
-    label: "BS 8666 / ISO 3766 Bar Bending Schedule",
+    label: "Rebar schedule and reinforcement takeoff, bar bending schedule and steel mass (BS 8666 / ISO 3766)",
     run(model, input) {
       const args = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : undefined;
       const hostId = typeof args?.hostId === "string" && args.hostId.trim() ? args.hostId.trim() : undefined;
@@ -172,13 +172,12 @@ const RC_RATIO_CITATION: Citation = {
   text: "BS 8666:2020 bar mass takeoff divided by net cast-in-place concrete volume",
 };
 
-const EN1992_LAP_CITATION: Citation = {
-  source: "code",
-  code: "EN 1992-1-1",
-  edition: "2004",
-  clause: "8.7.3",
-  detail: "Design lap length l0",
-  text: "EN 1992-1-1:2004 §8.7.3 minimum tension lap length",
+const LAP_SCREENING: Citation = {
+  source: "design_criteria",
+  code: "RC add-on",
+  edition: null,
+  clause: "Lap screening assumptions",
+  text: "Use the greater of the selected multiple of bar diameter and 300 mm for screening.",
 };
 
 const ratioInputSchema = z
@@ -232,8 +231,8 @@ export const RC_LAP_LENGTH_CALC = defineCalc({
   id: RC_CALC.lapLengthCheck,
   version: "1.0.0",
   domain: "rc",
-  title: "Reinforcement tension lap-length check",
-  summary: "Compares provided bar lap length against minimum tension lap length (EN 1992-1-1 §8.7.3, default 40d, minimum 300 mm).",
+  title: "Reinforcement lap-length screening",
+  summary: "Screens a lap against an assumed length (default 40 bar diameters, at least 300 mm). Verify the design length separately.",
   codeFamily: null,
   needsModel: false,
   input: lapInputSchema,
@@ -247,15 +246,15 @@ export const RC_LAP_LENGTH_CALC = defineCalc({
     const pass = meetsLapLength(input.providedLapMm, requiredMm);
     return {
       values: [
-        { key: "required_lap", label: "Required lap length", value: requiredMm, unit: "mm", cite: [EN1992_LAP_CITATION] },
-        { key: "provided_lap", label: "Provided lap length", value: input.providedLapMm, unit: "mm", cite: [EN1992_LAP_CITATION] },
-        { key: "margin", label: "Margin", value: marginMm, unit: "mm", cite: [EN1992_LAP_CITATION] },
+        { key: "required_lap", label: "Lap screening threshold", value: requiredMm, unit: "mm", cite: [LAP_SCREENING] },
+        { key: "provided_lap", label: "Provided lap length", value: input.providedLapMm, unit: "mm", cite: [LAP_SCREENING] },
+        { key: "margin", label: "Margin", value: marginMm, unit: "mm", cite: [LAP_SCREENING] },
       ],
       steps: [
         {
-          label: "Minimum tension lap length (EN 1992-1-1 §8.7.3)",
-          detail: `l0 = max(${input.multiplierD} × ${length(input.diameterMm)}, ${length(300)}) = ${length(requiredMm)}; provided ${length(input.providedLapMm)} (${pass ? `PASS ${marginMm >= 0 ? "+" : ""}${length(marginMm)}` : `FAIL ${length(marginMm)}`})`,
-          cite: [EN1992_LAP_CITATION],
+          label: "Lap screening by bar diameter",
+          detail: `Threshold = max(${input.multiplierD} × ${length(input.diameterMm)}, ${length(300)}) = ${length(requiredMm)}. Provided ${length(input.providedLapMm)} (${pass ? `meets screening threshold, ${marginMm >= 0 ? "+" : ""}${length(marginMm)}` : `below screening threshold, ${length(marginMm)}`})`,
+          cite: [LAP_SCREENING],
         },
       ],
       issues: [
@@ -264,11 +263,11 @@ export const RC_LAP_LENGTH_CALC = defineCalc({
           : [
               {
                 severity: "error" as const,
-                message: `Provided lap ${length(input.providedLapMm)} is ${length(Math.abs(marginMm))} shorter than required ${length(requiredMm)}.`,
-                cite: [EN1992_LAP_CITATION],
+                message: `Provided lap ${length(input.providedLapMm)} is ${length(Math.abs(marginMm))} shorter than the screening threshold of ${length(requiredMm)}.`,
+                cite: [LAP_SCREENING],
               },
             ]),
-        { severity: "info" as const, message: RC_REVIEW_NOTE, cite: [EN1992_LAP_CITATION] },
+        { severity: "info" as const, message: "A licensed structural engineer must verify the design lap separately. For EN 1992-1-1:2004 §8.7.3, check bar stress, bond, confinement and the proportion of bars lapped. This screen omits those inputs.", cite: [LAP_SCREENING] },
       ],
       detail: { requiredMm, providedMm: input.providedLapMm, marginMm, pass },
     };

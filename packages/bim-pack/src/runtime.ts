@@ -100,6 +100,7 @@ export {
 } from "@permitzip/bim-kernel";
 
 // Contract 1.7.0 (round 9): add-on-owned element kinds, connector end types, IFC import rules.
+export { completeSolidSweeps } from "@permitzip/bim-kernel";
 export { ELEMENT_KIND_POINT, type ElementKindItem, type ElementKindValue, type ElementKindIssue, readKindValue, writeKindValue, kindValue, headlineKindValue, registerKindLiftSteps } from "@permitzip/bim-kernel";
 export { CONNECTOR_END_TYPE_POINT, type ConnectorEndTypeItem, type ConnectorEndTypeVia, type EndTypeJoin, connectorEndTypeTable, type ConnectorIntegrityIssue, type PartImportReport } from "@permitzip/bim-kernel";
 export { IFC_IMPORT_RULE_POINT, MESH_GEOMETRY, isSolidSweptDisk, solidCylinder, type ImportMesh, type ImportRuleDef, type ImportRuleContext, type ImportProduct, type ImportSweptDisk, type ImportPort, type ImportJoin, type ImportGroup, type ImportGroupLink, type ImportGroupContext, type ImportWrittenValue, type ImportValue, type ImportValueParameter, type ImportValueSets } from "@permitzip/bim-kernel";
