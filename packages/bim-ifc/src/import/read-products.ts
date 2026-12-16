@@ -518,6 +518,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     openingsIn.set(host, (openingsIn.get(host) ?? 0) + 1);
   }
   const filledHost = new Map<number, number>();
+  // Record this on the host before skipping products with missing or invalid placement references.
+  const hostsWithUnplacedFills = new Set<number>();
   // The conversion keeps its existing tolerant host choice. The receipt only attests an explicit, unambiguous chain.
   const fillingOpening = opts.collectObjectEvidence ? new Map<number, number | null>() : undefined;
   const seenFills = opts.collectObjectEvidence ? new Set<number>() : undefined;
@@ -528,7 +530,10 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     seenFills?.add(opening);
     for (const el of refs(r.args[5])) {
       if (fillingOpening) fillingOpening.set(el, !fillingOpening.has(el) && r.args[4]?.kind === "ref" && r.args[5]?.kind === "ref" ? opening : null);
-      if (hostId !== undefined) filledHost.set(el, hostId);
+      if (hostId !== undefined) {
+        filledHost.set(el, hostId);
+        if (!geo.resolvedPlacement(file.entities.get(el)?.args[5])) hostsWithUnplacedFills.add(hostId);
+      }
     }
   }
   const groupsOf = new Map<number, string[]>();
@@ -1280,6 +1285,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(measuredOpeningBody ? { measuredOpeningBody: true } : {}),
       ...(sectionName ? { sectionName } : {}),
       ...(openings > 0 ? { openings } : {}),
+      ...(hostsWithUnplacedFills.has(e.id) ? { unplacedFill: true } : {}),
       groupIds: groupsOf.get(e.id) ?? [],
       geometry: {
         extrusions: shape.extrusions,

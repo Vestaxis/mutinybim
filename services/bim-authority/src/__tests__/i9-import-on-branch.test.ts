@@ -173,7 +173,7 @@ describe("i9-import-on-branch", () => {
 });
 
 it.each([
-  "untouched", "turned-window", "offset", "ambiguous", "unread-placement", "no-host", "unmeasured-axis",
+  "untouched", "turned-window", "offset", "ambiguous", "unread-placement", "no-host", "unmeasured-axis", "missing-placement", "wrong-placement",
   "upper-storey", "raised-bottom", "rotated-body", "reversed-axis", "width-not-longer", "square-body", "unread-body",
 ] as const)("checks independent opening geometry and host against the landed branch (%s)", async (variant) => {
   const turned = variant === "turned-window" || variant === "upper-storey";
@@ -208,33 +208,41 @@ it.each([
     : variant === "unread-body" ? rewrite(solid.id, `#${solid.id}=IFCEXTRUDEDAREASOLID(#${profile.id},#999999,#${ref(solid, 2)},1200.);`)
     : variant === "ambiguous" ? rewrite(fill.id, `#${fill.id}=IFCRELFILLSELEMENT('0000000000000000000001',$,$,$,#${ref(fill, 4)},#${opening.id});\n#999999=IFCRELFILLSELEMENT('0000000000000000000002',$,$,$,#${ref(fill, 4)},#${opening.id});`)
     : variant === "unread-placement" ? rewrite(placement.id, `#${placement.id}=IFCLOCALPLACEMENT(#999999,#${axis.id});`)
+    : variant === "missing-placement" ? rewrite(placement.id, "")
+    : variant === "wrong-placement" ? rewrite(placement.id, `#${placement.id}=IFCCARTESIANPOINT((1500.,0.));`)
     // A valid 2D local placement resolves an origin, but cannot attest a full 3D frame.
     : variant === "unmeasured-axis" ? rewrite(axis.id, `#${axis.id}=IFCAXIS2PLACEMENT2D(#999997,$);\n#999997=IFCCARTESIANPOINT((1500.,0.));`)
     : variant === "no-host" ? rewrite(fill.id, "")
     : exported.text;
   const opts = { sourceId: "ver-opening", label: "Synthetic opening", disciplines: ["architecture"] };
   const measured = readIfcSource(text, { ...opts, collectObjectEvidence: true });
-  const ordinaryOpening = readIfcSource(text, opts).products.find((p) => p.sourceId === openingGuid);
-  expect(ordinaryOpening).toBeDefined();
-  expect(ordinaryOpening).not.toHaveProperty("verifiedOpeningHostId");
-  expect(ordinaryOpening).not.toHaveProperty("measuredOpeningPlacement");
-  expect(ordinaryOpening).not.toHaveProperty("measuredOpeningBody");
+  const ordinary = readIfcSource(text, opts);
+  const ordinaryOpening = ordinary.products.find((p) => p.sourceId === openingGuid);
   const host = await InMemoryBranchHost.start(main());
   const starting = await host.main.store.head();
   const result = await landImportOnBranch(depsFor(host), { main: starting, source: measured, referenceId: "ref-opening", sourceKey: "v1", branchName: "Proposal: opening", actor: rao });
-  if (variant === "unread-placement") {
-    // A broken parent must neither place the opening at the origin nor leave a solid wall.
-    expect(ordinaryOpening?.placement).toBeNull();
-    expect(measured.products.find((p) => p.sourceId === openingGuid)?.placement).toBeNull();
+  const skipped = variant === "missing-placement" || variant === "wrong-placement";
+  if (skipped || variant === "unread-placement") {
+    // Never invent an origin for a missing frame or convert the host to a solid wall.
+    expect(ordinary.products.find((p) => p.sourceId === wallGuid)?.unplacedFill).toBe(true);
+    if (skipped) expect(ordinaryOpening).toBeUndefined();
+    else {
+      expect(ordinaryOpening?.placement).toBeNull();
+      expect(measured.products.find((p) => p.sourceId === openingGuid)?.placement).toBeNull();
+    }
     expect(result.status).toBe("nothing");
     expect(result.report.objectEvidence?.rows).toEqual(expect.arrayContaining([
-      expect.objectContaining({ sourceId: openingGuid, outcome: "linked", reason: "the wall it is in stays on the linked model" }),
+      expect.objectContaining({ sourceId: openingGuid, outcome: skipped ? "unreadable" : "linked" }),
       expect.objectContaining({ sourceId: wallGuid, outcome: "linked", reason: expect.stringContaining("opening") }),
     ]));
     expect(await host.registry.list("site-1")).toHaveLength(0);
     expect((await host.main.store.head()).revision).toBe(starting.revision);
     return;
   }
+  expect(ordinaryOpening).toBeDefined();
+  expect(ordinaryOpening).not.toHaveProperty("verifiedOpeningHostId");
+  expect(ordinaryOpening).not.toHaveProperty("measuredOpeningPlacement");
+  expect(ordinaryOpening).not.toHaveProperty("measuredOpeningBody");
   expect(result.status).toBe("done");
   if (result.status !== "done") throw new Error("no proposal");
   const row = result.report.objectEvidence?.rows.find((item) => item.sourceId === openingGuid);
