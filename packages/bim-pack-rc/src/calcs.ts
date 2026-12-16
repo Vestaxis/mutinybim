@@ -143,7 +143,7 @@ export function buildStructureSummary(elements: Readonly<Record<string, BimEleme
 export const RC_PACK_READS: readonly PackReadDef[] = [
   {
     id: RC_READ.bbsSchedule,
-    label: "BS 8666 / ISO 3766 Bar Bending Schedule",
+    label: "Rebar schedule and reinforcement takeoff, bar bending schedule and steel mass (BS 8666 / ISO 3766)",
     run(model, input) {
       const args = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : undefined;
       const hostId = typeof args?.hostId === "string" && args.hostId.trim() ? args.hostId.trim() : undefined;
