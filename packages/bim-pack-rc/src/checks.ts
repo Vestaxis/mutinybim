@@ -471,7 +471,7 @@ export const RC_LAP_LENGTH_RULE: RuleDef = {
   version: 1,
   pack: RC_PACK_ID,
   severity: "error",
-  title: "Insufficient starter-bar lap projection across construction joint or target splice mark",
+  title: "Screen starter-bar projection and splice overlap against the greater of 40 bar diameters and 300 mm",
   scope: "element",
   kinds: [RC_KIND.rebarSet],
   reads: [RC_KIND.constructionJoint, RC_KIND.rebarSet],
@@ -515,7 +515,7 @@ export const RC_LAP_LENGTH_RULE: RuleDef = {
             "error",
             [el.id, j.id],
             worstAt,
-            `Starter bar ${dec.spec.barMark} projects only ${lapText(minProjectionAboveJoint, units)} above ${j.label} (${fineLengthText(j.elevationMm, units)}), below the required ${lapText(reqLapMm, units)} (40d) lap length.`,
+            `Starter bar ${dec.spec.barMark} projects only ${lapText(minProjectionAboveJoint, units)} above ${j.label} (${fineLengthText(j.elevationMm, units)}), below the lap screening threshold of ${lapText(reqLapMm, units)}. Verify the design lap.`,
           );
         }
       }
@@ -562,7 +562,7 @@ export const RC_LAP_LENGTH_RULE: RuleDef = {
           "error",
           [el.id, targetSets[0]!.id],
           dec.spec.frame.originMm,
-          `Bar mark ${dec.spec.barMark} laps with ${dec.spec.lapWithMark} by only ${lapText(bestOverlapMm, units)}, below required ${lapText(reqLapMm, units)} (40d).`,
+          `Bar mark ${dec.spec.barMark} laps with ${dec.spec.lapWithMark} by only ${lapText(bestOverlapMm, units)}, below the lap screening threshold of ${lapText(reqLapMm, units)}. Verify the design lap.`,
         );
       }
     }

@@ -673,6 +673,14 @@ describe("Reinforcement edit and geometry invariants", () => {
   ])("agrees on a $providedLapMm mm lap for B$diameterMm in the calc, splice and joint", ({ diameterMm, providedLapMm, pass }) => {
     const calc = runPackCalc(PACK_SET, { calc: RC_CALC.lapLengthCheck, inputs: { diameterMm, providedLapMm } });
     expect(calc).toMatchObject({ ok: true, run: { detail: { pass } } });
+    if (calc.ok) {
+      expect(calc.run.values[0]).toMatchObject({
+        label: "Lap screening threshold", unit: "mm", value: Math.max(40 * diameterMm, 300),
+        cite: [{ source: "design_criteria" }],
+      });
+      expect(calc.run.steps[0]!.label).toMatch(/screening/);
+      expect(calc.run.issues.some(i => i.message.includes("licensed structural engineer"))).toBe(true);
+    }
     const lapFindings = (model: ModelState) => runPackLint(model, PACK_SET).filter((f) => f.rule === RC_LINT.lapLength);
 
     const receiver = applyOk(empty(), {
@@ -700,7 +708,10 @@ describe("Reinforcement edit and geometry invariants", () => {
         expect(imperial[0]!.message).toContain('"');
       }
       expect(findings).toHaveLength(pass ? 0 : 1);
-      if (!pass) expect(findings[0]!.message).toContain(`${providedLapMm} mm`);
+      if (!pass) {
+        expect(findings[0]!.message).toContain(`${providedLapMm} mm`);
+        expect(findings[0]!.message).toContain("lap screening threshold");
+      }
     }
   });
 
