@@ -43,14 +43,15 @@ export interface AlignmentProfileStation {
   readonly verticalOffsetMm?: number;
 }
 
+function cross(a: Vec2, b: Vec2, c: Vec2): number {
+  return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
 function signedArea2d(loop: readonly Vec2[]): number {
-  let a = 0;
-  for (let i = 0; i < loop.length; i++) {
-    const p = loop[i]!;
-    const q = loop[(i + 1) % loop.length]!;
-    a += p.x * q.y - q.x * p.y;
-  }
-  return a * 0.5;
+  // Use differences before multiplying, especially at large survey coordinates.
+  let area2 = 0;
+  for (let i = 1; i + 1 < loop.length; i++) area2 += cross(loop[0]!, loop[i]!, loop[i + 1]!);
+  return area2 * 0.5;
 }
 
 function cleanLoop(loop: readonly Vec2[]): Vec2[] {
@@ -171,7 +172,23 @@ function earClip2d(poly: readonly Vec2[]): number[] {
   if (n < 3) return [];
   if (n === 3) return [0, 1, 2];
 
-  const cross = (a: Vec2, b: Vec2, c: Vec2) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  // At the leftmost corner all rays lie in one half-plane. Strictly
+  // increasing angles prove that the fan covers the entire face once.
+  // This is linear even for a densely sampled, concave boundary. A notch
+  // hiding any edge or a doubled hole bridge must go through ear clipping.
+  let pivot = 0;
+  for (let i = 1; i < n; i++) {
+    const p = poly[i]!, q = poly[pivot]!;
+    if (p.x < q.x || (p.x === q.x && p.y < q.y)) pivot = i;
+  }
+  const fan: number[] = [];
+  for (let i = 1; i + 1 < n; i++) {
+    const b = (pivot + i) % n, c = (b + 1) % n;
+    if (cross(poly[pivot]!, poly[b]!, poly[c]!) <= 0) break;
+    fan.push(pivot, b, c);
+  }
+  if (fan.length === 3 * (n - 2)) return fan;
+
   const left: number[] = [];
   for (let i = 0; i < n; i++) left.push(i);
   const out: number[] = [];
@@ -187,11 +204,14 @@ function earClip2d(poly: readonly Vec2[]): number[] {
       const b = poly[ib]!;
       const c = poly[ic]!;
       if (cross(a, b, c) <= 1e-9) continue;
+      const xmin = Math.min(a.x, b.x, c.x), xmax = Math.max(a.x, b.x, c.x);
+      const ymin = Math.min(a.y, b.y, c.y), ymax = Math.max(a.y, b.y, c.y);
       let inside = false;
       for (let m = 0; m < left.length; m++) {
         const ip = left[m]!;
         if (ip === ia || ip === ib || ip === ic) continue;
         const p = poly[ip]!;
+        if (p.x < xmin || p.x > xmax || p.y < ymin || p.y > ymax) continue;
         // Skip duplicate bridge vertices coinciding with triangle corners.
         if (
           Math.hypot(p.x - a.x, p.y - a.y) < 1e-7 ||
@@ -230,7 +250,7 @@ export function triangulateProfileLoops(
   const triangles = earClip2d(poly);
   let covered = 0;
   for (let i = 0; i < triangles.length; i += 3) {
-    covered += Math.abs(signedArea2d([poly[triangles[i]!]!, poly[triangles[i + 1]!]!, poly[triangles[i + 2]!]!]));
+    covered += Math.abs(cross(poly[triangles[i]!]!, poly[triangles[i + 1]!]!, poly[triangles[i + 2]!]!)) / 2;
   }
   if (Math.abs(covered - target) > 1e-8 * target) return null;
   if (area < 0) triangles.reverse();
