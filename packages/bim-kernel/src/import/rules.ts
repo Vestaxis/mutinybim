@@ -160,6 +160,10 @@ const wall: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
+    // A fill with a broken frame would leave a solid wall across its opening.
+    if (p.openings && ctx.openingsIn?.(p).some((fill) => fill.hostId === p.sourceId && fill.placement === null && fill.geometry.unread)) {
+      return fail("the position of an opening in this wall could not be read");
+    }
     // Planes cutting its top or its foot off: read as the solid without them, its top and foot then taken from them.
     const uncut = p.geometry.unread === TOP_CUTS || p.geometry.unread === FOOT_CUTS ? withoutTopCuts(p.geometry) : null;
     const cuts = uncut && uncut.cuts.length > 0 ? uncut.cuts : null;
