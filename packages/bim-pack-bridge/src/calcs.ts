@@ -244,7 +244,7 @@ export const BRIDGE_PACK_READS: readonly PackReadDef[] = [
   },
   {
     id: BRIDGE_READ.bearingSchedule,
-    label: "Bridge bearing DOF, seating elevation, and preset schedule",
+    label: "Bridge bearing movement (DOF), seating elevation, preset and design load schedule",
     run: (model) => ({ rows: buildBearingSchedule(model.elements) }),
   },
   {
