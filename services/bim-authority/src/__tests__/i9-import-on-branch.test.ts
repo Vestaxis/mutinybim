@@ -35,7 +35,7 @@ function source(collectObjectEvidence = true) {
 function depsFor(host: InMemoryBranchHost): ImportLandDeps {
   return {
     createBranch: (input) => host.registry.create({ baseModelId: "site-1", ...input }),
-    closeBranch: async (id) => void (await host.registry.close(id, "test")),
+    closeBranch: async (id) => void (await host.registry.close(id)),
     openBranch: async (id) => {
       const served = await host.open(id);
       if (!served) throw new Error(`branch ${id} not served`);
@@ -173,7 +173,7 @@ describe("i9-import-on-branch", () => {
 });
 
 it.each([
-  "untouched", "turned-window", "offset", "ambiguous", "unread-placement", "no-host",
+  "untouched", "turned-window", "offset", "ambiguous", "unread-placement", "no-host", "unmeasured-axis", "missing-placement", "wrong-placement",
   "upper-storey", "raised-bottom", "rotated-body", "reversed-axis", "width-not-longer", "square-body", "unread-body",
 ] as const)("checks independent opening geometry and host against the landed branch (%s)", async (variant) => {
   const turned = variant === "turned-window" || variant === "upper-storey";
@@ -208,18 +208,41 @@ it.each([
     : variant === "unread-body" ? rewrite(solid.id, `#${solid.id}=IFCEXTRUDEDAREASOLID(#${profile.id},#999999,#${ref(solid, 2)},1200.);`)
     : variant === "ambiguous" ? rewrite(fill.id, `#${fill.id}=IFCRELFILLSELEMENT('0000000000000000000001',$,$,$,#${ref(fill, 4)},#${opening.id});\n#999999=IFCRELFILLSELEMENT('0000000000000000000002',$,$,$,#${ref(fill, 4)},#${opening.id});`)
     : variant === "unread-placement" ? rewrite(placement.id, `#${placement.id}=IFCLOCALPLACEMENT(#999999,#${axis.id});`)
+    : variant === "missing-placement" ? rewrite(placement.id, "")
+    : variant === "wrong-placement" ? rewrite(placement.id, `#${placement.id}=IFCCARTESIANPOINT((1500.,0.));`)
+    // A valid 2D local placement resolves an origin, but cannot attest a full 3D frame.
+    : variant === "unmeasured-axis" ? rewrite(axis.id, `#${axis.id}=IFCAXIS2PLACEMENT2D(#999997,$);\n#999997=IFCCARTESIANPOINT((1500.,0.));`)
     : variant === "no-host" ? rewrite(fill.id, "")
     : exported.text;
   const opts = { sourceId: "ver-opening", label: "Synthetic opening", disciplines: ["architecture"] };
   const measured = readIfcSource(text, { ...opts, collectObjectEvidence: true });
-  const ordinaryOpening = readIfcSource(text, opts).products.find((p) => p.sourceId === openingGuid);
+  const ordinary = readIfcSource(text, opts);
+  const ordinaryOpening = ordinary.products.find((p) => p.sourceId === openingGuid);
+  const host = await InMemoryBranchHost.start(main());
+  const starting = await host.main.store.head();
+  const result = await landImportOnBranch(depsFor(host), { main: starting, source: measured, referenceId: "ref-opening", sourceKey: "v1", branchName: "Proposal: opening", actor: rao });
+  const skipped = variant === "missing-placement" || variant === "wrong-placement";
+  if (skipped || variant === "unread-placement") {
+    // Never invent an origin for a missing frame or convert the host to a solid wall.
+    expect(ordinary.products.find((p) => p.sourceId === wallGuid)?.unplacedFill).toBe(true);
+    if (skipped) expect(ordinaryOpening).toBeUndefined();
+    else {
+      expect(ordinaryOpening?.placement).toBeNull();
+      expect(measured.products.find((p) => p.sourceId === openingGuid)?.placement).toBeNull();
+    }
+    expect(result.status).toBe("nothing");
+    expect(result.report.objectEvidence?.rows).toEqual(expect.arrayContaining([
+      expect.objectContaining({ sourceId: openingGuid, outcome: skipped ? "unreadable" : "linked" }),
+      expect.objectContaining({ sourceId: wallGuid, outcome: "linked", reason: expect.stringContaining("opening") }),
+    ]));
+    expect(await host.registry.list("site-1")).toHaveLength(0);
+    expect((await host.main.store.head()).revision).toBe(starting.revision);
+    return;
+  }
   expect(ordinaryOpening).toBeDefined();
   expect(ordinaryOpening).not.toHaveProperty("verifiedOpeningHostId");
   expect(ordinaryOpening).not.toHaveProperty("measuredOpeningPlacement");
   expect(ordinaryOpening).not.toHaveProperty("measuredOpeningBody");
-  const host = await InMemoryBranchHost.start(main());
-  const starting = await host.main.store.head();
-  const result = await landImportOnBranch(depsFor(host), { main: starting, source: measured, referenceId: "ref-opening", sourceKey: "v1", branchName: "Proposal: opening", actor: rao });
   expect(result.status).toBe("done");
   if (result.status !== "done") throw new Error("no proposal");
   const row = result.report.objectEvidence?.rows.find((item) => item.sourceId === openingGuid);
@@ -237,11 +260,11 @@ it.each([
   expect(onBranch).toHaveProperty("hostId", wall.elementId);
   expect(row.fieldChecks).toEqual([
     expect.objectContaining({ label: "Host wall", outcome: hostUnread ? "unread" : "preserved", sourceValue: hostUnread ? null : guid, branchValue: guid }),
-    expect.objectContaining({ label: "Plan centre X", outcome: variant === "unread-placement" ? "unread" : "preserved", sourceValue: variant === "unread-placement" ? null : mm(expected.x), branchValue: mm(expected.x) }),
-    expect.objectContaining({ label: "Plan centre Y", outcome: variant === "unread-placement" ? "unread" : variant === "offset" ? "changed" : "preserved", sourceValue: variant === "unread-placement" ? null : mm(variant === "offset" ? 50 : expected.y), branchValue: mm(expected.y) }),
+    expect.objectContaining({ label: "Plan centre X", outcome: variant === "unmeasured-axis" ? "unread" : "preserved", sourceValue: variant === "unmeasured-axis" ? null : mm(expected.x), branchValue: mm(expected.x) }),
+    expect.objectContaining({ label: "Plan centre Y", outcome: variant === "unmeasured-axis" ? "unread" : variant === "offset" ? "changed" : "preserved", sourceValue: variant === "unmeasured-axis" ? null : mm(variant === "offset" ? 50 : expected.y), branchValue: mm(expected.y) }),
   ]);
   const bottom = variant === "upper-storey" ? 4900 : turned ? 900 : 0;
-  const unreadGeometry = variant === "unread-placement" || variant === "unread-body";
+  const unreadGeometry = variant === "unmeasured-axis" || variant === "unread-body";
   const axisUnread = unreadGeometry || variant === "square-body";
   const deg = (value: number) => ({ kind: "angle", unit: "deg", value });
   const nativeAngle = turned ? 90 : 0;
