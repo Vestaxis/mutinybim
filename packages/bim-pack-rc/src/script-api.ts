@@ -540,7 +540,7 @@ export const rc = {
     });
   },
 
-  /** Checks provided bar lap length against EN 1992-1-1 §8.7.3 minimum (`rc.lap_length_check`). */
+  /** Screens a lap against the greater of the selected multiple of bar diameter (default 40) and 300 mm. Verify the design lap separately (`rc.lap_length_check`). */
   lapLengthCheck(ctx: RcScriptContext, input: { readonly diameter: Measure | number; readonly multiplierD?: number; readonly providedLap: Measure | number }): unknown {
     return ctx.calc({
       calc: "rc.lap_length_check",

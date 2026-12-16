@@ -1,8 +1,11 @@
+import { measureIn } from "@permitzip/bim-units";
 import { asElementId, polygonAreaAndCentroid, type ElementId, type KindSolidShape, type Level, type Vec2 } from "@permitzip/bim-kernel";
 import {
   alignment3dLengthMm,
   closedTriangleMeshVolumeM3,
+  isMeshOnlyBody,
   isSolidSweptDisk,
+  mergeImportMeshes,
   MESH_GEOMETRY,
   sampleAlignment3d,
   solidCylinder,
@@ -15,7 +18,6 @@ import {
   type ClassSolidPart,
   type ClassSolidsRow,
   type ElementKindItem,
-  type ImportMesh,
   type ImportProduct,
   type ImportRuleContext,
   type ImportRuleDef,
@@ -160,7 +162,8 @@ export type BridgeBearingDof = "fixed" | "longitudinal_guided" | "transverse_gui
 export interface BridgeBearingSpec {
   readonly mark: string;
   readonly bearingType: BridgeBearingType;
-  readonly dof: BridgeBearingDof;
+  /** Absent on an imported shape with no movement data. Never assume restraint. */
+  readonly dof?: BridgeBearingDof;
   readonly xMm: number;
   readonly yMm: number;
   readonly seatingElevationMm: number;
@@ -173,6 +176,25 @@ export interface BridgeBearingSpec {
   readonly pierId?: string;
   readonly mesh?: BridgeStoredMesh;
   readonly meta?: BridgeAssetMetadata;
+}
+
+/** Keep authored edits and import/re-export on the same property contract. */
+export function bearingValues(b: BridgeBearingSpec): Record<string, string | number> {
+  return {
+    [BRIDGE_PARAM.bearingMark]: b.mark,
+    [BRIDGE_PARAM.bearingType]: b.bearingType,
+    [BRIDGE_PARAM.bearingSeatingMm]: b.seatingElevationMm,
+    ...(b.dof !== undefined ? { [BRIDGE_PARAM.bearingDof]: b.dof } : {}),
+    ...(b.presetOffsetMm !== undefined ? { [BRIDGE_PARAM.bearingPresetMm]: b.presetOffsetMm } : {}),
+    ...(b.designLoadKn !== undefined ? { [BRIDGE_PARAM.bearingLoadKn]: b.designLoadKn } : {}),
+    ...(b.maxMovementMm !== undefined ? { [BRIDGE_PARAM.bearingMaxMovementMm]: b.maxMovementMm } : {}),
+  };
+}
+
+function bearingQuantity(product: ImportProduct, key: string, unit: "mm" | "kN") {
+  const stated = product.measuredProperties?.MutinyBIM_Parameters?.[key];
+  if (stated === undefined) return product.properties.MutinyBIM_Parameters?.[key];
+  return stated?.kind === (unit === "mm" ? "length" : "force") ? measureIn(stated, unit) : null;
 }
 
 export interface BridgeBearingRecord {
@@ -327,38 +349,6 @@ export function computePileVolumeM3(spec: BridgePileSpec): number {
   const lengthMm = pileLengthMm(spec);
   const r = Math.max(0, spec.diameterMm / 2);
   return Math.round(((Math.PI * r * r * lengthMm) / 1e9) * 1000) / 1000;
-}
-
-function mergeImportMeshes(meshes: readonly ImportMesh[] | undefined): BridgeStoredMesh | undefined {
-  if (!meshes || meshes.length === 0) return undefined;
-  if (meshes.length === 1) {
-    const m = meshes[0]!;
-    return m.indices.length >= 3 && m.positionsMm.length >= 9
-      ? { positionsMm: m.positionsMm, indices: m.indices }
-      : undefined;
-  }
-  let totalPos = 0;
-  let totalIdx = 0;
-  for (const m of meshes) {
-    const vCount = Math.floor(m.positionsMm.length / 3);
-    if (vCount === 0 || m.indices.length < 3) continue;
-    totalPos += vCount * 3;
-    totalIdx += m.indices.length;
-  }
-  if (totalIdx < 3) return undefined;
-  const positionsMm = new Float64Array(totalPos);
-  const indices = new Uint32Array(totalIdx);
-  let posOff = 0;
-  let idxOff = 0;
-  let vOff = 0;
-  for (const m of meshes) {
-    const vCount = Math.floor(m.positionsMm.length / 3);
-    if (vCount === 0 || m.indices.length < 3) continue;
-    for (let i = 0; i < vCount * 3; i++) positionsMm[posOff++] = m.positionsMm[i]!;
-    for (let i = 0; i < m.indices.length; i++) indices[idxOff++] = m.indices[i]! + vOff;
-    vOff += vCount;
-  }
-  return { positionsMm, indices };
 }
 
 function boundsCenterAndSize(product: ImportProduct): {
@@ -791,7 +781,7 @@ function bridgeConcreteVolumeM3(product: ImportProduct, mesh: BridgeStoredMesh |
   const { extrusions, sweptDisks, unread } = product.geometry;
   if (product.openings || (unread && unread !== MESH_GEOMETRY)) return undefined;
   // Neither volume calculation covers a mixture of solid types.
-  if (sweptDisks?.length || (mesh && extrusions.length)) return undefined;
+  if (sweptDisks?.length || (mesh && !isMeshOnlyBody(product))) return undefined;
   const calculated = importedVolumeM3(mesh);
   const authored = product.properties.MutinyBIM_Parameters?.[BRIDGE_PARAM.volumeM3];
   if (typeof authored !== "number" || !Number.isFinite(authored) || authored <= 0) return calculated;
@@ -852,6 +842,7 @@ function makeMeshDeckImportRule(
     convert(product: ImportProduct, ctx: ImportRuleContext) {
       const box = boundsCenterAndSize(product);
       const mesh = mergeImportMeshes(product.geometry.meshes);
+      if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
       const reason = missingBodyReason(product, mesh);
       if (reason) return { ok: false, reason };
       const level = ctx.level(product);
@@ -903,6 +894,7 @@ function makeAccessoryImportRule(classId: string, category: BridgeAccessorySpec[
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
       const mesh = mergeImportMeshes(product.geometry.meshes);
+      if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
       const inferredCategory: BridgeAccessorySpec["category"] =
         product.entity === "IfcMechanicalFastener"
           ? "fastener"
@@ -1021,13 +1013,49 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
       const mesh = mergeImportMeshes(product.geometry.meshes);
+      if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
       const reason = incompleteBearingReason(product, mesh);
       if (reason) return { ok: false, reason };
-      const pt = (product.predefinedType ?? "POT").toLowerCase();
-      const bearingType: BridgeBearingType =
-        pt === "elastomeric" || pt === "spherical" || pt === "rocker" || pt === "roller" || pt === "guide" || pt === "cylindrical" || pt === "disk"
-          ? pt
-          : "pot";
+      const params = product.properties.MutinyBIM_Parameters;
+      const pt = product.predefinedType?.toLowerCase();
+      const standard = pt === "userdefined" || pt === "notdefined" ? undefined : pt;
+      const bearingType = params?.[BRIDGE_PARAM.bearingType] ?? standard;
+      const mark = params?.[BRIDGE_PARAM.bearingMark] ?? product.tag ?? product.name ?? product.sourceId;
+      if ((standard && standard !== bearingType) ||
+          (bearingType !== "pot" && bearingType !== "elastomeric" && bearingType !== "spherical" && bearingType !== "rocker" &&
+           bearingType !== "roller" && bearingType !== "guide" && bearingType !== "cylindrical" && bearingType !== "disk")) {
+        return { ok: false, reason: "the bearing type is unknown or conflicts with its properties" };
+      }
+      if (typeof mark !== "string" || !mark.trim()) return { ok: false, reason: "the bearing mark is invalid" };
+      const dof = params?.[BRIDGE_PARAM.bearingDof];
+      const presetOffsetMm = bearingQuantity(product, BRIDGE_PARAM.bearingPresetMm, "mm");
+      const designLoadKn = bearingQuantity(product, BRIDGE_PARAM.bearingLoadKn, "kN");
+      const maxMovementMm = bearingQuantity(product, BRIDGE_PARAM.bearingMaxMovementMm, "mm");
+      if (dof === undefined && (presetOffsetMm !== undefined || maxMovementMm !== undefined)) {
+        return { ok: false, reason: "the bearing has movement data but no movement setting" };
+      }
+      if (dof !== undefined && dof !== "fixed" && dof !== "free" && dof !== "longitudinal_guided" && dof !== "transverse_guided") {
+        return { ok: false, reason: "the bearing movement setting is unknown" };
+      }
+      if ((presetOffsetMm !== undefined && (typeof presetOffsetMm !== "number" || !Number.isFinite(presetOffsetMm))) ||
+          (designLoadKn !== undefined && (typeof designLoadKn !== "number" || !Number.isFinite(designLoadKn) || designLoadKn <= 0)) ||
+          (maxMovementMm !== undefined && (typeof maxMovementMm !== "number" || !Number.isFinite(maxMovementMm) || maxMovementMm <= 0))) {
+        return { ok: false, reason: "the bearing preset, load or movement limit is invalid" };
+      }
+      const bridgeBearing: BridgeBearingSpec = {
+        mark, bearingType,
+        ...(dof !== undefined ? { dof } : {}),
+        ...(presetOffsetMm !== undefined ? { presetOffsetMm } : {}),
+        ...(designLoadKn !== undefined ? { designLoadKn } : {}),
+        ...(maxMovementMm !== undefined ? { maxMovementMm } : {}),
+        xMm: box.cx,
+        yMm: box.cy,
+        seatingElevationMm: box.minZ,
+        heightMm: box.h,
+        widthMm: box.w,
+        lengthMm: box.d,
+        ...(mesh ? { mesh } : {}),
+      };
       const rec: BridgeBearingRecord = {
         id: asElementId(ctx.idFor(product.sourceId)),
         kind: BRIDGE_KIND.bearing,
@@ -1035,23 +1063,8 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
         authoredRev: {},
         levelId: level.id,
         classId: BRIDGE_CLASS.bearing,
-        values: {
-          [BRIDGE_PARAM.bearingType]: bearingType,
-          [BRIDGE_PARAM.bearingDof]: "fixed",
-          [BRIDGE_PARAM.bearingSeatingMm]: box.minZ,
-        },
-        bridgeBearing: {
-          mark: product.tag ?? product.name ?? product.sourceId,
-          bearingType,
-          dof: "fixed",
-          xMm: box.cx,
-          yMm: box.cy,
-          seatingElevationMm: box.minZ,
-          heightMm: box.h,
-          widthMm: box.w,
-          lengthMm: box.d,
-          ...(mesh ? { mesh } : {}),
-        },
+        values: bearingValues(bridgeBearing),
+        bridgeBearing,
       };
       return { ok: true, records: [importedElement(rec, product, ctx, level)] };
     },
@@ -1107,7 +1120,8 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
       const mesh = mergeImportMeshes(product.geometry.meshes);
-      if (!mesh && product.geometry.unread !== MESH_GEOMETRY) {
+      if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
+      if (!mesh || !isMeshOnlyBody(product)) {
         return { ok: false, reason: "it has no TIN or mesh geometry" };
       }
       const rec: BridgeGeotechStratumRecord = {
@@ -1138,6 +1152,7 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
     convert(product: ImportProduct, ctx: ImportRuleContext) {
       const box = boundsCenterAndSize(product);
       const mesh = mergeImportMeshes(product.geometry.meshes);
+      if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
       const reason = missingBodyReason(product, mesh);
       if (reason) return { ok: false, reason };
       const level = ctx.level(product);

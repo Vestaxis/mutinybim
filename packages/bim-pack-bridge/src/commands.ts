@@ -2,6 +2,7 @@ import { z } from "zod";
 import { asElementId, canonicalJson, draftElements, finish, guard, lengthText, refuse, TrackedReader, unitSystemOf, type BimElement, type ExecuteResult, type ModelState, type PackCommand } from "@permitzip/bim-kernel";
 import { alignment3dLengthMm, sweepSectionAlongAlignment, tessellateSectionedSolid, type Alignment3dSpec, type PackCommandDef } from "@permitzip/bim-pack/runtime";
 import {
+  bearingValues,
   computePileVolumeM3,
   computeTendonSteelMassKg,
   decodeBridgeAlignment,
@@ -647,11 +648,7 @@ function execPlaceBearing(model: ModelState, command: PackCommand): ExecuteResul
     levelId: d.levelId,
     classId: BRIDGE_CLASS.bearing,
     values: {
-      [BRIDGE_PARAM.bearingType]: d.bearingType,
-      [BRIDGE_PARAM.bearingDof]: d.dof,
-      [BRIDGE_PARAM.bearingSeatingMm]: d.seatingElevationMm,
-      ...(d.presetOffsetMm !== undefined ? { [BRIDGE_PARAM.bearingPresetMm]: d.presetOffsetMm } : {}),
-      ...(d.designLoadKn !== undefined ? { [BRIDGE_PARAM.bearingLoadKn]: d.designLoadKn } : {}),
+      ...bearingValues(d),
       ...(d.meta?.assetId ? { [BRIDGE_PARAM.assetId]: d.meta.assetId } : {}),
       ...(d.meta?.uniclassCode ? { [BRIDGE_PARAM.uniclassCode]: d.meta.uniclassCode } : {}),
     },
@@ -698,9 +695,7 @@ function execUpdateBearing(model: ModelState, command: PackCommand): ExecuteResu
     version: existing.version + 1,
     values: {
       ...existing.values,
-      [BRIDGE_PARAM.bearingDof]: nextSpec.dof,
-      [BRIDGE_PARAM.bearingSeatingMm]: nextSpec.seatingElevationMm,
-      ...(nextSpec.presetOffsetMm !== undefined ? { [BRIDGE_PARAM.bearingPresetMm]: nextSpec.presetOffsetMm } : {}),
+      ...bearingValues(nextSpec),
     },
     bridgeBearing: nextSpec,
   };
