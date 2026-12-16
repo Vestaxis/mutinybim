@@ -433,3 +433,27 @@ it.each(["1.", "1.008"])("respects a known profile angle inside the inferred rec
     expect(lyingSweep(geometry)).toBeNull();
   }
 });
+
+it.each([1, -1])("preserves survey-scale polygon area and winding (%i) with and without a visible fan", (sign) => {
+  // Millimetre offsets at a survey origin. A straight fan from the lower
+  // left is valid for the first profile, but would fill the second's notch.
+  const check = (points: [number, number][], expectedArea: number) => {
+    const xyz = points.map(([x, y]) => `(${4_000_000_000 + x}.,${6_000_000_000 + y}.,0.)`);
+    const ids = points.map((_, i) => sign > 0 ? i + 1 : points.length - i);
+    const mesh = shapeReader(`#81=IFCCARTESIANPOINTLIST3D((${xyz.join(",")}),$);
+#82=IFCINDEXEDPOLYGONALFACE((${ids.join(",")}));
+#83=IFCPOLYGONALFACESET(#81,.F.,(#82),$);`)().meshes[0]!;
+    const { indices, positionsMm: p } = mesh;
+    expect(indices).toHaveLength(3 * (points.length - 2));
+    let area = 0;
+    for (let i = 0; i < indices.length; i += 3) {
+      const a = 3 * indices[i]!, b = 3 * indices[i + 1]!, c = 3 * indices[i + 2]!;
+      const twice = (p[b]! - p[a]!) * (p[c + 1]! - p[a + 1]!) - (p[b + 1]! - p[a + 1]!) * (p[c]! - p[a]!);
+      expect(twice * sign).toBeGreaterThan(0);
+      area += Math.abs(twice) / 2;
+    }
+    expect(area).toBe(expectedArea);
+  };
+  check([[0, 0], [8, 0], [8, 8], [4, 6], [0, 8]], 56);
+  check([[0, 0], [8, 0], [8, 8], [5, 8], [5, 2], [3, 2], [3, 8], [0, 8]], 52);
+});
