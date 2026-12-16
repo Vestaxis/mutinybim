@@ -1,5 +1,5 @@
 import { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
-import { fromCanonical, fromSI, isUnitCode, measure, toSI, unitAllowed, type Measure, type Quantity, type UnitCode } from "@permitzip/bim-units";
+import { fromCanonical, fromSI, isUnitCode, kindsOfUnit, measure, toSI, unitAllowed, type Measure, type Quantity, type UnitCode } from "@permitzip/bim-units";
 import { isIfcGuid } from "../guid";
 import { collectSpatialLevels } from "../facility-tree";
 import { boxClass, generalEntitiesOf, isPhysicalEntity } from "../mapping";
@@ -581,12 +581,12 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   }
 
   type PropertyRatios = Record<string, Record<string, Quantity<"dimensionless">>>;
-  type MeasuredProperties = Record<string, Record<string, Measure>>;
+  type MeasuredProperties = Record<string, Record<string, Measure | null>>;
   type OpeningProperties = { readonly common: string; readonly ratios: PropertyRatios; readonly measured: MeasuredProperties };
   const unitlessGlazingFraction = (nominal: StepToken | undefined, v: ParamValue | null, unitless: boolean) =>
     unitless && nominal?.kind === "typed" && isRatioMeasure(nominal.type)
       && (nominal.type !== "IFCPOSITIVERATIOMEASURE" || (typeof v === "number" && v > 0)) ? opticalFraction(v) : null;
-  const properties = (id: number, type: ReadEntity | undefined, opening?: OpeningProperties): Record<string, Record<string, ParamValue>> => {
+  const properties = (id: number, type: ReadEntity | undefined, opening?: OpeningProperties, measures?: MeasuredProperties): Record<string, Record<string, ParamValue>> => {
     const out: Record<string, Record<string, ParamValue>> = {};
     const ratios = opening?.ratios;
     const read = (psetIds: readonly number[]) => {
@@ -606,6 +606,21 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
           const nominal = prop.args[2];
           const v = value(nominal);
           const unitless = !prop.args[3] || prop.args[3].kind === "null";
+          // Add-ons can store a plain number in their field's own unit. A stated
+          // measure must instead use its file unit, even for a field named in mm.
+          if (measures && key && name === UNMAPPED_PARAMETER_SET && v !== null) {
+            const tokenType = nominal?.kind === "typed" ? nominal.type : null;
+            const plain = tokenType === "IFCREAL" || tokenType === "IFCINTEGER";
+            if (typeof v === "number" && (!unitless || !plain)) {
+              const stated = tokenType ? unitTypeOfMeasure(tokenType) : null;
+              const named = refs(prop.args[3])[0];
+              const consistent = unitless || (named !== undefined && (plain || enumOf(file.entities.get(named)?.args[1]) === stated));
+              const resolved = consistent && (plain || stated) ? unitOf(stated, named) : null;
+              const kinds = resolved && isUnitCode(resolved.unit) ? kindsOfUnit(resolved.unit) : [];
+              const si = resolved && isUnitCode(resolved.unit) ? toSI(v * resolved.scale, resolved.unit) : NaN;
+              (measures[name] ??= {})[key] = kinds.length === 1 && kinds[0] && Number.isFinite(si) ? { kind: kinds[0], value: si } : null;
+            } else if (measures[name]) delete measures[name][key];
+          }
           if (opening && key && name === opening.common && key === OPENING_GLAZING_AREA && v !== null) {
             const fraction = unitlessGlazingFraction(nominal, v, unitless);
             const own = out[OPENING_GLAZING_AREA_HOME] ??= {};
@@ -1188,7 +1203,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const ownSets = valueSets(psetsOf.get(e.id) ?? []);
     const common = openingThermalPset(entity);
     const opening: OpeningProperties | undefined = common ? { common, ratios: {}, measured: {} } : undefined;
-    const sets = properties(e.id, type, opening);
+    const measuredProperties = opening?.measured ?? {};
+    const sets = properties(e.id, type, opening, measuredProperties);
     if (entity === "IfcReinforcingBar" || entity === "IfcReinforcingMesh" || entity === "IfcTendon") {
       const ownAttr = (attrName: string): StepToken | undefined => {
         const i = ownIndex(entity, attrName);
@@ -1297,7 +1313,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(enumAttributes ? { enumAttributes } : {}),
       ...(entity === "IfcStairFlight" ? { measuredAttributes: flightAttributes(e, scale), ...(revitFeet(e) ? { measuredAttributeAlternatives: [flightAttributes(e, REVIT_FOOT_MM)] } : {}) } : {}),
       ...(opening && Object.keys(opening.ratios).length > 0 ? { ratios: opening.ratios } : {}),
-      ...(opening && Object.keys(opening.measured).length > 0 ? { measuredProperties: opening.measured } : {}),
+      ...(Object.keys(measuredProperties).length > 0 ? { measuredProperties } : {}),
       ...(lengths ? { lengths } : {}),
       ...(typeSets ? { typeValues: typeSets } : {}),
       ...(ownSets ? { ownValues: ownSets } : {}),
