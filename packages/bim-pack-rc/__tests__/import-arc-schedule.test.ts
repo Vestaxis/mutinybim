@@ -122,6 +122,7 @@ it("keeps an inconsistent diameter out of both the bar mark and the scheduled qu
     for (const source of [
       file.replace("'B500B',16.", "'B500B',32."),
       file.replace("'B500B',16.", "'B500B',0."),
+      file.replace("'B500B',16.", "'B500B',-2."),
       ...["#22,#27", "#27,#22"].map(items => absent
         .replace("#23=IFCSHAPEREPRESENTATION", "#27=IFCSWEPTDISKSOLID(#21,6.,$,$,$);\n#23=IFCSHAPEREPRESENTATION")
         .replace("AdvancedSweptSolid',(#22)", "AdvancedSweptSolid',(" + items + ")")),

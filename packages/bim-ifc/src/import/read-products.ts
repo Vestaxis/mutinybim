@@ -1201,7 +1201,13 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       };
       const reinforcingValue = (attr: string): ParamValue | null => {
         const token = ownAttr(attr);
-        if (attr === "NominalDiameter" || attr === "BarLength" || attr === "MinCurvatureRadius") return numberOf(token, scale);
+        // Preserve an explicitly invalid size so the importer can distinguish it
+        // from an omitted size that can be inferred from the shape.
+        if (attr === "NominalDiameter") {
+          const diameter = value(token);
+          return typeof diameter === "number" ? diameter * scale : diameter;
+        }
+        if (attr === "BarLength" || attr === "MinCurvatureRadius") return numberOf(token, scale);
         if (attr === "TensionForce") return numberOf(token, projectUnit("FORCEUNIT") ?? 1);
         if (attr === "CrossSectionArea") {
           // Normalize occurrence and inherited type areas to mm² alongside the mm lengths.
