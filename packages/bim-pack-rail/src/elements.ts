@@ -10,8 +10,9 @@ import {
   type Vec2,
 } from "@permitzip/bim-kernel";
 import {
-  isSolidSweptDisk,
-  MESH_GEOMETRY,
+  completeSolidSweeps,
+  isMeshOnlyBody,
+  mergeImportMeshes,
   sweepSectionAlongAlignment,
   sweptDiskArcs,
   sweptDiskPathLengthMm,
@@ -19,7 +20,6 @@ import {
   type BimElement,
   type ClassSolidsRow,
   type ElementKindItem,
-  type ImportMesh,
   type ImportProduct,
   type ImportRuleContext,
   type ImportRuleDef,
@@ -640,38 +640,6 @@ export const RAIL_ELEMENT_KINDS: readonly ElementKindItem[] = [
 
 export const RAIL_CLASS_SOLIDS: readonly ClassSolidsRow[] = [];
 
-function mergeImportMeshes(meshes: readonly ImportMesh[] | undefined): RailStoredMesh | undefined {
-  if (!meshes || meshes.length === 0) return undefined;
-  if (meshes.length === 1) {
-    const m = meshes[0]!;
-    return m.indices.length >= 3 && m.positionsMm.length >= 9
-      ? { positionsMm: m.positionsMm, indices: m.indices }
-      : undefined;
-  }
-  let totalPos = 0;
-  let totalIdx = 0;
-  for (const m of meshes) {
-    const vCount = Math.floor(m.positionsMm.length / 3);
-    if (vCount === 0 || m.indices.length < 3) continue;
-    totalPos += vCount * 3;
-    totalIdx += m.indices.length;
-  }
-  if (totalIdx < 3) return undefined;
-  const positionsMm = new Float64Array(totalPos);
-  const indices = new Uint32Array(totalIdx);
-  let posOff = 0;
-  let idxOff = 0;
-  let base = 0;
-  for (const m of meshes) {
-    const vCount = Math.floor(m.positionsMm.length / 3);
-    if (vCount === 0 || m.indices.length < 3) continue;
-    for (let i = 0; i < vCount * 3; i++) positionsMm[posOff++] = m.positionsMm[i]!;
-    for (let i = 0; i < m.indices.length; i++) indices[idxOff++] = m.indices[i]! + base;
-    base += vCount;
-  }
-  return { positionsMm, indices };
-}
-
 function boundsCenterAndSize(product: ImportProduct) {
   const b = product.geometry.bounds;
   if (b) {
@@ -719,8 +687,7 @@ function makeTrackImportRule(classId: string, label: string): ImportRuleDef {
     label,
     forKinds: [RAIL_KIND.trackCorridor],
     convert(product: ImportProduct, ctx: ImportRuleContext) {
-      const { unread, sweptDisks, extrusions } = product.geometry;
-      if ((unread && unread !== MESH_GEOMETRY) || sweptDisks?.length || extrusions.length || product.openings) {
+      if (!isMeshOnlyBody(product)) {
         return { ok: false, reason: "the track mesh does not describe the complete body" };
       }
       const box = boundsCenterAndSize(product);
@@ -789,6 +756,7 @@ function makeSignalingImportRule(fallback: SignalingAssetCategory): ImportRuleDe
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
       const mesh = mergeImportMeshes(product.geometry.meshes);
+      if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
       // The IFC entity and predefined type select this rule first. An explicit
       // subtype may narrow that class, never turn a building product into rail.
       const supplied = product.properties.MutinyBIM_Parameters?.[RAIL_PARAM.signalingCategory];
@@ -830,8 +798,8 @@ function makeOleWireImportRule(classId: string, label: string): ImportRuleDef {
     convert(product: ImportProduct, ctx: ImportRuleContext) {
       if (product.ambiguousPredefinedType) return { ok: false, reason: "its wire classification is ambiguous" };
       // A native wire stores solid paths. A partial or hollow run would lose its section on export.
-      const { sweptDisks: paths, unread, meshes, extrusions } = product.geometry;
-      if (!paths?.length || !paths.every(isSolidSweptDisk) || product.openings || unread || meshes?.length || extrusions.length) {
+      const paths = completeSolidSweeps(product);
+      if (!paths) {
         return { ok: false, reason: "it has no complete solid wire path to measure" };
       }
       const level = ctx.level(product);
@@ -885,6 +853,7 @@ export const RAIL_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
       const mesh = mergeImportMeshes(product.geometry.meshes);
+      if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
       const rec: RailTurnoutRecord = {
         id: asElementId(ctx.idFor(product.sourceId)),
         kind: RAIL_KIND.turnout,
@@ -919,6 +888,7 @@ export const RAIL_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
       const mesh = mergeImportMeshes(product.geometry.meshes);
+      if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
       const rec: RailOleStructureRecord = {
         id: asElementId(ctx.idFor(product.sourceId)),
         kind: RAIL_KIND.oleStructure,
