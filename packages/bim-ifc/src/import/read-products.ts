@@ -1,4 +1,4 @@
-import { IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
+import { FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
 import { parameterUnit, fromCanonical, fromSI, isUnitCode, kindsOfUnit, measure, toSI, unitAllowed, type Measure, type Quantity, type UnitCode } from "@permitzip/bim-units";
 import { isIfcGuid } from "../guid";
 import { collectSpatialLevels } from "../facility-tree";
@@ -1134,7 +1134,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       }
       continue;
     }
-    const unresolved = placed && !geo.resolvedPlacement(placementRef);
+    // An alignment can omit its placement, but a broken reference must not turn into the world origin.
+    const unresolved = placementRef?.kind !== "null" && !geo.resolvedPlacement(placementRef);
     const frame = world(placementRef);
     // A wall, column, slab or ceiling drawn as a brep that is a straight upright prism reads as that prism (a wall's, thin slots and all; hollow tubes/walls stay linked as "an outline with holes"); a beam, as a prism along its length.
     const column = entity === "IfcColumn" || entity === "IfcColumnStandardCase" || general.includes("IfcColumn");
@@ -1308,7 +1309,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
         ...(shape.meshes.length > 0 ? { meshes: shape.meshes } : {}),
         bounds: boundsOf(shape.meshWorldCorners.length ? shape.points.concat(shape.meshWorldCorners) : shape.points, shape.sweptDisks),
         ...(evidence ? { boxEvidence: evidence } : {}),
-        unread: shape.unread ?? (shape.topCut ? TOP_CUTS : shape.holed ? OUTLINE_WITH_HOLES : null),
+        unread: shape.unread ?? (shape.topCut ? TOP_CUTS : shape.footCut ? FOOT_CUTS : shape.holed ? OUTLINE_WITH_HOLES : null),
       },
       ...(semanticAlignment ? { alignment: semanticAlignment } : {}),
       placement: !unresolved ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points, shape.sweptDisks, shape.meshes) } : null,
