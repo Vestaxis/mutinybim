@@ -92,7 +92,7 @@ export interface StraightSweep {
 export function straightSweep(geometry: ImportGeometry): StraightSweep | null {
   const [only, ...rest] = geometry.extrusions;
   if (!only || rest.length > 0 || geometry.unread) return null;
-  if (len(only.along) < 1) return null;
+  if (only.skewedRectangle || len(only.along) < 1) return null;
   const sweep = (centre: ImportPoint) => ({ start: centre, end: { x: centre.x + only.along.x, y: centre.y + only.along.y, z: centre.z + only.along.z } });
   if (only.circle) return { ...sweep(only.circle.centre), section: { shape: "round", diameter: only.circle.radius * 2 }, upright: true };
   // A rectangle profile, or an outline that is one (a closed polyline, or the section of a brep read as a prism).
@@ -119,7 +119,7 @@ export function straightSweep(geometry: ImportGeometry): StraightSweep | null {
  */
 export function lyingSweep(geometry: ImportGeometry): StraightSweep | null {
   const [only, ...rest] = geometry.extrusions;
-  if (!only || rest.length > 0 || geometry.unread || only.circle) return null;
+  if (!only || rest.length > 0 || geometry.unread || only.circle || only.skewedRectangle) return null;
   const up = len(only.along);
   if (up < 1 || Math.hypot(only.along.x, only.along.y) > 0.009 * up) return null;
   const corners = only.rectangle ? only.base : rectangleCorners(only.base);
@@ -316,11 +316,12 @@ export function shortPiece(outline: readonly Vec2[], along?: Vec2): AngledEndsAx
  * straight edge) a rectangle or a four-corner piece whose ends are cut at an angle. `outline` is the footprint as
  * read; `angled` is set when an end isn't square. Null when it is none of these.
  */
-export function straightPieceAxis(outline: readonly Vec2[]): { readonly axis: PlanAxis; readonly outline: readonly Vec2[]; readonly angled: boolean; readonly stepped?: boolean } | null {
-  const plain = rectangleAxis(outline);
+export function straightPieceAxis(outline: readonly Vec2[], source?: Pick<ImportExtrusion, "skewedRectangle">): { readonly axis: PlanAxis; readonly outline: readonly Vec2[]; readonly angled: boolean; readonly stepped?: boolean } | null {
+  // A known skew still permits a mitred wall, but its drawn corners must be checked.
+  const plain = source?.skewedRectangle ? null : rectangleAxis(outline);
   if (plain) return { axis: plain, outline, angled: false };
   const corners = withoutPointsOnEdges(outline);
-  const square = rectangleAxis(corners);
+  const square = source?.skewedRectangle ? null : rectangleAxis(corners);
   if (square) return { axis: square, outline: corners, angled: false };
   const cut = angledEndsAxis(corners);
   if (cut) return { axis: cut, outline: corners, angled: true };
