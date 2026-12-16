@@ -3,6 +3,7 @@ import { asElementId, polygonAreaAndCentroid, type ElementId, type KindSolidShap
 import {
   alignment3dLengthMm,
   closedTriangleMeshVolumeM3,
+  completeSolidSweeps,
   isMeshOnlyBody,
   isSolidSweptDisk,
   mergeImportMeshes,
@@ -1076,8 +1077,8 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
     convert(product: ImportProduct, ctx: ImportRuleContext) {
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
-      const { sweptDisks: paths, unread, meshes, extrusions } = product.geometry;
-      if (!paths?.length || !paths.every(isSolidSweptDisk) || product.openings || unread || meshes?.length || extrusions.length) {
+      const paths = completeSolidSweeps(product);
+      if (!paths) {
         return { ok: false, reason: "it has no complete tendon path to measure" };
       }
       const attrs = product.properties.IfcTendon;
