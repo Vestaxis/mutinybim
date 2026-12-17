@@ -12,7 +12,7 @@ import {
   findAlignmentSpec,
   type RailAssetMetadata,
 } from "./elements";
-import { RAIL_KIND, RAIL_LINT, RAIL_PACK_ID } from "./ids";
+import { RAIL_CLASS, RAIL_KIND, RAIL_LINT, RAIL_PACK_ID } from "./ids";
 
 const ft = (mm: number): number => to(qty("length", mm, "mm"), "ft");
 const UNICLASS_RE = /^(Ac|Co|En|EF|Pr|SL|Ss|Te|PM|FI|Ro|ZZ|Ci)_[0-9]{2}(_[0-9]{2}){0,3}$/;
@@ -324,7 +324,7 @@ const cantDeficiencyRule: RuleDef = {
 
 const oleStaggerHeightRule: RuleDef = {
   id: RAIL_LINT.oleStaggerHeight,
-  version: 1,
+  version: 2,
   pack: RAIL_PACK_ID,
   severity: "error",
   title: "OLE contact wire height and stagger envelope",
@@ -333,12 +333,17 @@ const oleStaggerHeightRule: RuleDef = {
   run(ctx, el): void {
     const units = unitSystemOf(ctx.model);
     const rec = decodeRailOleWire(el);
-    if (!rec) return;
+    if (!rec || rec.classId === RAIL_CLASS.oleCatenaryWire) return;
     const w = rec.railWire;
+    const p0 = w.paths[0]?.pointsMm[0] ?? { x: 0, y: 0, z: w.contactHeightMm ?? 0 };
+    if (w.contactHeightMm === undefined || w.staggerMm === undefined) {
+      emitPoint(ctx, el, RAIL_LINT.oleStaggerHeight, "warning", p0.x, p0.y, p0.z,
+        `Cannot verify contact height and stagger for OLE span "${w.name}" without track-relative measurements.`);
+      return;
+    }
     const maxStagger = w.maxStaggerMm ?? 300;
     const minH = w.minContactHeightMm ?? 4700;
     const maxH = w.maxContactHeightMm ?? 5800;
-    const p0 = w.paths[0]?.pointsMm[0] ?? { x: 0, y: 0, z: w.contactHeightMm };
     if (Math.abs(w.staggerMm) > maxStagger) {
       emitPoint(
         ctx,

@@ -22,6 +22,7 @@ import {
   type SweptDiskPath,
 } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
+import { wireSettings } from "./wire-settings";
 import {
   buildKinematicGaugePolygon,
   decodeRailSignalingAsset,
@@ -124,13 +125,13 @@ const createOleWireSpanSchema = z
     alignmentId: z.string().trim().min(1),
     startDistanceMm: z.number().finite().min(0),
     endDistanceMm: z.number().finite().positive(),
-    contactHeightMm: z.number().finite().min(3500).max(7000).default(5080),
-    systemHeightMm: z.number().finite().min(600).max(2400).default(1400),
-    staggerMm: z.number().finite().min(0).max(600).default(200),
-    maxStaggerMm: z.number().finite().min(50).max(500).default(300),
-    minContactHeightMm: z.number().finite().positive().default(4700),
-    maxContactHeightMm: z.number().finite().positive().default(5800),
-    mastSpacingMm: z.number().finite().min(15_000).max(80_000).default(50_000),
+    contactHeightMm: wireSettings.shape.contactHeightMm.default(5080),
+    systemHeightMm: wireSettings.shape.systemHeightMm.default(1400),
+    staggerMm: wireSettings.shape.staggerMm.default(200),
+    maxStaggerMm: wireSettings.shape.maxStaggerMm.default(300),
+    minContactHeightMm: wireSettings.shape.minContactHeightMm.default(4700),
+    maxContactHeightMm: wireSettings.shape.maxContactHeightMm.default(5800),
+    mastSpacingMm: wireSettings.shape.mastSpacingMm.default(50_000),
     dropperSpacingMm: z.number().finite().min(3000).max(15_000).default(9000),
     catenarySagMm: z.number().finite().min(0).max(800).default(250),
     contactWireDiameterMm: z.number().finite().min(8).max(25).default(14),
@@ -428,6 +429,7 @@ function execCreateOleWireSpan(model: ModelState, command: PackCommand): Execute
   if (!parsed.success) refuse("invalid_value", `Invalid ${RAIL_COMMAND.createOleWireSpan}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
   const d = parsed.data;
   if (d.endDistanceMm <= d.startDistanceMm) refuse("invalid_value", "endDistanceMm must exceed startDistanceMm.");
+  if (d.minContactHeightMm > d.maxContactHeightMm) refuse("invalid_value", "Minimum contact height exceeds maximum.");
 
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);

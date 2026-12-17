@@ -527,6 +527,60 @@ describe("Rail geometry, quantities and placement", () => {
     facility: { kind: "railway" }, timeStamp: "2026-12-11T10:00:00Z" }).text;
   const opts = { sourceId: "t", label: "track", referenceId: "rt", sourceKey: "t", disciplines: ["structural", "civil", "electrical"] };
 
+  const wireCommand = {
+    ...span, type: RAIL_COMMAND.createOleWireSpan, id: "wire", name: "Span",
+    systemHeightMm: 1250, mastSpacingMm: 40_000, minContactHeightMm: 4800, maxContactHeightMm: 5700, maxStaggerMm: 250,
+  };
+  const wireFindings = (model: ModelState) => runPackLint(model, packs).filter(f => f.rule === RAIL_LINT.oleStaggerHeight);
+  function importWires(text: string) {
+    const result = importIfc(text, { ...opts, model: makeBaseModel() });
+    const landed = withUpgradePolicy(() => true, () => landImport(makeBaseModel(), result.records));
+    expect(landed.dropped).toEqual([]);
+    return landed.model;
+  }
+
+  it.each([[5080, 0, 0], [4200, 0, 1], [5080, 420, 1], [4750, 0, 1], [5750, 0, 1], [5080, 270, 1]])(
+    "preserves OLE checks through two IFC cycles at height %i and stagger %i", (contactHeightMm, staggerMm, count) => {
+      withPackSet(packs, () => {
+        let model = exec(line(Math.PI / 4, 0.02), { ...wireCommand, contactHeightMm, staggerMm });
+        expect(wireFindings(model)).toHaveLength(count);
+        for (let i = 0; i < 2; i++) {
+          model = importWires(file(model));
+          const wire = Object.values(model.elements).find(r => "railWire" in r) as unknown as RailOleWireRecord;
+          expect(wire.railWire).toMatchObject({
+            contactHeightMm, staggerMm, minContactHeightMm: 4800, maxContactHeightMm: 5700, maxStaggerMm: 250,
+            systemHeightMm: 1250, mastSpacingMm: 40_000,
+          });
+          expect(wireFindings(model)).toHaveLength(count);
+        }
+      });
+    },
+  );
+
+  it("reports an unverified external contact wire without claiming a nominal height or checking a messenger", () => {
+    withPackSet(packs, () => {
+      const model = importWires(mixedWiresIfc("IFCRAILWAY"));
+      expect(buildRailSummary(model.elements).totalOleWireLengthM).toBe(20);
+      expect(wireFindings(model)).toMatchObject([{ severity: "warning", message: expect.stringMatching(/cannot verify/i) }]);
+      const wire = Object.values(model.elements).find(r => "railWire" in r) as unknown as RailOleWireRecord;
+      expect(wire.railWire.contactHeightMm).toBeUndefined();
+      expect(wire.railWire.staggerMm).toBeUndefined();
+    });
+  });
+
+  it("keeps a wire linked when its stated contact settings are incomplete or inconsistent", () => {
+    withPackSet(packs, () => {
+      expect(() => exec(line(), { ...wireCommand, minContactHeightMm: 6200 })).toThrow(/Minimum contact height/);
+      const text = file(exec(line(), wireCommand));
+      expect(text).toContain("rail.contact_height_mm");
+      const reversedLimits = text.replace(/'rail\.min_contact_height_mm'[^;]*/, property => property.replace("4800.", "6200."));
+      for (const bad of [text.replace("rail.contact_height_mm", "missing"), reversedLimits]) {
+        expect(bad).not.toBe(text);
+        expect(buildRailSummary(importWires(bad).elements).oleWireSpanCount).toBe(0);
+      }
+    });
+  });
+
   it("refuses to overwrite a level, an alignment or a previous mast", () => {
     withPackSet(packs, () => {
       const model = exec(line(), mast);

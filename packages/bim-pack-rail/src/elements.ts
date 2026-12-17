@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readWireSettings, wireParameters } from "./wire-settings";
 import {
   aabbOf,
   asElementId,
@@ -230,13 +231,13 @@ export interface RailOleWireSpec {
   readonly alignmentId?: string;
   readonly startDistanceMm: number;
   readonly endDistanceMm: number;
-  readonly contactHeightMm: number;
-  readonly systemHeightMm: number;
-  readonly staggerMm: number;
+  readonly contactHeightMm?: number;
+  readonly systemHeightMm?: number;
+  readonly staggerMm?: number;
   readonly maxStaggerMm?: number;
   readonly minContactHeightMm?: number;
   readonly maxContactHeightMm?: number;
-  readonly mastSpacingMm: number;
+  readonly mastSpacingMm?: number;
   readonly dropperSpacingMm?: number;
   readonly catenarySagMm?: number;
   readonly contactWireDiameterMm?: number;
@@ -603,6 +604,10 @@ export const RAIL_ELEMENT_KINDS: readonly ElementKindItem[] = [
       return r ? oleWireSolidShape(r) : null;
     },
     tagText: (el) => decodeRailOleWire(el)?.railWire.name ?? null,
+    ifcParameters: (el) => {
+      const wire = decodeRailOleWire(el)?.railWire;
+      return wire ? wireParameters(wire) : null;
+    },
   },
   {
     kind: RAIL_KIND.signalingAsset,
@@ -804,6 +809,8 @@ function makeOleWireImportRule(classId: string, label: string): ImportRuleDef {
       }
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
+      const settings = readWireSettings(product.properties.MutinyBIM_Parameters);
+      if (!settings) return { ok: false, reason: "its contact wire settings are incomplete or inconsistent" };
       const runs = importedWireRuns(paths);
       // Without alignment stations, estimate the span in plan. Sag adds wire, not station length.
       const spanMm = runs.reduce((max, path) => {
@@ -825,10 +832,7 @@ function makeOleWireImportRule(classId: string, label: string): ImportRuleDef {
           name: product.name ?? product.entity,
           startDistanceMm: 0,
           endDistanceMm: spanMm,
-          contactHeightMm: 5080,
-          systemHeightMm: 1400,
-          staggerMm: 0,
-          mastSpacingMm: 50_000,
+          ...settings,
           wireLengthM: lenM,
           paths,
         },
