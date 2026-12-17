@@ -1690,6 +1690,89 @@ export interface CostReport {
   readonly scope: CostReportScope; readonly lines: readonly CostReportLine[];
 }
 export interface PinnedCostReport { readonly report: CostReport; readonly digest: string }
+export interface FundingSourceRow { readonly id: string; readonly revision: string; readonly digest: string; readonly sourceLine: string }
+export interface FundingAssignment {
+  readonly sourceLine: string; readonly workBreakdown: readonly string[]; readonly fundingScope: string | null;
+  readonly eligibility: "declared_eligible" | "declared_ineligible" | "unreviewed"; readonly evidence: FundingSourceRow | null;
+  readonly basis: { readonly kind: "model"; readonly key: string; readonly objects: readonly { readonly id: string; readonly version: number }[] }
+    | { readonly kind: "procurement"; readonly itemKey: string };
+  readonly boundary?: { readonly id: string; readonly source: FundingSourceRow; readonly axis: "x" | "y"; readonly coordinateMm: number };
+}
+export interface FundingMap {
+  readonly format: "mutiny-funding-map/v1"; readonly estimateDigest: string;
+  /** Match the system used by cost.takeoff. Omit for each object's first classification. */
+  readonly classificationSystem?: string;
+  readonly model: { readonly id: string; readonly revision: number }; readonly assignments: readonly FundingAssignment[];
+}
+export interface PinnedFundingMap { readonly map: FundingMap; readonly digest: string }
+export type FundingReviewRow = Pick<CostReportLine, "sourceLine" | "category" | "line" | "amount"> & (
+  | { readonly mode: "unclassified"; readonly declared: null; readonly quantity: null; readonly boundary: null }
+  | { readonly mode: "procurement"; readonly itemKey: string; readonly declared: Omit<FundingAssignment, "basis" | "boundary">;
+      readonly quantity: null; readonly boundary: null }
+  | { readonly mode: "model"; readonly declared: Omit<FundingAssignment, "basis" | "boundary">;
+      readonly quantity: { readonly key: string; readonly kind: string; readonly unit: string; readonly value: number;
+        readonly contributors: readonly { readonly id: string; readonly version: number; readonly value: number }[] } | null;
+      readonly boundary: (NonNullable<FundingAssignment["boundary"]> & {
+        readonly status: "split_review" | "unavailable" | "no_crossing_in_bounds";
+        readonly crossingObjects: readonly string[]; readonly unavailableObjects: readonly string[];
+        readonly lowerObjects: readonly string[]; readonly upperObjects: readonly string[];
+      }) | null }
+);
+export interface FundingReview {
+  readonly format: "mutiny-funding-review/v1"; readonly receiptId: string;
+  readonly model: FundingMap["model"]; readonly classificationSystem?: string; readonly fundingMapDigest: string;
+  readonly estimate: SourceDocumentPin & { readonly scope: CostReportScope };
+  readonly rows: readonly FundingReviewRow[];
+  readonly counts: { readonly unclassified: number; readonly procurementOnly: number; readonly splitReview: number };
+  readonly declaredEstimateTotals: Readonly<Record<"declared_eligible" | "declared_ineligible" | "unreviewed" | "unclassified", MoneyAmount>>;
+  readonly budgetComparison: null | {
+    readonly budget: { readonly id: string; readonly revision: string; readonly digest: string };
+    readonly overall: CostRollup;
+    readonly lines: readonly { readonly category: string; readonly line: string; readonly status: CostLineComparison["status"];
+      readonly budget: CostReportLine | null; readonly detailedAmount: MoneyAmount | null; readonly difference: MoneyAmount | null;
+      readonly detailRows: readonly { readonly sourceLine: string; readonly classification: keyof FundingReview["declaredEstimateTotals"] }[];
+      readonly classifications: readonly (keyof FundingReview["declaredEstimateTotals"])[] }[];
+  };
+  readonly limitations: readonly string[];
+}
+export interface ProcurementSourceRow { readonly id: string; readonly revision: string; readonly digest: string; readonly sourceLine: string }
+export type ProcurementDate = { readonly timing: "planned"; readonly date: string }
+  | { readonly timing: "estimated_window"; readonly earliest: string; readonly latest: string } | { readonly timing: "not_scheduled" };
+export interface ProcuredQuantity { readonly value: number; readonly unit: "each" | "assembly" | "lot" | "m" | "m2" | "m3" | "kg"; readonly source: ProcurementSourceRow }
+export interface ProcurementPhase { readonly id: string; readonly firstDate: string; readonly lastDate: string; readonly source: ProcurementSourceRow }
+export type ProcurementPhaseStanding = "no_phase" | "no_dated_event" | "inside_phase" | "outside_phase" | "crosses_phase_boundary";
+export interface ProcurementEntry {
+  readonly itemKey: string; readonly name: string; readonly category: string; readonly budgetLine: string; readonly estimateLine: string;
+  readonly source: ProcurementSourceRow; readonly exclusionReason: string; readonly quantity?: ProcuredQuantity; readonly phaseId?: string;
+  readonly plannedEvent: { readonly eventId: string; readonly sourceLine: string; readonly description: string; readonly date: ProcurementDate };
+}
+export interface ProcurementPlan {
+  readonly format: "mutiny-procurement-plan/v1"; readonly id: string; readonly revision: string; readonly priorReceiptId: string | null;
+  readonly budgetDigest: string; readonly estimateDigest: string; readonly schedule: Omit<ProcurementSourceRow, "sourceLine">;
+  readonly entries: readonly ProcurementEntry[]; readonly phases?: readonly ProcurementPhase[];
+}
+export interface PinnedProcurementPlan { readonly plan: ProcurementPlan; readonly digest: string }
+export interface ProcurementLedger {
+  readonly format: "mutiny-procurement-ledger/v1"; readonly receiptId: string; readonly priorReceiptId: string | null;
+  readonly scope: CostReportScope; readonly plan: SourceDocumentPin; readonly schedule: SourceDocumentPin;
+  readonly sources: { readonly budget: SourceDocumentPin; readonly estimate: SourceDocumentPin };
+  readonly identity: readonly { readonly itemKey: string; readonly category: string; readonly budgetLine: string;
+    readonly eventId: string; readonly phaseId?: string; readonly omitted: boolean }[];
+  readonly rows: readonly { readonly itemKey: string; readonly name: string; readonly scope: { readonly geometry: false; readonly design: false; readonly sheets: false; readonly reason: string };
+    readonly source: ProcurementSourceRow; readonly budget: Pick<CostReportLine, "category" | "line" | "sourceLine" | "amount">;
+    readonly estimate: Pick<CostReportLine, "sourceLine" | "amount">;
+    readonly event: ProcurementEntry["plannedEvent"]; readonly purchasedQuantity: ProcuredQuantity | null;
+    readonly phase: ProcurementPhase | null; readonly phaseStanding: ProcurementPhaseStanding; readonly standing: "new" | "retained" | "restored" }[];
+  readonly omitted: readonly string[]; readonly limits: readonly string[];
+}
+export interface ProcurementScopeSet {
+  readonly format: "mutiny-procurement-scope-set/v1"; readonly receiptId: string;
+  readonly limits: readonly string[];
+  readonly partitions: readonly { readonly partition: string; readonly receiptId: string; readonly scope: CostReportScope;
+    readonly items: readonly { readonly identity: { readonly projectId: string; readonly scopeId: string; readonly itemKey: string };
+      readonly eventId: string; readonly exclusion: ProcurementLedger["rows"][number]["scope"];
+      readonly purchasedQuantity: ProcuredQuantity | null; readonly phaseStanding: ProcurementPhaseStanding }[] }[];
+}
 export type CostComparisonStatus = "match" | "within_rounding" | "material_difference";
 export interface CostLineComparison {
   readonly category: string; readonly line: string; readonly status: CostComparisonStatus | "missing_budget" | "missing_estimate";
@@ -1709,6 +1792,41 @@ export type DeliverableKind = "sheet" | "calculation" | "report" | "editable";
 export type DeliverableStatus = "missing" | "waived" | "received" | "reviewed" | "signed";
 export type DeliverableTarget = "received" | "reviewed" | "signed";
 export interface DeliverableScope { readonly phase: string; readonly discipline: string; readonly deliverable: string }
+export interface PhaseParty { readonly organizationId: string; readonly role: string }
+export interface PhaseWaiverWindow { readonly decisionRef: string; readonly expiresAt: string; readonly artifact: DeliverableArtifact | null }
+export interface PhaseDeliverable extends DeliverableScope {
+  readonly owner?: PhaseParty; readonly allowWaiver?: boolean; readonly waiverWindow?: PhaseWaiverWindow;
+}
+export interface ReadinessPhase {
+  readonly id: string; readonly label: string;
+  readonly deliverables: readonly PhaseDeliverable[];
+  readonly prerequisites?: readonly { readonly phaseId: string; readonly recipient?: PhaseParty }[];
+  readonly freezeBy?: readonly PhaseParty[];
+}
+export interface PhaseReadinessPlan { readonly id: string; readonly version: string; readonly phases: readonly ReadinessPhase[] }
+export interface PhaseFreezeReceipt {
+  readonly phaseId: string; readonly party: PhaseParty; readonly basisDigest: string; readonly receiptRef: string;
+}
+export interface PhaseHandoffReceipt {
+  readonly fromPhaseId: string; readonly toPhaseId: string; readonly recipient: PhaseParty;
+  readonly basisDigest: string; readonly receiptRef: string;
+}
+export interface PhaseReadinessEvidence {
+  readonly asOf?: string; readonly freezes?: readonly PhaseFreezeReceipt[]; readonly handoffs?: readonly PhaseHandoffReceipt[];
+}
+export type PhaseBlocker =
+  | { readonly kind: "missing-deliverable" | "review-deliverable" | "sign-deliverable" | "waiver-not-permitted" | "waiver-clock-required" | "waiver-expired" | "waiver-stale"; readonly scope: DeliverableScope; readonly owner?: PhaseParty }
+  | { readonly kind: "blocked-prerequisite"; readonly phaseId: string }
+  | { readonly kind: "missing-handoff" | "stale-handoff"; readonly phaseId: string; readonly party: PhaseParty }
+  | { readonly kind: "missing-freeze" | "stale-freeze"; readonly party: PhaseParty };
+export interface PhaseReadinessRow {
+  readonly id: string; readonly label: string; readonly state: "blocked" | "ready"; readonly basisDigest: string | null;
+  readonly blockers: readonly PhaseBlocker[]; readonly freezeReceiptRefs: readonly string[]; readonly handoffReceiptRefs: readonly string[];
+}
+export interface PhaseReadinessReport {
+  readonly modelId: string; readonly modelRevision: number; readonly planId: string; readonly planVersion: string;
+  readonly rows: readonly PhaseReadinessRow[]; readonly readyPhaseIds: readonly string[];
+}
 export interface DeliverableRequirement {
   readonly id: string; readonly label: string; readonly kind: DeliverableKind; readonly requiredStanding: DeliverableTarget; readonly sheetId?: string;
 }
@@ -1737,7 +1855,213 @@ export interface DeliverableMatrix {
   readonly rows: readonly DeliverableRow[]; readonly counts: Readonly<Record<DeliverableStatus, number>>;
   readonly outstanding: readonly DeliverableScope[]; readonly approvalsChecked: boolean;
 }
+export interface HandoffSnapshot { readonly modelId: string; readonly revision: number }
+export interface HandoffSourcePin { readonly underlayId: string; readonly digest: string; readonly locator: string }
+export interface HandoffSourceReceipt extends HandoffSourcePin { readonly status: "pinned" | "stale" | "missing" | "unverified"; readonly page?: number }
+export interface HandoffValue<K extends string = string> { readonly kind: K; readonly value: number; readonly unit: string }
+type PowerScenarioRole = "pv_string" | "inverter" | "storage" | "generator" | "transfer" | "grid" | "load";
+type PowerScenarioMode = "normal" | "backup" | "island";
+interface PowerScenarioPort { readonly id: string; readonly side: "ac" | "dc"; readonly direction: "input" | "output" | "both" }
+export interface PowerScenarioDevice {
+  readonly id: string; readonly role: PowerScenarioRole; readonly source: HandoffSourcePin; readonly partId?: string;
+  readonly ports: readonly (PowerScenarioPort & { readonly nativeConnector?: string })[];
+  readonly continuousPower?: Measure; readonly usableStorage?: Measure;
+  readonly roof?: { readonly id: string; readonly moduleArea: Measure; readonly conditions: string; readonly source: HandoffSourcePin };
+}
+export interface PowerScenarioConnection {
+  readonly id: string; readonly from: { readonly device: string; readonly port: string }; readonly to: { readonly device: string; readonly port: string };
+  readonly activeIn: readonly PowerScenarioMode[]; readonly source: HandoffSourcePin;
+}
+export interface PowerScenarioSpec {
+  readonly expected?: HandoffSnapshot; readonly devices: readonly PowerScenarioDevice[]; readonly connections: readonly PowerScenarioConnection[];
+  readonly energy?: { readonly name: string; readonly year: number; readonly source: HandoffSourcePin;
+    readonly months: readonly { readonly month: number; readonly production?: Measure; readonly consumption?: Measure }[] };
+}
+export interface PowerScenarioReport {
+  readonly schema: "onsite-power-scenario/1"; readonly purpose: "scenario_evidence_only"; readonly snapshot: HandoffSnapshot;
+  readonly devices: readonly { readonly id: string; readonly role: PowerScenarioRole; readonly partId: string | null;
+    readonly partState: "read" | "missing" | "reference_only"; readonly source: HandoffSourceReceipt;
+    readonly ports: readonly (PowerScenarioPort & { readonly native: "read" | "missing" | "not_claimed" })[];
+    readonly continuousPower: HandoffValue<"power_real"> | null; readonly usableStorage: HandoffValue<"energy"> | null;
+    readonly roof: { readonly id: string; readonly moduleArea: HandoffValue<"area"> | null; readonly conditions: string; readonly source: HandoffSourceReceipt } | null;
+    readonly unresolved: readonly string[] }[];
+  readonly connections: readonly (Omit<PowerScenarioConnection, "source"> & { readonly source: HandoffSourceReceipt;
+    readonly state: "referenced" | "unresolved"; readonly unresolved: readonly string[] })[];
+  readonly modes: readonly { readonly mode: PowerScenarioMode; readonly referencedConnectionIds: readonly string[]; readonly unresolvedConnectionIds: readonly string[] }[];
+  readonly energy: { readonly name: string; readonly year: number; readonly source: HandoffSourceReceipt; readonly purpose: "supplied_assumptions";
+    readonly months: readonly { readonly month: number; readonly production: HandoffValue<"energy"> | null; readonly consumption: HandoffValue<"energy"> | null }[];
+    readonly missingProductionMonths: readonly number[]; readonly missingConsumptionMonths: readonly number[] } | null;
+}
+interface NamedPowerPort { readonly id: string; readonly at: PowerScenarioConnection["from"] }
+export interface DeclaredPowerTransfer {
+  readonly id: string; readonly device: string; readonly inputPort: string; readonly outputPort: string; readonly source: HandoffSourcePin;
+}
+export interface DeclaredPowerVariant {
+  readonly id: string; readonly mode: PowerScenarioMode; readonly connections: readonly PowerScenarioConnection[];
+  readonly transfers: readonly DeclaredPowerTransfer[];
+  readonly loads: readonly { readonly loadId: string; readonly permittedSourceIds: readonly string[] }[];
+}
+export interface PowerVariantComparisonSpec {
+  readonly expected?: HandoffSnapshot; readonly devices: readonly PowerScenarioDevice[];
+  readonly sources: readonly NamedPowerPort[]; readonly loads: readonly NamedPowerPort[];
+  readonly variants: readonly [DeclaredPowerVariant, DeclaredPowerVariant];
+}
+interface PowerPathStep { readonly kind: "connection" | "transfer"; readonly id: string }
+interface PowerPathWitness {
+  readonly sourceId: string; readonly steps: readonly PowerPathStep[];
+  readonly blocked: readonly (PowerPathStep & { readonly reason: string })[];
+}
+interface PowerPathOutcome {
+  readonly variantId: string; readonly mode: PowerScenarioMode;
+  readonly status: "permitted_path_declared" | "prohibited_path_declared" | "path_unresolved" | "no_declared_path";
+  readonly permitted: PowerPathWitness | null; readonly prohibited: PowerPathWitness | null; readonly unresolved: PowerPathWitness | null;
+}
+export interface PowerVariantComparison {
+  readonly schema: "declared-power-variants/1"; readonly purpose: "declared_topology_only"; readonly snapshot: HandoffSnapshot;
+  readonly loads: readonly { readonly loadId: string; readonly before: PowerPathOutcome; readonly after: PowerPathOutcome }[];
+}
+export interface MaterialFlowAlternativesSpec {
+  readonly expected?: HandoffSnapshot; readonly zones: readonly MaterialFlowZone[];
+  readonly direction: { readonly from: string; readonly to: string }; readonly corridorZoneId: string;
+  readonly assumption: string; readonly minimumEdgeMargin: Measure;
+  readonly alternatives: readonly [{ readonly id: string; readonly path: MaterialFlowRoute["path"] }, { readonly id: string; readonly path: MaterialFlowRoute["path"] }];
+}
+export interface MaterialFlowAlternativesReview {
+  readonly schema: "material-flow-alternatives/1"; readonly purpose: "directed_plan_geometry_only"; readonly snapshot: HandoffSnapshot;
+  readonly direction: MaterialFlowAlternativesSpec["direction"]; readonly corridorZoneId: string;
+  readonly assumption: string; readonly minimumEdgeMargin: HandoffValue<"length">;
+  readonly alternatives: readonly { readonly id: string; readonly state: "meets_edge_margin" | "below_edge_margin" | "contacts_or_exits_boundary" | "directed_endpoints_unresolved" | "corridor_unread";
+    readonly declaredPlanLength: HandoffValue<"length">; readonly minimumObservedMargin: HandoffValue<"length"> | null;
+    readonly closest: { readonly leg: number; readonly boundary: "outline" | "hole"; readonly edge: number; readonly hole?: number } | null }[];
+}
+export type ComponentMetric = "heating_output" | "cooling_output" | "real_power_input" | "air_delivery" | "liquid_delivery" | "pressure_drop" | "overall_length" | "overall_width" | "overall_height" | "dry_mass";
+export interface CatalogMeasure { readonly unit: string; readonly value: number }
+export interface ComponentInstallation {
+  readonly environment: "interior" | "exterior" | "sheltered_exterior";
+  readonly orientation: "horizontal" | "vertical";
+  readonly mounting: "freestanding" | "surface_mounted" | "suspended" | "inline";
+}
+export interface CatalogBounds { readonly lower: CatalogMeasure; readonly upper: CatalogMeasure }
+export interface ComponentConditions {
+  readonly mode: "heating" | "cooling" | "delivery" | "standby" | "dimensions";
+  readonly ambient: CatalogMeasure | null; readonly inletTemperature: CatalogMeasure | null; readonly pressure: CatalogMeasure | null;
+  readonly installation?: ComponentInstallation;
+}
+export interface ComponentRange { readonly unit: string; readonly minimum: number | null; readonly typical: number | null; readonly maximum: number | null }
+export interface ComponentRating {
+  readonly id: string; readonly metric: ComponentMetric; readonly basis: "nameplate" | "design" | "test";
+  readonly conditions: ComponentConditions; readonly range: ComponentRange;
+  readonly testedExtent?: { readonly ambient?: CatalogBounds; readonly inletTemperature?: CatalogBounds; readonly pressure?: CatalogBounds };
+  readonly uncertainty?: CatalogMeasure;
+  readonly source: { readonly id: string; readonly revision: string; readonly digest: string; readonly sourceLine: string };
+}
+export interface ComponentCatalog {
+  readonly format: "mutiny-component-catalog/v1"; readonly id: string; readonly revision: string;
+  readonly variants: readonly { readonly id: string; readonly componentId: string; readonly modelVariant: string;
+    readonly family: "air_treatment" | "heat_provider" | "circulation" | "storage" | "other"; readonly ratings: readonly ComponentRating[] }[];
+}
+export interface PinnedComponentCatalog { readonly catalog: ComponentCatalog; readonly digest: string }
+export interface ComponentRatingQuery { readonly variantId: string; readonly metrics: readonly ComponentMetric[];
+  readonly purpose: "design_comparison" | "nameplate_lookup"; readonly conditions: ComponentConditions }
+/** Normalized coordinates in a rating receipt. Catalog inputs keep their supplied units. */
+export interface ComponentSample {
+  readonly mode: ComponentConditions["mode"]; readonly installation: ComponentInstallation | null;
+  readonly ambientK: number | null; readonly inletK: number | null; readonly pressurePa: number | null;
+}
+export interface ComponentExtentBounds { readonly lower: number; readonly upper: number }
+export interface ComponentTestedExtent {
+  readonly ambientK: ComponentExtentBounds | null; readonly inletK: ComponentExtentBounds | null;
+  readonly pressurePa: ComponentExtentBounds | null;
+}
+export type ComponentResultUnit = "kW" | "m3/s" | "L/s" | "Pa" | "mm" | "kg";
+export interface ComponentResultRange extends ComponentRange { readonly unit: ComponentResultUnit }
+export interface ComponentResultEvidence {
+  readonly id: string; readonly source: ComponentRating["source"]; readonly range: ComponentResultRange;
+  readonly uncertainty: { readonly value: number; readonly unit: ComponentResultUnit } | null;
+  readonly extent: ComponentTestedExtent | null;
+}
+export interface ComponentRatingReview {
+  readonly format: "mutiny-component-rating-review/v1"; readonly receiptId: string;
+  readonly catalog: { readonly id: string; readonly revision: string; readonly digest: string };
+  readonly variant: Omit<ComponentCatalog["variants"][number], "ratings">;
+  readonly purpose: ComponentRatingQuery["purpose"]; readonly conditions: ComponentSample;
+  readonly limits: readonly string[];
+  readonly fields: readonly { readonly metric: ComponentMetric; readonly status: string;
+    readonly range: ComponentResultRange | null; readonly otherConditions: number;
+    readonly evidence: readonly (ComponentResultEvidence & { readonly basis: ComponentRating["basis"] })[];
+    readonly coverage: readonly (ComponentResultEvidence & { readonly match: "inside" | "outside"; readonly sample: ComponentSample })[];
+  }[];
+}
 export interface PlanPoint { readonly x: Measure; readonly y: Measure }
+export interface CampusFootprintReview {
+  readonly datumLevelId: string;
+  readonly sources: readonly { readonly buildingId: string; readonly buildingType: string; readonly slabId: string }[];
+}
+export interface CampusFootprint {
+  readonly buildingId: string;
+  readonly buildingType: string;
+  readonly bounds: { readonly min: PlanPoint; readonly max: PlanPoint };
+  readonly thickness: Measure;
+}
+export interface CampusScaffold {
+  readonly datumLevelId: string;
+  readonly footprints: readonly CampusFootprint[];
+  readonly stage?: { readonly modelId: string; readonly revision: number };
+}
+export type CampusFootprintReviewResult =
+  | { readonly state: "refused"; readonly reason: string; readonly ids: readonly string[] }
+  | { readonly state: "reviewed"; readonly source: { readonly modelId: string; readonly revision: number };
+    readonly datumLevelId: string; readonly elevation: Measure; readonly footprints: readonly (CampusFootprint & {
+      readonly slabId: string; readonly nativeLevelId: string; readonly buildingStoreyKey: string })[] };
+export type CampusScaffoldResult =
+  | { readonly state: "refused"; readonly reason: string; readonly ids: readonly string[] }
+  | { readonly state: "reviewed" | "staged" | "already_present"; readonly snapshot: { readonly modelId: string; readonly revision: number };
+    readonly datumLevelId: string; readonly buildings: readonly { readonly buildingId: string; readonly buildingType: string;
+      readonly levelId: string; readonly slabId: string }[] };
+export interface CampusDisciplineHandoff {
+  readonly datumLevelId: string;
+  readonly expected?: { readonly modelId: string; readonly revision: number };
+  readonly buildings: readonly { readonly buildingId: string; readonly buildingType: string; readonly slabId: string;
+    readonly levelIds: readonly string[]; readonly spaceIds: readonly string[]; readonly structureIds: readonly string[];
+    readonly equipmentIds: readonly string[]; readonly zoneIds: readonly string[];
+    readonly systems: readonly { readonly systemId: string; readonly memberIds: readonly string[] }[] }[];
+}
+export interface CampusMemberCheck {
+  readonly id: string; readonly levelId?: string;
+  readonly state: "in_scope" | "unread" | "unsupported" | "other_level" | "outside_footprint" | "other_system" | "dependency_not_checked";
+}
+export interface CampusZoneCheck extends CampusMemberCheck { readonly spaceIds?: readonly string[]; readonly servingEquipmentId?: string }
+export type CampusDisciplineHandoffResult = { readonly state: "not_checked"; readonly reason: string } |
+  { readonly state: "reviewed"; readonly scope: "selected_native_plan_anchors"; readonly source: { readonly modelId: string; readonly revision: number };
+    readonly buildings: readonly { readonly buildingId: string; readonly buildingType: string; readonly footprintId: string;
+      readonly levels: readonly { readonly id: string; readonly storeyKey: string }[];
+      readonly spaces: readonly CampusMemberCheck[]; readonly structure: readonly CampusMemberCheck[];
+      readonly equipment: readonly CampusMemberCheck[]; readonly zones: readonly CampusZoneCheck[];
+      readonly systems: readonly { readonly systemId: string; readonly state: "in_scope" | "partial" | "unread" | "unsupported";
+        readonly domain?: string; readonly systemKind?: string; readonly use?: "coordination_only" | "native_route_only"; readonly members: readonly CampusMemberCheck[] }[];
+      readonly thermalBasis: "named_zone_relationships" | "not_established" }[] };
+export interface HandoffSnapshot { readonly modelId: string; readonly revision: number }
+export interface HandoffValue<K extends string = string> { readonly kind: K; readonly value: number; readonly unit: string }
+type MaterialReportLength = { readonly kind: "length"; readonly value: number; readonly unit: string };
+type MaterialReportPoint = { readonly x: MaterialReportLength; readonly y: MaterialReportLength };
+type MaterialChange = "changed" | "unchanged" | "unresolved";
+type MaterialService = { readonly connector: string; readonly kind: "run" | "service"; readonly elementId: string };
+export interface MaterialFlowZone { readonly id: string; readonly role: "receiving" | "storage" | "processing" | "dispatch"; readonly spaceId: string; readonly label: string }
+export interface MaterialFlowRoute { readonly id: string; readonly from: string; readonly to: string; readonly path: readonly PlanPoint[]; readonly requiresSharedBoundary?: boolean }
+export interface MaterialFlowEquipment { readonly partId: string; readonly zoneId: string; readonly expectedConnections?: readonly MaterialService[] }
+export interface MaterialFlowFootprints { readonly schema: "material-flow-footprints/1"; readonly snapshot: HandoffSnapshot; readonly layoutFingerprint: string;
+  readonly zones: readonly { readonly id: string; readonly stamp: string | null }[]; readonly equipment: readonly { readonly id: string; readonly stamp: string | null }[] }
+export interface MaterialFlowSpec { readonly expected?: HandoffSnapshot; readonly zones: readonly MaterialFlowZone[]; readonly routes: readonly MaterialFlowRoute[];
+  readonly equipment: readonly MaterialFlowEquipment[]; readonly previous?: MaterialFlowFootprints }
+export interface MaterialFlowReport { readonly schema: "material-flow-layout/1"; readonly purpose: "layout_coordination_only"; readonly snapshot: HandoffSnapshot;
+  readonly zones: readonly (MaterialFlowZone & { readonly state: "read" | "unresolved"; readonly levelId: string | null;
+    readonly regions: readonly { readonly outline: readonly MaterialReportPoint[]; readonly holes: readonly (readonly MaterialReportPoint[])[] }[]; readonly changed: MaterialChange | null })[];
+  readonly routes: readonly { readonly id: string; readonly from: string; readonly to: string; readonly state: "endpoints_in_named_zones" | "endpoint_outside_zone" | "different_levels" | "required_boundary_missing" | "unresolved";
+    readonly sharedBoundary: boolean | null; readonly path: readonly MaterialReportPoint[]; readonly declaredPlanLength: MaterialReportLength; readonly reviewBecauseZonesChanged: readonly string[] }[];
+  readonly equipment: readonly { readonly partId: string; readonly zoneId: string; readonly footprint: readonly MaterialReportPoint[]; readonly levelId: string | null;
+    readonly location: "within_named_zone" | "not_within_named_zone" | "other_level" | "unresolved"; readonly changed: MaterialChange | null; readonly reviewBecauseZoneChanged: boolean;
+    readonly services: readonly (MaterialService & { readonly state: "matched" | "connection_differs" | "not_connected" | "unresolved" })[] }[];
+  readonly comparison: { readonly state: "not_requested" | "compared_supplied_receipt" | "receipt_mismatch"; readonly previous: HandoffSnapshot | null }; readonly footprints: MaterialFlowFootprints }
 export interface FloorRoomCoverageExclusion { readonly roomId: string; readonly code: "missing" | "unsupported" | "open" | "other_level" | "outside"; readonly reason: string }
 export interface FloorRoomCoverageRegion { readonly min: PlanPoint; readonly max: PlanPoint; readonly area: Measure; readonly roomIds: readonly string[] }
 export interface FloorRoomCoverageAreas { readonly area: Measure; readonly regionCount: number; readonly regions: readonly FloorRoomCoverageRegion[] }
@@ -1765,6 +2089,41 @@ export type WallAlternativeCheck =
 export type WallAlternativesResult =
   | { readonly status: "not_checked"; readonly reason: string }
   | { readonly status: "comparable" | "not_comparable"; readonly base: WallAlternativeBase; readonly alternatives: readonly [WallAlternativeCheck, WallAlternativeCheck] };
+export type SubsystemMount = "as_drawn" | "turned_over" | "on_side";
+export type SubsystemProfile = { readonly shape: "round"; readonly diameter: number } | { readonly shape: "rect" | "oval"; readonly width: number; readonly height: number };
+export type SubsystemGeometryEvidence = "verified" | "incompatible" | "unresolved";
+export type SubsystemContinuityEvidence = "unjoined" | "reciprocal" | "nonreciprocal" | "missing_route" | "unresolved";
+export interface SubsystemMemberPlacement { readonly id: string; readonly type: string; readonly level: string; readonly zone: string; readonly at: PlanPoint; readonly height: Measure; readonly rotationDeg: number; readonly mount?: Exclude<SubsystemMount, "as_drawn">; readonly mark?: string; readonly values?: Record<string, string | number | boolean> }
+export type SubsystemPoint = { x: number; y: number; z: number };
+export type SubsystemTolerance = { toleranceMm: number; toleranceDeg: number };
+export type SubsystemPort = { elementId: string; port: string };
+export type SubsystemInterface = { id: string; from: SubsystemPort; to: SubsystemPort; service: string } & SubsystemTolerance & (
+  | { kind: "attachment"; connectorDomain: string }
+  | { kind: "route"; domain: "duct" | "pipe" | "conduit" | "profile"; systemId: string; path?: { elementId: string; enter: string; exit: string }[] }
+);
+export interface NativeSubsystemRecipe {
+  id: string;
+  members: { id: string; role: string; typeId: string; levelId: string; zone: string; pose: { atMm: SubsystemPoint; rotationDeg: number; mount?: SubsystemMount } & SubsystemTolerance }[];
+  interfaces: SubsystemInterface[];
+}
+export interface NativeSubsystemReceipt {
+  readonly format: "mutinybim-native-subsystem-v1"; readonly modelId: string; readonly recipeId: string; readonly digest: string;
+  readonly status: "layouts_verified" | "unresolved";
+  readonly members: readonly { readonly id: string; readonly role: string; readonly observed?: { readonly typeId: string; readonly levelId: string; readonly zone: string | null; readonly atMm: SubsystemPoint; readonly rotationDeg: number; readonly mount: SubsystemMount; readonly absoluteAtMm: SubsystemPoint; readonly elementVersion: number; readonly typeVersion: number; readonly levelVersion: number }; readonly issues: readonly { readonly code: string; readonly subject: string }[] }[];
+  readonly interfaces: readonly { readonly id: string; readonly status: "unresolved" | "references_aligned" | "native_route_verified" | "native_attachment_verified"; readonly geometry: SubsystemGeometryEvidence; readonly continuity: SubsystemContinuityEvidence; readonly joints: readonly { readonly ref: SubsystemPort; readonly atMm: SubsystemPoint; readonly direction: SubsystemPoint; readonly widthDirection?: SubsystemPoint; readonly domain: string; readonly service: string | null; readonly profile: SubsystemProfile | null; readonly levelId: string; readonly elementVersion: number; readonly link?: SubsystemPort; readonly size?: RunSize }[]; readonly systemVersion?: number; readonly issues: readonly { readonly code: string; readonly subject: string }[] }[];
+}
+export interface NativeSubsystemAssembly {
+  readonly id: string;
+  readonly subsystems: { id: string; members: NativeSubsystemRecipe["members"] }[];
+  readonly boundaries: { fromSubsystem: string; toSubsystem: string; interface: SubsystemInterface }[];
+}
+export interface NativeSubsystemAssemblyReceipt {
+  readonly format: "mutinybim-native-subsystem-assembly-v1"; readonly assemblyId: string; readonly modelId: string;
+  readonly observedRevision: number; readonly status: "assembly_verified" | "unresolved"; readonly digest: string;
+  readonly subsystems: readonly { readonly id: string; readonly memberIds: readonly string[] }[];
+  readonly boundaries: readonly (NativeSubsystemReceipt["interfaces"][number] & { readonly fromSubsystem: string; readonly toSubsystem: string })[];
+  readonly members: NativeSubsystemReceipt["members"];
+}
 export interface SheetPoint { readonly x: Measure; readonly y: Measure }
 export type Dim = number | { param: string; scale?: number; add?: number } | { formula: string };
 export type Length = Measure | Dim;
@@ -1886,12 +2245,26 @@ export interface ScheduleBaselinePin { readonly id: string; readonly revision: s
 export type ScheduleCalendarWindow = { readonly kind: "dated"; readonly start: string; readonly endExclusive: string } | { readonly kind: "unresolved"; readonly reason: "lane_anchor_outside_calendar" | "start_outside_calendar" | "end_outside_calendar" };
 export interface ScheduleRelativeBand { readonly id: string; readonly label: string; readonly phase: "pre_implementation" | "implementation"; readonly start: number; readonly endExclusive: number }
 export type ScheduleRebaseBand = ScheduleRelativeBand & { readonly window: ScheduleCalendarWindow };
-export type ScheduleRebaseChange = ScheduleRelativeBand & { readonly before: ScheduleCalendarWindow; readonly after: ScheduleCalendarWindow; readonly effect: "preserved_pre_implementation" | "unchanged_implementation" | "shifted_implementation" | "unresolved"; readonly overlappingPreparationId?: string };
+export type ScheduleRebaseChange = ScheduleRelativeBand & { readonly before: ScheduleCalendarWindow; readonly after: ScheduleCalendarWindow; readonly effect: "preserved_pre_implementation" | "unchanged_implementation" | "shifted_implementation" | "unresolved"; readonly overlappingPreparationId?: string; readonly dependencyDelayPeriods?: number };
 export interface ScheduleRebaseLane<R> { readonly id: string; readonly label: string; readonly parentId?: string; readonly unit: "week" | "month"; readonly offset: number; readonly origin: string | null; readonly bands: readonly R[] }
 export interface ScheduleRebasePreview {
   readonly format: "mutiny-schedule-rebase-preview-v1"; readonly status: "preview_only" | "review_required";
+  readonly logic?: { readonly digest: string; readonly blockers: readonly {
+    readonly kind: "unmapped_activity" | "cycle_or_depends_on_cycle" | "unsupported_calendar" |
+      "unresolved_activity_window" | "unresolved_dependency" | "fixed_preparation" | "dependency_outside_calendar";
+    readonly activity?: { readonly laneId: string; readonly bandId: string }; readonly dependencyId?: string;
+  }[] };
   readonly approved: { readonly pin: ScheduleBaselinePin; readonly anchor: { readonly id: string; readonly date: string }; readonly lanes: readonly ScheduleRebaseLane<ScheduleRebaseBand>[] };
   readonly proposed: { readonly pin: ScheduleBaselinePin; readonly basedOn: ScheduleBaselinePin; readonly anchor: { readonly id: string; readonly date: string }; readonly requestedAnchor: string; readonly lanes: readonly (ScheduleRebaseLane<ScheduleRebaseChange> & { readonly rebasedOrigin: string | null })[] };
+}
+export interface NativeStageDateRebaseReview {
+  readonly format: "mutiny-native-stage-date-rebase/v1"; readonly status: "ready" | "blocked" | "no_changes";
+  readonly modelId: string; readonly mappingSource: SourceDocumentPin; readonly approved: ScheduleBaselinePin; readonly proposed: ScheduleBaselinePin;
+  readonly targetAnchor: string; readonly logic?: ScheduleRebasePreview["logic"]; readonly digest: string;
+  readonly stages: readonly { readonly stageId: string; readonly laneId: string; readonly bandId: string; readonly recordVersion: number; readonly recordDigest: string;
+    readonly before: { readonly plannedStart: string; readonly plannedFinish: string }; readonly after: { readonly plannedStart: string; readonly plannedFinish: string } }[];
+  readonly nativeGraphPins: readonly { readonly id: string; readonly digest: string }[];
+  readonly blockers: readonly { readonly kind: string; readonly stageId?: string; readonly relatedStageId?: string }[];
 }
 export type GanttCellFill = { readonly kind: "solid"; readonly rgb: string; readonly argb: string; readonly style: number } | { readonly kind: "unfilled" } | { readonly kind: "unsupported" | "inherited" | "conditional" | "merged"; readonly style?: number };
 export type GanttPeriod = { readonly status: "known"; readonly header: string; readonly start: string; readonly endExclusive: string; readonly reviewRef?: string } | { readonly status: "unknown"; readonly header: string; readonly reason: "missing_date" | "unsupported_date" | "conflicting_date" };
@@ -2329,6 +2702,15 @@ export interface DaylightSpec {
   enabled?: boolean; skyModel?: DaylightSkyModel; outdoorHorizontalFc?: number;
   sunAzimuthDeg?: number; sunElevationDeg?: number; directSunNormalFc?: number; includeElectric?: boolean;
 }
+export interface LuminaireSourceEvidenceSpec {
+  /** Exact placed native lighting fixture IDs, at most eight. */
+  readonly fixtureIds: readonly string[];
+  /** Optionally require the same saved model or working copy. */
+  readonly expectedModelId?: string;
+  /** A known saved revision. Refuses instead of silently reporting from another revision. */
+  readonly expectedRevision?: number;
+}
+
 export interface LuminaireIesSpec {
   profile?: string; iesText?: string; saveAsProfile?: string;
   emergencyMode?: LuminaireEmergencyMode; emergencyLumens?: number; emergencyBallastFactor?: number;
@@ -3442,6 +3824,24 @@ export interface ConnectDiffusersResult {
 }
 export type NodeRef = { readonly kind: string; readonly id: string; readonly provider?: string };
 export type EvidenceRegion = { readonly left: number; readonly top: number; readonly right: number; readonly bottom: number };
+export interface QuestionExchangeSelection {
+  readonly questionId: string; readonly subjectId: string; readonly pdfIndex: number;
+  readonly publicTitle: string; readonly publicQuestion: string; readonly owner: string; readonly discipline: string;
+}
+export interface QuestionExchangePacket {
+  readonly schema: "mutiny-question-exchange/v1"; readonly digest: string;
+  readonly question: { readonly id: string; readonly version: number; readonly modelId: string; readonly status: string };
+  readonly subject: { readonly id: string; readonly version: number };
+  readonly pdf: { readonly sourceDigest: string; readonly locatorDigest: string; readonly page: number };
+  readonly publicTitle: string; readonly publicQuestion: string; readonly owner: string; readonly discipline: string;
+}
+export interface QuestionExchangeResponse {
+  readonly schema: "mutiny-question-exchange-response/v1"; readonly digest: string; readonly packetDigest: string;
+  readonly question: QuestionExchangePacket["question"]; readonly claimedResponder: string; readonly message: string;
+}
+export interface QuestionExchangeReplyInput {
+  readonly expectedPacketDigest: string; readonly packet: QuestionExchangePacket; readonly response: QuestionExchangeResponse;
+}
 export interface DocumentEvidenceAnchor {
   readonly assetRef: string; readonly digest: string; readonly reading: "direct" | "ocr_pending";
   readonly locator: { readonly kind: "pdf_page"; readonly page: number; readonly region?: EvidenceRegion }
@@ -3735,6 +4135,43 @@ export interface DesignDayLoadsResult {
   readonly detail: unknown;
   readonly raw: CalcRun;
 }
+/** EnergyPlus compiler basis only. No run or professional approval is implied. */
+interface ThermalEvidenceQuantity<K extends string, U extends string> {
+  readonly kind: K;
+  readonly value: number;
+  readonly unit: U;
+}
+
+export interface MechanicalDesignDayBasis {
+  readonly schema: "thermal-design-day-basis/1";
+  readonly method: "energyplus_design_day_zone_sensible_sizing";
+  readonly modelId: string;
+  readonly modelRevision: number;
+  readonly epJsonVersion: string;
+  readonly epJsonDigest: string;
+  readonly expectedZones: readonly { readonly spaceId: string; readonly zoneName: string }[];
+  readonly siteLocation: "authored" | "compiler_default";
+  readonly designDays: readonly {
+    readonly id: string;
+    readonly source: "authored" | "compiler_default";
+    readonly dryBulb: ThermalEvidenceQuantity<"temperature", "degC">;
+    readonly wetBulb?: ThermalEvidenceQuantity<"temperature", "degC">;
+  }[];
+  readonly zones: readonly {
+    readonly spaceId: string;
+    readonly floorArea: ThermalEvidenceQuantity<"area", "m2">;
+    readonly occupants: ThermalEvidenceQuantity<"count", "ea">;
+    readonly lighting: ThermalEvidenceQuantity<"power_real", "W">;
+    readonly equipment: ThermalEvidenceQuantity<"power_real", "W">;
+    readonly infiltration: ThermalEvidenceQuantity<"air_change_rate", "ACH">;
+    readonly outdoorAir: ThermalEvidenceQuantity<"flow_air", "m3/s">;
+    readonly sources: Readonly<Record<"occupants" | "lighting" | "equipment" | "infiltration" | "outdoorAir", "authored" | "space_use" | "load_point" | "ashrae_default">>;
+  }[];
+  readonly missingFacts: readonly { readonly fact: string; readonly spaceId?: string }[];
+  readonly compileWarnings: readonly string[];
+  readonly schemaErrors: readonly string[];
+}
+
 export interface BuildingEnvelopeScheduleSpec {
   readonly spaceIds?: readonly string[];
   readonly unitId?: string;
@@ -3928,6 +4365,42 @@ export type CivilSiteZonePurpose =
   | "civil.parcel" | "civil.setback" | "civil.easement" | "civil.parking_bay"
   | "civil.pavement_area" | "civil.sidewalk" | "civil.open_space"
   | "civil.esc_lod" | "civil.esc_stockpile" | "civil.esc_seeding_zone" | "civil.landscape_bed";
+/** A hash of the exact native record visible to this script. It does not sign it or assert authorship. */
+export interface CivilSiteEvidencePin { readonly id: string; readonly sha256: string }
+
+type SiteRuleBasis = { readonly id: string; readonly basis: string };
+export type CivilSiteConstraint = SiteRuleBasis & (
+  | { readonly kind: "elevation"; readonly surface: CivilSiteEvidencePin; readonly at: { readonly x: Measure; readonly y: Measure }; readonly minimum: Measure; readonly maximum: Measure }
+  | { readonly kind: "parcel_footprint"; readonly parcel: CivilSiteEvidencePin; readonly footprint: CivilSiteEvidencePin }
+  | { readonly kind: "phase_footprint"; readonly parcel: CivilSiteEvidencePin; readonly footprint: CivilSiteEvidencePin; readonly limit: CivilSiteEvidencePin; readonly stage: CivilSiteEvidencePin }
+  | { readonly kind: "access_grade"; readonly line: CivilSiteEvidencePin; readonly maxGradePct: number; readonly maxCrossSlopePct: number }
+  | { readonly kind: "drainage_grade"; readonly line: CivilSiteEvidencePin; readonly minFallPct: number }
+  | { readonly kind: "sampled_utility_cover"; readonly surface: CivilSiteEvidencePin; readonly segment: CivilSiteEvidencePin; readonly level: CivilSiteEvidencePin; readonly system: CivilSiteEvidencePin; readonly minimum: Measure; readonly step: Measure }
+  | { readonly kind: "external_evidence"; readonly role: "foundation_ground_and_reactions" | "roof_loads_and_clearance" | "utility_owner_approval"; readonly reference: string }
+);
+
+export interface CivilSiteConstraintsSpec {
+  readonly site: CivilSiteEvidencePin;
+  readonly datum: string;
+  readonly rules: readonly CivilSiteConstraint[];
+}
+
+export interface CivilSiteConstraintsReport {
+  readonly schema: "civil-site-constraints/1";
+  readonly modelId: string;
+  readonly revision: number;
+  readonly site: CivilSiteEvidencePin;
+  readonly datum: string;
+  readonly rows: readonly {
+    readonly criterion: SiteRuleBasis & { readonly kind: CivilSiteConstraint["kind"] };
+    readonly status: "meets" | "does_not_meet" | "unresolved";
+    readonly message: string;
+    readonly measurements?: Readonly<Record<string, number>>;
+  }[];
+  readonly counts: { readonly meets: number; readonly doesNotMeet: number; readonly unresolved: number };
+  /** Canonical checksum of the report without this field, not a signature or approval. */
+  readonly sha256: string;
+}
 export interface CivilSiteZoneSpec {
   readonly id?: string; readonly name: string; readonly purpose: CivilSiteZonePurpose;
   readonly level?: string; readonly outline: readonly { readonly x: Measure | number; readonly y: Measure | number }[];
