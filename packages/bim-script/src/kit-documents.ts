@@ -1,5 +1,6 @@
 import { projectIntake } from "./kit-project-intake";
 import { projectTemplates } from "./kit-project-template";
+import { componentCatalogDigest, reviewComponentRatings, type ComponentRatingQuery, type PinnedComponentCatalog } from "@permitzip/bim-kernel";
 import {
   reviewTitleBlockFields,
   reviewedDraftTitleFields,
@@ -18,6 +19,8 @@ import {
   LINE_PATTERNS,
   LINE_WEIGHTS_2D,
   ONE_LINE_TEXT_MM,
+  QUESTION_ANSWER_KIND,
+  QUESTION_REPLY_KIND,
   TAG_FIELDS,
   allUnderlays,
   asElementId,
@@ -25,6 +28,7 @@ import {
   boxAroundAabb,
   boxForRegion,
   buildDeliverableMatrix,
+  buildPhaseReadiness,
   buildSheetSceneFor,
   buildViewScene,
   builtinFormTemplate,
@@ -72,12 +76,15 @@ import {
   planAutoTags,
   planAutoTopDescription,
   planReachRange,
+  prepareQuestionExchangePacket,
+  prepareQuestionExchangeResponse,
   polygonBounds,
   projectIssueVariant,
   resolveUnderlayFrame,
   resolveViewProps,
   type HideDrafting,
   reviewAudienceDates,
+  reviewQuestionExchangeReply,
   scheduleColumnDisplayUnit,
   scheduleColumnDisplayValue,
   sha256HexOf,
@@ -126,12 +133,19 @@ import {
   type LookFrom,
   type ModelState,
   type OneLineSpec,
+  type PhaseReadinessEvidence,
+  type PhaseReadinessPlan,
+  type PhaseReadinessReport,
   type ProfileBandRow,
   type ProfileCrossingMarker,
   type ProfileRunSegment,
   type ProfileSeries,
   type ProfileStructureMarker,
   type ProfileViewSpec,
+  type QuestionExchangePacket,
+  type QuestionExchangeReplyInput,
+  type QuestionExchangeResponse,
+  type QuestionExchangeSelection,
   type ScheduleColumnDef,
   type ScheduleDefinition,
   type ScheduleDefinitionV2,
@@ -198,6 +212,7 @@ export type { DeliverableArtifact, DeliverableEvidence, DeliverableKind, Deliver
   DeliverableReview, DeliverableRow, DeliverableScope, DeliverableStatus, DeliverableTarget, DeliverableTemplate, IssuedDeliverableSheetManifest } from "@permitzip/bim-kernel";
 import {
   mapConstructionActivities as reviewStageLinks,
+  nativeStageDateRebaseInput,
   normalizeScheduleDefinitionV2,
   openScheduleWithFallback,
   pinApprovedSchedule as pinPlannedBaseline,
@@ -206,16 +221,20 @@ import {
   readStyledGanttLayout,
   reviewStyledGantt as reviewWorkbookGantt,
   SCHEDULE_VARIES_TEXT,
+  reviewNativeStageDateRebase,
   scheduleProfile,
   scheduleV1ToV2,
   ScheduleDefinitionError,
   type ActivityStageMap,
   type ColumnValues,
+  type NativeStageDateRebaseReview,
   type RowSet,
   type ScheduleBaselinePin,
   type ScheduleRebasePreview,
   type StyledGanttReview,
 } from "@permitzip/bim-kernel/schedules";
+export type { PhaseBlocker, PhaseDeliverable, PhaseFreezeReceipt, PhaseHandoffReceipt, PhaseParty, PhaseReadinessEvidence, PhaseReadinessPlan,
+  PhaseReadinessReport, PhaseReadinessRow, PhaseWaiverWindow, ReadinessPhase } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
 import { sheetProof as kernelSheetProof, type SheetProofFinding, type SheetProofResult } from "@permitzip/bim-kernel";
@@ -232,7 +251,7 @@ import { drafting, type DetailViewSpec } from "./kit-drafting";
 import { onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { clarificationEvidenceReview, type ClarificationEvidenceReview, type ClarificationEvidenceReviewSpec } from "./clarification-evidence";
 import { openingReviewSchedule, planOpeningReview, type OpeningReviewSchedule, type OpeningReviewSpec } from "./opening-review";
-import { sliceAsModel } from "./slice";
+import { ScriptReadError, sliceAsModel, sliceHoldsAll } from "./slice";
 import { underlayControlReview, type UnderlayControlReview, type UnderlayControlReviewSpec } from "./underlay-controls";
 
 /**
@@ -2216,6 +2235,8 @@ export interface UnderlaySummary {
   readonly externalDrawingCount?: number;
 }
 
+export type { ComponentCatalog, ComponentRatingQuery, ComponentRatingReview, PinnedComponentCatalog } from "@permitzip/bim-kernel";
+
 export const documents = {
   /**
    * Preview exact-audience dates without changing the model or sending anything.
@@ -2273,6 +2294,11 @@ export const documents = {
     return { ...assessExternalPlot(expected, evidence), evidenceOrigin: "supplied_measurements_only" as const };
   },
 
+  componentCatalogDigest,
+  /** Report exact measured points and their declared tested extent without interpolation. */
+  reviewComponentRatings(catalog: PinnedComponentCatalog, request: ComponentRatingQuery) {
+    return reviewComponentRatings(structuredClone(catalog), structuredClone(request));
+  },
   /** Creates the standard takeoff schedule, with the editor's quantity-only handoff. */
   takeoffSchedule(ctx: ScriptContext, input: { readonly name?: string; readonly id?: string } = {}): string {
     const viewId = input.id ?? ctx.id("takeoff");
@@ -2294,6 +2320,15 @@ export const documents = {
   deliverableMatrix(ctx: ScriptContext, template: DeliverableTemplate, evidence: DeliverableEvidence = {}): DeliverableMatrix {
     return onWorking(ctx, "documents.deliverableMatrix", (model) => buildDeliverableMatrix(model, template, evidence));
   },
+
+  /** Explain what blocks each phase, without changing, issuing or sharing a model. */
+  phaseReadiness(ctx: ScriptContext, args: { readonly template: DeliverableTemplate; readonly plan: PhaseReadinessPlan;
+    readonly deliveries?: DeliverableEvidence; readonly readiness?: PhaseReadinessEvidence }): PhaseReadinessReport {
+    return onWorking(ctx, "documents.phaseReadiness", (model) => buildPhaseReadiness(
+      buildDeliverableMatrix(model, args.template, args.deliveries), args.plan, args.readiness,
+    ));
+  },
+
   /** Reuse one exact issued sheet in a review matrix without interpreting issue metadata as a signature. */
   issuedDeliverableReceipt: issuedSheetDeliverableReceipt,
   /** Compare fixed native equipment against two named technical-room plans. This is measured plan evidence, not approval. */
@@ -3069,9 +3104,29 @@ export const documents = {
     catch (error) { throw new ScriptRunError(error instanceof Error ? error.message : String(error)); }
   },
   /** Preview a new working implementation anchor with preparation held fixed. No dates are applied. */
-  previewScheduleRebase(input: { readonly approved: unknown; readonly proposed: unknown; readonly targetAnchor: unknown }): ScheduleRebasePreview {
+  previewScheduleRebase(input: { readonly approved: unknown; readonly proposed: unknown; readonly targetAnchor: unknown; readonly logic?: unknown }): ScheduleRebasePreview {
     try { return reviewPlannedRebase(input); }
     catch (error) { throw new ScriptRunError(error instanceof Error ? error.message : String(error)); }
+  },
+  /** Read an exact native date candidate from saved stages without adding an edit. */
+  reviewNativeStageDateRebase(ctx: ScriptContext, input: unknown): NativeStageDateRebaseReview {
+    const slice = sliceOf(ctx);
+    if (!slice || (!slice.complete && !slice.reads.kinds?.includes("construction_stage"))) {
+      throw new ScriptRunError('Read the "construction_stage" kind to check the native stage dependencies.');
+    }
+    try { return reviewNativeStageDateRebase(sliceAsModel(slice), input); }
+    catch (error) { throw new ScriptRunError(error instanceof Error ? error.message : String(error)); }
+  },
+  /** Queue the exact reviewed native dates for the usual human approval. Does not publish the schedule. */
+  applyNativeStageDateRebase(ctx: ScriptContext, input: unknown, reviewedDigest: string): NativeStageDateRebaseReview {
+    const review = documents.reviewNativeStageDateRebase(ctx, input);
+    if (review.status === "blocked" || review.digest !== reviewedDigest) {
+      throw new ScriptRunError("The rebase is blocked or no longer matches the saved review. Review it again before applying dates.");
+    }
+    if (review.status === "ready") {
+      ctx.edit({ type: "apply_construction_stage_date_rebase", input: nativeStageDateRebaseInput.parse(input), reviewedDigest });
+    }
+    return review;
   },
   /** Re-evaluate the exact cell range exported by `mutiny schedule gantt --evidence`; never reads a file or writes a model. */
   reviewStyledGantt(cells: unknown, layout: unknown): StyledGanttReview {
@@ -3222,6 +3277,28 @@ export const documents = {
   attachEvidence(ctx: ScriptContext, recordId: string, evidence: DocumentEvidenceAnchor, options?: { readonly remove?: boolean }): string {
     ctx.edit({ type: "attach_record_evidence", recordId, evidence, ...(options?.remove ? { remove: true } : {}) });
     return recordId;
+  },
+  /** Prepare public portable JSON from saved question and evidence pins. Saves and sends nothing. */
+  prepareQuestionExchange(ctx: ScriptContext, choice: QuestionExchangeSelection): QuestionExchangePacket {
+    const slice = sliceOf(ctx);
+    if (!slice) throw new ScriptRunError("Read the saved question and its selected subject before preparing an exchange.");
+    return prepareQuestionExchangePacket(sliceAsModel(slice), choice);
+  },
+  /** Draft a portable answer from a verified packet, without reading or editing a model. */
+  prepareQuestionExchangeResponse(packet: unknown, claimedResponder: string, message: string): QuestionExchangeResponse {
+    return prepareQuestionExchangeResponse(packet, claimedResponder, message);
+  },
+  /** Preview a native thread reply. A portable response never answers or closes the question. */
+  attachQuestionExchangeResponse(ctx: ScriptContext, exchange: QuestionExchangeReplyInput): "queued" | "duplicate" {
+    // Answers and replies share the sequence that assigns a native thread record its ID.
+    const slice = sliceOf(ctx);
+    if (!slice || !sliceHoldsAll(slice, QUESTION_ANSWER_KIND) || !sliceHoldsAll(slice, QUESTION_REPLY_KIND)) {
+      throw new ScriptReadError('Add "question_answer" and "question_reply" to reads.kinds so the preview can number the reply and detect duplicates.');
+    }
+    const checked = onWorking(ctx, "documents.attachQuestionExchangeResponse", (model) => reviewQuestionExchangeReply(model, exchange));
+    if (checked.status === "duplicate") return "duplicate";
+    ctx.edit({ type: "reply_question", questionId: exchange.packet.question.id, text: checked.text, exchange });
+    return "queued";
   },
   /** Record a PE-sealed formal deliverable (`drawing_set`, `calculation`, or `engineering_report`) with automatic incremental `Reliance` snapshot. Engineers sign issued deliverables only, never raw live models. */
   recordIssuedArtifact(
