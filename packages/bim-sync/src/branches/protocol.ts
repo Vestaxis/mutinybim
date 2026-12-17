@@ -135,6 +135,9 @@ export const branchClientMessageSchemas = [
     requestId,
     limit: z.number().int().min(1).max(200).optional(),
     includeBranches: z.boolean().optional(),
+    /** A page narrows the caller's readable branches. Omit for legacy all-branch clients. */
+    lanes: z.array(z.object({ branchId: z.string().min(1).max(64), before: revision.optional() })).max(16).optional(),
+    mainBefore: revision.optional(),
   }),
   /** The committed changesets from `revision` to the head of this session's model or branch (`history:undo_reads`). */
   z.object({
@@ -213,6 +216,7 @@ export type BranchServerMessage =
       readonly type: "history_log_result";
       readonly requestId: string;
       readonly mainHead: number;
+      readonly hasOlder?: boolean;
       readonly mainCommits: readonly HistoryCommitSummary[];
       readonly branchCommits: Readonly<Record<string, readonly HistoryCommitSummary[]>>;
     }

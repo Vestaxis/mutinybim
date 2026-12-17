@@ -35,8 +35,16 @@ export type BranchMergeIntoReply = Extract<BranchServerMessage, { type: 'branch_
 
 /** A branch's parent's name: the branch it was started from, or Main (#1339; older servers send no parent). */
 export function parentNameOf(branch: BranchRef, branches: readonly BranchRef[]): string {
-  if (!branch.parentBranchId) return 'Main'
-  return branches.find((b) => b.branchId === branch.parentBranchId)?.name ?? 'another branch'
+  return branchParent(branch, branches).name
+}
+
+/** The socket's initial branch may predate parent metadata. The branch list
+ * also supplies it, and remains the source of display names. */
+export function branchParent(branch: BranchRef | null, branches: readonly BranchRef[]) {
+  if (!branch) return { id: null, name: 'Main' }
+  const id = branch.parentBranchId ?? branches.find(b => b.branchId === branch.branchId)?.parentBranchId
+  const name = id ? branches.find(b => b.branchId === id)?.name ?? 'Parent branch' : 'Main'
+  return { id: id ?? null, name }
 }
 
 export function isOpenBranch(b: BranchRef): boolean {

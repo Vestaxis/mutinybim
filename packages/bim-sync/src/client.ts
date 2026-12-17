@@ -3,11 +3,13 @@ import {
   applyChangeset,
   asRevision,
   commandIssueMessage,
+  commandRequestSchema,
   commandSchema,
   draftElements,
   executeCommand,
   parseBranchModelId,
   readModelSettings,
+  sha256HexOf,
   sliceChangeset,
   sliceModel,
   type Actor,
@@ -278,7 +280,12 @@ function newKey(actorId: string): string {
     keyEntropyCounter += 1;
     rand = keyEntropyCounter.toString(36);
   }
-  return `${actorId}-${Date.now().toString(36)}-${keyCounter}-${rand}`;
+  // A valid actor ID may be longer than a whole save key. Compact just its
+  // prefix, preserving the nonce and the full actor on the command itself.
+  const suffix = `-${Date.now().toString(36)}-${keyCounter}-${rand}`;
+  const limit = commandRequestSchema.shape.idempotencyKey.maxLength;
+  const prefix = limit !== null && actorId.length + suffix.length > limit ? sha256HexOf(actorId) : actorId;
+  return prefix + suffix;
 }
 
 export class SyncClient implements SyncAdapter {
@@ -291,7 +298,7 @@ export class SyncClient implements SyncAdapter {
   private readonly receiptOnly = new Set<string>();
   private heartbeat: ReturnType<typeof setInterval> | null = null;
   /** Confirmed revision at each unanswered head check: an answer may be older than newer live updates. */
-  private headCheckBases: number[] = [];
+  private headChecks: { revision: number; refused: number }[] = [];
   private status: ConnectionStatus = "connecting";
   /** Set while reloading after the server's model went backwards; reported on the next welcome. */
   private resetFrom: { readonly revision: number; readonly droppedEdits: number } | null = null;
@@ -398,7 +405,7 @@ export class SyncClient implements SyncAdapter {
 
   /** Call when the transport opens (first connect or reconnect). */
   opened(): void {
-    this.headCheckBases = [];
+    this.headChecks = [];
     // Status first: some transports answer hello synchronously (from a local cache).
     this.setStatus(this.confirmed ? "catching_up" : "connecting");
     this.helloAt = now();
@@ -526,10 +533,14 @@ export class SyncClient implements SyncAdapter {
   }
 
   checkHead(): void {
+    this.requestHead(0);
+  }
+
+  private requestHead(refused: number): void {
     // A reconnect keeps the old view until its welcome. Don't compare this socket's head with that old view.
     if (!this.confirmed || this.helloAt !== null) return;
-    this.headCheckBases.push(this.confirmed.revision);
-    if (this.headCheckBases.length > 32) this.headCheckBases.shift();
+    this.headChecks.push({ revision: this.confirmed.revision, refused });
+    if (this.headChecks.length > 32) this.headChecks.shift();
     this.send({ type: "heartbeat", lastRevision: this.confirmed.revision, sentAt: Date.now() });
   }
 
@@ -722,9 +733,12 @@ export class SyncClient implements SyncAdapter {
           else this.events.onOutcome?.(req, outcome);
           for (const channel of this.scheduleChannels) channel.outcome(req, outcome);
         }
-        // "Base is ahead of the model": the server's model went backwards under us.
-        // Only for an edit we still track: a repeated delivery after the reload is ignored.
-        if (req && outcome.status === "rejected" && outcome.error.code === "stale_base") this.reloadAfterReset(1);
+        if (req && outcome.status === "rejected" && outcome.error.code === "stale_base") {
+          // A reviewed batch also gets stale_base when another edit advances the head.
+          // Check the actual head: catch up on forward progress, reload on a real reset.
+          if (req.command.type === "batch_edits" && req.command.expectedHeadRevision !== undefined) this.requestHead(1);
+          else this.reloadAfterReset(1);
+        }
         this.emitSaveState();
         return;
       }
@@ -748,12 +762,12 @@ export class SyncClient implements SyncAdapter {
         if (msg.serverTime !== undefined && msg.sentAt !== undefined) this.meter?.recordClockSample(msg.sentAt, Date.now(), msg.serverTime);
         // A server never goes backwards except when the model is reset, so compare with
         // what we held when we asked: an answer that is only older than later live updates is not a reset.
-        const askedAt = this.headCheckBases.length > 0 ? Math.min(...this.headCheckBases) : (this.confirmed?.revision ?? -1);
-        this.headCheckBases.shift();
+        const askedAt = this.headChecks.length > 0 ? Math.min(...this.headChecks.map(check => check.revision)) : (this.confirmed?.revision ?? -1);
         if (this.confirmed && msg.revision < askedAt) {
           this.reloadAfterReset();
           return;
         }
+        this.headChecks.shift();
         if (this.confirmed && msg.revision > this.confirmed.revision) {
           this.setStatus("catching_up");
           this.send({ type: "sync", fromRevision: this.confirmed.revision });
@@ -1079,9 +1093,11 @@ export class SyncClient implements SyncAdapter {
    * built on: drop confirmed state and unsaved edits and ask for a fresh copy.
    */
   private reloadAfterReset(refusedEdits = 0): void {
-    this.headCheckBases = [];
     if (this.resetFrom || !this.confirmed) return;
-    // The refused edit already left `pending`; it was not saved either.
+    // Each refusal already left pending. Count reviewed refusals still awaiting a head check
+    // even if an ordinary stale edit confirms the reset before the heartbeat answers.
+    for (const check of this.headChecks) refusedEdits += check.refused;
+    this.headChecks = [];
     this.resetFrom = { revision: this.confirmed.revision, droppedEdits: this.pending.length + refusedEdits };
     this.confirmed = null;
     this.history = [];

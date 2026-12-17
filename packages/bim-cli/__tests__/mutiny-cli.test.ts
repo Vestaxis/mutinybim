@@ -161,6 +161,19 @@ describe("mutiny new, info, query and examples", () => {
 });
 
 describe("mutiny run: check, preview, then --apply", () => {
+  it.each([false, true])("returns a read-only report without saving (apply=%s)", async (apply) => {
+    const file = at("report-" + String(apply) + ".model.json");
+    expect((await mutiny("new", file)).code).toBe(0);
+    const before = readFileSync(file);
+    writeFileSync(file + ".bak", "original backup");
+    const result = await mutiny("run", "source-intake-review", "--model", file, "--values", '{"preview_sample_sheet":false}', "--json", ...(apply ? ["--apply"] : []));
+    expect(result.code).toBe(0);
+    expect(json(result)).toMatchObject({ status: "reported", file, nothing_changed: true });
+    expect(JSON.stringify(json(result).report)).toContain("Synthetic source intake review");
+    expect(readFileSync(file)).toEqual(before);
+    expect(readFileSync(file + ".bak", "utf8")).toBe("original backup");
+  }, 60_000);
+
   it("previews by default and writes nothing", async () => {
     await mutiny("new", at("run.model.json"));
     writeFileSync(at("one-wall.ts"), ONE_WALL.replace("{ levels: true }", "{ levels: true, kinds: ['wall'], }"));
@@ -171,6 +184,17 @@ describe("mutiny run: check, preview, then --apply", () => {
     expect(json(r)).not.toHaveProperty("apply_with");
     expect(readFileSync(at("run.model.json"), "utf8")).toBe(before);
     expect(existsSync(at("run.model.json.bak"))).toBe(false);
+  }, 60_000);
+
+  it("keeps a part program out of the model file even with --apply", async () => {
+    const file = at("equipment.model.json");
+    await mutiny("new", file);
+    const before = readFileSync(file, "utf8");
+    const result = await mutiny("run", "equipment-assembly", "--model", file, "--apply", "--json");
+    expect(result.code).toBe(1);
+    expect(json(result)).toMatchObject({ status: "refused", kind: "part_types", nothing_changed: true });
+    expect(readFileSync(file, "utf8")).toBe(before);
+    expect(existsSync(file + ".bak")).toBe(false);
   }, 60_000);
 
   it("--apply writes the model and keeps the file before as .bak", async () => {
