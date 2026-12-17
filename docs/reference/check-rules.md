@@ -132,6 +132,8 @@ From an add-on.
 | `ocpd-ignitable-material` | error | 1 | `default`, `issue` | none | A panel or other overcurrent device in or next to a clothes closet or laundry (NEC 240.24(D)) |
 | `aic-below-available` | error | 1 | `default`, `issue` | none | A panel whose interrupting rating is below the fault current available at it (NEC 110.9) |
 | `equipment-missing-disconnect` | warning | 1 | `default`, `issue` | none | Remote HVAC / motor equipment fed without a local disconnect within sight (NEC 440.14 / 430.102) |
+| `electrical.demand_area_review` | warning | 1 | `default`, `issue` | none | Review the floor area used for demand before issue |
+| `electrical.load_evidence` | warning | 1 | `default`, `issue` | none | Verify missing device and feeder loads before issue |
 | `conduit-bend-radius` | error | 1 | `default`, `issue` | none | Conduit or SE cable bend radius below minimum or unverifiable |
 | `conduit-size-unlisted` | warning | 1 | `default`, `issue` | none | Conduit or SE cable segment uses an unlisted trade size |
 | `conduit-fill` | warning | 1 | `default`, `issue` | none | Assigned conduit exceeds its fill limit or cannot be verified |
@@ -229,6 +231,7 @@ Built in.
 | `pressurization-airflow-missing` | info | 1 | `default`, `issue` | none | An exhaust fan, makeup air unit or unit with no airflow typed |
 | `makeup-air-tempering-unknown` | info | 1 | `default`, `issue` | none | Makeup air whose tempering or design temperatures aren't stated |
 | `duct-rated-crossing` | warning | 1 | `default`, `issue` | none | A duct crosses a rated wall or smoke barrier with no damper there |
+| `duct-opposed-takeoffs` | warning | 1 | `default`, `issue` | none | Two branches leave opposite faces of a level duct close together (an opposed takeoff) |
 | `connector-touching-not-joined` | warning | 1 | `default`, `issue` | none | Two open ends that touch and face each other but aren't joined |
 | `connector-shape-size-mismatch` | warning | 1 | `default`, `issue` | none | Two joined parts whose openings differ in shape or size, with no transition |
 | `connector-end-type-mismatch` | warning | 1 | `default`, `issue` | none | Joined ends whose end types don't join, or join only with a fitting that isn't there |

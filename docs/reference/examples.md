@@ -122,6 +122,123 @@ export default defineScript({
 });
 ```
 
+## Duct riser with opposed branches
+
+Routes an 8x8 exhaust riser in a shaft with unit 1 (north) and unit 2 (south) bath exhaust branches leaving opposite faces at the same 8'-6" height, a third branch off its east face at that height (clears the corner), and opposed side takeoffs on a level main that the duct-opposed-takeoffs check flags as a warning.
+
+Run it: `npm run example -- duct-riser-opposed-branches`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/duct-riser-opposed-branches.ts`](../../packages/bim-script/examples/duct-riser-opposed-branches.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Two dwelling-unit bath exhaust branches leaving a shaft riser north and
+ * south at the same ceiling height (#1247).
+ *
+ * The branch spacing (Model settings › min tap spacing, 1'-11 5/8" by
+ * default) applies between takeoffs on the same face of a duct. Takeoffs on
+ * opposite faces never touch, so they may share a station; takeoffs on
+ * neighbouring faces may too, as long as their bodies clear the corner.
+ *
+ * Demonstrates:
+ * - an 8"x8" exhaust riser in a shaft, with unit 1 (north, 6"x4") and unit 2
+ *   (south, 4"x4") branches at 8'-6" — accepted, no warning;
+ * - a third branch off the riser's east face at the same height (clears the corner);
+ * - opposed side takeoffs on a level exhaust main: accepted, with the
+ *   Mechanical `duct-opposed-takeoffs` warning (SMACNA discourages opposed
+ *   takeoffs on a main), which clears once they are staggered.
+ *
+ * Run it: `npm run example -- duct-riser-opposed-branches`.
+ */
+import { building, checks, defineScript, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const ea = { id: "ea-shaft", kind: "exhaust_air", name: "Unit Exhaust" } as const;
+    const branchHeight = ft(8.5);
+
+    // 1. An 8"x8" exhaust riser in the shaft at (20 ft, 20 ft), floor to 12 ft.
+    const riser = routes.along(ctx, {
+      id: "ea-riser",
+      level,
+      domain: "duct",
+      size: routes.rect(inch(8), inch(8)),
+      system: ea,
+      height: ft(0),
+      points: [at(20, 20), { ...at(20, 20), height: ft(12) }],
+    });
+
+    // 2. Unit 1 bath exhaust leaves north, unit 2 leaves south: same riser, same height.
+    const unit1 = routes.branch(ctx, {
+      id: "ea-unit-1",
+      trunk: riser.segment(1),
+      level,
+      domain: "duct",
+      size: routes.rect(inch(6), inch(4)),
+      system: ea,
+      height: branchHeight,
+      points: [at(20, 20), at(20, 26)],
+    });
+    const unit2 = routes.branch(ctx, {
+      id: "ea-unit-2",
+      trunk: riser.segment(1),
+      level,
+      domain: "duct",
+      size: routes.rect(inch(4), inch(4)),
+      system: ea,
+      height: branchHeight,
+      points: [at(20, 20), at(20, 14)],
+    });
+
+    // 3. A corridor branch off the east face at the same height: 4" wide on an 8" face clears the corner.
+    const corridor = routes.branch(ctx, {
+      id: "ea-corridor",
+      trunk: riser.segment(1),
+      level,
+      domain: "duct",
+      size: routes.rect(inch(4), inch(4)),
+      system: ea,
+      height: branchHeight,
+      points: [at(20, 20), at(26, 20)],
+    });
+
+    // 4. A level 12"x8" exhaust main with two side takeoffs straight across from each other at 10 ft.
+    const main = routes.along(ctx, {
+      id: "ea-main",
+      level,
+      domain: "duct",
+      size: routes.rect(inch(12), inch(8)),
+      system: ea,
+      height: ft(10),
+      points: [at(30, 20), at(60, 20)],
+    });
+    for (const [id, y] of [["ea-main-north", 26], ["ea-main-south", 14]] as const) {
+      routes.branch(ctx, { id, trunk: main.segment(1), level, domain: "duct", size: routes.rect(inch(6), inch(6)), system: ea, height: ft(10), points: [at(40, 20), at(40, y)] });
+    }
+
+    // The opposed-takeoff advice, by name: the main's pair is flagged, the riser's pairs are not.
+    const report = checks.clashReport(ctx, { onlyRules: ["duct-opposed-takeoffs"], scope: "touched", detail: "compact", maxFindings: 10 });
+    ctx.report("routed", {
+      riser: riser.prefix,
+      unit1: unit1.prefix,
+      unit2: unit2.prefix,
+      corridor: corridor.prefix,
+      main: main.prefix,
+      opposedTakeoffWarnings: report.total,
+      messages: (report.findings ?? []).map((f) => f.message),
+    });
+    ctx.label(`Shaft riser: unit 1 north and unit 2 south at 8'-6"; ${report.total} opposed-takeoff warning(s) on the level main`);
+  },
+});
+```
+
 ## Linked wall receptacle
 
 Locks a duplex to the nearest linked finish face on the first level and reports its IFC GlobalId and station.
@@ -287,6 +404,80 @@ export default defineScript({
     const tee = ctx.model.ofKind("run_fitting").find((f) => f.host?.segmentId === lavDrain.segment(1));
     ctx.report("aav-over-riser-elbow", { valve: elbowValve.id, riser: lavDrain.segment(1), tee: tee ? { id: tee.id, family: tee.family ?? null, label: tee.label } : null, ventPipe: teeVent.segment(1), openEndsOnValve: openTee.total });
     ctx.label("AAV-1 on the trap arm of KS-AAV; AAV-2 on a lavatory riser's open top; AAV-3 over a riser's top tee");
+  },
+});
+```
+
+## Riser trap arm
+
+Routes a wall lavatory's 1¼ in. trap arm as a side branch off a vertical 2 in. riser with no height: the arm takes the waste connector's height and falls 1/4 in. per ft back to the riser, where the sanitary tee lands below the waste by that fall.
+
+Run it: `npm run example -- riser-trap-arm`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/riser-trap-arm.ts`](../../packages/bim-script/examples/riser-trap-arm.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A lavatory's 1¼ in. trap arm as a side branch off a vertical 2 in. riser.
+ *
+ * A vertical riser has no one height of its own, so a side branch off it
+ * that ends on a connector takes that connector's height when the script
+ * gives none. The drain then falls at the system's slope back to the riser,
+ * and the sanitary tee lands on the riser below the lavatory's waste by that
+ * fall. Give no `height` here: a height off the waste's is refused ("route at
+ * that height to meet it"), and the refusal says to leave it out.
+ *
+ * A side branch off a riser that ends on nothing still needs a `height`.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- riser-trap-arm`.
+ */
+import { building, defineScript, equipment, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+// Clear of the building in the Showcase demo, beside the aav-trap-arm example.
+const at = (x: number, y: number) => ({ x: ft(600 + x), y: ft(615 + y) });
+
+export default defineScript({
+  kind: "route",
+  notes: { publicNote: "Route a lavatory's sloped trap arm off a vertical riser without giving it a height." },
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "part"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const sanitary = { id: "riser-trap-arm-san", kind: "sanitary", name: "Sanitary (riser trap arm)" } as const;
+
+    // A wall lavatory; its 1¼ in. p-trap waste faces +y.
+    const lav = equipment.place(ctx, { level, type: "builtin:lavatory-wall@1", at: at(0, 0), mark: "LAV-R" });
+    // A 2 in. PVC riser 4 ft in front of it, from the floor to 8 ft.
+    const riser = routes.along(ctx, { level, domain: "pipe", size: routes.pipe(units.in(2), "pvc"), system: sanitary, height: ft(0), points: [at(0, 4), { ...at(0, 4), height: ft(8) }] });
+
+    // The trap arm: off the riser's side, ending on the waste. No height: it takes the waste's,
+    // and falls 1/4 in. per ft back to the riser, where the kernel puts the sanitary tee.
+    const arm = routes.branch(ctx, {
+      trunk: riser.segment(1),
+      level,
+      domain: "pipe",
+      size: routes.pipe(units.in(1.25), "pvc"),
+      system: sanitary,
+      slope: { rise: units.in(0.25), per: ft(1) },
+      points: [at(0, 4), at(0, 0)],
+      to: lav.connector("waste"),
+    });
+
+    const pipe = ctx.model.find(arm.segment(1));
+    if (pipe?.kind !== "run_segment") throw new Error("The trap arm was not made.");
+    const z = (p: unknown) => (p as { z: number }).z;
+    const [low, high] = [Math.min(z(pipe.start), z(pipe.end)), Math.max(z(pipe.start), z(pipe.end))];
+    const tee = ctx.model.ofKind("run_fitting").find((f) => f.host?.segmentId === riser.segment(1));
+    ctx.report("riser-trap-arm", {
+      riser: riser.segment(1),
+      trapArm: arm.segment(1),
+      tee: tee ? { id: tee.id, label: tee.label } : null,
+      wasteHeightMm: Math.round(high * 10) / 10,
+      teeHeightMm: Math.round(low * 10) / 10,
+      fallIn: Math.round(((high - low) / 25.4) * 100) / 100,
+    });
+    ctx.label("LAV-R's trap arm off the 2 in. riser at the waste's height, falling 1/4 in. per ft to the tee");
   },
 });
 ```
@@ -698,6 +889,58 @@ export default defineScript({
     documents.schedule(ctx, { ...selection, classes: ["arch.door"] });
     ctx.note({ publicNote: "Demonstrate the door schedule class and native fire-rating column." });
     ctx.label("Create a door class schedule");
+  },
+});
+```
+
+## Precast piece-mark schedule
+
+Places six precast columns under two piece marks, one cast 1 in. taller, and schedules them one row per mark (itemize off, grouped by mark) with a count and the summed length and volume of each mark's pieces on its grouped row instead of <varies>.
+
+Run it: `npm run example -- piece-mark-schedule`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/piece-mark-schedule.ts`](../../packages/bim-script/examples/piece-mark-schedule.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// A precast piece-mark schedule: one row per mark with its count, and the summed length and volume of its pieces.
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["column", "view"] },
+  run(ctx) {
+    ctx.note({ publicNote: "Schedule precast columns by piece mark with the summed volume on each grouped row." });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const side = units.in(24);
+    // PC-1: three 12 ft pieces and one cast 1 in. taller, so its members differ only slightly. PC-2: two 10 ft pieces.
+    const pieces = [
+      { mark: "PC-1", x: 0, height: units.ft(12) },
+      { mark: "PC-1", x: 30, height: units.ft(12) },
+      { mark: "PC-1", x: 60, height: units.ft(12) },
+      { mark: "PC-1", x: 90, height: units.in(145) },
+      { mark: "PC-2", x: 0, height: units.ft(10) },
+      { mark: "PC-2", x: 30, height: units.ft(10) },
+    ];
+    for (const [i, p] of pieces.entries()) {
+      building.column(ctx, { level, at: { x: units.ft(p.x), y: units.ft(p.mark === "PC-1" ? 0 : 30) }, width: side, depth: side, height: p.height,
+        mark: p.mark, columnMaterial: "concrete", id: `pc-${i + 1}` });
+    }
+    // itemize: false + groups: one row per mark. totals: true gives every field that adds (length, volume) a total,
+    // and a total column shows the aggregate of its pieces on each grouped row instead of <varies>.
+    const schedule = documents.schedule(ctx, { name: "Precast Piece Marks", classes: ["struct.column"], columns: ["mark", "qto.length", "qto.volume"],
+      groups: ["mark"], sort: ["mark"], itemize: false, totals: true });
+    const { rows, totals } = documents.scheduleRows(ctx, schedule);
+    const byMark = Object.fromEntries(rows.map((row) => [row.cells.mark, row]));
+    // Each grouped row sums its own pieces: PC-1 is 3 × 12 ft + 145 in. of 2 ft × 2 ft section.
+    const expected = { "PC-1": (units.ft(36).value + units.in(145).value) * side.value * side.value, "PC-2": units.ft(20).value * side.value * side.value };
+    for (const [mark, volume] of Object.entries(expected)) {
+      const got = byMark[mark]?.cells.qto_volume;
+      if (typeof got !== "number" || Math.abs(got - volume) > 1e-9) throw new Error(`${mark}: expected the summed volume ${volume} m3 on its grouped row, got ${String(got)}.`);
+    }
+    ctx.label("Create a precast piece-mark schedule");
+    ctx.report("Piece marks", {
+      rows: rows.map((row) => ({ mark: row.cells.mark, count: row.cells.count, length: row.display.qto_length, volume: row.display.qto_volume })),
+      totalVolume: totals.qto_volume,
+    });
   },
 });
 ```
@@ -2632,6 +2875,36 @@ export default defineScript({
 });
 ```
 
+## Crossing walls
+
+Draws two crossing walls in a small plan, then reports the two authored elements the drawing can pick at the crossing.
+
+Run it: `npm run example -- plan-picks`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/plan-picks.ts`](../../packages/bim-script/examples/plan-picks.ts).
+
+```ts
+/** Two crossing walls under one plan point, with the pick stack in the report. */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+const at = (x: number, y: number) => ({ x: units.mm(x), y: units.mm(y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Review overlapping walls on a plan");
+    ctx.note({ publicNote: "Draw two sample walls and a plan to inspect both picks at their crossing." });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const horizontal = building.wall(ctx, { id: "overlap-horizontal", level, from: at(0, 2000), to: at(4000, 2000), thickness: units.mm(150), height: units.mm(2500) });
+    const vertical = building.wall(ctx, { id: "overlap-vertical", level, from: at(2000, 0), to: at(2000, 4000), thickness: units.mm(150), height: units.mm(2500) });
+    const view = documents.planView(ctx, { id: "overlap-plan", name: "Crossing walls example", level, scale: 24 });
+    const hits = documents.planPicks(ctx, { view, at: at(2000, 2000) });
+    if (![horizontal, vertical].every((id) => hits.some((h) => h.id === id))) throw new Error("The crossing should pick both walls.");
+    ctx.report("Overlapping picks", hits);
+  },
+});
+```
+
 ## Small office
 
 Two floors of a 40 x 30 ft office: exterior and interior walls, doors and windows, rooms found from the walls (open office, conference, office), and a plan of each floor on its own sheet.
@@ -3116,6 +3389,138 @@ export default defineScript({
     documents.place(ctx, planSheet, plan, { x: units.mm(300), y: units.mm(280) });
 
     ctx.label(`${proposal.ghosts.length} receptacles (${proposal.passes ? "meets" : "short of"} NEC 210.52), ${circuits.message.toLowerCase()} LP-1 ${Math.round(loads.connectedVa)} VA connected`);
+  },
+});
+```
+
+## Demand profile
+
+One panel's load worked three ways: the code's standard method, a project profile derived from it with one line changed and the engineer's reason on that line, and a whole project profile whose formula rule reads the floor area as a fact. Then the derived profile is saved in the project as a demand_profile catalog record, read by name, and the panel schedule is printed under it. Last, the panel names the profile as its own with a reason, so its schedule and reads follow it.
+
+Run it: `npm run example -- demand-profile`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/demand-profile.ts`](../../packages/bim-script/examples/demand-profile.ts).
+
+```ts
+/**
+ * Demand profile: one panel's load worked three ways.
+ *
+ * A demand profile is the set of rules that turns everything connected
+ * below a panel into its calculated load, written as data. This script
+ * draws a small tenant space with a panel and its receptacles, then reads
+ * the panel's load:
+ *
+ * 1. under the code's standard method for the edition;
+ * 2. under a profile derived for this project: the standard method with one
+ *    line changed, and the engineer's reason printed on that line;
+ * 3. under a whole profile written for this project, with a formula rule
+ *    that reads the floor area as a fact.
+ *
+ * Then it saves the derived profile in the project (a `demand_profile`
+ * catalog record) and prints the panel schedule under it: the record's name
+ * is what the schedule stores, and a read can ask for it by that name.
+ * Last, the panel itself names the saved profile with a reason, so every
+ * schedule, tag and read of that panel uses it and prints the reason.
+ * It also lists the load classes a profile line can name (an open list:
+ * add-ons register more).
+ *
+ * The figures in the two project profiles are made up for the example.
+ * They are firm decisions, not code values, and each says so in its
+ * citation.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- demand-profile`.
+ */
+import { defineScript, units, building, documents, electrical, equipment } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+const box = (x0: number, x1: number) => [at(x0, 0), at(x1, 0), at(x1, 20), at(x0, 20)];
+const NEC = "2023";
+
+interface Loads {
+  readonly connectedVa: number;
+  readonly demand: { readonly demandVa: number; readonly lines: readonly { readonly key: string; readonly demandVa: number; readonly basis: string; readonly cite: readonly string[] }[]; readonly notes: readonly string[] };
+  readonly rules: { readonly id: string; readonly label: string };
+}
+
+const decided = (detail: string) => [{ source: "design_criteria", code: "Example project criteria", edition: null, clause: "made-up figure for this example", detail }];
+
+/** The standard method with the receptacle line changed, and why. */
+const LAB_BENCHES = {
+  id: "example.lab-benches",
+  label: "Lab bench demand",
+  version: "1",
+  base: `nec-${NEC}`,
+  overrides: [{ line: "receptacle", rule: { kind: "factor", factor: 0.8 }, reason: "Metered diversity on comparable bench circuits", by: "Example engineer" }],
+};
+
+/** A whole profile: every class pooled, half of it plus an allowance per square metre of floor. */
+const BY_AREA = {
+  schema: 2,
+  id: "example.by-area",
+  label: "Demand by floor area",
+  version: "1",
+  verification: { status: "firm", note: "Made up for the example script. Not a code value." },
+  loadUnit: { kind: "power_apparent", unit: "VA" },
+  continuous: { factor: 1.25, classes: ["lighting"] },
+  facts: [{ name: "floor_area", label: "Floor area served", kind: "area", unit: "m2" }],
+  lines: [
+    {
+      key: "all",
+      label: "All loads",
+      classes: ["lighting", "receptacle", "kitchen", "motor", "hvac", "heating", "cooling", "other"],
+      rule: { kind: "formula", expression: "{total} * 0.5 + {fact.floor_area} * 10 VA/m2" },
+      cite: decided("half the connected load plus 10 VA per square metre"),
+    },
+  ],
+  unlisted: { rule: "refuse", key: "unlisted", label: "Unlisted", cite: decided("every class is on a line") },
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // A 40 ft x 20 ft tenant space split into a lab and an office.
+    building.walls(ctx, { level, points: box(0, 40), closed: true, thickness: units.in(6), height: ft(10) });
+    building.walls(ctx, { level, points: [at(24, 0), at(24, 20)], thickness: units.in(4), height: ft(10) });
+    const lab = building.room(ctx, { level, number: "101", name: "Lab", outline: box(0, 24) });
+    const office = building.room(ctx, { level, number: "102", name: "Office", outline: box(24, 40) });
+    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@1", at: at(2, 19.5), onWall: "nearest", mark: "LP-1" });
+
+    // Receptacles along the walls, each room on its own circuit.
+    const proposal = ctx.propose("electrical.receptacles", { typeId: "builtin:duplex-receptacle@1", roomIds: [lab, office], options: { mode: "dwelling", edition: NEC } });
+    ctx.acceptGhosts(proposal.ghosts, proposal.summary);
+    ctx.edit({ type: "save_catalog_entry", entry: { type: "circuit_template", name: "Tenant space", description: "Each room's receptacles on their own circuit", rules: [{ room: "lab", devices: "receptacles" }, { room: "office", devices: "receptacles" }] } });
+    const circuits = ctx.read<{ command: unknown }>("electrical.circuit_template_plan", { template: "Tenant space", units: [{ panel: "LP-1", rooms: ["101", "102"] }] });
+    ctx.editSteps(circuits.command);
+
+    // The same panel, three sets of rules. Nothing is saved by a read.
+    const standard = ctx.read<Loads>("electrical.loads", { panel: "LP-1", nec_edition: NEC });
+    const derived = ctx.read<Loads>("electrical.loads", { panel: "LP-1", nec_edition: NEC, profile: LAB_BENCHES });
+    const floorAreaM2 = 40 * 20 * 0.092903;
+    const byArea = ctx.read<Loads>("electrical.loads", { panel: "LP-1", nec_edition: NEC, profile: BY_AREA, facts: { floor_area: floorAreaM2 } });
+
+    // Keep the derived profile with the project. The record's name is the profile's id; the edition is the code
+    // whose conductor and device tables go with it. Saving it again changes every schedule that names it.
+    electrical.saveDemandProfile(ctx, { profile: LAB_BENCHES, edition: NEC, description: "Bench circuits, by metered diversity (example figure)" });
+    const saved = ctx.read<Loads>("electrical.loads", { panel: "LP-1", profile: LAB_BENCHES.id });
+    documents.formSchedule(ctx, { kind: "panel", element: panel.id, name: "Panel LP-1: lab bench demand", rules: LAB_BENCHES.id });
+
+    // The panel names the profile as its own, with the reason. A read that asks for no method now follows the panel,
+    // and the schedule prints "Set on LP-1: <reason>". Without a reason the profile is not used and the schedule says so.
+    electrical.setDemandProfile(ctx, panel, { profile: LAB_BENCHES.id, reason: "Bench circuits are metered together" });
+    const onPanel = ctx.read<Loads>("electrical.loads", { panel: "LP-1", nec_edition: NEC });
+
+    // The load classes a profile line can name: the eight the standard method has a row for, and any an add-on
+    // registers (a range, a dryer, EV charging). The standard method counts a class it has no row for at 100% on
+    // its "unlisted" line and says so in the notes; a reduced factor for it is a line in a profile like the two above.
+    const classes = ctx.read<{ load_classes: readonly { id: string; label: string }[] }>("electrical.catalog", { kind: "load_classes" }).load_classes;
+
+    const row = (r: Loads) => ({ rules: r.rules.label, connectedVa: Math.round(r.connectedVa), demandVa: Math.round(r.demand.demandVa), lines: r.demand.lines.map((l) => `${l.key}: ${Math.round(l.demandVa)} VA (${l.basis}) [${l.cite[0] ?? "no citation"}]`), notes: r.demand.notes });
+    ctx.report("Panel LP-1 under three demand profiles", { standard: row(standard), derived: row(derived), byArea: row(byArea), savedByName: row(saved), setOnPanel: row(onPanel), loadClasses: classes.map((c) => `${c.id}: ${c.label}`) });
+    ctx.label(`LP-1 ${Math.round(standard.connectedVa)} VA connected: ${Math.round(standard.demand.demandVa)} VA standard, ${Math.round(derived.demand.demandVa)} VA lab benches, ${Math.round(byArea.demand.demandVa)} VA by area`);
   },
 });
 ```
@@ -6082,6 +6487,61 @@ export default defineScript({
 });
 ```
 
+## Check clashes near new pipes
+
+Draws a pipe across an existing one, a clear pipe 60 m away and an unrelated crossing between them. `checks.clashes({ ids })` at the default scope finds the crossing near the new pipes only.
+
+Run it: `npm run example -- clashes-near-ids`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/clashes-near-ids.ts`](../../packages/bim-script/examples/clashes-near-ids.ts).
+
+```ts
+/**
+ * Check only the clashes near the pipes a script drew, at the default scope.
+ * Two pipes cross at the west end, an unrelated pair crosses 30 m east, and a
+ * third new pipe runs clear 60 m east. Checking the two new pipes by id finds
+ * the west crossing only: each id is checked within the scope radius around
+ * it, never across the span between scattered ids.
+ *
+ * Run locally with `npm run example -- clashes-near-ids`.
+ */
+import { building, checks, defineScript, routes, units } from "@permitzip/bim-script";
+
+const { mm, in: inch } = units;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { id: "clash-ids-level", name: "Clash check level", elevation: mm(0) });
+    const pipe = (name: string, from: { x: number; y: number }, to: { x: number; y: number }) =>
+      routes.along(ctx, {
+        level, domain: "pipe", size: routes.pipe(inch(2), "copper"), height: mm(2600),
+        system: { id: `clash-ids-${name}`, kind: "domestic_cold_water", name: `DCW ${name}` },
+        points: [{ x: mm(from.x), y: mm(from.y) }, { x: mm(to.x), y: mm(to.y) }],
+      });
+
+    // The new work: one pipe that crosses an existing pipe, one that runs clear far away.
+    const west = pipe("west", { x: 300000, y: 1000 }, { x: 302000, y: 1000 });
+    pipe("west-existing", { x: 301000, y: 0 }, { x: 301000, y: 2000 });
+    // An unrelated crossing between the two new pipes.
+    pipe("middle-a", { x: 330000, y: 1000 }, { x: 332000, y: 1000 });
+    pipe("middle-b", { x: 331000, y: 0 }, { x: 331000, y: 2000 });
+    const east = pipe("east", { x: 360000, y: 1000 }, { x: 362000, y: 1000 });
+
+    const ids = [west.segment(1), east.segment(1)];
+    ctx.report("New pipes", ids);
+    const near = checks.clashes(ctx, { ids, types: ["hard", "clearance"] });
+    ctx.report("Clashes near the new pipes", near.map((f) => ({ rule: f.rule, elements: f.elementIds })));
+    ctx.report("Report near the new pipes", checks.clashReport(ctx, { scope: "all", ids, types: ["hard", "clearance"], detail: "summary" }));
+    ctx.report("Whole model", checks.clashReport(ctx, { scope: "all", types: ["hard", "clearance"], detail: "summary" }));
+    if (ctx.decisions.storybook({ limit: 1 }).strictProvenance) {
+      ctx.note({ publicNote: "Drew test pipes and checked only the clashes near the new ones." });
+    }
+    ctx.label("Check clashes near new pipes");
+  },
+});
+```
+
 ## Parking ramp
 
 Draws four 59.5 ft double tees and two spandrels sloping 5% from Level 1 with a 3 in topping that slopes with them, reads the topping's top mid-ramp (533 mm) and the members' sloped lengths, and shows a too-steep floor refused in words.
@@ -6213,6 +6673,80 @@ export default defineScript({
       ctx.note({ publicNote: "Checked the stair arrival before and after extending the opening, then restored the flush edge." });
     }
     ctx.label("Check a stair against its upper slab and repair a 500 mm gap");
+  },
+});
+```
+
+## Prestressed double tee check
+
+A field-topped 12DT34-like double tee over a 60 ft parking bay, checked with struct.prestressed_member to ACI 318-19: strand stresses, concrete stresses at transfer and service (Class U / T / C), φMn against Mu, 1.2 Mcr, shear at h/2, camber with the PCI long-time multipliers and live-load deflection. The same check goes on sheet S-502 as a live calculation block that reads the span from the tee. Needs licensed review.
+
+Run it: `npm run example -- prestressed-double-tee`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/prestressed-double-tee.ts`](../../packages/bim-script/examples/prestressed-double-tee.ts).
+
+```ts
+// A field-topped 12DT34-like double tee over a 60 ft parking bay, checked with the Structural
+// add-on's struct.prestressed_member calc (ACI 318-19, PCI camber multipliers): strand and concrete
+// stresses at transfer and service, φMn against Mu, 1.2 Mcr, shear at h/2, camber and live deflection.
+// The section properties are an idealised 12DT34 (not the PCI table): a precast section catalogue is
+// issue #1209. The live calc block on S-502 reads the span from the tee it names as its subject.
+// Needs licensed review: a licensed structural engineer has not reviewed this method.
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+/** The member and its loads in the calc's own inputs (plain numbers, unit in the name). */
+const DOUBLE_TEE = {
+  mark: "DT-1",
+  member_type: "double_tee",
+  area_in2: 592,
+  inertia_in4: 62935,
+  yb_in: 24.85,
+  h_in: 34,
+  top_width_in: 144,
+  top_flange_in: 2,
+  web_width_in: 9.5,
+  fci_psi: 4500,
+  fc_psi: 6000,
+  e_end_in: 11.85,
+  e_mid_in: 20.85,
+  loss_percent: 20,
+  topping_in: 3,
+  topping_fc_psi: 5000,
+  // 5 psf over the 12 ft tee: sealer, lighting and sprinkler mains.
+  superimposed_dead_plf: 60,
+} as const;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {
+    strands: { type: "number", label: "Strands, ½ in. 270 ksi (12 checks out; try 6)", default: 12 },
+    live_psf: { type: "number", label: "Parking live load, psf", default: 40 },
+  },
+  run(ctx, { strands, live_psf }) {
+    const span = units.ft(60);
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    // The tee as a beam element (a 12 ft × 34 in. box until precast sections can draw its stems).
+    const tee = building.beam(ctx, { level, from: { x: units.ft(0), y: units.ft(6) }, to: { x: span, y: units.ft(6) }, width: units.ft(12), depth: units.in(34), mark: "DT-1" });
+    const inputs = { ...DOUBLE_TEE, span_ft: units.in_(span, "ft"), strand_count: strands, live_plf: live_psf * 12 };
+    const answer = ctx.calc({ calc: "struct.prestressed_member", inputs });
+    if (!answer.ok) throw new Error(answer.reason);
+    const value = (key: string) => answer.run.values.find((v) => v.key === key)?.value ?? null;
+    ctx.report("DT-1 prestressed member check", {
+      phiMnKipFt: value("phi_mn_kip_ft"),
+      muKipFt: value("mu_kip_ft"),
+      flexureRatio: value("flexure_ratio"),
+      serviceClass: value("service_class"),
+      phiVcKip: value("phi_vc_kip"),
+      vuKip: value("vu_kip"),
+      camberFinalIn: value("camber_final_in"),
+      liveDeflectionIn: value("live_deflection_in"),
+      checksFailed: value("checks_failed"),
+      issues: answer.run.issues.filter((i) => (i as { severity?: string }).severity !== "info").map((i) => (i as { message?: string }).message),
+    });
+    // The same check as a live block on a sheet: its span comes from the tee, the rest from the options.
+    const sheet = documents.sheet(ctx, { number: "S-502", name: "PRECAST MEMBER CALCULATIONS" });
+    const { span_ft: _span, ...options } = inputs;
+    documents.placeCalcBlock(ctx, sheet, "struct.prestressed_member", { x: units.mm(40), y: units.mm(40) }, { subjectId: tee, title: "DT-1 PRESTRESSED DOUBLE TEE CHECK (ACI 318-19)", options });
+    ctx.label(value("checks_failed") === 0 ? `DT-1 passes with ${strands} strands` : `DT-1 fails ${value("checks_failed")} checks with ${strands} strands`);
   },
 });
 ```
