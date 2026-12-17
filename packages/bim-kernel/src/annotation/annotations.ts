@@ -137,13 +137,22 @@ export const dimensionStyleSchema = z
   .object({ units: z.enum(DIMENSION_UNITS), roundTo: z.number().positive().max(1000), terminator: z.enum(TERMINATORS), textSizeMm: z.number().min(1.5).max(10) })
   .partial()
   .strict();
+export const DIMENSION_MAX_OFFSET_MM = 200;
+const DIMENSION_MAX_POINTS = 50;
+
+export function dimensionChainLimitProblem(count: number): string | null {
+  return count > DIMENSION_MAX_POINTS
+    ? `A chain takes at most ${DIMENSION_MAX_POINTS} points; it has ${count}. Split it into strings of ${DIMENSION_MAX_POINTS} or fewer.`
+    : null;
+}
+
 export const dimSpecSchema = z
   .object({
     kind: z.enum(DIMENSION_KINDS),
     direction: z.enum(["horizontal", "vertical"]).optional(),
     chain: z.enum(["continuous", "baseline"]).optional(),
-    refs: z.array(anchorRefSchema.nullable()).max(50).readonly().optional(),
-    offsetMm: z.number().finite().min(-200).max(200),
+    refs: z.array(anchorRefSchema.nullable()).max(DIMENSION_MAX_POINTS).readonly().optional(),
+    offsetMm: z.number().finite().min(-DIMENSION_MAX_OFFSET_MM).max(DIMENSION_MAX_OFFSET_MM),
     textOverride: z.string().trim().min(1).max(80).optional(),
     prefix: z.string().max(20).optional(),
     suffix: z.string().max(20).optional(),
@@ -179,7 +188,7 @@ export function dimensionPointRange(spec: Pick<DimSpec, "kind" | "chain">): [num
   switch (spec.kind) {
     case "linear":
     case "aligned":
-      return spec.chain ? [2, 50] : [2, 2];
+      return spec.chain ? [2, DIMENSION_MAX_POINTS] : [2, 2];
     case "angular":
     case "arc_length":
       return [3, 3];
@@ -419,6 +428,13 @@ function pointOf(model: Pick<ModelState, "elements">, el: BimElement): Point3 | 
     }
     case "run_fitting":
       return el.position;
+    case "slab": {
+      // A slab (a deck, a flange) anchors at its outline's centroid, on its top face.
+      const at = outlineCentroid(el.placement?.kind === "area" ? el.placement.outline : el.outline);
+      if (!at) return null;
+      const lvlZ = el.placement?.kind === "area" ? levelZ(model, el.placement.levelId) + el.placement.offsetMm : (viewModelLevel(model, el.partition?.level)?.elevationMm ?? 0);
+      return { ...at, z: lvlZ };
+    }
     case "room":
     case "space": {
       const outline = floorOutlineOf(model, el);
@@ -899,6 +915,19 @@ export function drawDimension(ctx: AnnotationDrawContext, item: DrawingItem): An
 
 // ── Tags ─────────────────────────────────────────────────────────────────────
 
+/**
+ * An element's mark as tags print it: its own `mark`, else the `mark` value a
+ * typed element keeps (a beam's or a wall's piece mark), as schedules read it.
+ * "" when it has none.
+ */
+export function elementMarkText(el: BimElement): string {
+  if ("mark" in el && typeof el.mark === "string" && el.mark.trim()) return el.mark;
+  if (el.kind === "load_point") return "";
+  const values = "values" in el ? (el.values as Readonly<Record<string, unknown>> | undefined) : undefined;
+  const value = values?.mark;
+  return typeof value === "string" ? value.trim() : "";
+}
+
 /** Fields every tag can read, in the order a picker lists them; parts add their own parameter names. */
 export const TAG_FIELDS = [
   { name: "size", label: "Size" },
@@ -965,10 +994,11 @@ export function tagFieldValue(model: Pick<ModelState, "elements"> & { readonly s
   const feetInches = (mm: number) => tagLengthText(mm, opts.units, system);
   // Field paths shared with schedules and diagrams ("circuit", "panel.name", "pipe.size", "pipe.length_lf") read through the one resolver.
   if (isRelationshipField(name)) {
-    const resolved = fieldText(model.elements, el.id, name);
+    const unitSystem = !opts.units ? system : opts.units === "mm" || opts.units === "m" ? "metric" : "imperial";
+    const resolved = fieldText(model.elements, el.id, name, { unitSystem });
     if (resolved || el.kind === "part" || el.kind === "service_link") return resolved;
   }
-  const mark = "mark" in el && typeof el.mark === "string" ? el.mark : "";
+  const mark = elementMarkText(el);
   if (el.kind === "part") {
     const type = model.elements[el.typeId];
     // Instance value, else the type's, else the parameter's default: a part left at a default still tags that value.
@@ -1242,9 +1272,7 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
   }
   const template = spec.template === "auto" ? autoTemplate(model, el) : spec.template;
   const partType = el.kind === "part" ? model.elements[el.typeId] : undefined;
-  const mark =
-    ("mark" in el && typeof el.mark === "string" && el.mark) ||
-    (partType?.kind === "part_type" ? (partType.definition.typeMark ?? "") : "");
+  const mark = elementMarkText(el) || (partType?.kind === "part_type" ? (partType.definition.typeMark ?? "") : "");
   const param = (name: string): string => tagFieldValue(model, el, name);
   const typeName = partType?.kind === "part_type" ? partType.definition.typeName : "typeName" in el && typeof el.typeName === "string" ? el.typeName : "";
   const baseLines = ((): string[] => {
