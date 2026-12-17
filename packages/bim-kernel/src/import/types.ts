@@ -1,6 +1,6 @@
 import type { Measure, Quantity, UnitFor } from "@permitzip/bim-units";
 import type { BimElement, ElementId, ParamValue, Vec2 } from "../types";
-import type { SweptDiskArc } from "../math/swept-disk";
+import type { SweptDiskPath } from "../math/swept-disk";
 import type { PartExportClass } from "../parts";
 import type { VerticalJustification } from "../placement/geometric";
 import type { PipeDesign } from "../routing/pipe/design";
@@ -81,20 +81,8 @@ export const FOOT_CUTS = "cut along its foot";
  */
 export const OUTLINE_WITH_HOLES = "an outline with holes";
 
-/** One circular-section 3D swept path read from an IfcSweptDiskSolid or IfcSweptDiskSolidPolygonal (world mm). */
-export interface ImportSweptDisk {
-  readonly arcs?: readonly SweptDiskArc[];
-  /** Ordered 3D centerline vertices in world millimetres. */
-  readonly pointsMm: readonly ImportPoint[];
-  /** Cross-section outer radius in millimetres. */
-  readonly radiusMm: number;
-  /** Optional hollow inner radius in millimetres. */
-  readonly innerRadiusMm?: number;
-  /** Optional polygonal corner fillet radius in millimetres. */
-  readonly filletRadiusMm?: number;
-  /** True when the directrix closes back to its first point. */
-  readonly closed?: boolean;
-}
+/** One circular-section 3D swept path in world millimetres, including its bore if present. */
+export type ImportSweptDisk = SweptDiskPath;
 
 /** The option an import choice carries when its product came to its class because no class is homed on it (`ObjectClassIfc.takesUnclassed`). */
 export const UNCLASSED_OPTION = "unclassed";

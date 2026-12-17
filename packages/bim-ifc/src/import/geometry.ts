@@ -1,4 +1,4 @@
-import { OUTLINE_WITH_HOLES, polygonAreaAndCentroid, sweptDiskArcs, sweptDiskBends, sweptDiskBoundsMm, type ImportExtrusion, type ImportPoint, type ImportSweptDisk, type SweptDiskArc } from "@permitzip/bim-kernel";
+import { OUTLINE_WITH_HOLES, polygonAreaAndCentroid, sweptDiskArcs, sweptDiskBends, sweptDiskBoundsMm, validSweptDiskRadii, type ImportExtrusion, type ImportPoint, type ImportSweptDisk, type SweptDiskArc } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { closedMesh, mergeCoplanar, type MeshFace } from "./mesh-faces";
 import { notchedPrismFromFaces, type NotchedPrismFace } from "./notched-prism";
@@ -768,8 +768,8 @@ export class GeometryReader {
           : null;
         // Only an omitted bore describes a solid disk. A bad bore invalidates the set.
         const statedInner = e.args[2] && e.args[2].kind !== "null";
-        if (!curve || curve.points.length < 2 || !(radiusMm > 0 && Number.isFinite(radiusMm))
-          || (statedInner && !(innerRadiusMm !== undefined && innerRadiusMm > 0 && innerRadiusMm < radiusMm))) {
+        if (!curve || curve.points.length < 2 || (statedInner && innerRadiusMm === undefined)
+          || !validSweptDiskRadii(radiusMm, innerRadiusMm)) {
           out.incompleteDisks = true;
           out.unread ??= "a swept disk whose directrix or radius couldn't be read";
           return;

@@ -1,4 +1,4 @@
-import { sweptDiskArcs, sweptDiskBends, tiltedZ, type ClassSolidPart, type SweptDiskPath, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
+import { sweptDiskArcs, sweptDiskBends, validSweptDiskRadii, tiltedZ, type ClassSolidPart, type SweptDiskPath, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
 import { $, bool, en, int, list, real, stepReal, str, typed, type StepGraph, type StepRef, type StepValue } from "./step";
 
 /**
@@ -206,13 +206,12 @@ export class GeometryWriter {
    * specifications. Preserve STEP precision for explicit arcs: rounding to 0.01 mm
    * can collapse a short trim or straighten its three defining points.
    */
-  sweptDisks(paths: readonly (SweptDiskPath & { readonly innerRadiusMm?: number })[]): StepRef | null {
+  sweptDisks(paths: readonly SweptDiskPath[]): StepRef | null {
     // Preflight the full set before adding STEP entities. A bore must remain
     // strictly inside the outer radius even at the precision written to disk.
     for (const { radiusMm, innerRadiusMm, pointsMm } of paths) {
-      if (!Number.isFinite(radiusMm) || radiusMm <= EPS || pointsMm.length < 2) return null;
-      if (innerRadiusMm !== undefined && (!Number.isFinite(innerRadiusMm) || innerRadiusMm <= 0 ||
-          Number(stepReal(innerRadiusMm)) >= Number(stepReal(radiusMm)))) return null;
+      if (!validSweptDiskRadii(radiusMm, innerRadiusMm) || radiusMm <= EPS || pointsMm.length < 2) return null;
+      if (innerRadiusMm !== undefined && Number(stepReal(innerRadiusMm)) >= Number(stepReal(radiusMm))) return null;
     }
     const rounded = (n: number) => real(Math.round(n * 100) / 100);
     const solids: StepRef[] = [];
