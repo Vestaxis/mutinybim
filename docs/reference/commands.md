@@ -86,6 +86,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`delete_zones`](#delete_zones) | kernel |
 | [`demolish_elements`](#demolish_elements) | kernel |
 | [`detach_part_from_load_point`](#detach_part_from_load_point) | kernel |
+| [`discard_branch_changes`](#discard_branch_changes) | kernel |
 | [`disconnect_run`](#disconnect_run) | kernel |
 | [`drag_run`](#drag_run) | kernel |
 | [`duplicate_view`](#duplicate_view) | kernel |
@@ -505,6 +506,8 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - viewId: string
 - name: string
 - camera?: { eye: { x: number; y: number; z: number }; target: { x: number; y: number; z: number }; up: { x: number; y: number; z: number }; fovDeg: number; orthoHeightMm: number }
+- lookFrom?: "south_west"|"south_east"|"north_west"|"north_east"|"south"|"north"|"east"|"west"|"top"
+- fovDeg?: number
 - projection?: "perspective"|"orthographic"
 - cropBox?: { center: { x: number; y: number; z: number }; halfSize: { x: number; y: number; z: number }; rotationDeg: number }
 - fit?: { elementIds?: string[]; region?: { min: {…}; max: {…} } }
@@ -842,6 +845,11 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 ## detach_part_from_load_point
 
 - loadPointId: string
+
+## discard_branch_changes
+
+- ids: string[]
+- reason?: string
 
 ## disconnect_run
 
@@ -1394,6 +1402,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - size: { shape: "rect"; width: number; height: number; openWallMm?: number } | { shape: "round"; diameter: number } | { shape: "oval"; width: number; height: number } | { shape: "pipe"; nominalMm: number; material: "copper"|"pex"|"cpvc"|"cast_iron"|"pvc"|"abs"|"steel"|"black_steel"|"galvanized"|"pp_r"|"csst"|"pe"; spec?: string; materialId?: string } | { shape: "conduit"; tradeSizeMm: number; conduitType: "emt"|"rmc"|"imc"|"pvc"|"fmc"|"ser"|"seu" }
 - transition?: { family: string; params?: object }
 - slideHosted?: boolean
+- retypeEnd?: { partId: string; typeId: string; partType?: { familyName: string; typeName: string; typeMark?: string; category: "mechanical_equipment"|"air_terminal"|"duct_accessory"|"pipe_accessory"|"plumbing_fixture"|"electrical_equipment"|"electrical_device"|"lighting_fixture"|"generic"; description?: string; hosting?: "free"|"wall_face"|"ceiling"|"floor"; typeParams: {…}[]; typeValues: object; instanceParams: {…}[]; connectors: {…}[]; geometry: {…} | {…} | {…}[]; symbol: {…} | {…} | {…} | {…} | {…} | {…}[]; tagFields: string[]; source: {…} | {…} | {…} | {…} | {…}; model?: {…} | {…} | {…}; visualAsset?: {…}; clearances?: {…}[]; positions?: {…}[]; sections?: {…}[]; sectionLinks?: {…}[]; schematic?: {…}; curves?: object; scheduleKey?: string } }
 
 ## resize_text_note
 

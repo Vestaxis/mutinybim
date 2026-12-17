@@ -2,7 +2,7 @@ import type { ImportStorey, Level } from "@permitzip/bim-kernel";
 import type { Frame } from "./import/geometry";
 import { apply } from "./import/geometry";
 import type { ReadEntity, StepFile, StepToken } from "./read";
-import { $, en, real, str, type StepGraph, type StepRef } from "./step";
+import { $, en, real, str, type StepGraph, type StepRef, type StepValue } from "./step";
 
 /**
  * IFC 4.3 facility spatial hierarchy support (`IfcBridge`, `IfcBridgePart`,
@@ -211,18 +211,18 @@ export function writeFacilityRoot(
   g: StepGraph,
   spec: IfcFacilityExportSpec | undefined,
   guid: string,
-  name: string,
+  name: StepValue,
   placement: StepRef,
 ): StepRef {
   const kind = spec?.kind ?? "building";
   if (kind === "building") {
-    return g.add("IFCBUILDING", [str(guid), $, str(name), $, $, placement, $, $, en("ELEMENT"), $, $, $]);
+    return g.add("IFCBUILDING", [str(guid), $, name, $, $, placement, $, $, en("ELEMENT"), $, $, $]);
   }
   if (kind === "bridge") {
     const pt = spec?.predefinedType && FACILITY_BRIDGE_TYPES.has(spec.predefinedType.toUpperCase())
       ? spec.predefinedType.toUpperCase()
       : "NOTDEFINED";
-    return g.add("IFCBRIDGE", [str(guid), $, str(name), $, $, placement, $, $, en("ELEMENT"), en(pt)]);
+    return g.add("IFCBRIDGE", [str(guid), $, name, $, $, placement, $, $, en("ELEMENT"), en(pt)]);
   }
   const entityMap: Record<Exclude<IfcFacilityKind, "building" | "bridge">, string> = {
     railway: "IFCRAILWAY",
@@ -234,9 +234,9 @@ export function writeFacilityRoot(
   const entity = entityMap[kind];
   const pt = spec?.predefinedType ? en(spec.predefinedType.toUpperCase()) : en("NOTDEFINED");
   if (entity === "IFCFACILITY") {
-    return g.add("IFCFACILITY", [str(guid), $, str(name), $, $, placement, $, $, en("ELEMENT")]);
+    return g.add("IFCFACILITY", [str(guid), $, name, $, $, placement, $, $, en("ELEMENT")]);
   }
-  return g.add(entity, [str(guid), $, str(name), $, $, placement, $, $, en("ELEMENT"), pt]);
+  return g.add(entity, [str(guid), $, name, $, $, placement, $, $, en("ELEMENT"), pt]);
 }
 
 /** Writes one spatial level under the facility root (`IfcBuildingStorey` for buildings, `IfcBridgePart` for bridges). */
@@ -245,19 +245,19 @@ export function writeFacilityLevel(
   spec: IfcFacilityExportSpec | undefined,
   level: Level,
   guid: string,
-  name: string,
+  name: StepValue,
   placement: StepRef,
 ): StepRef {
   const kind = spec?.kind ?? "building";
   if (kind === "building") {
-    return g.add("IFCBUILDINGSTOREY", [str(guid), $, str(name), $, $, placement, $, $, en("ELEMENT"), real(level.elevationMm)]);
+    return g.add("IFCBUILDINGSTOREY", [str(guid), $, name, $, $, placement, $, $, en("ELEMENT"), real(level.elevationMm)]);
   }
   const partOverride = spec?.parts?.find((p) => p.levelId === level.id);
   const usage = partOverride?.usageType ?? "LATERAL";
   if (kind === "bridge") {
     const rawPt = partOverride?.predefinedType?.toUpperCase() ?? inferBridgePartPredefinedType(level.name);
     const pt = FACILITY_BRIDGE_PART_TYPES.has(rawPt) ? rawPt : "NOTDEFINED";
-    return g.add("IFCBRIDGEPART", [str(guid), $, str(name), $, $, placement, $, $, en("ELEMENT"), en(usage), en(pt)]);
+    return g.add("IFCBRIDGEPART", [str(guid), $, name, $, $, placement, $, $, en("ELEMENT"), en(usage), en(pt)]);
   }
   const partEntityMap: Record<Exclude<IfcFacilityKind, "building" | "bridge">, string> = {
     railway: "IFCRAILWAYPART",
@@ -268,8 +268,8 @@ export function writeFacilityLevel(
   };
   const entity = partEntityMap[kind];
   if (entity === "IFCFACILITYPART") {
-    return g.add("IFCFACILITYPART", [str(guid), $, str(name), $, $, placement, $, $, en("ELEMENT"), en(usage)]);
+    return g.add("IFCFACILITYPART", [str(guid), $, name, $, $, placement, $, $, en("ELEMENT"), en(usage)]);
   }
   const pt = partOverride?.predefinedType ? en(partOverride.predefinedType.toUpperCase()) : en("NOTDEFINED");
-  return g.add(entity, [str(guid), $, str(name), $, $, placement, $, $, en("ELEMENT"), en(usage), pt]);
+  return g.add(entity, [str(guid), $, name, $, $, placement, $, $, en("ELEMENT"), en(usage), pt]);
 }
