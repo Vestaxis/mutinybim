@@ -14,6 +14,8 @@ import { renderSheetPdf } from "@permitzip/bim-sheets";
 import { queryElements, summarizeModel, validationIssues } from "@permitzip/bim-sync";
 import { DrawingArchiveError, reviewArchivedDrawingPairs } from "./drawing-archive";
 import { ModelFileError, modelFileText, modelIdForPath, parseModelFile } from "./model-file";
+import { runLocalSourceIntake } from "./source-intake";
+import { SourceIntakeError } from "./source-intake-probe";
 import { prepareNativeFederation, reviewNativeFederation } from "./federation-review";
 import { makeQuantityPackage, makeQuantityPackageSet, QuantityPackageError, readQuantityPackageSelection } from "./quantity-package";
 import { runProjectTemplate } from "./project-template";
@@ -89,6 +91,8 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   export quantities <file> --selection <pairs.json> --revision <n> --out <file.zip>
                                                 exact sheet/schedule pairs from one saved revision
   render sheet <number | id> --model <file> --out <file.svg | .png | .pdf> [--dpi n]
+  source <health | preview | apply | history | verify | undo-preview | undo> <manifest.json>
+                                                review exact local source mounts and reversible aliases
   schedule gantt <file.xlsx> --layout <file.json> [--out <review.json>] [--evidence <cells.json>] [--json]
                                                 read styled planned bands and cite their workbook cells, without editing a model
   review drawings <retained.model.json> <current.model.json>
@@ -286,13 +290,22 @@ async function cmdRun(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   const { source, values, apply } = await readScript(io, p);
   const file = p.named.get("model") ?? "";
   const model = await readModel(io, file);
-  const run = await runScriptThroughCoreTools(model, source, { repoRoot: io.repoRoot, apply, values });
+  const run = await runScriptThroughCoreTools(model, source, { repoRoot: io.repoRoot, apply, values, acceptReports: true });
   // apply_with and next tell an agent which tool to call; here --apply is that step.
   const { apply_with: _applyWith, next: _next, ...preview } = run.preview ?? {};
+  if (preview.kind === "part_types" && preview.status === "previewed") {
+    const message = "This script creates library parts. Open Library → New part → Script to review and save them. The model file is unchanged.";
+    out({ ...preview, status: apply ? "refused" : "previewed", file, message, nothing_changed: true }, message);
+    return apply ? 1 : 0;
+  }
   if (!run.ok) {
-    const stage = { bim_check_output: "The check found problems", bim_run_script: "The script didn't preview", bim_apply_output: "The apply didn't save" }[run.stage];
+    const stage = { bim_check_output: "The check found problems", bim_run_script: "The script didn't preview", bim_apply_output: "The apply didn't save", bim_save_part_type: "The library save failed" }[run.stage];
     out({ status: "failed", stage: run.stage, checked: run.checked, preview: run.preview ? preview : null, applied: run.applied, file, nothing_changed: true }, `${stage}; ${file} is unchanged.\n  ${stageMessage(run)}`);
     return 1;
+  }
+  if (preview.status === "reported") {
+    out({ ...preview, file, nothing_changed: true }, `${JSON.stringify(preview.report, null, 2)}\nNothing was saved.`);
+    return 0;
   }
   const head = `${String(preview.label ?? "The script")}: ${plural(Number(preview.steps ?? 0), "edit")}${changesText(preview.changes)}${quantitiesText(preview.checks)}`;
   if (!apply) {
@@ -597,6 +610,20 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
       }
     }
     switch (command) {
+      case "source": {
+        const [action, manifest, ...extra] = parsed.positional;
+        const allowed = action === "apply" ? ["approve-digest"] : action === "undo" ? ["receipt", "approve-digest"]
+          : action === "undo-preview" ? ["receipt"] : action === "verify" ? ["alias"] : [];
+        if (!action || !manifest || extra.length || !["health", "preview", "apply", "history", "verify", "undo-preview", "undo"].includes(action)) {
+          throw new UsageError("mutiny source <health | preview | apply | history | verify | undo-preview | undo> <manifest.json>");
+        }
+        if ([...parsed.named.keys()].some((flag) => !allowed.includes(flag)) || [...parsed.on].some((flag) => flag !== "json")) {
+          throw new UsageError("This source command has an unknown option. Use --approve-digest for apply or undo, --receipt for undo actions, or --alias for verify.");
+        }
+        const result = await runLocalSourceIntake(action, manifest, parsed.named);
+        out(result, JSON.stringify(result, null, 2));
+        return "status" in result && (result.status === "stale" || result.status === "not-checked") ? 1 : 0;
+      }
       case "federation":
         try {
           return await cmdFederation(io, parsed, out);
@@ -663,7 +690,11 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
       io.stderr(`${err.message}\n\n${USAGE}`);
       return 2;
     }
-    if (!(err instanceof ModelFileError) && !(err instanceof Refusal) && !(err instanceof QuantityPackageError) && !(err instanceof DrawingArchiveError) && !(err instanceof Ifc4ArchitectureRefusal)) console.error("[mutiny] command failed", { command, err });
+    if (command === "source" && !(err instanceof SourceIntakeError)) {
+      io.stderr("The private source intake store could not be read or written. Check the local directory and preview again.");
+      return 1;
+    }
+    if (!(err instanceof ModelFileError) && !(err instanceof Refusal) && !(err instanceof QuantityPackageError) && !(err instanceof DrawingArchiveError) && !(err instanceof SourceIntakeError) && !(err instanceof Ifc4ArchitectureRefusal)) console.error("[mutiny] command failed", { command, err });
     io.stderr(err instanceof Error ? err.message : String(err));
     return 1;
   }

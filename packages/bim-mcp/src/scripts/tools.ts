@@ -1,4 +1,4 @@
-import { withExampleTitles } from "./example-index";
+import { compactTaskHints, REFERENCE_INDEX_LIMIT, withExampleTitles } from "./example-index";
 import { stringifyToolJson } from "../answers";
 import { createHash } from "node:crypto";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
@@ -2428,7 +2428,11 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         const answer = () => referenceDetail(args, ignored) ?? json(withExampleTitles({
           script_machine: blocked ? { ready: false, message: blocked } : { ready: true },
           ...referenceIndex(helpers.previews !== undefined),
-        }, KIT_EXAMPLES.map(({ title }) => title)));
+        }, KIT_EXAMPLES.map(({ title }) => title), REFERENCE_INDEX_LIMIT, (index) => compactTaskHints({
+          ...index,
+          module: "@permitzip/bim-script: defineScript",
+          ...(index.send_once ? { send_once: `script_id; topic:"${SENDING_SCRIPTS.name}"` } : {}),
+        }, (task) => kitTopic(task.toLowerCase())?.name)));
         if (!args.target_add_ons) return answer();
         const scope = targetAddOnSet(args.target_add_ons);
         return "refused" in scope ? failure(scope.refused) : withPackSet(scope.set, answer);

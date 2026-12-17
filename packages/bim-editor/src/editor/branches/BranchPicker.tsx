@@ -1,5 +1,6 @@
 'use client'
 
+import type { ReactNode } from 'react'
 import type { BranchRef } from '@permitzip/bim-kernel'
 import { CheckIcon, ChevronDownIcon, GitBranchIcon, PlusIcon, RotateCwIcon } from 'lucide-react'
 import { Button } from '../../ui/button'
@@ -31,6 +32,8 @@ export function branchRevisionLabel(branch: BranchWithOptionalHead, parentName =
 export interface BranchPickerProps {
   /** The branch this page has open (null: Main). */
   readonly current: BranchRef | null
+  /** Actions for the current standalone branch, above the list of destinations. */
+  readonly currentActions?: ReactNode
   readonly state: BranchListState
   /** Open a branch, or Main (null). */
   readonly onOpen: (branch: BranchRef | null) => void
@@ -45,27 +48,38 @@ export interface BranchPickerProps {
  * loading, error with Retry and "No branches yet" are shown in the menu. A
  * server without branches shows nothing (`unavailable`).
  */
-export function BranchPicker({ current, state, onOpen, onNewBranch, onRetry, cantStartReason }: BranchPickerProps) {
+export function BranchPicker({ current, currentActions, state, onOpen, onNewBranch, onRetry, cantStartReason }: BranchPickerProps) {
   if (state.status === 'unavailable') return null
-  const open = state.status === 'ready' ? state.branches.filter(isOpenBranch) : []
+  const open = state.status === 'ready' ? state.branches.filter(b => isOpenBranch(b) && (!currentActions || b.modelId !== current?.modelId)) : []
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="min-w-0 shrink gap-1.5 px-1.5 text-xs" aria-label={`Branch: ${current ? current.name : 'Main'}. Change branch`}>
+        <Button variant="ghost" size="sm" className="min-w-0 shrink gap-1.5 px-1.5 text-xs data-[branch]:bg-(--mutiny-subtle) data-[branch]:text-(--mutiny-accent)" data-branch={current ? 'active' : undefined} title={current?.name ?? 'Main'} aria-label={`Branch: ${current ? current.name : 'Main'}. Change branch`}>
           <GitBranchIcon aria-hidden />
-          <span className="max-w-40 truncate">{current ? current.name : 'Main'}</span>
+          <span className="min-w-0 max-w-44 truncate max-sm:hidden">{current ? current.name : 'Main'}</span>
           <ChevronDownIcon aria-hidden />
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="w-72">
+      <DropdownMenuContent align="start" className="max-h-[min(80dvh,var(--radix-dropdown-menu-content-available-height))] w-[min(21rem,92vw)] overflow-y-auto">
+        {current && currentActions ? (
+          <>
+            <DropdownMenuLabel className="break-words">
+              {current.name}
+              <span className="block text-xs font-normal text-muted-foreground">{branchRevisionLabel(current)}</span>
+              <span className="block text-xs font-normal text-muted-foreground">Changes here leave Main untouched.</span>
+            </DropdownMenuLabel>
+            <DropdownMenuGroup>{currentActions}</DropdownMenuGroup>
+            <DropdownMenuSeparator />
+          </>
+        ) : null}
         <DropdownMenuGroup>
           <DropdownMenuItem onSelect={() => onOpen(null)}>
             {current === null ? <CheckIcon aria-hidden /> : <span aria-hidden className="size-4" />}
-            Main
+            {currentActions ? 'Back to Main' : 'Main'}
           </DropdownMenuItem>
         </DropdownMenuGroup>
         <DropdownMenuSeparator />
-        <DropdownMenuLabel>Branches</DropdownMenuLabel>
+        <DropdownMenuLabel>{currentActions ? 'Other branches' : 'Branches'}</DropdownMenuLabel>
         {state.status === 'loading' ? (
           <div role="status" className="flex items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground">
             <Spinner aria-hidden /> Loading branches…
@@ -79,7 +93,7 @@ export function BranchPicker({ current, state, onOpen, onNewBranch, onRetry, can
             </Button>
           </div>
         ) : null}
-        {state.status === 'ready' && open.length === 0 ? <div className="px-2 py-1.5 text-sm text-muted-foreground">No branches yet</div> : null}
+        {state.status === 'ready' && open.length === 0 ? <div className="px-2 py-1.5 text-sm text-muted-foreground">{currentActions ? 'No other open branches' : 'No branches yet'}</div> : null}
         {open.map((b) => (
           <DropdownMenuItem key={b.modelId} onSelect={() => onOpen(b)}>
             {current?.modelId === b.modelId ? <CheckIcon aria-hidden /> : <span aria-hidden className="size-4" />}

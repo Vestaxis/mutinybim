@@ -8,6 +8,8 @@ import {
   commandSchema,
   decisionImpactsFor,
   partsOfChangedTypes,
+  partTravelContact,
+  type PartTravelContact,
   dependsOn,
   directTouchedIdsOf,
   elementsOfKind,
@@ -214,6 +216,7 @@ export interface ScriptContext {
    * `includePrivateNotes: true` when building the slice.
    */
   readonly model: SliceReader;
+  partTravelContact(partId: string, positionId: string, target: number): PartTravelContact;
   /** A new id, the same on every run with the same script, values and slice revision. */
   id(prefix?: string): string;
   /** Seeded randomness in [0, 1): use this, never Math.random. */
@@ -520,6 +523,14 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   const ctx: ScriptContext = {
     kind,
     model: sliceReader(input.slice, () => working),
+    partTravelContact(partId, positionId, target) {
+      if (!input.slice.complete) return { kind: "not-checked", reason: "Travel needs the complete model. Request reads.all." };
+      const part = working.elements[partId];
+      const type = part?.kind === "part" && working.elements[part.typeId];
+      const sweep = type && type.kind === "part_type" && type.definition.positions?.find(p => p.id === positionId)?.sweep;
+      if (!sweep || part?.kind !== "part") return { kind: "not-checked", reason: "The placed part or travel position is unavailable." };
+      return partTravelContact(working, part, sweep, target);
+    },
     id: (prefix) => deterministicId(seed, counter++, prefix),
     random,
     label(text) {
