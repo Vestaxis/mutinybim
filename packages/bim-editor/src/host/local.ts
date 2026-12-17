@@ -9,6 +9,7 @@ import type {
   EditorPreferences,
   EditorPreferenceValue,
   EditorRouter,
+  EditorResponsibilitiesPort,
   EditorLinkedModelsPort,
   EditorReferenceInfo,
   EditorReferencesPort,
@@ -30,6 +31,7 @@ export { sonnerNotifier }
  * through the tool server, not through the editor.
  */
 export interface LocalEditorHostOptions {
+  readonly partPreview?: boolean
   /** Trusted decoder directories for Draco geometry and KTX2 textures. */
   readonly visualAssetDecoderConfig?: EditorHost['shell']['visualAssetDecoderConfig']
   /** The authority issued this tab a native session and serves model memberships. */
@@ -147,10 +149,38 @@ function nativeModelMembers(authorityUrl: string, token: string): EditorModelMem
   }
 }
 
+function devMergePort(userId: string): Pick<EditorResponsibilitiesPort, 'merges' | 'proposeMerge' | 'decideMergePart' | 'recordLanded'> {
+  const send = (projectId: string, request: unknown, signal?: AbortSignal) => fetch('/api/dev/merges', {
+    method: 'POST', headers: { 'content-type': 'application/json' }, signal,
+    body: JSON.stringify({ userId, projectId, request }),
+  })
+  return {
+    merges: ({ projectId }, { signal }) => send(projectId, { action: 'list' }, signal),
+    proposeMerge: ({ projectId, body }) => send(projectId, { action: 'propose', body }),
+    decideMergePart: ({ projectId, proposalId, input }) => send(projectId, { action: 'decide', proposalId, input }),
+    recordLanded: ({ projectId, proposalId, input }) => send(projectId, { action: 'record', proposalId, input }),
+  }
+}
+
 export function createLocalEditorHost(options: LocalEditorHostOptions): EditorHost {
   const token = options.token === undefined ? 'local' : options.token
+  const data = createLocalDataHost(options.firmParts, options.drawingSets, { showcaseSeed: options.showcaseSeed })
+  const merges = options.devProposalQueue && data.responsibilities
+    ? { responsibilities: { ...data.responsibilities, ...devMergePort(options.userId ?? 'local-user') } } : {}
   return {
-    data: { ...createLocalDataHost(options.firmParts, options.drawingSets, { showcaseSeed: options.showcaseSeed }), ...(options.underlays ? { underlays: options.underlays } : {}),
+    ...(options.partPreview ? {
+      previewPartScript: async (source: string, values: Readonly<Record<string, number | string | boolean>>, signal: AbortSignal) => {
+        const response = await fetch('/api/part-preview', {
+          method: 'POST', signal, credentials: 'same-origin', redirect: 'error',
+          headers: { 'content-type': 'application/json', 'x-part-user': options.userId ?? 'local-user' },
+          body: JSON.stringify({ source, values }),
+        })
+        const result: unknown = await response.json()
+        if (!response.ok && (!result || typeof result !== 'object' || !('error' in result))) throw new Error('Could not preview the script.')
+        return result
+      },
+    } : {}),
+    data: { ...data, ...merges, ...(options.underlays ? { underlays: options.underlays } : {}),
       ...(options.linked ? { linkedModels: options.linked.linkedModels, references: options.linked.references } : {}), ...(options.nativeMembership && options.token
       ? { modelMembers: nativeModelMembers(options.authorityUrl, options.token) } : {}) },
     shell: createLocalShellHost({ visualAssetDecoderConfig: options.visualAssetDecoderConfig }),

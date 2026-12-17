@@ -41,6 +41,7 @@ export * from "./kit-building";
 export type { MaterialFlowZone, MaterialFlowRoute, MaterialFlowEquipment, MaterialFlowFootprints, MaterialFlowSpec, MaterialFlowReport } from "./kit-material-flow";
 export type { FloorRoomCoverage, FloorRoomCoverageAreas, FloorRoomCoverageExclusion, FloorRoomCoverageRegion, ConnectorDisposition, ConnectorDispositionStatus, ConnectorRole, OpenEnd, OpenEndDisposition, OpenEndKind } from "@permitzip/bim-kernel";
 export * from "./kit-documents";
+export type { DesignOptionBrief, DesignOptionEvidence } from "@permitzip/bim-kernel";
 export * from "./kit-markups";
 export * from "./kit-drafting";
 export * from "./kit-checks";

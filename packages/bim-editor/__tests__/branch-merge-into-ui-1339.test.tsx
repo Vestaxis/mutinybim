@@ -120,6 +120,8 @@ describe('MergeIntoBranchDialog (#1339)', () => {
     fireEvent.click(screen.getByTestId('merge-into-preview-button'))
     await waitFor(() => expect(screen.getByTestId('merge-into-preview')).toHaveTextContent('1 new'))
     expect(screen.getByTestId('merge-into-preview')).toHaveTextContent('1 changed')
+    expect(screen.getByTestId('merge-into-confirm')).toHaveAccessibleName('Merge changes into “Unified set”')
+    expect(screen.getByTestId('merge-into-confirm')).toHaveTextContent(/^Merge changes$/)
     expect(onMerge).toHaveBeenLastCalledWith({ source: 'b', target: 'a', preview: true })
     fireEvent.click(screen.getByTestId('merge-into-confirm'))
     await waitFor(() => expect(onMerged).toHaveBeenCalled())
