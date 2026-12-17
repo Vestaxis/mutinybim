@@ -655,6 +655,25 @@ function diskPair(path: string, items = "#6,#7") {
   return new GeometryReader(file, 1).readShape({ kind: "ref", id: 9 }, IDENTITY);
 }
 
+it("withholds the bar set when a sibling throws, then reads the next product", () => {
+  // Simulate a reader limit without allocating a machine-dependent oversized shape.
+  const resolve = GeometryReader.prototype.entity;
+  const reader = jest.spyOn(GeometryReader.prototype, "entity").mockImplementation(function (this: GeometryReader, token) {
+    if (token?.kind === "ref" && token.id === 30) throw new RangeError("item too large");
+    return resolve.call(this, token);
+  });
+  try {
+    for (const items of ["#30,#7", "#7,#30"]) {
+      const shape = diskPair("#30=IFCSWEPTDISKSOLID(#4,8.,$,$,$);", items);
+      expect(shape.unread).toBe("a shape that couldn't be read");
+      expect(shape.sweptDisks).toHaveLength(0);
+    }
+    expect(diskPair("", "#7").sweptDisks).toHaveLength(1);
+  } finally {
+    reader.mockRestore();
+  }
+});
+
 it.each(["8.", "9.", "0.", "-1.", "#404"])("rejects an invalid inner radius without counting its sibling (%s)", (inner) => {
   for (const items of ["#30,#7", "#7,#30"]) {
     const shape = diskPair(`#30=IFCSWEPTDISKSOLID(#4,8.,${inner},$,$);`, items);
