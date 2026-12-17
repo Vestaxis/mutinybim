@@ -144,6 +144,48 @@ describe("swept-disk kernel primitive", () => {
     expect(sweptDiskBoundsMm([path])).not.toBeNull();
   });
 
+  it("sweeps a bore through both ends without filling it, alongside a solid path", () => {
+    const pointsMm = [{ x: 0, y: 0, z: 0 }, { x: 1000, y: 0, z: 0 }];
+    const tube = { pointsMm, radiusMm: 8, innerRadiusMm: 4 };
+    const solid = { pointsMm: pointsMm.map((p) => ({ ...p, y: 30 })), radiusMm: 2 };
+    const radialSegments = 24;
+    const areaFactor = radialSegments * Math.sin(2 * Math.PI / radialSegments) / 2;
+    const mesh = tessellateSweptDisk([tube, solid], { radialSegments });
+    assertWatertightManifold(mesh.positionsMm, mesh.indices);
+    const volume = signedMeshVolume(mesh.positionsMm, mesh.indices);
+    expect(volume).toBeCloseTo(1000 * areaFactor * (8 ** 2 - 4 ** 2 + 2 ** 2), 6);
+    const hollow = tessellateSweptDisk([tube], { radialSegments });
+    for (let i = 0; i < hollow.positionsMm.length; i += 3) {
+      const radius = Math.hypot(hollow.positionsMm[i + 1]!, hollow.positionsMm[i + 2]!);
+      expect(Math.min(Math.abs(radius - 8), Math.abs(radius - 4))).toBeLessThan(1e-8);
+    }
+  });
+
+  it("closes both skins of a bent hollow loop without a seam cap", () => {
+    const loop = {
+      pointsMm: [{ x: 0, y: 0, z: 0 }, { x: 500, y: 0, z: 0 }, { x: 500, y: 500, z: 0 }, { x: 0, y: 500, z: 0 }],
+      radiusMm: 8, filletRadiusMm: 100, closed: true,
+    };
+    const solid = tessellateSweptDisk([loop]);
+    const hollow = tessellateSweptDisk([{ ...loop, innerRadiusMm: 4 }]);
+    assertWatertightManifold(hollow.positionsMm, hollow.indices);
+    expect(hollow.indices.length).toBe(solid.indices.length * 2);
+    expect(signedMeshVolume(hollow.positionsMm, hollow.indices)).toBeCloseTo(signedMeshVolume(solid.positionsMm, solid.indices) * 0.75, 5);
+    expect(hollow.boundsMm).toEqual(solid.boundsMm);
+  });
+
+  it.each([0, -1, 8, 9, NaN, Infinity])("withholds a set with an invalid inner radius (%s)", (innerRadiusMm) => {
+    const solid = { pointsMm: [{ x: 0, y: 0, z: 0 }, { x: 1000, y: 0, z: 0 }], radiusMm: 8 };
+    const broken = { ...solid, innerRadiusMm };
+    for (const paths of [[solid, broken], [broken, solid]]) {
+      expect(sweptDiskBoundsMm(paths)).toBeNull();
+      const mesh = tessellateSweptDisk(paths);
+      expect(mesh.positionsMm).toHaveLength(0);
+      expect(mesh.indices).toHaveLength(0);
+      expect(mesh.boundsMm).toBeNull();
+    }
+  });
+
   it("bounds a fillet between samples at any tessellation density", () => {
     const path: SweptDiskPath = {
       pointsMm: [{ x: -1000, y: -1000, z: 0 }, { x: 0, y: 0, z: 0 }, { x: 1000, y: -1000, z: 0 }],
