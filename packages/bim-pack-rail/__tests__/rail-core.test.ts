@@ -241,7 +241,7 @@ ENDSEC;\nEND-ISO`);
         // One 10 m contact wire, two 5 m horizontal half-spans on the messenger. Exclude the dropper.
         const expected = Math.round((10 + 2 * Math.hypot(5, sag / 1000)) * 100) / 100;
         const authored = buildRailSummary(model.elements);
-        const file = exportIfc({ model, timeStamp: "2026-12-11T10:30:00Z", project: { id: "w", name: "Wire" }, facility: { kind: "railway", predefinedType: "TRACKSTRUCTURE" } });
+        const file = exportIfc({ model, timeStamp: "2026-12-11T10:30:00Z", project: { id: "w", name: "Wire" }, facility: { kind: "railway", predefinedType: "USERDEFINED", objectType: "TRACKSTRUCTURE" } });
         const imported = importIfc(file.text, {
           model: makeBaseModel(), sourceId: "wire-rt", label: "wire", referenceId: "wire-ref", sourceKey: "wire",
           disciplines: ["civil", "electrical", "structural"],
@@ -394,7 +394,7 @@ ENDSEC;\nEND-ISO`);
       const exported = exportIfc({
         model,
         project: { id: "rail-proj", name: "High Speed Railway Corridor" },
-        facility: { kind: "railway", predefinedType: "TRACKSTRUCTURE" },
+        facility: { kind: "railway", predefinedType: "USERDEFINED", objectType: "TRACKSTRUCTURE" },
         timeStamp: "2026-12-11T10:30:00Z",
       });
       const step = readStep(exported.text);

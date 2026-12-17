@@ -205,7 +205,7 @@ export function runRailDemo(): RailDemoReport {
     const exported = exportIfc({
       model: baselineModel,
       project: { id: "rail-corridor-demo", name: "Curved Electrified High-Speed Railway Demo" },
-      facility: { kind: "railway", predefinedType: "TRACKSTRUCTURE" },
+      facility: { kind: "railway", predefinedType: "USERDEFINED", objectType: "TRACKSTRUCTURE" },
       timeStamp: "2026-12-13T18:00:00Z",
     });
 
