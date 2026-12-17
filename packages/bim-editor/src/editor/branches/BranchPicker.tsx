@@ -13,17 +13,18 @@ import {
   DropdownMenuTrigger,
 } from '../../ui/dropdown-menu'
 import { Spinner } from '../../ui/spinner'
-import { isOpenBranch, type BranchListState } from './useBranches'
+import { isOpenBranch, parentNameOf, type BranchListState } from './useBranches'
 
 export type BranchWithOptionalHead = BranchRef & { readonly headRevision?: number }
 
-/** Clarifies that `baseRevision` is the Main snapshot the branch started from, not the branch's own latest commit. */
-export function branchRevisionLabel(branch: BranchWithOptionalHead): string {
+/** Clarifies that `baseRevision` is the parent's snapshot the branch started from (Main, or a parent branch, #1339), not the branch's own latest commit. */
+export function branchRevisionLabel(branch: BranchWithOptionalHead, parentName = 'Main'): string {
   const head = branch.headRevision
+  const from = parentName === 'Main' ? 'Main' : `“${parentName}”`
   const base =
     typeof head === 'number' && Number.isFinite(head)
-      ? `Rev ${head} · branched from Main v${branch.baseRevision}`
-      : `Branched from Main v${branch.baseRevision}`
+      ? `Rev ${head} · branched from ${from} v${branch.baseRevision}`
+      : `Branched from ${from} v${branch.baseRevision}`
   return `${base}${branch.state === 'merge_proposed' ? ', merge proposed' : ''}`
 }
 
@@ -84,7 +85,7 @@ export function BranchPicker({ current, state, onOpen, onNewBranch, onRetry, can
             {current?.modelId === b.modelId ? <CheckIcon aria-hidden /> : <span aria-hidden className="size-4" />}
             <span className="flex min-w-0 flex-col">
               <span className="truncate">{b.name}</span>
-              <span className="text-xs text-muted-foreground">{branchRevisionLabel(b)}</span>
+              <span className="text-xs text-muted-foreground" data-testid="branch-parent-label">{branchRevisionLabel(b, parentNameOf(b, open))}</span>
             </span>
           </DropdownMenuItem>
         ))}

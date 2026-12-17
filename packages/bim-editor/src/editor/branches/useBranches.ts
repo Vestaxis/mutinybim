@@ -9,6 +9,8 @@ export interface BranchChannel {
   request(msg: BranchRequest): Promise<BranchServerMessage>
   branchesAvailable(): boolean
   branch(): BranchRef | null
+  /** #1339: the server merges a branch into another branch (absent on an older client: treated as no). */
+  mergeIntoAvailable?(): boolean
 }
 
 export type BranchListState =
@@ -29,6 +31,13 @@ export async function ask<T extends BranchServerMessage['type']>(channel: Branch
 }
 
 export type BranchRebaseReply = Extract<BranchServerMessage, { type: 'branch_rebase_result' }>
+export type BranchMergeIntoReply = Extract<BranchServerMessage, { type: 'branch_merge_into_result' }>
+
+/** A branch's parent's name: the branch it was started from, or Main (#1339; older servers send no parent). */
+export function parentNameOf(branch: BranchRef, branches: readonly BranchRef[]): string {
+  if (!branch.parentBranchId) return 'Main'
+  return branches.find((b) => b.branchId === branch.parentBranchId)?.name ?? 'another branch'
+}
 
 export function isOpenBranch(b: BranchRef): boolean {
   return b.state === 'open' || b.state === 'merge_proposed'
@@ -92,5 +101,21 @@ export function useBranches(channel: BranchChannel | null, connected: boolean) {
     return reply
   }, [channel, reload])
 
-  return { state, reload, create, close, rebaseFromMain }
+  /**
+   * #1339: merge `source` into `target` (never Main: the server refuses it). `preview` saves nothing; an apply
+   * carries the heads the person saw, so a branch that moved since is refused.
+   */
+  const mergeInto = useCallback(
+    async (input: { readonly source: string; readonly target: string; readonly preview: boolean; readonly expect?: { readonly sourceHead: number; readonly targetHead: number } }): Promise<BranchMergeIntoReply> => {
+      if (!channel) throw new Error('Not connected to the model server yet. Try again in a moment.')
+      const reply = await ask(channel, { type: 'branch_merge_into', source: input.source, target: input.target, ...(input.preview ? { preview: true } : {}), ...(input.expect ? { expect: input.expect } : {}) }, 'branch_merge_into_result')
+      if (reply.status === 'merged') reload()
+      return reply
+    },
+    [channel, reload],
+  )
+
+  const canMergeInto = channel !== null && connected && (channel.mergeIntoAvailable?.() ?? false)
+
+  return { state, reload, create, close, rebaseFromMain, mergeInto, canMergeInto }
 }

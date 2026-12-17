@@ -1,8 +1,9 @@
 import { positiveInt, queryOptions, UsageError } from "./options";
 import { z } from "zod";
 import { createHash } from "node:crypto";
+import { resolve } from "node:path";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { exportIfc } from "@permitzip/bim-ifc";
+import { IFC4_ARCHITECTURE_SCHEMA, IFC_SCHEMA, Ifc4ArchitectureRefusal, exportIfc, exportIfc4Architecture } from "@permitzip/bim-ifc";
 import { buildSheetSceneFor, canonicalJson, elementValues, FederationError, payloadDigest, sceneToSvg, type ModelState } from "@permitzip/bim-kernel";
 import { compareSharedSiteClashes, RULESETS, type Ruleset } from "@permitzip/bim-lint";
 import { renderScriptRequests } from "@permitzip/bim-mcp";
@@ -34,6 +35,8 @@ export interface MutinyIo {
   readFile(path: string): Promise<Uint8Array>;
   /** A file's bytes, or null when there is no such file. */
   readFileIfExists(path: string): Promise<Uint8Array | null>;
+  /** Hosts with file aliases can recognize the same object behind different paths. */
+  sameFile?(source: string, target: string): Promise<boolean>;
   writeFile(path: string, bytes: Uint8Array): Promise<void>;
   /** Publish complete bytes at a new path only. False if a file already occupies it. */
   writeNewFile?(path: string, bytes: Uint8Array): Promise<boolean>;
@@ -57,7 +60,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   auth status | auth logout | model list        use --server <origin> for a compatible host
   info | query | check --model <id-or-url>      remote reads and model invariant checks
   run <script> --model <id> (--branch <id> | --main) [--apply]
-  export ifc --model <id> --out <file.ifc>
+  export ifc --model <id> --out <file.ifc> [--schema IFC4X3_ADD2|IFC4]
   render sheet <number> --server <origin> --model <id> --out <file.svg | .png | .pdf>
 
   new <file> [--example <name>] [--force]       make a model file: one empty level, or what an example script builds
@@ -76,7 +79,11 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
   site-clashes <first.model.json> <second.model.json> --first-sha256 <sha256:hash> --second-sha256 <sha256:hash>
     --first-ids <id,id,...> --second-ids <id,id,...> --search-mm <n> [--section-z-mm <n>]
                                                 inspect selected cross-source clashes in the common saved datum, without model edits
-  export ifc <file> --out <file.ifc> [--name <project name>] [--time <iso>]
+  export ifc <file> --out <file.ifc> [--schema IFC4X3_ADD2|IFC4] [--name <project name>] [--time <iso>]
+  score import <file.ifc> [--out <score.json>] [--against <before.json>] [--no-shapes]
+                                                how an IFC file comes in, per object: native, redrawn or linked and why, and how
+                                                far each native body is from the original (10 mm, 2%); exit 1 when worse than --against
+  score compare <before.json> <after.json>      exit 1 when a number got worse
   export quantities <file> --sheet <number | id> --schedule <view id> --revision <n>
                                                 --out <file.zip> [--snapshot-sha256 <hash>]
   export quantities <file> --selection <pairs.json> --revision <n> --out <file.zip>
@@ -101,7 +108,7 @@ export const USAGE = `usage: mutiny <command> [options]   (add --json to any com
 /** The command was understood and can't be done as asked: the message says why and what to do. */
 class Refusal extends Error {}
 
-const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "member", "main", "native"]);
+const BOOLEAN_FLAGS = new Set(["apply", "json", "strict", "force", "member", "main", "native", "no-shapes"]);
 
 export interface Parsed {
   readonly positional: readonly string[];
@@ -126,6 +133,7 @@ function parseFlags(args: readonly string[]): Parsed {
     }
     const value = args[i + 1];
     if (value === undefined || value.startsWith("--")) throw new UsageError(`--${name} needs a value.`);
+    if (named.has(name) && named.get(name) !== value) throw new UsageError(`Give --${name} a single value.`);
     named.set(name, value);
     i++;
   }
@@ -410,9 +418,17 @@ async function cmdReview(io: MutinyIo, p: Parsed, out: Out): Promise<number> {
   return 0;
 }
 
+function checkLocalExport(p: Parsed, options: readonly string[]): void {
+  if (p.positional.length !== 2) throw new UsageError("Give one local model file to export.");
+  for (const key of [...p.named.keys(), ...p.on]) {
+    if (key !== "json" && key !== "out" && !options.includes(key)) throw new UsageError(`Unsupported export option --${key} for ${p.positional[0]}.`);
+  }
+}
+
 async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState): Promise<number> {
   const [format, file] = p.positional;
   if (format === "quantities") {
+    checkLocalExport(p, ["sheet", "schedule", "selection", "revision", "snapshot-sha256"]);
     const sheet = p.named.get("sheet");
     const viewId = p.named.get("schedule");
     const selection = p.named.get("selection");
@@ -438,11 +454,18 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
     return 0;
   }
   if (format !== "ifc") throw new UsageError("mutiny export ifc <file> --out <file.ifc>, or mutiny export quantities.");
+  if (!remote) checkLocalExport(p, ["schema", "name", "time"]);
   const target = p.named.get("out");
   if (!target) throw new UsageError("Give --out <file.ifc>.");
+  const schema = p.named.get("schema")?.toUpperCase() ?? IFC_SCHEMA;
+  if (schema !== IFC_SCHEMA && schema !== IFC4_ARCHITECTURE_SCHEMA) throw new UsageError("--schema takes IFC4X3_ADD2 or IFC4 (bounded walls and hosted openings).");
   const model = remote ?? await readModel(io, file);
+  if (!remote && file && (resolve(file) === resolve(target) || await io.sameFile?.(file, target))) {
+    throw new Refusal("The IFC output would replace the input model. Choose another filename.");
+  }
   const fileName = target.split(/[\\/]/).pop() ?? target;
-  const result = exportIfc({ model, project: { id: model.modelId, name: p.named.get("name") ?? model.modelId }, timeStamp: p.named.get("time") ?? (io.now ? io.now() : new Date().toISOString()), fileName });
+  const writeIfc = schema === IFC4_ARCHITECTURE_SCHEMA ? exportIfc4Architecture : exportIfc;
+  const result = writeIfc({ model, project: { id: model.modelId, name: p.named.get("name") ?? model.modelId }, timeStamp: p.named.get("time") ?? (io.now ? io.now() : new Date().toISOString()), fileName });
   await io.writeFile(target, result.bytes);
   const c = result.report.counts;
   const warnings = result.report.warnings;
@@ -565,6 +588,7 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         // Never print raw network or validation errors. They may include credentials.
         const { name, code } = (error ?? {}) as NodeJS.ErrnoException;
         if (name === "TimeoutError") io.stderr("The server request timed out. Check the connection and try again.");
+        else if (error instanceof Ifc4ArchitectureRefusal) io.stderr("The snapshot does not fit the bounded IFC4 profile. No file was written. Use IFC4X3_ADD2 for the full model.");
         else if (error instanceof z.ZodError) io.stderr("Unexpected response. Check that the server and CLI versions are compatible.");
         else if (name === "SyntaxError") io.stderr("Could not parse the input or server response.");
         else if (code && ["ENOSPC", "EACCES", "ENOENT", "EROFS", "EISDIR"].includes(code)) io.stderr(`File operation failed (${code}). Check the path, permissions and free space.`);
@@ -627,6 +651,8 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
         out(result, JSON.stringify(result, null, 2));
         return result.status === "matches_reviewed_fields" ? 0 : 1;
       }
+      case "score":
+        return await (await import("./import-score")).runScoreCommand(io, parsed, out);
       case "examples":
         return cmdExamples(out);
       default:
@@ -637,7 +663,7 @@ export async function runMutiny(argv: readonly string[], io: MutinyIo): Promise<
       io.stderr(`${err.message}\n\n${USAGE}`);
       return 2;
     }
-    if (!(err instanceof ModelFileError) && !(err instanceof Refusal) && !(err instanceof QuantityPackageError) && !(err instanceof DrawingArchiveError)) console.error("[mutiny] command failed", { command, err });
+    if (!(err instanceof ModelFileError) && !(err instanceof Refusal) && !(err instanceof QuantityPackageError) && !(err instanceof DrawingArchiveError) && !(err instanceof Ifc4ArchitectureRefusal)) console.error("[mutiny] command failed", { command, err });
     io.stderr(err instanceof Error ? err.message : String(err));
     return 1;
   }
