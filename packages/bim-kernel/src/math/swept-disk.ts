@@ -23,10 +23,18 @@ export interface SweptDiskPath {
   readonly pointsMm: readonly RunPoint[];
   /** Circular cross-section radius in millimetres (must be > 0). */
   readonly radiusMm: number;
+  /** A hollow section has a strictly positive bore smaller than its outer radius. */
+  readonly innerRadiusMm?: number;
   /** Optional circular bend fillet radius at interior corners in millimetres. */
   readonly filletRadiusMm?: number;
   /** True when the last vertex connects back to the first vertex. */
   readonly closed?: boolean;
+}
+
+/** Omission means solid. A supplied invalid bore must never turn a tube into a solid. */
+export function validSweptDiskRadii(radiusMm: number, innerRadiusMm?: number): boolean {
+  return Number.isFinite(radiusMm) && radiusMm > 0
+    && (innerRadiusMm === undefined || (Number.isFinite(innerRadiusMm) && innerRadiusMm > 0 && innerRadiusMm < radiusMm));
 }
 
 export interface SweptDiskMesh {
@@ -417,7 +425,7 @@ export function sweptDiskBoundsMm(paths: readonly SweptDiskPath[]): { readonly m
   let maxY = -Infinity;
   let maxZ = -Infinity;
   for (const path of paths) {
-    if (!(Number.isFinite(path.radiusMm) && path.radiusMm > 0)) continue;
+    if (!validSweptDiskRadii(path.radiusMm, path.innerRadiusMm)) return null;
     const r = path.radiusMm;
     const include = (p: RunPoint): void => {
       if (p.x - r < minX) minX = p.x - r;
@@ -490,6 +498,10 @@ function transportNormal(normal: RunPoint, tPrev: RunPoint, tNext: RunPoint): Ru
  * triangle mesh in world millimetres.
  */
 export function tessellateSweptDisk(paths: readonly SweptDiskPath[], options: SweptDiskTessellationOptions = {}): SweptDiskMesh {
+  // Withhold an invalid set as a whole so its mesh and bounds stay consistent.
+  if (paths.some((p) => !validSweptDiskRadii(p.radiusMm, p.innerRadiusMm))) {
+    return { positionsMm: new Float64Array(0), indices: new Uint32Array(0), boundsMm: null };
+  }
   const radial = Math.max(4, Math.min(32, Math.round(options.radialSegments ?? 10)));
   const splitLimit = arcSplitLimit(paths.reduce((n, p) => n + (p.arcs?.length ? p.pointsMm.length : 0), 0));
   const arcPerQ = Math.max(1, Math.min(16, Math.round(options.arcSegmentsPerQuarter ?? 4)));
@@ -520,7 +532,7 @@ export function tessellateSweptDisk(paths: readonly SweptDiskPath[], options: Sw
     const pts = sampleCenterline(path, arcPerQ, splitLimit, tangents);
     if (pts.length < 2) continue;
 
-    const r = path.radiusMm;
+    const bore = path.innerRadiusMm;
     const closed = Boolean(path.closed) && pts.length >= 4 && dist(pts[0]!, pts[pts.length - 1]!) <= DEDUP_MM * 2;
     const ringCount = closed ? pts.length - 1 : pts.length;
     if (ringCount < 2) continue;
@@ -557,10 +569,14 @@ export function tessellateSweptDisk(paths: readonly SweptDiskPath[], options: Sw
       const center = pts[i]!;
       const baseV = pos.length / 3;
       ringBaseIndices.push(baseV);
-      for (let k = 0; k < radial; k++) {
-        const a = (2 * Math.PI * k) / radial;
-        const offset = add(scale(normal, Math.cos(a) * r), scale(binormal, Math.sin(a) * r));
-        pushVertex(add(center, offset));
+      // For a hollow section the inner ring follows its outer ring in the same frame.
+      for (let shell = 0; shell < (bore === undefined ? 1 : 2); shell++) {
+        const r = shell === 0 ? path.radiusMm : bore!;
+        for (let k = 0; k < radial; k++) {
+          const a = (2 * Math.PI * k) / radial;
+          const offset = add(scale(normal, Math.cos(a) * r), scale(binormal, Math.sin(a) * r));
+          pushVertex(add(center, offset));
+        }
       }
     }
 
@@ -574,17 +590,26 @@ export function tessellateSweptDisk(paths: readonly SweptDiskPath[], options: Sw
         const a1 = aBase + kNext;
         const b0 = bBase + k;
         const b1 = bBase + kNext;
-        // Outward CCW winding when ring advances along +t and (normal, binormal, t) is right-handed:
-        // cross(normal, binormal) = +t, so stepping k -> kNext goes +theta around +t.
-        // Wait: cross(t, normal) = binormal => (t, normal, binormal) is right-handed =>
-        // (normal, binormal, t) is right-handed! Outward face normal points along +normal:
-        // (b0 - a0) is +t, (a1 - a0) is +binormal; cross(+t, +binormal) = -normal, so
-        // cross(+binormal, +t) = +normal => (a0, a1, b1) and (a0, b1, b0)!
+        // The outside faces away from the axis, the bore faces toward it.
         idx.push(a0, a1, b1, a0, b1, b0);
+        if (bore !== undefined) {
+          idx.push(a0 + radial, b1 + radial, a1 + radial, a0 + radial, b0 + radial, b1 + radial);
+        }
       }
     }
 
-    if (!closed) {
+    if (!closed && bore !== undefined) {
+      // Close the material between the rings, leaving both ends of the bore open.
+      const first = ringBaseIndices[0]!;
+      const last = ringBaseIndices[ringCount - 1]!;
+      for (let k = 0; k < radial; k++) {
+        const next = (k + 1) % radial;
+        const a = first + k, b = first + next;
+        const c = last + k, d = last + next;
+        idx.push(a, a + radial, b, b, a + radial, b + radial);
+        idx.push(c, d, c + radial, d, d + radial, c + radial);
+      }
+    } else if (!closed) {
       // Start cap: normal points along -t[0] => reverse winding (center, a1, a0).
       const startCenter = pushVertex(pts[0]!);
       const firstBase = ringBaseIndices[0]!;
