@@ -155,6 +155,7 @@ Contract version: **1.14.0**
 - `type BlockDependencyDef`
 - `type BlockHopDef`
 - `type BlockTableDef`
+- `type BlockTableModel`
 - `type BodyRecord`
 - `BOUNDARY_QUANTITY_KEYS`
 - `type BoundaryFact`
@@ -870,6 +871,7 @@ Contract version: **1.14.0**
 - `type TableReadInput`
 - `type TableReadPage`
 - `type TableReadResult`
+- `tableUnits`
 - `TAG_FIELD_ALIAS_POINT`
 - `TAG_STYLE_PRESET_POINT`
 - `type TagFieldAliasRow`
