@@ -1,5 +1,5 @@
 import type { ImportStorey, Level } from "@permitzip/bim-kernel";
-import { IFC_LABEL_MAX } from "./schema-ifc4-architecture";
+import { IFC_LABEL_MAX, str255 } from "./labels";
 import type { Frame } from "./import/geometry";
 import { apply } from "./import/geometry";
 import type { ReadEntity, StepFile, StepToken } from "./read";
@@ -86,13 +86,17 @@ function entitiesFor(kind: Exclude<IfcFacilityKind, "building">) {
   return FACILITY_ENTITIES[kind];
 }
 
+function objectType(entity: string, label?: string): StepValue {
+  if (label && label.length > IFC_LABEL_MAX) throw new Error(`${entity}.ObjectType exceeds the IFC label limit.`);
+  return str255(label ?? "");
+}
+
 function classification(entity: string, spec: Pick<IfcFacilityExportSpec, "predefinedType" | "objectType"> | undefined, fallback = "NOTDEFINED") {
   const value = spec?.predefinedType?.toUpperCase() ?? fallback;
   if (!FACILITY_TYPES[entity]?.has(value)) throw new Error(`IFC4X3_ADD2 does not support ${entity}.PredefinedType ${value}.`);
   const label = spec?.objectType;
   if (value === "USERDEFINED" && !label?.trim()) throw new Error(`${entity} requires an ObjectType for USERDEFINED.`);
-  if (label && label.length > IFC_LABEL_MAX) throw new Error(`${entity}.ObjectType exceeds the IFC label limit.`);
-  return { type: en(value), object: label ? str(label) : $ };
+  return { type: en(value), object: objectType(entity, label) };
 }
 
 function inferBridgePartPredefinedType(levelName: string): string {
@@ -230,35 +234,46 @@ export function writeFacilityRoot(
 ): StepRef {
   const kind = spec?.kind ?? "building";
   if (kind === "building") {
-    return g.add("IFCBUILDING", [str(guid), $, name, $, $, placement, $, $, en("ELEMENT"), $, $, $]);
+    if (spec?.predefinedType !== undefined) throw new Error("IfcBuilding has no PredefinedType.");
+    return g.add("IFCBUILDING", [str(guid), $, name, $, objectType("IFCBUILDING", spec?.objectType), placement, $, $, en("ELEMENT"), $, $, $]);
   }
   const [entity] = entitiesFor(kind);
   if (entity === "IFCFACILITY") {
     if (spec?.predefinedType !== undefined) throw new Error("IFC4X3_ADD2 IfcFacility has no PredefinedType.");
-    if (spec?.objectType && spec.objectType.length > IFC_LABEL_MAX) throw new Error("IfcFacility.ObjectType exceeds the IFC label limit.");
-    return g.add(entity, [str(guid), $, name, $, spec?.objectType ? str(spec.objectType) : $, placement, $, $, en("ELEMENT")]);
+    return g.add(entity, [str(guid), $, name, $, objectType(entity, spec?.objectType), placement, $, $, en("ELEMENT")]);
   }
   const { type, object } = classification(entity, spec);
   return g.add(entity, [str(guid), $, name, $, object, placement, $, $, en("ELEMENT"), type]);
 }
 
-/** Writes one spatial level under the facility root (`IfcBuildingStorey` for buildings, `IfcBridgePart` for bridges). */
-export function writeFacilityLevel(
-  g: StepGraph,
-  spec: IfcFacilityExportSpec | undefined,
-  level: Level,
-  guid: string,
-  name: StepValue,
-  placement: StepRef,
-): StepRef {
+/** Validate explicit classifications before per-record error recovery. An
+ * unsupported export option must not silently remove a storey and reparent
+ * its products. Index the overrides once for linear-time level export. */
+export function facilityLevelWriter(g: StepGraph, spec: IfcFacilityExportSpec | undefined, levels: readonly Level[]) {
   const kind = spec?.kind ?? "building";
   if (kind === "building") {
-    return g.add("IFCBUILDINGSTOREY", [str(guid), $, name, $, $, placement, $, $, en("ELEMENT"), real(level.elevationMm)]);
+    if (spec?.parts?.length) throw new Error("IfcBuilding uses storeys, not facility part overrides.");
+    return (level: Level, guid: string, name: StepValue, placement: StepRef) =>
+      g.add("IFCBUILDINGSTOREY", [str(guid), $, name, $, $, placement, $, $, en("ELEMENT"), real(level.elevationMm)]);
   }
-  const partOverride = spec?.parts?.find((p) => p.levelId === level.id);
-  const usage = partOverride?.usageType ?? "LATERAL";
+
   const [, entity] = entitiesFor(kind);
-  if (!FACILITY_USAGE.has(usage)) throw new Error(`IFC4X3_ADD2 does not support ${entity}.UsageType ${usage}.`);
-  const { type, object } = classification(entity, partOverride, kind === "bridge" ? inferBridgePartPredefinedType(level.name) : undefined);
-  return g.add(entity, [str(guid), $, name, $, object, placement, $, $, en("ELEMENT"), en(usage), type]);
+  const overrides = new Map<string, IfcFacilityPartSpec>();
+  const ids = new Set<string>(levels.map((level) => level.id));
+  for (const part of spec?.parts ?? []) {
+    if (!ids.has(part.levelId)) throw new Error(`Unknown facility level: ${part.levelId}.`);
+    if (overrides.has(part.levelId)) throw new Error(`Duplicate facility part for level ${part.levelId}.`);
+    overrides.set(part.levelId, part);
+  }
+  const parts = new Map(levels.map((level) => {
+    const part = overrides.get(level.id);
+    const usage = part?.usageType ?? "LATERAL";
+    if (!FACILITY_USAGE.has(usage)) throw new Error(`IFC4X3_ADD2 does not support ${entity}.UsageType ${usage}.`);
+    const fallback = kind === "bridge" && typeof level.name === "string" ? inferBridgePartPredefinedType(level.name) : undefined;
+    return [level.id, { usage, ...classification(entity, part, fallback) }] as const;
+  }));
+  return (level: Level, guid: string, name: StepValue, placement: StepRef) => {
+    const { type, object, usage } = parts.get(level.id)!;
+    return g.add(entity, [str(guid), $, name, $, object, placement, $, $, en("ELEMENT"), en(usage), type]);
+  };
 }

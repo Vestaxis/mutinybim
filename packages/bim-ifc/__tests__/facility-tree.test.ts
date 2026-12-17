@@ -116,6 +116,12 @@ describe("IFC4X3_ADD2 facility schema boundaries", () => {
     expect(rail?.args[9]).toEqual({ kind: "enum", value: "USERDEFINED" });
   });
 
+  it("refuses unbound or duplicate overrides before writing any storey", () => {
+    expect(() => exportIfc({ ...opts, facility: { kind: "road", parts: [{ levelId: "absent" }] } })).toThrow(/Unknown facility level/);
+    const part = { levelId: "lv-deck" };
+    expect(() => exportIfc({ ...opts, facility: { kind: "road", parts: [part, part] } })).toThrow(/Duplicate facility part/);
+  });
+
   it("refuses unsupported facility targets and enum values", () => {
     expect(() => exportIfc4Architecture({ ...opts, facility: { kind: "bridge" } })).toThrow(Ifc4ArchitectureRefusal);
     expect(() => exportIfc({ ...opts, facility: { kind: "tunnel" } })).toThrow(/IFC4X3_ADD2.*IfcTunnel/);
