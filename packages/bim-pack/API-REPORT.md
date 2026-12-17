@@ -114,6 +114,7 @@ Contract version: **1.14.0**
 
 - `* from @permitzip/bim-kernel/elements`
 - `* from @permitzip/bim-kernel/placement`
+- `type Aabb`
 - `activePackSet`
 - `adapterForService`
 - `ADDON_TOOL_PACK_PREFIX`
@@ -158,6 +159,7 @@ Contract version: **1.14.0**
 - `type BlockDependencyDef`
 - `type BlockHopDef`
 - `type BlockTableDef`
+- `type BodyRecord`
 - `BOUNDARY_QUANTITY_KEYS`
 - `type BoundaryFact`
 - `type BoundaryOpening`
@@ -296,6 +298,7 @@ Contract version: **1.14.0**
 - `connectToSource`
 - `contribute`
 - `type Contribution`
+- `type Convex`
 - `copyStageSet`
 - `type CouplingCarry`
 - `type CoverDepthOptions`
@@ -311,6 +314,7 @@ Contract version: **1.14.0**
 - `datumSnapLines`
 - `dayOfYearFromMonthDay`
 - `declaredPoint`
+- `deepestOverlap`
 - `DEFAULT_INTAKE_THRESHOLD`
 - `defineCalc`
 - `defineExtensionPoint`
@@ -359,12 +363,14 @@ Contract version: **1.14.0**
 - `disciplineLabel`
 - `DISCIPLINES_REGISTRY_FEATURE`
 - `dispositionFromLintAcceptance`
+- `distance`
 - `DOCUMENTS_SHEET_SETS_FEATURE`
 - `drawGraphicScaleBar`
 - `DRAWN_SOURCE_POINT`
 - `type DrawnSourceCheck`
 - `type DrawnSourceRow`
 - `dualScaleLabel`
+- `effectiveRuleParams`
 - `ELECTRICAL_MANIFEST`
 - `ELEMENT_KIND_POINT`
 - `type ElementFaceMaterials`
@@ -376,6 +382,8 @@ Contract version: **1.14.0**
 - `type EndCleanup`
 - `endCleanupsOf`
 - `type EndTypeJoin`
+- `engagedEdge`
+- `engagedInterval`
 - `ENGINEERING_SCALES`
 - `engineeringScaleLabel`
 - `type ErasedContribution`
@@ -424,6 +432,9 @@ Contract version: **1.14.0**
 - `type FormScheduleDef`
 - `type FormScheduleDefinition`
 - `type FormScheduleViewName`
+- `frameBox`
+- `framePoint`
+- `frameStations`
 - `type GateBody`
 - `type GateElement`
 - `type GateMoney`
@@ -439,6 +450,7 @@ Contract version: **1.14.0**
 - `gravityNetworkOf`
 - `type GravityOutfall`
 - `type GravityOutfallRow`
+- `growAabb`
 - `hatchPolygonPrimitives`
 - `headingNumber`
 - `headlineKindValue`
@@ -603,7 +615,11 @@ Contract version: **1.14.0**
 - `type MaterialSurfaceHatch`
 - `type MaterialTextureMaps`
 - `MECHANICAL_MANIFEST`
+- `type MemberAxis`
 - `type MemberCandidate`
+- `memberFrame`
+- `type MemberFrame`
+- `type MemberRanges`
 - `MESH_GEOMETRY`
 - `modelIdsOf`
 - `modelPackSet`
@@ -633,6 +649,7 @@ Contract version: **1.14.0**
 - `OUTER_DIAMETER_KEY`
 - `outfallOf`
 - `outsideBand`
+- `type P3`
 - `type Pack`
 - `PACK_CONTRACT_VERSION`
 - `PACK_READ_POINT`
@@ -682,6 +699,7 @@ Contract version: **1.14.0**
 - `PARTS_PACK_VALUES_FEATURE`
 - `PARTS_UNIT_CODES_FEATURE`
 - `type PartSymbol`
+- `penetration`
 - `PIPE_MATERIAL_POINT`
 - `PIPE_PRODUCT_POINT`
 - `PIPE_RUN_CHECK_POINT`
@@ -849,6 +867,7 @@ Contract version: **1.14.0**
 - `type StarterElementTypeRow`
 - `stationAtDistanceMm`
 - `type StationEquation`
+- `stationRange`
 - `sumMonoid`
 - `SURFACE_FACE_POINT`
 - `SURFACE_FACE_ROLES`
