@@ -86,13 +86,20 @@ END-ISO`);
   });
 });
 
-it.each([true, false])("places sloped blocks in their alignment frame once (parallel faces %s)", (parallel) => {
+it.each([
+  { parallel: true, rise: 0.25, grade: 0 },
+  { parallel: false, rise: 0.25, grade: 0 },
+  { parallel: true, rise: 0, grade: 0.02 },
+  { parallel: true, rise: 0.25, grade: 0.02 },
+])("places a block once on grade $grade with rise $rise and parallel faces $parallel", ({ parallel, rise, grade }) => {
   const graph = new StepGraph();
   const writer = new GeometryWriter(graph, graph.add("IFCGEOMETRICREPRESENTATIONSUBCONTEXT", []));
-  const origin = { x: 30000, y: 50000, z: 2000 };
-  const tangent = { x: 0, y: 1, z: 0 }, lateral = { x: -1, y: 0, z: 0 }, up = { x: 0, y: 0, z: 1 };
+  // Offset the alignment from the corner to expose a missing or repeated translation.
+  const origin = { x: 30200, y: 49000, z: 1800 };
+  const c = 1 / Math.hypot(1, grade);
+  const tangent = { x: 0, y: c, z: grade * c }, lateral = { x: -1, y: 0, z: 0 }, up = { x: 0, y: -grade * c, z: c };
   const outline = [{ x: 30000, y: 50000 }, { x: 31000, y: 50000 }, { x: 31000, y: 52000 }, { x: 30000, y: 52000 }];
-  const tilt = { at: outline[0]!, rise: { x: 0, y: 0.25 } };
+  const tilt = { at: outline[0]!, rise: { x: 0, y: rise } };
   const shape = writer.blocks([{
     outline, z0: 2000, z1: 3000, tilt1: tilt, ...(parallel ? { tilt0: tilt } : {}),
   }], { origin, tangent, lateral, up });
@@ -106,8 +113,8 @@ it.each([true, false])("places sloped blocks in their alignment frame once (para
   expect(parallel ? body.extrusions : body.meshes).toHaveLength(1);
   const bounds = boundsOf([...body.points, ...body.meshWorldCorners])!;
   for (const axis of ["x", "y", "z"] as const) {
-    expect(bounds.min[axis]).toBeCloseTo(origin[axis], 3);
-    expect(bounds.max[axis]).toBeCloseTo({ x: 31000, y: 52000, z: 3500 }[axis], 3);
+    expect(bounds.min[axis]).toBeCloseTo({ x: 30000, y: 50000, z: 2000 }[axis], 3);
+    expect(bounds.max[axis]).toBeCloseTo({ x: 31000, y: 52000, z: 3000 + 2000 * rise }[axis], 3);
   }
 });
 
