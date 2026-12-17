@@ -6,7 +6,9 @@ import {
   BRIDGE_COMMAND,
   BRIDGE_LINT,
   BRIDGE_PACK,
+  BRIDGE_PACK_READS,
   BRIDGE_PARAM,
+  BRIDGE_READ,
   buildBearingSchedule,
   buildBridgeSummary,
   buildPileSchedule,
@@ -186,13 +188,17 @@ END-ISO-10303-21;`;
         const landed = withUpgradePolicy(() => true, () => landImport(makeBaseModel(), plan.records));
         return buildBearingSchedule(landed.model.elements);
       };
-      const expected = [{ mark: "B1", bearingType: "elastomeric", dof: "transverse_guided", presetOffsetMm: -15, designLoadKn: 14_500 }];
+      const expected = [{ mark: "B1", bearingType: "elastomeric", dof: "transverse_guided", presetOffsetMm: -15, maxMovementMm: 80, designLoadKn: 14_500 }];
+      const read = BRIDGE_PACK_READS.find((r) => r.id === BRIDGE_READ.bearingSchedule);
+      expect(read?.run(model, {})).toMatchObject({ rows: expected });
       expect(schedule(text)).toMatchObject(expected);
       const named = text.replace("DATA;", "DATA;\n#990=IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.);\n#991=IFCSIUNIT(*,.FORCEUNIT.,$,.NEWTON.);")
         .replace("IFCREAL(-15.),$", "IFCLENGTHMEASURE(-0.015),#990")
+        .replace("IFCREAL(80.),$", "IFCLENGTHMEASURE(0.08),#990")
         .replace("IFCREAL(14500.),$", "IFCFORCEMEASURE(14500000.),#991");
       expect(named).toContain("IFCLENGTHMEASURE(-0.015),#990");
       expect(named).toContain("IFCFORCEMEASURE(14500000.),#991");
+      expect(named).toContain("IFCLENGTHMEASURE(0.08),#990");
       expect(schedule(named)).toMatchObject(expected);
       expect(schedule(named.replace("14500000.),#991", "14500000.),#990"))).toEqual([]);
       expect(schedule(named.replace("14500000.),#991", "14500000.),#999"))).toEqual([]);
@@ -361,7 +367,7 @@ END-ISO-10303-21;`;
       expect(reimported.report.converted).toBeGreaterThanOrEqual(4);
       const landed = withUpgradePolicy(() => true, () => landImport(makeBaseModel(), reimported.records));
       expect(buildBearingSchedule(landed.model.elements)).toMatchObject([{
-        dof: "longitudinal_guided", presetOffsetMm: 15, designLoadKn: 14_500,
+        dof: "longitudinal_guided", presetOffsetMm: 15, maxMovementMm: 80, designLoadKn: 14_500,
       }]);
       expect(Object.values(landed.model.elements)).toContainEqual(expect.objectContaining({
         bridgeBearing: expect.objectContaining({ maxMovementMm: 80 }),
@@ -706,7 +712,7 @@ END-ISO-10303-21;`;
       expect(pavement?.values[BRIDGE_PARAM.volumeM3]).toBeCloseTo(6, 6);
       expect(pavement?.bridgeDeck.boundsMm).toEqual({ minX: 0, minY: 0, minZ: 0, maxX: 1000, maxY: 2000, maxZ: 3000 });
       const bearing = Object.values(landed.model.elements).find((r) => "classId" in r && r.classId === BRIDGE_CLASS.bearing) as { bridgeBearing?: { widthMm: number; lengthMm: number; heightMm: number } } | undefined;
-      expect(buildBearingSchedule(landed.model.elements)).toMatchObject([{ dof: "unspecified" }]);
+      expect(buildBearingSchedule(landed.model.elements)).toMatchObject([{ dof: "unspecified", presetOffsetMm: null, maxMovementMm: null }]);
       expect(bearing?.bridgeBearing).toMatchObject({ widthMm: 1000, lengthMm: 2000, heightMm: 3000 });
 
       const exported = exportIfc({

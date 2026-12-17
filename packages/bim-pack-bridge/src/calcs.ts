@@ -35,6 +35,8 @@ export interface BearingScheduleRow {
   readonly dof: string;
   readonly seatingElevationMm: number;
   readonly presetOffsetMm: number | null;
+  /** Declared magnitude for the preset check, independent of the signed preset. */
+  readonly maxMovementMm: number | null;
   readonly designLoadKn: number | null;
 }
 
@@ -92,6 +94,7 @@ export function buildBearingSchedule(elements: Readonly<Record<string, BimElemen
       dof: b.dof ?? "unspecified",
       seatingElevationMm: b.seatingElevationMm,
       presetOffsetMm: b.presetOffsetMm ?? null,
+      maxMovementMm: b.maxMovementMm ?? null,
       designLoadKn: b.designLoadKn ?? null,
     });
   }
@@ -244,7 +247,7 @@ export const BRIDGE_PACK_READS: readonly PackReadDef[] = [
   },
   {
     id: BRIDGE_READ.bearingSchedule,
-    label: "Bridge bearing movement (DOF), seating elevation, preset and design load schedule",
+    label: "Bridge bearing schedule with restraint, seating elevation, preset, movement limit and design load",
     run: (model) => ({ rows: buildBearingSchedule(model.elements) }),
   },
   {

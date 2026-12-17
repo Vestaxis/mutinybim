@@ -23,8 +23,13 @@ const model = createShowcaseDemoModel("bridge-showcase", { optIn: [addOnPack] })
 | --- | --- | --- |
 | `bridge.summary` | `{}` | Concrete QTO, tendon steel mass, pile length, and element counts |
 | `bridge.pile_schedule` | `{}` | `{ rows }` — design/as-built pile toes, lengths, volumes, and eccentricities |
-| `bridge.bearing_schedule` | `{}` | `{ rows }` — bearing type, DOF, seating elevation, preset offset, and load |
+| `bridge.bearing_schedule` | `{}` | `{ rows }` — bearing type, DOF, seating elevation, preset offset, movement limit and design load |
 | `bridge.showcase_commands` | `{ levelId, idPrefix?, origin?, includeCheckScenarios? }` | `{ commands }` — builds the 3-span curved viaduct Showcase (and optional check scenarios) |
+
+In each bearing row, `presetOffsetMm` is signed and `maxMovementMm` is the
+positive limit used to check the absolute preset. Each field is `null` when
+unspecified. Check the bearing data sheet for the guide axis, travel in each
+direction and installation temperature before assessing available travel.
 
 ## Standalone CLI demo
 
