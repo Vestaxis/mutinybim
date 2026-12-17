@@ -1,5 +1,5 @@
 import { asElementId, asRevision, DEFAULT_SETTINGS, type Level, type ModelState } from "@permitzip/bim-kernel";
-import { exportIfc, readIfcSource, readStep } from "../src";
+import { exportIfc, exportIfc4Architecture, Ifc4ArchitectureRefusal, readIfcSource, readStep } from "../src";
 
 function makeBridgeModel(): ModelState {
   const substructure: Level = {
@@ -86,5 +86,41 @@ describe("IFC 4.3 facility spatial hierarchy (IfcBridge / IfcBridgePart)", () =>
     expect([...step.entities.values()].filter((e) => e.type === "IFCBUILDING")).toHaveLength(1);
     expect([...step.entities.values()].filter((e) => e.type === "IFCBUILDINGSTOREY")).toHaveLength(2);
     expect([...step.entities.values()].filter((e) => e.type === "IFCBRIDGE")).toHaveLength(0);
+  });
+});
+
+describe("IFC4X3_ADD2 facility schema boundaries", () => {
+  const opts = { model: makeBridgeModel(), timeStamp: "2026-12-11T09:00:00Z", project: { id: "facility-check", name: "Facility" } };
+  it.each([
+    ["facility", "IFCFACILITY", "IFCFACILITYPARTCOMMON", "SEGMENT"],
+    ["bridge", "IFCBRIDGE", "IFCBRIDGEPART", "PYLON"],
+    ["road", "IFCROAD", "IFCROADPART", "CARRIAGEWAY"],
+    ["railway", "IFCRAILWAY", "IFCRAILWAYPART", "TRACK"],
+    ["marine", "IFCMARINEFACILITY", "IFCMARINEPART", "BERTHINGSTRUCTURE"],
+  ] as const)("writes concrete %s parts and reads them back as levels", (kind, root, part, type) => {
+    const result = exportIfc({ ...opts, facility: { kind, parts: [{ levelId: "lv-deck", predefinedType: type }] } });
+    const entities = [...readStep(result.text).entities.values()];
+    expect(entities.filter((e) => e.type === root)).toHaveLength(1);
+    expect(entities.some((e) => e.type === "IFCFACILITYPART")).toBe(false);
+    const parts = entities.filter((e) => e.type === part);
+    expect(parts).toHaveLength(2);
+    expect(parts.some((e) => e.args[10]?.kind === "enum" && e.args[10].value === type)).toBe(true);
+    const read = readIfcSource(result.text, { sourceId: "facility-parts", label: "parts", disciplines: ["civil"] });
+    expect(read.storeys.map((s) => s.facilityKind)).toEqual([part, part]);
+  });
+
+  it("keeps a user-defined classification in ObjectType instead of inventing a railway enum", () => {
+    const result = exportIfc({ ...opts, facility: { kind: "railway", predefinedType: "USERDEFINED", objectType: "TRACKSTRUCTURE" } });
+    const rail = [...readStep(result.text).entities.values()].find((e) => e.type === "IFCRAILWAY");
+    expect(rail?.args[4]).toEqual({ kind: "string", value: "TRACKSTRUCTURE" });
+    expect(rail?.args[9]).toEqual({ kind: "enum", value: "USERDEFINED" });
+  });
+
+  it("refuses unsupported facility targets and enum values", () => {
+    expect(() => exportIfc4Architecture({ ...opts, facility: { kind: "bridge" } })).toThrow(Ifc4ArchitectureRefusal);
+    expect(() => exportIfc({ ...opts, facility: { kind: "tunnel" } })).toThrow(/IFC4X3_ADD2.*IfcTunnel/);
+    expect(() => exportIfc({ ...opts, facility: { kind: "railway", predefinedType: "TRACKSTRUCTURE" } })).toThrow(/TRACKSTRUCTURE/);
+    expect(() => exportIfc({ ...opts, facility: { kind: "railway", predefinedType: "USERDEFINED" } })).toThrow(/ObjectType/);
+    expect(() => exportIfc({ ...opts, facility: { kind: "bridge", parts: [{ levelId: "lv-deck", predefinedType: "PYLON_HEAD" }] } })).toThrow(/PYLON_HEAD/);
   });
 });

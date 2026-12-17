@@ -109,7 +109,7 @@ import { putParameterKey } from "./parameter-keys";
 import { CONNECTOR_SET, ParameterHomes, PropertyBag, RATED_VOLTAGES, UNMAPPED_PARAMETER_SET, baselinePartParameter, baselineParameterHomes, isHomedPartParameter, registryParameterHomes, writeSets, type ParameterHome, type PropertyInput } from "./properties";
 import { ENVELOPE_THERMAL_PSET, GLAZING_AUXILIARY, GLAZING_PSET, LEGACY_GLAZING_PSET, OPENING_GLAZING_AREA, OPENING_GLAZING_AREA_HOME, OPTICAL_PROPERTIES, SEASONAL_U_PROPERTIES, SHGC_PROPERTY, THERMAL_TRANSMITTANCE, glassLabel, glassLayerCount, glazingEntity, openingThermalPset, opticalFraction, positiveGlassLength, shgcFraction } from "./glazing-pset";
 import { ownAttributes, predefinedTypes, statedEnumMembers, type StatedEnumAttribute } from "./schema-ifc4x3";
-import { IFC4_ARCHITECTURE_SCHEMA, IFC_LABEL_MAX, assertIfc4ArchitectureGraph, assertIfc4ArchitectureSource } from "./schema-ifc4-architecture";
+import { IFC4_ARCHITECTURE_SCHEMA, IFC_LABEL_MAX, Ifc4ArchitectureRefusal, assertIfc4ArchitectureGraph, assertIfc4ArchitectureSource } from "./schema-ifc4-architecture";
 import { $, bool, en, int, list, opt, real, str, serializeStep, StepGraph, StepValueError, type StepRef, type StepValue } from "./step";
 import { measureOf, UnitSet } from "./units";
 
@@ -148,7 +148,7 @@ export interface IfcExportOptions {
   readonly parameterHomes?: readonly ParameterHome[];
   /** A zone purpose's IFC home when a pack or firm states one; absent or null: the built-in table, then USERDEFINED. */
   readonly zonePurposeIfc?: (purpose: string) => IfcZoneHome | null;
-  /** Optional IFC 4.3 facility root (`bridge`, `railway`, `road`, `tunnel`, `facility`). Absent: `building`. */
+  /** Optional IFC 4.3 facility root (`bridge`, `railway`, `road`, `marine`, `facility`). Absent: `building`. */
   readonly facility?: IfcFacilityExportSpec;
   /** ISO 8601. The writer never reads a clock. */
   readonly timeStamp: string;
@@ -633,13 +633,14 @@ interface Product {
 /** #61: the display-only height of a room or space with no stated ceiling height and no level above (9 ft). */
 const SPACE_DISPLAY_HEIGHT_MM = 2743.2;
 
-/** Export a model to IFC 4.3 ADD2 STEP text. Throws only on a writer defect; anything odd in the model is a warning in the report. */
+/** Export a model to IFC 4.3 ADD2 STEP text. Unsupported facility options are rejected before serialization. */
 export function exportIfc(opts: IfcExportOptions): IfcExportResult {
   return writeIfc(opts, IFC_SCHEMA);
 }
 
 /** Export a bounded IFC4 architecture profile, refusing unsupported native data. */
 export function exportIfc4Architecture(opts: IfcExportOptions): IfcExportResult<typeof IFC4_ARCHITECTURE_SCHEMA> {
+  if (opts.facility && opts.facility.kind !== "building") throw new Ifc4ArchitectureRefusal("This profile only supports building facilities.");
   return writeIfc(opts, IFC4_ARCHITECTURE_SCHEMA);
 }
 

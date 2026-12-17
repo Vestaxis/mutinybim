@@ -1,4 +1,5 @@
 import type { ImportStorey, Level } from "@permitzip/bim-kernel";
+import { IFC_LABEL_MAX } from "./schema-ifc4-architecture";
 import type { Frame } from "./import/geometry";
 import { apply } from "./import/geometry";
 import type { ReadEntity, StepFile, StepToken } from "./read";
@@ -6,7 +7,7 @@ import { $, en, real, str, type StepGraph, type StepRef, type StepValue } from "
 
 /**
  * IFC 4.3 facility spatial hierarchy support (`IfcBridge`, `IfcBridgePart`,
- * `IfcRailway`, `IfcRoad`, `IfcTunnel`, `IfcMarineFacility`, `IfcFacility`).
+ * `IfcRailway`, `IfcRoad`, `IfcMarineFacility`, `IfcFacility`). Tunnels are read-only.
  *
  * Isolated into its own module so upstream `read-products.ts` and `export.ts`
  * only need minimal hooks, keeping rebases against upstream clean and preserving
@@ -21,14 +22,18 @@ export interface IfcFacilityPartSpec {
   readonly levelId: string;
   /** IFC4X3 PredefinedType (e.g., SUBSTRUCTURE, SUPERSTRUCTURE, ABUTMENT, PIER, DECK, FOUNDATION). */
   readonly predefinedType?: string;
+  /** Required ObjectType for USERDEFINED classifications. */
+  readonly objectType?: string;
   /** IFC4X3 IfcFacilityPart.UsageType (defaults to LATERAL for bridge parts). */
   readonly usageType?: IfcFacilityUsageType;
 }
 
 export interface IfcFacilityExportSpec {
   readonly kind: IfcFacilityKind;
-  /** Optional facility PredefinedType (e.g., GIRDER, BOX_GIRDER, ARCHED, CANTILEVER, CULVERT). */
+  /** Optional facility PredefinedType (e.g., GIRDER, ARCHED, CANTILEVER, CULVERT). */
   readonly predefinedType?: string;
+  /** Required ObjectType for USERDEFINED classifications. */
+  readonly objectType?: string;
   /** Optional per-level mapping to IfcBridgePart / IfcFacilityPart predefined & usage types. */
   readonly parts?: readonly IfcFacilityPartSpec[];
 }
@@ -40,6 +45,7 @@ export const FACILITY_PART_STEP_TYPES = [
   "IFCROADPART",
   "IFCTUNNELPART",
   "IFCMARINEPART",
+  "IFCFACILITYPARTCOMMON",
   "IFCFACILITYPART",
 ] as const;
 
@@ -53,33 +59,41 @@ export const FACILITY_ROOT_STEP_TYPES = [
   "IFCFACILITY",
 ] as const;
 
-const FACILITY_BRIDGE_PART_TYPES = new Set([
-  "ABUTMENT",
-  "DECK",
-  "DECK_SEGMENT",
-  "FOUNDATION",
-  "PIER",
-  "PIER_SEGMENT",
-  "PYLON_HEAD",
-  "SUBSTRUCTURE",
-  "SUPERSTRUCTURE",
-  "SURFACESTRUCTURE",
-  "USERDEFINED",
-  "NOTDEFINED",
-]);
+// buildingSMART IFC4X3_ADD2 facility enums. Use concrete parts only, even for a generic IfcFacility.
+const FACILITY_ENTITIES = {
+  bridge: ["IFCBRIDGE", "IFCBRIDGEPART"],
+  railway: ["IFCRAILWAY", "IFCRAILWAYPART"],
+  road: ["IFCROAD", "IFCROADPART"],
+  marine: ["IFCMARINEFACILITY", "IFCMARINEPART"],
+  facility: ["IFCFACILITY", "IFCFACILITYPARTCOMMON"],
+} as const;
+const FACILITY_USAGE = new Set("LATERAL LONGITUDINAL REGION VERTICAL USERDEFINED NOTDEFINED".split(" "));
+const FACILITY_TYPES: Readonly<Record<string, ReadonlySet<string>>> = {
+  IFCBRIDGE: new Set("ARCHED CABLE_STAYED CANTILEVER CULVERT FRAMEWORK GIRDER SUSPENSION TRUSS USERDEFINED NOTDEFINED".split(" ")),
+  IFCRAILWAY: new Set("USERDEFINED NOTDEFINED".split(" ")),
+  IFCROAD: new Set("USERDEFINED NOTDEFINED".split(" ")),
+  IFCMARINEFACILITY: new Set("BARRIERBEACH BREAKWATER CANAL DRYDOCK FLOATINGDOCK HYDROLIFT JETTY LAUNCHRECOVERY MARINEDEFENCE NAVIGATIONALCHANNEL PORT QUAY REVETMENT SHIPLIFT SHIPLOCK SHIPYARD SLIPWAY WATERWAY WATERWAYSHIPLIFT USERDEFINED NOTDEFINED".split(" ")),
+  IFCBRIDGEPART: new Set("ABUTMENT DECK DECK_SEGMENT FOUNDATION PIER PIER_SEGMENT PYLON SUBSTRUCTURE SUPERSTRUCTURE SURFACESTRUCTURE USERDEFINED NOTDEFINED".split(" ")),
+  IFCRAILWAYPART: new Set("ABOVETRACK DILATIONTRACK LINESIDE LINESIDEPART PLAINTRACK SUBSTRUCTURE TRACK TRACKPART TURNOUTTRACK USERDEFINED NOTDEFINED".split(" ")),
+  IFCROADPART: new Set("BICYCLECROSSING BUS_STOP CARRIAGEWAY CENTRALISLAND CENTRALRESERVE HARDSHOULDER INTERSECTION LAYBY PARKINGBAY PASSINGBAY PEDESTRIAN_CROSSING RAILWAYCROSSING REFUGEISLAND ROADSEGMENT ROADSIDE ROADSIDEPART ROADWAYPLATEAU ROUNDABOUT SHOULDER SIDEWALK SOFTSHOULDER TOLLPLAZA TRAFFICISLAND TRAFFICLANE USERDEFINED NOTDEFINED".split(" ")),
+  IFCMARINEPART: new Set("ABOVEWATERLINE ANCHORAGE APPROACHCHANNEL BELOWWATERLINE BERTHINGSTRUCTURE CHAMBER CILL_LEVEL COPELEVEL CORE CREST GATEHEAD GUDINGSTRUCTURE HIGHWATERLINE LANDFIELD LEEWARDSIDE LOWWATERLINE MANUFACTURING NAVIGATIONALAREA PROTECTION SHIPTRANSFER STORAGEAREA VEHICLESERVICING WATERFIELD WEATHERSIDE USERDEFINED NOTDEFINED".split(" ")),
+  IFCFACILITYPARTCOMMON: new Set("ABOVEGROUND BELOWGROUND JUNCTION LEVELCROSSING SEGMENT SUBSTRUCTURE SUPERSTRUCTURE TERMINAL USERDEFINED NOTDEFINED".split(" ")),
+};
 
-const FACILITY_BRIDGE_TYPES = new Set([
-  "ARCHED",
-  "CABLE_STAYED",
-  "CANTILEVER",
-  "CULVERT",
-  "FRAMEWORK",
-  "GIRDER",
-  "SUSPENSION",
-  "TRUSS",
-  "USERDEFINED",
-  "NOTDEFINED",
-]);
+function entitiesFor(kind: Exclude<IfcFacilityKind, "building">) {
+  if (kind === "tunnel") throw new Error("IFC4X3_ADD2 has no IfcTunnel or IfcTunnelPart. Choose a supported facility explicitly.");
+  if (!Object.hasOwn(FACILITY_ENTITIES, kind)) throw new Error("Unknown IFC4X3_ADD2 facility kind: " + kind);
+  return FACILITY_ENTITIES[kind];
+}
+
+function classification(entity: string, spec: Pick<IfcFacilityExportSpec, "predefinedType" | "objectType"> | undefined, fallback = "NOTDEFINED") {
+  const value = spec?.predefinedType?.toUpperCase() ?? fallback;
+  if (!FACILITY_TYPES[entity]?.has(value)) throw new Error(`IFC4X3_ADD2 does not support ${entity}.PredefinedType ${value}.`);
+  const label = spec?.objectType;
+  if (value === "USERDEFINED" && !label?.trim()) throw new Error(`${entity} requires an ObjectType for USERDEFINED.`);
+  if (label && label.length > IFC_LABEL_MAX) throw new Error(`${entity}.ObjectType exceeds the IFC label limit.`);
+  return { type: en(value), object: label ? str(label) : $ };
+}
 
 function inferBridgePartPredefinedType(levelName: string): string {
   const lower = levelName.toLowerCase();
@@ -144,7 +158,7 @@ export function collectSpatialLevels(
     spatialLevelIds.add(e.id);
     const rawName = stepStr(e.args[2]) ?? stepStr(e.args[7]);
     const predefined =
-      e.type === "IFCBRIDGEPART"
+      FACILITY_PART_STEP_TYPES.some((type) => e.type === type)
         ? stepEnum(e.args[10])
         : e.type === "IFCBRIDGE" || e.type === "IFCRAILWAY" || e.type === "IFCROAD" || e.type === "IFCTUNNEL"
           ? stepEnum(e.args[9])
@@ -218,25 +232,14 @@ export function writeFacilityRoot(
   if (kind === "building") {
     return g.add("IFCBUILDING", [str(guid), $, name, $, $, placement, $, $, en("ELEMENT"), $, $, $]);
   }
-  if (kind === "bridge") {
-    const pt = spec?.predefinedType && FACILITY_BRIDGE_TYPES.has(spec.predefinedType.toUpperCase())
-      ? spec.predefinedType.toUpperCase()
-      : "NOTDEFINED";
-    return g.add("IFCBRIDGE", [str(guid), $, name, $, $, placement, $, $, en("ELEMENT"), en(pt)]);
-  }
-  const entityMap: Record<Exclude<IfcFacilityKind, "building" | "bridge">, string> = {
-    railway: "IFCRAILWAY",
-    road: "IFCROAD",
-    tunnel: "IFCTUNNEL",
-    marine: "IFCMARINEFACILITY",
-    facility: "IFCFACILITY",
-  };
-  const entity = entityMap[kind];
-  const pt = spec?.predefinedType ? en(spec.predefinedType.toUpperCase()) : en("NOTDEFINED");
+  const [entity] = entitiesFor(kind);
   if (entity === "IFCFACILITY") {
-    return g.add("IFCFACILITY", [str(guid), $, name, $, $, placement, $, $, en("ELEMENT")]);
+    if (spec?.predefinedType !== undefined) throw new Error("IFC4X3_ADD2 IfcFacility has no PredefinedType.");
+    if (spec?.objectType && spec.objectType.length > IFC_LABEL_MAX) throw new Error("IfcFacility.ObjectType exceeds the IFC label limit.");
+    return g.add(entity, [str(guid), $, name, $, spec?.objectType ? str(spec.objectType) : $, placement, $, $, en("ELEMENT")]);
   }
-  return g.add(entity, [str(guid), $, name, $, $, placement, $, $, en("ELEMENT"), pt]);
+  const { type, object } = classification(entity, spec);
+  return g.add(entity, [str(guid), $, name, $, object, placement, $, $, en("ELEMENT"), type]);
 }
 
 /** Writes one spatial level under the facility root (`IfcBuildingStorey` for buildings, `IfcBridgePart` for bridges). */
@@ -254,22 +257,8 @@ export function writeFacilityLevel(
   }
   const partOverride = spec?.parts?.find((p) => p.levelId === level.id);
   const usage = partOverride?.usageType ?? "LATERAL";
-  if (kind === "bridge") {
-    const rawPt = partOverride?.predefinedType?.toUpperCase() ?? inferBridgePartPredefinedType(level.name);
-    const pt = FACILITY_BRIDGE_PART_TYPES.has(rawPt) ? rawPt : "NOTDEFINED";
-    return g.add("IFCBRIDGEPART", [str(guid), $, name, $, $, placement, $, $, en("ELEMENT"), en(usage), en(pt)]);
-  }
-  const partEntityMap: Record<Exclude<IfcFacilityKind, "building" | "bridge">, string> = {
-    railway: "IFCRAILWAYPART",
-    road: "IFCROADPART",
-    tunnel: "IFCTUNNELPART",
-    marine: "IFCMARINEPART",
-    facility: "IFCFACILITYPART",
-  };
-  const entity = partEntityMap[kind];
-  if (entity === "IFCFACILITYPART") {
-    return g.add("IFCFACILITYPART", [str(guid), $, name, $, $, placement, $, $, en("ELEMENT"), en(usage)]);
-  }
-  const pt = partOverride?.predefinedType ? en(partOverride.predefinedType.toUpperCase()) : en("NOTDEFINED");
-  return g.add(entity, [str(guid), $, name, $, $, placement, $, $, en("ELEMENT"), en(usage), pt]);
+  const [, entity] = entitiesFor(kind);
+  if (!FACILITY_USAGE.has(usage)) throw new Error(`IFC4X3_ADD2 does not support ${entity}.UsageType ${usage}.`);
+  const { type, object } = classification(entity, partOverride, kind === "bridge" ? inferBridgePartPredefinedType(level.name) : undefined);
+  return g.add(entity, [str(guid), $, name, $, object, placement, $, $, en("ELEMENT"), en(usage), type]);
 }
