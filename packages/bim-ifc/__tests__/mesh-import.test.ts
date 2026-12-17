@@ -326,6 +326,30 @@ function shapeReader(items: string) {
   return () => geo.readShape({ kind: "ref", id: 91 }, IDENTITY);
 }
 
+it.each([
+  "IFCFACETEDBREP(#74)",
+  "IFCSHELLBASEDSURFACEMODEL((#74))",
+  "IFCFACEBASEDSURFACEMODEL((#74))",
+])("rejects malformed 3D vertices without inventing a zero coordinate in %s", (item) => {
+  const shape = (xyz: string) => shapeReader(`
+#60=IFCCARTESIANPOINT((${xyz}));
+#61=IFCCARTESIANPOINT((1500.,0.,0.));
+#62=IFCCARTESIANPOINT((1500.,500.,0.));
+#71=IFCPOLYLOOP((#60,#61,#62));
+#72=IFCFACEOUTERBOUND(#71,.T.);
+#73=IFCFACE((#72));
+#74=IFCCLOSEDSHELL((#73));
+#83=${item};`)();
+  for (const xyz of ["$,0.,0.", "1000.,#404,0.", "1000.,0.,$", "1000.,0.", "1000.,0.,0.,0."]) {
+    const bad = shape(xyz);
+    expect(bad.meshes).toHaveLength(0);
+    expect(bad.meshWorldCorners).toHaveLength(0);
+    expect(bad.unread).toMatch(/incomplete/);
+  }
+  expect(shape("0.,0.,0.").meshes[0]?.positionsMm[0]).toBe(0);
+  expect(shape("1000.,0.,0.").meshes[0]?.positionsMm[0]).toBe(1000);
+});
+
 const opening = [
   `#81=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(4000.,0.,0.),(4000.,4000.,0.),(0.,4000.,0.),(1000.,1000.,0.),(1000.,3000.,0.),(3000.,3000.,0.),(3000.,1000.,0.)),$);
 #82=IFCINDEXEDPOLYGONALFACEWITHVOIDS((1,2,3,4),((5,6,7,8)));
