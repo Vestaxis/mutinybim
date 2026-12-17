@@ -74,6 +74,7 @@ A panelboard, receptacles by code spacing, circuits from a room template, and th
 3. Save a room template (save_catalog_entry, type circuit_template); ctx.read("electrical.circuit_template_plan") plans the circuits for whole rooms and ctx.editSteps sends them.
 4. One circuit by hand: each circuit is a service link from the panel to the devices it feeds, sent with ctx.edit({ type: "create_service_link", sourceId: panel.id, positions: [1], members: [{ elementId, connector: "power" }], electrical: { ratingA: 20 } }) (bim_script_reference({ command: "create_service_link" }) lists its fields).
 5. ctx.read("electrical.loads") for connected and demand loads per phase, "electrical.rebalance_plan" to even the phases, "electrical.check" for overloads and unbalance, and "electrical.feeder_proposal" for feeder sizing. All three code-aware reads resolve demand factors in unified code-of-record order: explicit nec_edition -> model code_of_record.electrical -> model jurisdiction -> connected-load-only fallback (feeder_proposal requires an NEC edition from one of the first three). A panel schedule is a form: make it with documents.formSchedule and documents.place it on an E sheet. documents.editSchedule refuses a form; use it on list schedules such as the lighting fixture schedule.
+6. electrical.feeder_proposal refuses a board with incomplete loads or no load (0 VA) instead of proposing the smallest feeder. For a fed board it returns `installed` (link, breakerA, conductors, feederType) and `comparison: { installedBreakerA, proposedBreakerA, smallerThanInstalled }`; a proposal smaller than the installed breaker leads `issues` with a warning. Never replace an installed feeder from the proposal alone.
 
 Uses: `equipment.place`, `ctx.propose`, `ctx.acceptGhosts`, `ctx.read`, `ctx.editSteps`, `documents.place`
 
@@ -96,9 +97,21 @@ Task: pipe routing
 
 Sanitary or storm piping that falls along its run, pumped discharge lifted to an overhead gravity main, or many fixtures connected into a main at once.
 
-1. One route script: routes.along with slope { rise, per } (absent: the system's minimum); pass pumped: true (or start from a pump discharge connector) to lift pressurized discharge into an overhead gravity main without gravity slope checks; routes.connectInto for many fixtures or pumps at once.
+1. One route script: routes.along with slope { rise, per } (absent: the system's minimum; a vent stays level unless given one); routes.slope grades pipe already drawn; pass pumped: true (or start from a pump discharge connector) to lift pressurized discharge into an overhead gravity main without gravity slope checks; routes.connectInto for many fixtures or pumps at once.
 
 Uses: `routes.along`, `routes.connectInto`, `routes.pipe`
+
+## Grade a vent header back to its stack
+
+Task: pipe routing
+
+A horizontal dry vent has to fall back to the drainage pipe by gravity (IPC 905.2). Route a new header with a slope, or re-grade one already drawn level in place.
+
+1. New header: routes.branch / routes.along on the vent system with slope { rise: units.in(0.125), per: units.ft(1) }: a branch falls into the stack it leaves; a run on its own falls the way flow says (with_points by default). With no slope a vent stays level.
+2. Header already drawn level: routes.slope({ segments: [<piece at the stack>, …], slope }) grades each piece in drain order; the end at the stack holds, the far end rises and the vent riser there stretches (keep: "upstream" drops the stack end instead).
+3. Check the raised end still clears the framing it runs in before applying.
+
+Uses: `routes.slope`, `routes.branch`, `routes.along`
 
 ## Trim a vent dead leg back to its tee
 
@@ -411,6 +424,19 @@ A schedule of rooms, spaces or zones (any class) with fields, totals, sorting an
 1. documents.scheduleFields(ctx, ["gen.space"]) lists the fields; documents.schedule with classes and columns (totals: true adds the grand total); documents.place it on a sheet.
 
 Uses: `documents.scheduleFields`, `documents.schedule`, `documents.place`
+
+## Stack DFU schedule
+
+Task: schedule values
+
+Each stack's DFU once per row and total; floors are stories only.
+
+1. documents.schedule(ctx, { classes: ["mep.pipe"], columns: ["system", "stack.level_range", "stack.floors", "stack.dfu"], filters: [{ path: "stack.level_range", op: "present" }], groups: ["system", "stack.level_range"], itemize: false, totals: true }).
+2. Read it with documents.scheduleRows on reads: { all: true }: the stack fields walk pipes, fittings, fixtures, load points and levels, and a narrower reads is refused with the kinds to add.
+3. A level read as the wrong kind: building.setBuildingStory(ctx, level, false) makes it a datum (true a story).
+4. Why: every piece of a stack carries the stack's DFU, so a combined row and the total fold it once per stack (5 pieces of a 21 DFU stack read 21, not 105); a datum level ("U.S. 4TH FLOOR BEAM", "L1 Ceiling") is never a floor; a total on stack.size is refused.
+
+Uses: `documents.schedule`, `documents.scheduleRows`, `building.isBuildingStory`, `building.setBuildingStory`
 
 ## Read a schedule's numbers
 

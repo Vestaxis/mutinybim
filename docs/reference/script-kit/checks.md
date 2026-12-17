@@ -410,7 +410,7 @@ export default defineScript({
 
 ## checks.openEnds
 
-Unified inventory of open duct/pipe run ends and unconnected placed-part connectors (duct, pipe, electrical), omitting ports marked `open_as_designed` / `capped` / `future` or hooded intakes unless `includeIntentional: true`.
+Unified inventory of open duct/pipe run ends and unconnected placed-part connectors (duct, pipe, electrical), omitting ports marked `open_as_designed` / `capped` / `future` or hooded intakes unless `includeIntentional: true`. A run end is open when nothing joins it, no load point sits on it, and it isn't a cap or an orphaned fitting; a delete's apply summary ("1 run end is left open") counts with the same rule after the last step, so the two agree.
 
 ```ts
 openEnds(ctx: ScriptContext, spec?: OpenEndsSpec): OpenEndsReport

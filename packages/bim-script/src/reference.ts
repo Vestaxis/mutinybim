@@ -2557,6 +2557,15 @@ export interface ResizeRunsOptions {
   readonly slideHosted?: boolean;
   readonly id?: string;
 }
+export interface SlopeRunOptions {
+  /** Straight pieces of one run in drain order: the first meets the stack, drain or trunk. Plumb pieces between are passed over. */
+  readonly segments: readonly string[];
+  readonly slope: Slope;
+  /** The first piece's low end. Absent: the way it slopes, else the end at a trunk or fixture, else its start. */
+  readonly toward?: "start" | "end";
+  /** downstream (default): the drainage end holds, the far end rises. upstream: the far end holds, the drainage end drops. */
+  readonly keep?: "downstream" | "upstream";
+}
 export interface AlignElementsOptions {
   readonly referenceId: string;
   readonly elementIds: readonly string[];
@@ -2766,7 +2775,7 @@ export interface DaylightSpec {
   enabled?: boolean; skyModel?: DaylightSkyModel; outdoorHorizontalFc?: number;
   sunAzimuthDeg?: number; sunElevationDeg?: number; directSunNormalFc?: number; includeElectric?: boolean;
 }
-export type DemandProfileData = { readonly id: string } & Readonly<Record<string, unknown>>;
+export type DemandProfileData = { readonly id: string; readonly inventoryOnly?: boolean } & Readonly<Record<string, unknown>>;
 export interface DemandProfileSaveSpec {
   readonly profile: DemandProfileData; readonly edition: string; readonly description?: string;
   readonly facts?: Readonly<Record<string, number>>;

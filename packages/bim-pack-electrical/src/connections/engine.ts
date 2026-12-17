@@ -5,7 +5,9 @@ import { acrossFeeder, demandLoads, EMPTY_INVENTORY, inventoryMonoid, memberInve
 import { electricalLoadOf, isDemolished, type MemberLoad } from "./loads";
 import { estimatesAt, type EstimateShare, type NodeEstimates } from "./estimates";
 import { resolveLinkedArea, type LinkedDemandArea } from "./demand-area";
-import { NODE_DEMAND_AREA_KEY, NODE_DEMAND_FACTS_KEY, type DemandResult, type ElectricalRules } from "./rules";
+import { demandProfileChain, demandProfileEntryOf } from "../catalog/demand-profiles";
+import { hasRegisteredElectricalRules } from "../fields/rule-sets";
+import { NODE_DEMAND_PROFILE_KEY, NODE_DEMAND_REASON_KEY, NODE_DEMAND_AREA_KEY, NODE_DEMAND_FACTS_KEY, type DemandResult, type ElectricalRules } from "./rules";
 import { equipmentNameplate } from "./equipment";
 import { fedFromTextMismatch } from "./fed-from";
 import { PHASE_UNBALANCE_LIMIT, phaseUnbalance } from "./balance";
@@ -53,6 +55,8 @@ export interface LinkLoad {
 }
 
 export interface NodeLoads {
+  /** First inventory-only profile whose loads contribute to this node, including its own. */
+  readonly inventorySource?: string;
   readonly nodeId: ElementId;
   readonly info: DistributionInfo;
   readonly inventory: Inventory;
@@ -63,6 +67,23 @@ export interface NodeLoads {
   readonly facts?: string;
   readonly linkedArea?: LinkedDemandArea;
   readonly manualAreaM2?: number;
+}
+
+/** Track each project record, even a missing one, so a saved base or a changed
+ * assignment invalidates the same cached path as a changed member load. */
+function inventoryProfile(elements: Elements, part: PartInstance, deps: Array<readonly [string, BimElement | undefined]>): string | undefined {
+  const value = part.values[NODE_DEMAND_PROFILE_KEY];
+  const reason = part.values[NODE_DEMAND_REASON_KEY];
+  if (typeof value !== "string" || !value.trim() || typeof reason !== "string" || !reason.trim()) return;
+  const name = value.trim();
+  if (hasRegisteredElectricalRules(name)) return;
+  const track = (key: string) => {
+    const id = catalogElementId("demand_profile", key);
+    deps.push([id, elements[id]]);
+  };
+  track(name);
+  const entry = demandProfileEntryOf(elements, name);
+  return entry && demandProfileChain({ elements }, entry, track).some((e) => e.profile.inventoryOnly) ? entry.name : undefined;
 }
 
 interface CacheEntry {
@@ -213,7 +234,9 @@ export class ElectricalLoadEngine {
       const written = part.values[NODE_DEMAND_FACTS_KEY];
       const linkedArea = this.rules.areaUpstreamRulesId ? resolveLinkedArea(elements, part, deps) : null;
       const manual = part.values[NODE_DEMAND_AREA_KEY];
+      const inventorySource = inventoryProfile(elements, part, deps) ?? children.find(([, child]) => child.inventorySource)?.[1].inventorySource;
       const facts = {
+        ...(inventorySource ? { inventorySource } : {}),
         ...(typeof written === "string" && written.trim() !== "" ? { facts: written } : {}),
         ...(linkedArea ? { linkedArea } : {}),
         ...(manual != null ? { manualAreaM2: typeof manual === "number" ? manual : Number.NaN } : {}),
@@ -487,7 +510,7 @@ export interface CapacityResult {
   readonly limitedBy: CapacityLimit | null;
   readonly limits: readonly CapacityLimit[];
   /** The sizing current (continuous loads at 125%) against the limit. */
-  readonly loadA: number;
+  readonly loadA: number | null;
   readonly headroomA: number | null;
   /** The limiting chain in one sentence. */
   readonly reason: string;
@@ -514,7 +537,7 @@ export interface ElectricalNodeReport {
   readonly demand: DemandResult;
   readonly demandA: number;
   /** The current conductors and the device are sized for (continuous at 125%). */
-  readonly sizingA: number;
+  readonly sizingA: number | null;
   readonly capacity: CapacityResult;
   readonly findings: readonly ElectricalFinding[];
   readonly links: readonly LinkLoad[];
@@ -632,12 +655,15 @@ function capacityOf(rules: ElectricalRules, part: PartInstance, info: Distributi
     if (c && amp) {
       limits.push({ kind: "feeder_conductors", amps: amp.amps * supplyToOutput, description: `its feeder conductors (${c.sets > 1 ? `${c.sets} sets of ` : ""}#${c.phaseSize} ${c.material.toUpperCase()}, ${amps(amp.amps)}: ${amp.basis})`, at: source.id, cite: amp.cite });
     }
-    if (up && up.capacity.limitA !== null) {
+    if (up && up.capacity.limitA !== null && up.demand.sizingVa !== null && demand.sizingVa !== null) {
       const upPer = vaPerAmp(sourceInfo.system);
       const leftVa = up.capacity.limitA * upPer - up.demand.sizingVa;
       const a = (demand.sizingVa + leftVa) / here;
       limits.push({ kind: "upstream", amps: a, description: `what is left in ${sourceInfo.name} (${amps(Math.max(0, leftVa / upPer))} spare of ${amps(up.capacity.limitA)})`, at: source.id, cite: [] });
     }
+  }
+  if (demand.sizingVa === null) {
+    return { limits, limitA: null, limitedBy: null, loadA: null, headroomA: null, reason: demand.sizingHold?.message ?? "Sizing unavailable" };
   }
   const limitedBy = limits.reduce<CapacityLimit | null>((low, l) => (low === null || l.amps < low.amps - 1e-9 ? l : low), null);
   const loadA = demand.sizingVa / here;
@@ -652,7 +678,7 @@ function findingsOf(elements: Elements, part: PartInstance, info: DistributionIn
   const supply = s?.supply ?? null;
   const out: ElectricalFinding[] = [];
   for (const l of loads.links) for (const r of l.refusals) out.push({ kind: "incompatible", severity: "error", message: `${l.name}: ${r.message}`, elementIds: [r.elementId, l.linkId] });
-  if (capacity?.limitedBy && capacity.loadA > capacity.limitedBy.amps + 1e-9) {
+  if (capacity?.limitedBy && capacity.loadA !== null && capacity.loadA > capacity.limitedBy.amps + 1e-9) {
     out.push({ kind: "overloaded", severity: "error", message: `${info.name} is overloaded: it needs ${amps(capacity.loadA)} (the calculated load with continuous loads at 125%) and can carry ${amps(capacity.limitedBy.amps)}, limited by ${capacity.limitedBy.description}`, elementIds: [part.id] });
   }
   for (const l of loads.links) {
@@ -748,7 +774,15 @@ function buildNodeReport(engine: ElectricalLoadEngine, cache: Map<string, Report
   const mark = s?.supply.feederType;
   const feederTypeRecord = mark ? elements[catalogElementId("feeder_type", mark)] : undefined;
   if (prior && prior.loads === loads && prior.supplyLink === (s?.link ?? null) && prior.up === up && prior.feederTypeRecord === feederTypeRecord) return prior.report;
-  const demand = engine.demand(loads);
+  // Each board still computes its own subtotal. An assigned hold on that board,
+  // a contributing child or the common supply precludes a sizing conclusion.
+  // A what-if method may change the subtotal but cannot clear a saved hold.
+  const calculated = engine.demand(loads);
+  const source = loads.inventorySource ?? up?.demand.sizingHold?.profile;
+  const hold = source && !calculated.sizingHold
+    ? { code: "inventory_only" as const, profile: source, message: `Inventory only. Verify the loads under ${source} before sizing this supply path.` }
+    : null;
+  const demand = hold ? { ...calculated, sizingHold: hold, sizingVa: null, minimumDeviceA: null, notes: [...calculated.notes, hold.message] } : calculated;
   const hots = hotConductors(info.system);
   const perPhase = loads.inventory.perPhase.slice(0, hots).map((va, i) => ({ phase: PHASE_NAMES[i] ?? "A", va, amps: phaseAmps(va, info.system) }));
   const physical = capacityOf(engine.rules, part, info, demand, s, up);
@@ -771,7 +805,7 @@ function buildNodeReport(engine: ElectricalLoadEngine, cache: Map<string, Report
     perPhase,
     demand,
     demandA: lineAmps(demand.demandVa, info.system),
-    sizingA: lineAmps(demand.sizingVa, info.system),
+    sizingA: demand.sizingVa === null ? null : lineAmps(demand.sizingVa, info.system),
     capacity,
     // A rejected profile cannot establish a panel overload. Physical branch checks still apply.
     findings: findingsOf(elements, part, info, loads, perPhase, engine.rules.unavailableReason === undefined ? physical : null, s),

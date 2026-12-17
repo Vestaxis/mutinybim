@@ -23,8 +23,8 @@ beforeAll(() => {
 
 describe("inline items on a pipe", () => {
   it("the showcase has the expected inline items this checks, with no ports of their own in the model", () => {
-    // Includes one stack-base cleanout on P-001, two on P-105 and two on P-107 (#1253).
-    expect(items.length).toBe(16);
+    // Includes one stack-base cleanout on P-001, two on P-105, two on P-107 (#1253) and one on P-104's stack C lateral (#1266).
+    expect(items.length).toBe(17);
     for (const item of items) expect({ id: item.id, ports: item.ports.length, hosted: item.host !== undefined }).toEqual({ id: item.id, ports: 0, hosted: true });
   });
 
