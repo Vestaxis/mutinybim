@@ -72,6 +72,21 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(named.map((l) => l.id)).toEqual(["level-1"]);
   }, 120_000);
 
+  it.each([
+    { name: "civil-site-constraints", why: "site constraints" },
+    { name: "thermal-design-day-receipt", why: "thermal inputs" },
+  ])("$name explains its synthetic site edits on a strict starter model", async ({ name, why }) => {
+    const start = starterModel("strict-" + name);
+    const strict = { ...start, settings: { ...start.settings, strictProvenance: true } };
+    const result = await runScriptThroughCoreTools(strict, KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, apply: true });
+    expect(result.preview).toMatchObject({ status: "previewed" });
+    expect(result.applied).toMatchObject({ status: "saved" });
+    expect(result.model.settings.strictProvenance).toBe(true);
+    expect(ofKind(result.model, "determination")).toMatchObject([
+      { determination: { publicNote: expect.stringContaining(why) } },
+    ]);
+  }, 120_000);
+
   it("feeder-schedule checks the active design before editing the shared type", async () => {
     const model = createShowcaseDemoModel("feeder-schedule-design");
     const link = model.elements["fdr-hp1"];
@@ -394,6 +409,14 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(ofKind(result.model, "sheet").map((row) => field<string>(row, "number")).sort()).toEqual(["G-993", "G-994"]);
     expect(ofKind(result.model, "wall")).toHaveLength(2);
     expect(result.label).toBe("Build a synthetic source for two issue variants");
+  });
+  it("phase-readiness: places one synthetic copy of the exact-handoff report", async () => {
+    const result = await run("phase-readiness");
+    expect(result.steps).toBe(3);
+    expect(ofKind(result.model, "sheet").map((row) => field<string>(row, "number"))).toEqual(["G-961"]);
+    expect(result.label).toBe("Show the reviewed basis and pending consultant handoff");
+    expect(JSON.stringify(result.model.elements)).toContain("Independent field check — ready");
+    expect(JSON.stringify(result.model.elements)).toContain("Consultant services — blocked (waiting for exact handoff receipt)");
   }, 120_000);
 
   it("small-office: IFC 4.3 preserves the storeys, typed walls and room identities", async () => {

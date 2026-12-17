@@ -173,7 +173,7 @@ describe("i9-import-on-branch", () => {
 });
 
 it.each([
-  "untouched", "turned-window", "offset", "ambiguous", "unread-placement", "no-host", "unmeasured-axis", "missing-placement", "wrong-placement",
+  "untouched", "turned-window", "offset", "ambiguous", "unread-placement", "no-host", "unfilled-void", "unmeasured-axis", "missing-placement", "wrong-placement",
   "upper-storey", "raised-bottom", "rotated-body", "reversed-axis", "width-not-longer", "square-body", "unread-body",
 ] as const)("checks independent opening geometry and host against the landed branch (%s)", async (variant) => {
   const turned = variant === "turned-window" || variant === "upper-storey";
@@ -185,7 +185,8 @@ it.each([
   const file = readStep(exported.text);
   const [opening] = ofType(file, turned ? "IFCWINDOW" : "IFCDOOR");
   const [fill] = ofType(file, "IFCRELFILLSELEMENT");
-  if (!opening || !fill) throw new Error("the fixture must export the filler and its relationship");
+  const [voidLink] = ofType(file, "IFCRELVOIDSELEMENT");
+  if (!opening || !fill || !voidLink) throw new Error("the fixture must export the filler and its relationship");
   const placement = file.entities.get(ref(opening, 5));
   const axis = placement && file.entities.get(ref(placement, 1));
   if (!axis || !placement) throw new Error("the fixture must export the opening's placement");
@@ -196,10 +197,10 @@ it.each([
   if (!solid || !profile) throw new Error("the fixture must export a rectangular opening body");
   const wallGuid = exported.report.globalIds.w1;
   const openingGuid = exported.report.globalIds.fill1;
-  const rewrite = (id: number, replacement: string) => {
+  const rewrite = (id: number, replacement: string, source = exported.text) => {
     const line = new RegExp(`^#${id}=.*;\r?$`, "m");
-    if (!line.test(exported.text)) throw new Error(`no STEP row #${id}`);
-    return exported.text.replace(line, () => replacement);
+    if (!line.test(source)) throw new Error(`no STEP row #${id}`);
+    return source.replace(line, () => replacement);
   };
   const text = variant === "offset" ? rewrite(ref(axis, 0), `#${ref(axis, 0)}=IFCCARTESIANPOINT((1500.,50.,0.));`)
     : variant === "raised-bottom" ? rewrite(ref(axis, 0), `#${ref(axis, 0)}=IFCCARTESIANPOINT((1500.,0.,75.));`)
@@ -212,42 +213,45 @@ it.each([
     : variant === "wrong-placement" ? rewrite(placement.id, `#${placement.id}=IFCCARTESIANPOINT((1500.,0.));`)
     // A valid 2D local placement resolves an origin, but cannot attest a full 3D frame.
     : variant === "unmeasured-axis" ? rewrite(axis.id, `#${axis.id}=IFCAXIS2PLACEMENT2D(#999997,$);\n#999997=IFCCARTESIANPOINT((1500.,0.));`)
-    : variant === "no-host" ? rewrite(fill.id, "")
+    : variant === "unfilled-void" ? rewrite(fill.id, "")
+    : variant === "no-host" ? rewrite(voidLink.id, "", rewrite(fill.id, ""))
     : exported.text;
   const opts = { sourceId: "ver-opening", label: "Synthetic opening", disciplines: ["architecture"] };
   const measured = readIfcSource(text, { ...opts, collectObjectEvidence: true });
   const ordinary = readIfcSource(text, opts);
   const ordinaryOpening = ordinary.products.find((p) => p.sourceId === openingGuid);
+  const skipped = variant === "missing-placement" || variant === "wrong-placement";
+  if (skipped) expect(ordinaryOpening).toBeUndefined();
+  else {
+    expect(ordinaryOpening).toBeDefined();
+    expect(ordinaryOpening).not.toHaveProperty("verifiedOpeningHostId");
+    expect(ordinaryOpening).not.toHaveProperty("measuredOpeningPlacement");
+    expect(ordinaryOpening).not.toHaveProperty("measuredOpeningBody");
+  }
   const host = await InMemoryBranchHost.start(main());
   const starting = await host.main.store.head();
   const result = await landImportOnBranch(depsFor(host), { main: starting, source: measured, referenceId: "ref-opening", sourceKey: "v1", branchName: "Proposal: opening", actor: rao });
-  const skipped = variant === "missing-placement" || variant === "wrong-placement";
-  if (skipped || variant === "unread-placement") {
-    // Never invent an origin for a missing frame or convert the host to a solid wall.
-    expect(ordinary.products.find((p) => p.sourceId === wallGuid)?.unplacedFill).toBe(true);
-    if (skipped) expect(ordinaryOpening).toBeUndefined();
-    else {
+  expect((await host.main.store.head()).revision).toBe(starting.revision);
+  const row = result.report.objectEvidence?.rows.find((item) => item.sourceId === openingGuid);
+  const wall = result.report.objectEvidence?.rows.find((item) => item.sourceId === wallGuid);
+  if (skipped || variant === "unread-placement" || variant === "unfilled-void") {
+    // A 900 × 1,200 mm cut is too large to omit. No solid wall may land without its door.
+    const cut = variant === "unfilled-void" ? "empty" : "unplaced";
+    if (variant === "unread-placement") {
       expect(ordinaryOpening?.placement).toBeNull();
       expect(measured.products.find((p) => p.sourceId === openingGuid)?.placement).toBeNull();
     }
+    expect(ordinary.products.find((p) => p.sourceId === wallGuid)?.features).toMatchObject([{ kind: cut }]);
     expect(result.status).toBe("nothing");
-    expect(result.report.objectEvidence?.rows).toEqual(expect.arrayContaining([
-      expect.objectContaining({ sourceId: openingGuid, outcome: skipped ? "unreadable" : "linked" }),
-      expect.objectContaining({ sourceId: wallGuid, outcome: "linked", reason: expect.stringContaining("opening") }),
-    ]));
     expect(await host.registry.list("site-1")).toHaveLength(0);
-    expect((await host.main.store.head()).revision).toBe(starting.revision);
+    expect(wall).toMatchObject({ outcome: "linked", reason: expect.stringContaining("would come in solid") });
+    if (skipped) expect(row).toMatchObject({ outcome: "unreadable" });
+    else expect(row).toMatchObject({ outcome: "linked", reason: expect.stringContaining(variant === "unread-placement" ? "placement that is missing" : "wall it is in stays") });
     return;
   }
-  expect(ordinaryOpening).toBeDefined();
-  expect(ordinaryOpening).not.toHaveProperty("verifiedOpeningHostId");
-  expect(ordinaryOpening).not.toHaveProperty("measuredOpeningPlacement");
-  expect(ordinaryOpening).not.toHaveProperty("measuredOpeningBody");
   expect(result.status).toBe("done");
   if (result.status !== "done") throw new Error("no proposal");
-  const row = result.report.objectEvidence?.rows.find((item) => item.sourceId === openingGuid);
-  expect((await host.main.store.head()).revision).toBe(starting.revision);
-  // With no fill link the door still converts, in the wall it sits inside (#859); the receipt says the file named no host.
+  // With neither a fill link nor a void the door still converts in the only wall it fits (#859).
   const hostUnread = variant === "ambiguous" || variant === "no-host";
   if (row?.outcome !== "converted") throw new Error("expected a converted opening");
   const mm = (value: number) => ({ kind: "length", unit: "mm", value });
@@ -255,7 +259,6 @@ it.each([
   const branch = await host.open(result.branch.modelId);
   const onBranch = (await branch?.store.head())?.elements[row.elementId];
   expect(onBranch).toMatchObject({ kind: "opening", position: expected, provenance: { ifcGlobalId: openingGuid } });
-  const wall = result.report.objectEvidence?.rows.find((item) => item.sourceId === wallGuid);
   if (wall?.outcome !== "converted") throw new Error("expected a converted wall");
   expect(onBranch).toHaveProperty("hostId", wall.elementId);
   expect(row.fieldChecks).toEqual([

@@ -30,8 +30,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Locks a duplex to the nearest linked finish face on the first level and reports its IFC GlobalId and station.",
     topics: ["snapToLinkedWall", "linked wall", "IFC wall", "receptacle", "wall hosting"] },
   { name: "aav-trap-arm", title: "AAV trap arm",
-    builds: "Vents an island sink with an air admittance valve (AAV) joined to its trap arm: a vent riser branches off the top of the sanitary trap arm and ends on the valve's vent inlet, so the valve is connected and vent sizing reads the fixture units it vents. A second, 1½ in. valve sits straight above the open top of a 2 in. lavatory drain riser: one routes.along from the riser's open end to the valve's inlet, with no height or points, rises straight up through a reducer.",
-    topics: ["air admittance valve", "AAV", "trap arm", "vent riser", "riser top", "open top", "lavatory riser", "straight up", "vertically aligned", "reducer", "VPC 918", "give the run a height", "has to be below it", "vent", "island sink", "vent takeoff", "sanitary tee", "branch off sanitary", "vent_in", "open vent connector", "open vent_in connector", "vent off sanitary pipe", "connect AAV", "NO SOURCE CONNECTED", "branch it on that system", "IPC 918", "studor"] },
+    builds: "Vents an island sink with an air admittance valve (AAV) joined to its trap arm: a vent riser branches off the top of the sanitary trap arm and ends on the valve's vent inlet, so the valve is connected and vent sizing reads the fixture units it vents. A second, 1½ in. valve sits straight above the open top of a 2 in. lavatory drain riser: one routes.along from the riser's open end to the valve's inlet, with no height or points, rises straight up through a reducer. A third sits over a riser whose top is an elbow into its trap arm: routes.branch face top on the riser makes that elbow a sanitary tee and rises straight into the valve.",
+    topics: ["air admittance valve", "AAV", "trap arm", "vent riser", "riser top", "riser top elbow", "elbow to tee", "sanitary tee", "open top", "lavatory riser", "straight up", "vertically aligned", "reducer", "VPC 918", "give the run a height", "has to be below it", "vent", "island sink", "vent takeoff", "branch off sanitary", "vent_in", "open vent connector", "open vent_in connector", "vent off sanitary pipe", "connect AAV", "NO SOURCE CONNECTED", "branch it on that system", "IPC 918", "studor"] },
   { name: "plumbing-venting-check", title: "Plumbing venting check",
     builds: "Lays out a lavatory with a dry vent, a water closet and a floor drain on a wet-vented 3 in. branch, then runs the plumbing venting rules by name (checks.rules, onlyRules) and reports trap to vent, wet vent, dry vent and air admittance valve findings with their IPC clauses.",
     topics: ["plumbing", "venting", "vent", "trap arm", "trap arm length", "trap to vent", "vent length", "IPC 909", "Table 909.1", "wet vent", "IPC 912", "dry vent", "IPC 905", "air admittance valve", "AAV", "IPC 918", "vent header", "lint", "code check", "onlyRules", "named rules", "checks.rules", "large model"] },
@@ -114,6 +114,18 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "external plot", "PDF", "scale", "title block", "receipt"],
   },
   {
+    name: "procurement-only-ledger",
+    title: "Procurement-only work and exclusions",
+    builds: "Keeps a non-model workshop line in exact budget and date evidence, excluded from design and sheet scope. Reports evidence without creating any model records.",
+    topics: ["procurement", "exclusions", "budget", "schedule", "review", "scope"],
+  },
+  {
+    name: "component-ratings",
+    title: "Component ratings",
+    builds: "Compares tested output and nameplate input from one exact synthetic variant. Reports exact measured conditions, uncertainty and tested extent, without interpolating or promoting a nameplate line into design performance.",
+    topics: ["component ratings at measured conditions", "component", "catalog", "rating", "range", "nameplate", "test conditions"],
+  },
+  {
     name: "schedule-baseline-rebase",
     title: "Preview nested schedule baselines",
     builds: "A synthetic monthly and nested weekly schedule. The approved January plan stays pinned, the working implementation moves, and preparation stays on its original dates. Previews a synthetic notes sheet by default. Set preview_sample_sheet to false for just the report.",
@@ -132,10 +144,30 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["conduit", "duct bank", "ductbank", "emt", "pvc", "rmc", "raceway", "bend radius", "stub-up", "site electric", "underground", "below grade"],
   },
   {
+    name: "campus-discipline-handoff",
+    title: "Campus discipline handoff",
+    builds: "Read-only studio and data hall handoff. Separates exact native scopes, missing zone evidence and routes outside a building footprint.",
+    fixture: "showcase",
+    topics: ["campus disciplines", "campus", "scope", "zones", "handoff"],
+  },
+  {
+    name: "campus-footprint-handoff",
+    title: "Campus footprint handoff",
+    builds: "Reads the Showcase studio and data hall footprints, ready for a separate scaffold with building-scoped levels.",
+    fixture: "showcase",
+    topics: ["campus footprints", "campus", "footprint", "building identity", "handoff"],
+  },
+  {
     name: "data-hall-route-review",
     title: "Check data hall route continuity",
     builds: "Independent native cooling supply and return systems and a review sheet. The report distinguishes selected route continuity from approved clearance, capacity or fabrication.",
     topics: ["data hall", "routing", "system", "fittings", "continuity", "pipe"],
+  },
+  {
+    name: "phase-readiness",
+    title: "Phase readiness",
+    builds: "Shows a shared basis with two reviewers, a matching receipt for one consultant, and a pending handoff for another.",
+    topics: ["phase readiness and exact handoff", "phase readiness", "prerequisite", "handoff", "blocked", "freeze"],
   },
   {
     name: "deliverable-matrix",
@@ -150,6 +182,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["construction stage", "schedule", "activity", "quantity", "takeoff", "procurement", "payment", "milestone", "source receipt"],
   },
   {
+    name: "funding-scope",
+    title: "Funding scope and procurement-only evidence",
+    builds: "Reviews a synthetic procurement-only estimate row beside an unmatched row and the exact approved budget. Reports declared estimate subtotals without allocating approved amounts or editing the model.",
+    topics: ["funding", "eligibility", "quantity", "procurement", "report", "cost"],
+  },
+  {
     name: "sized-delta-pricing",
     title: "Price a sized change order line",
     builds: "Prices a 40 ft change using its explicit code and reports an ambiguous legacy row as unpriced.",
@@ -160,6 +198,33 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Budget and estimate reconciliation",
     builds: "Compares exact approved budget and detailed estimate snapshots, separating missing lines, explicit rounding tolerance, and material differences without editing the model.",
     topics: ["budget", "estimate", "cost", "rollup", "reconciliation", "rounding", "pin"],
+  },
+  {
+    name: "power-variant-paths",
+    title: "Power variant paths",
+    builds: "Read-only comparison for a saved Showcase load. A retained grid connection reaches the selected load via a declared transfer, contrary to the island alternative. Missing source evidence stays unresolved; no operation or safety claim.",
+    fixture: "showcase",
+    topics: ["compare declared grid and island source paths", "power variants", "grid", "island", "source path", "pinned source"],
+  },
+  {
+    name: "power-scenario",
+    title: "Power scenario",
+    builds: "Reviews AC/DC interfaces, a native load and a separately named monthly energy scenario.",
+    fixture: "showcase",
+    topics: ["PV", "storage", "generator", "energy", "backup"],
+  },
+  {
+    name: "material-flow-variants",
+    title: "Material flow variants",
+    builds: "Compares a shortcut and detour against named receiving, staging and corridor spaces in a saved synthetic production model. If the records are absent, leaves the result unresolved.",
+    topics: ["compare directed routes within a saved plan outline", "material flow", "directed path", "edge margin", "saved variant"],
+  },
+  {
+    name: "material-flow-review",
+    title: "Material flow review",
+    builds: "Reads two selected Showcase rooms as a synthetic handling flow and prepares a versioned footprint receipt without editing the model.",
+    fixture: "showcase",
+    topics: ["material flow", "production", "receiving", "storage", "coordination"],
   },
   {
     name: "change-order-pricing",
@@ -286,6 +351,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["mechanical details sheet", "drafting", "detail view", "rtu curb", "exhaust fan", "louver", "callout", "hatch", "cad"],
   },
   {
+    name: "civil-site-constraints",
+    title: "Civil site constraints",
+    builds: "Creates a synthetic terrain, parcel, phase limits, access and drainage lines, and a utility run. Checks exact native evidence against supplied criteria and reports missing external evidence separately.",
+    topics: ["review pinned civil site constraints", "civil", "site constraints", "parcel", "phase", "access", "drainage", "utility cover", "datum", "evidence"],
+  },
+  {
     name: "terrain-wall-contact",
     title: "Check terrain against an exterior wall",
     builds: "Checks a 50 mm setback in the terrain along one stretch of wall and a 150 mm dip below a sloping design line along another.",
@@ -316,6 +387,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing", "dwv", "sanitary", "grease waste", "grease interceptor", "indirect waste", "cleanouts", "stack", "under-slab", "riser"],
   },
   {
+    name: "thermal-design-day-receipt",
+    title: "Thermal design day receipt",
+    builds: "Authors one synthetic conditioned zone and two explicit typed Fahrenheit design days. Reports the EnergyPlus input digest, zone map, converted SI values and missing authored facts without running a solver.",
+    topics: ["EnergyPlus", "thermal", "engineering", "design days", "native solver receipt", "SI units"],
+  },
+
+  {
     name: "typical-bath-group-stack",
     title: "Typical bath group stack",
     builds: "A three-storey soil stack and building drain with typical bath-group load points from a load template (5 DFU, 3 in. waste connection) instead of drawn fixtures, drains laid at the nominal 1/8 and 1/4 in per ft, and plumbing.sizeSystem's proposal showing no drain below a bath group under 3 in.",
@@ -326,6 +404,18 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Export 3D",
     builds: "Air handler in a room with fine GLB/OBJ exports (isolated unit + room).",
     topics: ["export", "export 3d", "3d export", "exportmodel", "3d", "glb", "gltf", "obj", "stl", "sketchup", "blender", "rhino", "cad", "mesh", "part"],
+  },
+  {
+    name: "native-equipment-interface",
+    title: "Native equipment interface",
+    builds: "Places mounted equipment on two synthetic levels. Compares the same facing ports before and after a native join, reports a different opening as incompatible, and leaves a missing route unresolved.",
+    topics: ["equipment mounts and joins", "subsystem", "native equipment", "connector", "mount", "pose", "reciprocal link"],
+  },
+  {
+    name: "native-subsystem-layout",
+    title: "Native subsystem layout",
+    builds: "Places two synthetic assemblies on different levels. The greenhouse has hydronic and gutter routes, a screen and climate connector reference, and an unresolved fertigation route. A separate mechanical room uses the same contract for supply air.",
+    topics: ["native subsystem routes", "subsystem", "native equipment", "connector", "service zone", "reference", "route evidence"],
   },
   {
     name: "sheet-table-graphics",
