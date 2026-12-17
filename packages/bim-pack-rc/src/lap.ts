@@ -66,14 +66,21 @@ function projectedLapMm(a: LapRun, b: LapRun): number {
         ex * Math.abs(by) + ey * Math.abs(bx),
       );
     };
-    // Pair endpoints by direction when bounding roundoff. A shift along a
-    // coordinate-aligned bar contributes no transverse tolerance.
-    const first = crossError(a.start, span >= 0 ? b.start : b.end);
-    const last = crossError(a.end, span >= 0 ? b.end : b.start);
+    // Measure against the same paired endpoints used for the error bounds.
+    // Subtracting the far end of a reversed bar first can lose the entire
+    // tolerance to cancellation in the cross product.
+    const near = span >= 0 ? b.start : b.end;
+    const far = span >= 0 ? b.end : b.start;
+    const first = crossError(a.start, near);
+    const last = crossError(a.end, far);
     if (speed2 <= (first + last) ** 2) {
-      const bound = (delta: number) => rounding + delta * (2 * Math.sqrt(limit) + delta);
-      const end = (ox + vx) ** 2 + (oy + vy) ** 2 + (oz + vz) ** 2 - limit;
-      if (c <= bound(Math.min(cap, first)) && end <= bound(Math.min(cap, last))) return hi - lo;
+      const withinLimit = (p: RunPoint, q: RunPoint, errorBound: number) => {
+        const u = p.x - q.x, v = p.y - q.y, w = p.z - q.z;
+        const distance2 = (v * bz - w * by) ** 2 + (w * bx - u * bz) ** 2 + (u * by - v * bx) ** 2;
+        const delta = Math.min(cap, errorBound);
+        return distance2 - limit <= rounding + delta * (2 * Math.sqrt(limit) + delta);
+      };
+      if (withinLimit(a.start, near, first) && withinLimit(a.end, far, last)) return hi - lo;
     }
     if (speed2 === 0) return 0;
   }

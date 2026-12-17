@@ -299,6 +299,33 @@ export function readPolygonalFaceSet(
   return cached ? instantiateCachedMesh(cached, frame, outPoints) : null;
 }
 
+/** A shell is three-dimensional. Missing coordinates must never become
+ * measured zeros, whether we fit a prism or retain the indexed mesh. */
+export function shellPoint(file: StepFile, token: StepToken, scale: number): ImportPoint | null {
+  const point = refEntity(file, token);
+  const c = point?.args[0];
+  if (point?.type !== "IFCCARTESIANPOINT" || c?.kind !== "list" || c.items.length !== 3) return null;
+  const x = (numVal(c.items[0]) ?? NaN) * scale;
+  const y = (numVal(c.items[1]) ?? NaN) * scale;
+  const z = (numVal(c.items[2]) ?? NaN) * scale;
+  return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) ? { x, y, z } : null;
+}
+
+function shellVertices(file: StepFile, scale: number, positions: number[]) {
+  const indexById = new Map<number, number>();
+  return (token: StepToken): number | null => {
+    if (token.kind !== "ref") return null;
+    const hit = indexById.get(token.id);
+    if (hit !== undefined) return hit;
+    const p = shellPoint(file, token, scale);
+    if (!p) return null;
+    const index = positions.length / 3;
+    positions.push(p.x, p.y, p.z);
+    indexById.set(token.id, index);
+    return index;
+  };
+}
+
 function appendFace(
   file: StepFile, bounds: readonly StepToken[], vertexOf: (tok: StepToken) => number | null,
   positions: number[], indices: number[],
@@ -341,25 +368,7 @@ export function readFacetedBrep(
     }
     const rawPos: number[] = [];
     const rawIndices: number[] = [];
-    const pointIndexByStepId = new Map<number, number>();
-
-    const vertexOf = (ptTok: StepToken): number | null => {
-      if (ptTok.kind !== "ref") return null;
-      const hit = pointIndexByStepId.get(ptTok.id);
-      if (hit !== undefined) return hit;
-      const ptEnt = file.entities.get(ptTok.id);
-      if (!ptEnt || ptEnt.type !== "IFCCARTESIANPOINT") return null;
-      const c = ptEnt.args[0];
-      if (c?.kind !== "list") return null;
-      const idx = rawPos.length / 3;
-      rawPos.push(
-        (numVal(c.items[0]) ?? 0) * scale,
-        (numVal(c.items[1]) ?? 0) * scale,
-        (numVal(c.items[2]) ?? 0) * scale,
-      );
-      pointIndexByStepId.set(ptTok.id, idx);
-      return idx;
-    };
+    const vertexOf = shellVertices(file, scale, rawPos);
 
     for (const fRef of faces) {
       const face = refEntity(file, fRef);
@@ -387,25 +396,7 @@ export function readShellBasedSurfaceModel(
     const shellRefs = shellsTok?.kind === "list" ? shellsTok.items : [];
     const rawPos: number[] = [];
     const rawIndices: number[] = [];
-    const pointIndexByStepId = new Map<number, number>();
-
-    const vertexOf = (ptTok: StepToken): number | null => {
-      if (ptTok.kind !== "ref") return null;
-      const hit = pointIndexByStepId.get(ptTok.id);
-      if (hit !== undefined) return hit;
-      const ptEnt = file.entities.get(ptTok.id);
-      if (!ptEnt || ptEnt.type !== "IFCCARTESIANPOINT") return null;
-      const c = ptEnt.args[0];
-      if (c?.kind !== "list") return null;
-      const idx = rawPos.length / 3;
-      rawPos.push(
-        (numVal(c.items[0]) ?? 0) * scale,
-        (numVal(c.items[1]) ?? 0) * scale,
-        (numVal(c.items[2]) ?? 0) * scale,
-      );
-      pointIndexByStepId.set(ptTok.id, idx);
-      return idx;
-    };
+    const vertexOf = shellVertices(file, scale, rawPos);
 
     for (const sRef of shellRefs) {
       const shell = refEntity(file, sRef);
