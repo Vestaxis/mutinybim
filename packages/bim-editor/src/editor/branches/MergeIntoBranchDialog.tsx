@@ -78,21 +78,26 @@ function MergeSession({ source, branches, onOpenChange, onMerge, onMerged }: Mer
   const canMerge = preview?.status === 'preview' && preview.target.branchId === target && busy === null
   return (
     <Dialog open={source !== null} onOpenChange={onOpenChange}>
-      <DialogContent data-testid="merge-into-branch-dialog">
-        <DialogHeader>
-          <DialogTitle>Merge “{source?.name}” into another branch</DialogTitle>
-          <DialogDescription>Its changes land as one revision on the branch you pick. Main is not changed: to send work to Main, use Propose merge.</DialogDescription>
+      <DialogContent data-testid="merge-into-branch-dialog"
+        className="max-h-[90dvh] w-[calc(100%-2rem)] max-w-xl grid-cols-1 overflow-y-auto p-4 [overflow-wrap:anywhere] sm:p-6">
+        <DialogHeader className="pr-6 text-left">
+          <DialogTitle className="leading-snug">Merge into another branch</DialogTitle>
+          <DialogDescription>
+            Changes from <strong className="text-foreground">{source?.name}</strong> will land as one revision on the branch you choose.
+          </DialogDescription>
         </DialogHeader>
         {targets.length === 0 ? (
           <Alert>
             <AlertTitle>No other open branch</AlertTitle>
-            <AlertDescription>Start a branch to integrate into first. Main is not offered here.</AlertDescription>
+            <AlertDescription>Create another branch first, or use Propose merge to send changes to Main.</AlertDescription>
           </Alert>
         ) : (
           <Field>
             <Label htmlFor={selectId}>Merge into</Label>
             <NativeSelect
               id={selectId}
+              title={targetName}
+              className="max-w-full truncate"
               value={target}
               disabled={busy !== null}
               onChange={(e) => {
@@ -109,7 +114,7 @@ function MergeSession({ source, branches, onOpenChange, onMerge, onMerged }: Mer
                 </option>
               ))}
             </NativeSelect>
-            <FieldHint>Main isn’t listed: Main only changes through a reviewed merge.</FieldHint>
+            <FieldHint>Main isn’t listed. To send work to Main, use Propose merge.</FieldHint>
           </Field>
         )}
         {preview ? (
@@ -138,7 +143,7 @@ function MergeSession({ source, branches, onOpenChange, onMerge, onMerged }: Mer
             <AlertDescription>{error}</AlertDescription>
           </Alert>
         ) : null}
-        <DialogFooter>
+        <DialogFooter className="gap-2 sm:space-x-0">
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={busy === 'merge'}>
             Cancel
           </Button>
@@ -146,9 +151,10 @@ function MergeSession({ source, branches, onOpenChange, onMerge, onMerged }: Mer
             {busy === 'preview' ? <Spinner aria-hidden /> : null}
             Preview
           </Button>
-          <Button onClick={() => run('merge')} disabled={!canMerge} data-testid="merge-into-confirm">
+          <Button onClick={() => run('merge')} disabled={!canMerge} data-testid="merge-into-confirm"
+            aria-label={targetName ? `Merge changes into “${targetName}”` : 'Merge changes'}>
             {busy === 'merge' ? <Spinner aria-hidden /> : null}
-            Merge into {targetName ? `“${targetName}”` : 'branch'}
+            Merge changes
           </Button>
         </DialogFooter>
       </DialogContent>

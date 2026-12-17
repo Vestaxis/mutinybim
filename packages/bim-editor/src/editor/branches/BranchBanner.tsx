@@ -4,7 +4,7 @@ import type { ReactNode } from 'react'
 import type { BranchRef, MergeConflict } from '@permitzip/bim-kernel'
 import { Button } from '@permitzip/bim-ui'
 import { GitBranchIcon } from 'lucide-react'
-import { Alert, AlertAction, AlertDescription, AlertTitle } from '../../ui/alert'
+import { Alert, AlertDescription, AlertTitle } from '../../ui/alert'
 
 export interface BranchRebaseConflictBanner {
   readonly message: string
@@ -13,6 +13,7 @@ export interface BranchRebaseConflictBanner {
 
 export interface BranchBannerProps {
   readonly branch: BranchRef
+  readonly parentName?: string
   readonly onBackToMain: () => void
   /** Absent: the person can't close branches (the button is not shown). */
   readonly onClose?: () => void
@@ -25,15 +26,14 @@ export interface BranchBannerProps {
   readonly proposeMergeAction?: ReactNode
   readonly rebaseConflict?: BranchRebaseConflictBanner | null
   readonly onDismissConflict?: () => void
-  /** #1339: the branch it was started from (default Main). */
-  readonly parentName?: string
   /** #1339: absent: this person or server can't merge branches into branches (the button is not shown). */
   readonly onMergeIntoBranch?: () => void
 }
 
-/** Always visible while a branch is open: which branch, where it came from, that Main is untouched, and primary branch actions. */
+/** Embedded branch controls and expanded warnings: which branch, where it came from, that Main is untouched, and primary branch actions. */
 export function BranchBanner({
   branch,
+  parentName = 'Main',
   onBackToMain,
   onClose,
   onUpdateFromMain,
@@ -42,7 +42,6 @@ export function BranchBanner({
   proposeMergeAction,
   rebaseConflict,
   onDismissConflict,
-  parentName = 'Main',
   onMergeIntoBranch,
 }: BranchBannerProps) {
   const ended = branch.state === 'merged' || branch.state === 'closed'
@@ -82,7 +81,7 @@ export function BranchBanner({
           ) : null}
         </AlertDescription>
       ) : null}
-      <AlertAction className="static col-start-2 mt-1 flex flex-wrap items-center gap-1.5" data-testid="branch-banner-actions">
+      <div className="col-span-full mt-1 flex flex-wrap items-center gap-1.5" data-testid="branch-banner-actions">
         {onUpdateFromMain && !ended ? (
           <Button size="sm" variant="outline" disabled={updatingFromMain} onClick={onUpdateFromMain} data-testid="branch-update-from-main">
             {parentName === 'Main' ? (updatingFromMain ? 'Updating from Main…' : 'Update from Main') : updatingFromMain ? `Updating from “${parentName}”…` : `Update from “${parentName}”`}
@@ -108,7 +107,7 @@ export function BranchBanner({
             Close branch…
           </Button>
         ) : null}
-      </AlertAction>
+      </div>
     </Alert>
   )
 }
