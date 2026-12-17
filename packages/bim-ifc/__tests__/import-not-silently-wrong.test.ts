@@ -249,6 +249,26 @@ describe("a wall with an opening nothing fills, a recess or a projection", () =>
     expect(plan.report.notes).toContain("W: came in without the file's 1 opening with nothing in it (under 2% of its volume, none larger than 0.1 m²)");
   });
 
+  it.each(["sweep", "mesh", "unreadable"])("does not measure a mixed opening by its small extrusion alone (%s)", (kind) => {
+    const plan = wallWith((t, wall) => {
+      const small = t.extrude(t.rect(100, 200), 100);
+      let other: number;
+      if (kind === "mesh") {
+        const pts = t.add("IFCCARTESIANPOINTLIST3D", "((0.,0.,0.),(1000.,0.,0.),(0.,0.,1000.),(0.,200.,0.)),$");
+        other = t.add("IFCTRIANGULATEDFACESET", `#${pts},$,.T.,((1,2,3),(1,4,2),(2,4,3),(3,4,1)),$`);
+      } else {
+        const path = t.add("IFCPOLYLINE", `(#${t.pt(0, -200, 1000)},#${t.pt(0, 200, 1000)})`);
+        other = t.add("IFCSWEPTDISKSOLID", `#${kind === "sweep" ? path : 999},400.,$,$,$`);
+      }
+      const shape = t.body([small, other], "Body", "SolidModel");
+      const place = t.place(t.storeyPlacements.get("Level 1") ?? null, t.axis3([2000, 0, 0]));
+      const o = t.add("IFCOPENINGELEMENT", `${t.guid()},$,'Compound opening',$,$,#${place},#${shape},$,.OPENING.`);
+      t.add("IFCRELVOIDSELEMENT", `${t.guid()},$,$,$,#${wall},#${o}`);
+    });
+    expect(ofKind(plan.records, "wall").map((w) => w.start.y)).toEqual([3000]);
+    expect(Object.keys(linked(plan)).join()).toMatch(/1 opening with nothing in it/);
+  });
+
   it("an opening whose body can't be measured keeps the wall linked, however small", () => {
     const t = IfcText.start();
     t.storey("Level 1", 0);
@@ -364,12 +384,13 @@ describe("a building element proxy that isn't a box", () => {
 });
 
 describe("trying to break it", () => {
-  it("a door in a wall whose GlobalId is shared stays linked, and says why", () => {
+  it.each([false, true])("a door in a wall whose GlobalId is shared stays linked, and says why (column first: %s)", (columnFirst) => {
     const t = IfcText.start();
     t.storey("Level 1", 0);
+    if (columnFirst) column(t, [8000, 0, 0]);
     const wall = t.wall("Level 1", "W", [0, 0], 5000, 200, 3000);
     t.door("Level 1", wall, [0, 0], 2000, 900, 2100, "D1");
-    column(t, [8000, 0, 0]);
+    if (!columnFirst) column(t, [8000, 0, 0]);
     const text = t.text();
     const wallId = /IFCWALL\('([^']+)'/.exec(text)?.[1] as string;
     const colId = /IFCCOLUMN\('([^']+)'/.exec(text)?.[1] as string;
