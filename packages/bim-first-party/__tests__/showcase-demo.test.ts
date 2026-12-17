@@ -783,7 +783,7 @@ describe("createShowcaseDemoModel", () => {
     expect(lp1Loads.demand.demandVa).toBeCloseTo(lp1Standard.demand.demandVa, 6);
     const scene = buildSheetSceneFor(model, "sheet-e204", { projectName: "MutinyBIM Showcase" });
     expect(scene.textBlocks?.length ?? 0).toBeGreaterThanOrEqual(1);
-    // What a person reads on the printed sheets: each schedule's Demand line and the note that says there are three.
+    // What a person reads on the printed sheets: each schedule's Demand line and the inventory-only comparison.
     const printedDemandLines = (sheetScene: typeof scene) =>
       sheetScene.primitives.flatMap((p) => (p.kind === "text" && p.text.startsWith("Demand:") ? [p] : []));
     const e204Lines = printedDemandLines(scene);
@@ -799,7 +799,9 @@ describe("createShowcaseDemoModel", () => {
     }
     const note = model.elements["note-e204-demand-profiles"];
     const noteText = JSON.stringify(note);
-    expect(noteText).toContain("All three schedules read panel HP-1");
+    expect(noteText).toContain("All four schedules read panel HP-1");
+    expect(scene.primitives.some((p) => p.kind === "text" && p.text.includes("Inventory only"))).toBe(true);
+    expect(scene.primitives.some((p) => p.kind === "text" && p.text.includes("INVENTORY SUBTOTAL"))).toBe(true);
     expect(noteText).not.toContain("Both schedules");
   });
 
@@ -870,6 +872,7 @@ describe("createShowcaseDemoModel", () => {
       "P-105",
       "P-106",
       "P-107",
+      "P-110",
       "P-501",
       "Q-001",
       "Q-005",
