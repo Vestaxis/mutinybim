@@ -885,6 +885,13 @@ export default defineScript({
     topics: ["trim", "extend", "corner", "elbow", "join", "tr", "boundary", "pipe", "duct", "routing", "axis", "vertical run", "trim riser", "extend riser", "trim vertical run", "Cannot trim or extend vertical run", "dead leg", "capped dead leg", "trim back to tee", "tee to elbow", "VTR", "vent through roof", "vent terminal", "IPC 905.2", "plug tee", "cap", "closeWith", "toFitting", "toHeight", "stack", "reducing tee", "reducer", "reducing elbow", "smaller branch", "vent drain back"],
   },
   {
+    name: "routes.slope",
+    summary: "Grade level pipe already drawn, in place (`set_slope`, one per piece): a vent header drawn level, which has to drain back to the drainage pipe by gravity (IPC 905.2), or a drain re-sloped. List the run's straight pieces in drain order (the first meets the stack, drain or trunk); plumb pieces between them are passed over and stretch. `slope` is `{ rise, per }` (1/8 in per ft, or 1% as `{ rise: units.mm(1), per: units.mm(100) }`). `keep: \"downstream\"` (default) holds the drainage end and raises the far end; `\"upstream\"` holds the far end and drops the drainage end. `toward` names the first piece's low end when the kernel can't tell (absent: the way it slopes, else the end at a trunk or fixture). What is joined beyond a moving end follows: level runs move, plumb runs stretch, a fixed part refuses with the reason. A piece already at the slope is left alone. Returns the ids graded. Not `drag_run` with `grip`: that moves one end together with everything joined there (a taller rise), so a header held at both ends refuses it. A vent route drawn new takes `slope` on `routes.along` / `routes.branch` instead.",
+    signature: "slope(ctx: ScriptContext, opts: SlopeRunOptions): readonly string[]",
+    example: KIT_EXAMPLE_SOURCES["vent-header-slope"]!,
+    topics: ["slope", "regrade", "re-grade", "grade", "pitch", "set_slope", "set slope", "slope existing pipe", "vent slope", "vent grade", "vent header", "dry vent", "horizontal vent", "drain back", "IPC 905.2", "905.2", "vent pipe grade", "level vent", "drag_run", "grip", "re-slope", "fall", "1/8 in per ft", "percent slope", "drain"],
+  },
+  {
     name: "routes.align",
     summary: "Align parallel run segments, parts, or walls to a reference element's centerline (`axis: \"center\"`, default), X/Y coordinate (`\"x\" | \"y\"`), or elevation (`\"elevation\"`). Runs move via `drag_run` so connected fittings follow cleanly.",
     signature: "align(ctx: ScriptContext, opts: AlignElementsOptions): void",
@@ -921,10 +928,10 @@ export default defineScript({
   },
   {
     name: "routes.deleteRun",
-    summary: "Cleanly removes an entire routed run by id `prefix`, `handle`, connected `segment`, or explicit `ids`, deleting every segment, elbow, transition, cap, and hosted takeoff together without leaving orphaned fittings.",
+    summary: "Cleanly removes an entire routed run by id `prefix`, `handle`, connected `segment`, or explicit `ids`, deleting every segment, elbow, transition, cap, and hosted takeoff together without leaving orphaned fittings. `prefix` is a run's id, the part before -s1 and -f1: for cd-1a-dis-s1 and cd-1a-dis-f1 pass `{ prefix: \"cd-1a-dis\" }` (a trailing hyphen is fine); when nothing matches, the refusal names the runs whose pieces start that way. With `ids` (some pieces of a run), a fitting the delete leaves with one side or none joined (the elbow between a deleted piece and a kept stack piece) goes too, and the kept piece's end is open, so `routes.along({ from: routes.atRunEnd(<kept piece>, …) })` can route to it again. The apply summary's \"N run ends are left open\" counts ends the way `checks.openEnds` does, after the script's last step: an end a later step routes to again isn't counted.",
     signature: "deleteRun(ctx: ScriptContext, spec: { prefix?: string; handle?: RouteHandle; segment?: string; ids?: readonly string[]; includeSubBranches?: boolean; policy?: \"disconnect\" | \"cascade\" }): { removedIds: readonly string[]; segmentIds: readonly string[]; fittingIds: readonly string[]; trunkIds: readonly string[]; freedParts: readonly { partId: string; connectorId: string }[] }",
     example: route(`    const run = routes.along(ctx, { id: "temp-cw", level: "L1", domain: "pipe", size: routes.pipe(units.in(1), "copper"), system: { id: "cw-1", kind: "domestic_cold_water" }, height: units.ft(9), points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(15), y: units.ft(0) }, { x: units.ft(15), y: units.ft(8) }] });\n    routes.deleteRun(ctx, { handle: run });`, '{ levels: true, kinds: ["run_segment", "run_fitting"] }'),
-    topics: ["delete run", "remove run", "teardown", "reroute", "orphan fitting", "clean delete", "prefix"],
+    topics: ["delete run", "remove run", "teardown", "reroute", "orphan fitting", "one-sided fitting", "elbow left behind", "already connected", "open end", "left open", "clean delete", "prefix", "run id", "delete segments"],
   },
   {
     name: "routes.drop",
@@ -2148,10 +2155,10 @@ export default defineScript({
   },
   {
     name: "electrical.saveDemandProfile",
-    summary: "Keeps a demand profile with the project as a demand_profile catalog record named by the profile's id, and returns the id. A profile is derived from a registered one (`{ id, label, version, base: \"nec-2023\", overrides: [{ line: \"receptacle\", rule: { kind: \"full\" }, reason: \"why\", by: \"who\" }] }`; every override needs a reason, printed as that line's citation) or whole (schema 2: `loadUnit: { kind: \"power_apparent\", unit: \"VA\" }`, `lines` of pooled load classes, each with a `rule` and a `cite`, and `unlisted`). Rules: `full`, `factor`, `stepped`, `by_count`, `value_by_count`, `ranked`, `curve`, `larger_of`, `smaller_of`, and `formula` (`{ kind: \"formula\", expression: \"{total} * 0.5 + {fact.floor_area} * 10 VA/m2\" }`, unit-checked before it runs). `facts` saved with it give the values it declares, each in its declared unit; a negative one is refused. A whole profile is checked when saved, a derived one against its base when used. A schedule stores the id as its rules (`documents.formSchedule(ctx, { kind: \"panel\", element, rules: id })`), `ctx.read(\"electrical.loads\", { profile: id })` reads under it (with no `nec_edition` and no recorded code, under its saved edition), the editor's Demand figures menu lists it, and `ctx.read(\"electrical.catalog\", { kind: \"demand_profiles\" })` lists the saved ones. A registered rule set keeps its id: a record named like one, in any spelling, is refused. A saved profile that can no longer be evaluated prints why on the schedule and shows connected loads only. Load classes are open: Electrical registers the eight the NEC standard method has a row for (`lighting`, `receptacle`, `kitchen`, `motor`, `hvac`, `heating`, `cooling`, `other`), another add-on can register more (a range, a dryer, EV charging), and `ctx.read(\"electrical.catalog\", { kind: \"load_classes\" })` lists them as `load_classes: [{ id, label }]`. A connection type's `loadClass`, a connector's and a part's `load_class` take any of them, and a profile line names them in `classes`. The registered NEC methods count a class they have no rule for at 100% on the line `unlisted` and a note names it; a reduced factor for it is a firm's or project's decision, a line in a derived or whole profile. A profile that can't be evaluated, or has no rule for a class on the panel, is refused in words.",
+    summary: "Keeps a demand profile with the project as a demand_profile catalog record named by the profile's id, and returns the id. Set `inventoryOnly: true` inside a whole or derived profile to keep subtotals and citations without sizing equipment. Derived profiles inherit the hold. Assigning one to a panel also withholds sizing across its common supply path, including sibling panels. Explicit what-if methods keep that hold. `electrical.loads` returns `demand.sizingHold` with code `inventory_only`, null sizingVa, sizingA and minimumDeviceA, and no spare capacity. Feeder proposals are refused. A profile is derived from a registered one (`{ id, label, version, base: \"nec-2023\", overrides: [{ line: \"receptacle\", rule: { kind: \"full\" }, reason: \"why\", by: \"who\" }] }`; every override needs a reason, printed as that line's citation) or whole (schema 2: `loadUnit: { kind: \"power_apparent\", unit: \"VA\" }`, `lines` of pooled load classes, each with a `rule` and a `cite`, and `unlisted`). Rules: `full`, `factor`, `stepped`, `by_count`, `value_by_count`, `ranked`, `curve`, `larger_of`, `smaller_of`, and `formula` (`{ kind: \"formula\", expression: \"{total} * 0.5 + {fact.floor_area} * 10 VA/m2\" }`, unit-checked before it runs). `facts` saved with it give the values it declares, each in its declared unit; a negative one is refused. A whole profile is checked when saved, a derived one against its base when used. A schedule stores the id as its rules (`documents.formSchedule(ctx, { kind: \"panel\", element, rules: id })`), `ctx.read(\"electrical.loads\", { profile: id })` reads under it (with no `nec_edition` and no recorded code, under its saved edition), the editor's Demand figures menu lists it, and `ctx.read(\"electrical.catalog\", { kind: \"demand_profiles\" })` lists the saved ones. A registered rule set keeps its id: a record named like one, in any spelling, is refused. A saved profile that can no longer be evaluated prints why on the schedule and shows connected loads only. Load classes are open: Electrical registers the eight the NEC standard method has a row for (`lighting`, `receptacle`, `kitchen`, `motor`, `hvac`, `heating`, `cooling`, `other`), another add-on can register more (a range, a dryer, EV charging), and `ctx.read(\"electrical.catalog\", { kind: \"load_classes\" })` lists them as `load_classes: [{ id, label }]`. A connection type's `loadClass`, a connector's and a part's `load_class` take any of them, and a profile line names them in `classes`. The registered NEC methods count a class they have no rule for at 100% on the line `unlisted` and a note names it; a reduced factor for it is a firm's or project's decision, a line in a derived or whole profile. A profile that can't be evaluated, or has no rule for a class on the panel, is refused in words.",
     signature: "saveDemandProfile(ctx: ScriptContext, spec: DemandProfileSaveSpec): string",
     example: layout(`    const id = electrical.saveDemandProfile(ctx, { edition: "2023", description: "Example figure, a firm decision", profile: { id: "project.benches", label: "Project profile: bench receptacles at 100%", version: "1", base: "nec-2023", overrides: [{ line: "receptacle", rule: { kind: "full" }, reason: "Bench circuits run together (example)" }] } });\n    ctx.label("Saved demand profile " + id);`),
-    topics: ["demand profile", "demand factor", "load calculation", "nec 220", "project profile", "save profile", "diversity", "formula rule", "load class", "load classes", "load_classes", "unlisted", "EV charging"],
+    topics: ["inventory only", "inventory-only profile", "allowance review", "without sizing", "suppress device sizing", "withhold feeder sizing", "demand profile", "demand factor", "load calculation", "nec 220", "project profile", "save profile", "diversity", "formula rule", "load class", "load classes", "load_classes", "unlisted", "EV charging"],
   },
   {
     name: "electrical.applyLibraryDemandProfile",
@@ -2898,7 +2905,7 @@ export default defineScript({
   },
   {
     name: "checks.openEnds",
-    summary: "Unified inventory of open duct/pipe run ends and unconnected placed-part connectors (duct, pipe, electrical), omitting ports marked `open_as_designed` / `capped` / `future` or hooded intakes unless `includeIntentional: true`.",
+    summary: "Unified inventory of open duct/pipe run ends and unconnected placed-part connectors (duct, pipe, electrical), omitting ports marked `open_as_designed` / `capped` / `future` or hooded intakes unless `includeIntentional: true`. A run end is open when nothing joins it, no load point sits on it, and it isn't a cap or an orphaned fitting; a delete's apply summary (\"1 run end is left open\") counts with the same rule after the last step, so the two agree.",
     signature: "openEnds(ctx: ScriptContext, spec?: OpenEndsSpec): OpenEndsReport",
     example: route(`${DUCTS}\n    const open = checks.openEnds(ctx, { domains: ["duct", "pipe", "electrical"] });\n    ctx.report("open_ends", open);`),
     topics: ["unconnected fixtures", "open ends", "unconnected connectors", "free connectors", "open ports", "open_as_designed", "connector dispositions", "open-part-connector", "open-run-end"],
@@ -2978,7 +2985,7 @@ export default defineScript({
     summary: "A schedule's rows as numbers and formatted display strings, on the model as the script has it so far: `rows[i].cells` (quantities in canonical SI by default, or converted into each column's resolved display unit when `{ units: \"display\" }` is passed), `rows[i].display` (formatted display-unit strings), `columns[i].unit` (resolved display unit), grand `totals` and formatted `displayTotals`, and `totalRows`. Form schedules (panels, feeders) are add-on reads (`electrical.loads`).",
     signature: "scheduleRows(ctx: ScriptContext, schedule: string, window?: ScheduleRowsOptions): ScheduleRows",
     example: layout(`${UNIT}\n    const rooms = documents.schedule(ctx, { name: "Room schedule", classes: ["arch.room"], columns: ["number", "name", "area"], sort: ["number"], totals: true });\n    const read = documents.scheduleRows(ctx, rooms, { units: "display" });\n    const areaUnit = read.columns.find((c) => c.id === "area")?.unit ?? "";\n    ctx.label(\`\${read.totalRows} rooms, total \${read.displayTotals.area ?? ""} (\${areaUnit})\`);`),
-    topics: ["schedule rows", "read a schedule", "window schedule", "totals", "displayTotals", "display units", "formatted schedule", "room areas", "schedule values"],
+    topics: ["schedule rows", "read a schedule", "window schedule", "totals", "displayTotals", "display units", "formatted schedule", "room areas", "schedule values", "script and sheet disagree", "reads slice", "missing kinds"],
   },
   {
     name: "documents.editScheduleCells",
@@ -3556,10 +3563,10 @@ export default defineScript({
   },
   {
     name: "plumbing.moveStack",
-    summary: "Moves a whole sanitary, vent, storm or condensate stack in plan in one undo step, without a delete and re-lay. `stack` is any one of its pipes, a takeoff or stub on it, the route that drew it, or a named stack's id, number or name. The vertical pipe on every level, the vent above it, every takeoff and open stub move together. The lateral from its foot keeps its slope, its wye slides along the sloped building drain and follows the drain's fall, and the vertical piece at the foot takes up the change in height.",
+    summary: "Moves a whole sanitary, vent, storm or condensate stack in plan in one undo step, without a delete and re-lay. `stack` is any one of its pipes, a takeoff or stub on it, the route that drew it, or a named stack's id, number or name. The vertical pipe on every level, the vent above it, every takeoff and open stub move together. The lateral from its foot keeps its slope, its wye slides along the sloped building drain and follows the drain's fall, and the vertical piece at the foot takes up the change in height. A lateral of more than one leg (north off its wye, then east, then up into the stack) takes up the move in its legs instead: the leg that runs the way the stack moves stretches or shrinks on its own slope (for a diagonal move, the first two legs that run different ways), the other legs move square to themselves, and the wye stays; only when every leg runs one way does the wye slide for the rest. A move that would shrink a leg shorter than its fittings need, or that no leg or wye can take, is refused naming the leg (`1\" PVC condensate pipe (cd-1a-lat-s2) would shrink to …`): move the stack less that way, or re-route the lateral. Example `move-stack-legs`.",
     signature: "moveStack(ctx: ScriptContext, spec: MoveStackSpec): MovedRiser",
     example: KIT_EXAMPLE_SOURCES["move-stack"]!,
-    topics: ["plumbing", "move stack", "relocate stack", "shift stack", "stack", "soil stack", "vent stack", "lateral", "building drain", "sloped drain", "combination wye", "slide wye", "redline", "move riser", "align stack with water closet"],
+    topics: ["plumbing", "move stack", "relocate stack", "shift stack", "stack", "soil stack", "vent stack", "condensate stack", "lateral", "multi-leg lateral", "two-leg lateral", "stretch leg", "shrink leg", "building drain", "sloped drain", "combination wye", "slide wye", "redline", "move riser", "align stack with water closet"],
   },
   {
     name: "plumbing.manageStack",
@@ -4212,9 +4219,10 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
       "Save a room template (save_catalog_entry, type circuit_template); ctx.read(\"electrical.circuit_template_plan\") plans the circuits for whole rooms and ctx.editSteps sends them.",
       "One circuit by hand: each circuit is a service link from the panel to the devices it feeds, sent with ctx.edit({ type: \"create_service_link\", sourceId: panel.id, positions: [1], members: [{ elementId, connector: \"power\" }], electrical: { ratingA: 20 } }) (bim_script_reference({ command: \"create_service_link\" }) lists its fields).",
       "ctx.read(\"electrical.loads\") for connected and demand loads per phase, \"electrical.rebalance_plan\" to even the phases, \"electrical.check\" for overloads and unbalance, and \"electrical.feeder_proposal\" for feeder sizing. All three code-aware reads resolve demand factors in unified code-of-record order: explicit nec_edition -> model code_of_record.electrical -> model jurisdiction -> connected-load-only fallback (feeder_proposal requires an NEC edition from one of the first three). A panel schedule is a form: make it with documents.formSchedule and documents.place it on an E sheet. documents.editSchedule refuses a form; use it on list schedules such as the lighting fixture schedule.",
+      "electrical.feeder_proposal refuses a board with incomplete loads or no load (0 VA) instead of proposing the smallest feeder. For a fed board it returns `installed` (link, breakerA, conductors, feederType) and `comparison: { installedBreakerA, proposedBreakerA, smallerThanInstalled }`; a proposal smaller than the installed breaker leads `issues` with a warning. Never replace an installed feeder from the proposal alone.",
     ],
     uses: ["equipment.place", "ctx.propose", "ctx.acceptGhosts", "ctx.read", "ctx.editSteps", "documents.place"],
-    topics: ["electrical panel", "panelboard", "panel schedule", "circuits", "circuit", "panel loads", "receptacles", "electrical.loads", "electrical.check", "electrical.feeder_proposal", "code_of_record", "nec_edition"],
+    topics: ["electrical panel", "panelboard", "panel schedule", "circuits", "circuit", "panel loads", "receptacles", "electrical.loads", "electrical.check", "electrical.feeder_proposal", "code_of_record", "nec_edition", "installed feeder", "installed breaker", "proposed vs installed"],
   },
   {
     name: "What is on each circuit of a panel",
@@ -4279,9 +4287,22 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     task: "pipe routing",
     example: route(`    routes.along(ctx, { level: "L1", domain: "pipe", size: routes.pipe(units.in(3), "pvc"), system: { id: "san-1", kind: "sanitary" }, height: units.ft(1), slope: { rise: units.in(0.25), per: units.ft(1) }, flow: "with_points", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(40), y: units.ft(0) }] });`),
     summary: "Sanitary or storm piping that falls along its run, pumped discharge lifted to an overhead gravity main, or many fixtures connected into a main at once.",
-    steps: ["One route script: routes.along with slope { rise, per } (absent: the system's minimum); pass pumped: true (or start from a pump discharge connector) to lift pressurized discharge into an overhead gravity main without gravity slope checks; routes.connectInto for many fixtures or pumps at once."],
+    steps: ["One route script: routes.along with slope { rise, per } (absent: the system's minimum; a vent stays level unless given one); routes.slope grades pipe already drawn; pass pumped: true (or start from a pump discharge connector) to lift pressurized discharge into an overhead gravity main without gravity slope checks; routes.connectInto for many fixtures or pumps at once."],
     uses: ["routes.along", "routes.connectInto", "routes.pipe"],
     topics: ["drain", "slope", "sanitary", "storm", "pumped", "force main", "sump pump", "connect fixtures to drain"],
+  },
+  {
+    name: "Grade a vent header back to its stack",
+    task: "pipe routing",
+    example: KIT_EXAMPLE_SOURCES["vent-header-slope"]!,
+    summary: "A horizontal dry vent has to fall back to the drainage pipe by gravity (IPC 905.2). Route a new header with a slope, or re-grade one already drawn level in place.",
+    steps: [
+      "New header: routes.branch / routes.along on the vent system with slope { rise: units.in(0.125), per: units.ft(1) }: a branch falls into the stack it leaves; a run on its own falls the way flow says (with_points by default). With no slope a vent stays level.",
+      "Header already drawn level: routes.slope({ segments: [<piece at the stack>, …], slope }) grades each piece in drain order; the end at the stack holds, the far end rises and the vent riser there stretches (keep: \"upstream\" drops the stack end instead).",
+      "Check the raised end still clears the framing it runs in before applying.",
+    ],
+    uses: ["routes.slope", "routes.branch", "routes.along"],
+    topics: ["vent slope", "vent grade", "vent header", "dry vent", "IPC 905.2", "drain back", "regrade", "level vent", "slope existing pipe", "set_slope"],
   },
   {
     name: "Trim a vent dead leg back to its tee",
@@ -4596,6 +4617,20 @@ export const KIT_RECIPES: readonly KitRecipe[] = [
     uses: ["documents.scheduleFields", "documents.schedule", "documents.place"],
     topics: ["room schedule", "space schedule", "room finish", "area schedule", "occupancy schedule"],
     example: layout(`${UNIT}\n    const rooms = documents.schedule(ctx, { name: "Room schedule", classes: ["arch.room"], columns: ["number", "name", "area"], sort: ["number"], totals: true });\n    const sheet = documents.sheet(ctx, { number: "A-601", name: "Room schedule" });\n    documents.place(ctx, sheet, rooms, { x: units.mm(200), y: units.mm(400) });`),
+  },
+  {
+    name: "Stack DFU schedule",
+    task: "schedule values",
+    summary: "Each stack's DFU once per row and total; floors are stories only.",
+    steps: [
+      "documents.schedule(ctx, { classes: [\"mep.pipe\"], columns: [\"system\", \"stack.level_range\", \"stack.floors\", \"stack.dfu\"], filters: [{ path: \"stack.level_range\", op: \"present\" }], groups: [\"system\", \"stack.level_range\"], itemize: false, totals: true }).",
+      "Read it with documents.scheduleRows on reads: { all: true }: the stack fields walk pipes, fittings, fixtures, load points and levels, and a narrower reads is refused with the kinds to add.",
+      "A level read as the wrong kind: building.setBuildingStory(ctx, level, false) makes it a datum (true a story).",
+      "Why: every piece of a stack carries the stack's DFU, so a combined row and the total fold it once per stack (5 pieces of a 21 DFU stack read 21, not 105); a datum level (\"U.S. 4TH FLOOR BEAM\", \"L1 Ceiling\") is never a floor; a total on stack.size is refused.",
+    ],
+    uses: ["documents.schedule", "documents.scheduleRows", "building.isBuildingStory", "building.setBuildingStory"],
+    topics: ["stack schedule", "riser schedule", "stack DFU", "DFU total", "total once per stack", "combined row", "itemize false", "totals multiply", "stack.floors", "stack.level_range", "stack.dfu", "building story", "datum level", "floors count", "condensate stack"],
+    example: KIT_EXAMPLE_SOURCES["stack-schedule"]!,
   },
   {
     name: "Read a schedule's numbers",

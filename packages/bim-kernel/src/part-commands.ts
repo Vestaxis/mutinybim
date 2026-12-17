@@ -21,7 +21,7 @@ import {
 } from "./parts";
 import { GLOBAL_PARTITION, disciplineSchema } from "./partition";
 import { downgradeShippedBuiltinEndTypes } from "./services/write-gate";
-import { authoredFieldValue, finish, refuse, withReportingSettings, type AuthoredWrite, type ExecuteResult, type IntentPredicate } from "./command-core";
+import { authoredFieldValue, directTouchedIdsOf, finish, recordDirectTouched, refuse, withReportingSettings, type AuthoredWrite, type ExecuteOk, type ExecuteResult, type IntentPredicate } from "./command-core";
 import { elementKindTable, type ElementKindItem, type ElementKindValue } from "./registry/element-kind-point";
 import { kindRowOf, storedField, writeKindValue } from "./kinds";
 import { isEmptyStarterLevel } from "./commands/levels";
@@ -847,7 +847,11 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
     ...(unservedZones.length > 0 ? [`${plural(unservedZones.length, "zone")} no longer ${unservedZones.length === 1 ? "names" : "name"} what was deleted`] : []),
     ...(stranded.length > 0 ? [`${plural(stranded.length, "part")} stood on it and now ${stranded.length === 1 ? "has" : "have"} nothing under ${stranded.length === 1 ? "it" : "them"}`] : []),
   ];
-  return finish(reader, working, [...runs.touched, ...served, ...sheetsTouched, ...unservedZones], [], NO_INTENTS, { removedIds: [...plan.removed], removedConnections: plan.connections, ...(summary.length > 0 ? { summary } : {}) });
+  const done = finish(reader, working, [...runs.touched, ...served, ...sheetsTouched, ...unservedZones], [], NO_INTENTS, { removedIds: [...plan.removed], removedConnections: plan.connections, ...(summary.length > 0 ? { summary } : {}) });
+  if (!done.ok || runs.leftOpen.length === 0) return done;
+  const withOpen: ExecuteOk = { ...done, leftOpenEnds: runs.leftOpen };
+  const direct = directTouchedIdsOf(done);
+  return direct ? recordDirectTouched(withOpen, direct) : withOpen;
 }
 
 function mergeValues(
