@@ -29,8 +29,13 @@ export interface ScriptRenderRequest {
   readonly kind: "sheet" | "view";
   readonly targetId: string;
   readonly label: string;
-  /** Optional crop region in paper millimetres from the top-left corner. */
+  /** Optional crop region in paper millimetres from the top-left corner (sheets and views alike). */
   readonly regionMm?: { readonly min: { readonly x: number; readonly y: number }; readonly max: { readonly x: number; readonly y: number } };
+  /** View renders: a crop in model millimetres (plan x/y, optional z), placed on the view's paper by the host. */
+  readonly modelRegionMm?: { readonly min: { readonly x: number; readonly y: number; readonly z?: number }; readonly max: { readonly x: number; readonly y: number; readonly z?: number } };
+  /** View renders: crop to these elements' boxes, grown by `aroundPadMm` (default 1000). */
+  readonly aroundIds?: readonly string[];
+  readonly aroundPadMm?: number;
   readonly markupCrop?: { readonly ids: readonly string[]; readonly padMm: number };
   /** Draw sheet review markups on top of the sheet (default true for sheet renders). */
   readonly includeMarkups?: boolean;
@@ -132,12 +137,14 @@ export interface ScriptBranchRebaseResolution {
   readonly value?: unknown;
 }
 
-/** A hosted branch lifecycle action requested by a script (`branches.create`, `branches.checkout`, `branches.proposeMerge`, `branches.rebaseFromMain`). */
+/** A hosted branch lifecycle action requested by a script (`branches.create`, `branches.checkout`, `branches.proposeMerge`, `branches.rebaseFromMain`, `branches.close`). */
 export type ScriptBranchAction =
   | { readonly action: "create"; readonly name: string; readonly fromRevision?: number }
   | { readonly action: "checkout"; readonly target: string }
   | { readonly action: "propose_merge"; readonly summary?: string }
-  | { readonly action: "rebase_from_main"; readonly summary?: string; readonly resolutions?: readonly ScriptBranchRebaseResolution[] };
+  | { readonly action: "rebase_from_main"; readonly summary?: string; readonly resolutions?: readonly ScriptBranchRebaseResolution[] }
+  /** Close a branch (by id, composite `<model>~<id>` or exact name): it keeps its history and becomes read-only. Never a delete. */
+  | { readonly action: "close"; readonly target: string; readonly reason?: string };
 
 export type ScriptOutput =
   | {
@@ -174,12 +181,16 @@ export type ScriptOutput =
 
 const reportSchema = z.array(z.object({ label: z.string().min(1).max(120), value: z.unknown() })).max(MAX_SCRIPT_REPORTS).optional();
 const ptSchema = z.object({ x: z.number().finite(), y: z.number().finite() }).strict();
+const pt3Schema = z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite().optional() }).strict();
 const renderRequestSchema = z
   .object({
     kind: z.enum(["sheet", "view"]),
     targetId: z.string().min(1).max(200),
     label: z.string().trim().min(1).max(160),
     regionMm: z.object({ min: ptSchema, max: ptSchema }).strict().optional(),
+    modelRegionMm: z.object({ min: pt3Schema, max: pt3Schema }).strict().optional(),
+    aroundIds: z.array(z.string().min(1).max(200)).min(1).max(200).optional(),
+    aroundPadMm: z.number().finite().min(0).max(100000).optional(),
     markupCrop: z.object({
       ids: z.array(z.string().min(1).max(200)).min(1).max(MAX_MARKUP_CROP_IDS),
       padMm: z.number().finite().min(5),
@@ -295,6 +306,19 @@ export const scriptBranchActionSchema = z.discriminatedUnion("action", [
       action: z.literal("rebase_from_main"),
       summary: branchSummaryText,
       resolutions: z.array(scriptBranchRebaseResolutionSchema).max(500).optional(),
+    })
+    .strict(),
+  z
+    .object({
+      action: z.literal("close"),
+      target: z
+        .string()
+        .trim()
+        .min(1)
+        .max(200)
+        .refine((v) => !hasControlChars(v), "must not contain control characters")
+        .refine((v) => v.toLowerCase() !== "main", "Main can't be closed; name a branch"),
+      reason: branchSummaryText,
     })
     .strict(),
 ]);

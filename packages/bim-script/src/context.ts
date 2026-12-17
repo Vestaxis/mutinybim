@@ -499,7 +499,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
   const types: { typeId: string; definition: PartTypeDefinition }[] = [];
   const typeIds = new Set<string>();
   let branchAction: ScriptBranchAction | null = null;
-  const BRANCH_MIXED_ERROR = "Create, switch, or merge a branch in its own script first, then run your edit script on that branch.";
+  const BRANCH_MIXED_ERROR = "Create, switch, merge or close a branch in its own script first, then run your edit script on that branch.";
   let label = "";
   let publicNote = definition.notes?.publicNote?.trim() ?? "";
   let privateNote = definition.notes?.privateNote?.trim() ?? "";
@@ -947,6 +947,9 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (step.type === "connect_into" && result.summary && result.summary.length > 1) {
         ctx.report(`Step ${n} (connect_into): not all connected`, result.summary.join(". "));
       }
+      // A resize stretch whose end was on a tap moved that end clear of it; say where it went.
+      const movedOffTap = step.type === "resize_stretch" ? (result.summary ?? []).filter((line) => / of the stretch at .* was on the /.test(line)) : [];
+      if (movedOffTap.length > 0) ctx.report(`Step ${n} (resize_stretch): stretch end moved off a tap`, movedOffTap.join(". "));
     },
     parts: {
       define(typeId, def) {
@@ -1016,6 +1019,8 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
           ? chosen.target.toLowerCase() === "main"
             ? "Switch to Main"
             : `Switch to branch "${chosen.target}"`
+          : chosen.action === "close"
+            ? `Close branch "${chosen.target}"${chosen.reason ? `: ${chosen.reason}` : ""}`
           : chosen.action === "rebase_from_main"
             ? chosen.summary
               ? `Rebase from Main: ${chosen.summary}`

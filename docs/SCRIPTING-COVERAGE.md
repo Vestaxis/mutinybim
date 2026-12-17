@@ -115,7 +115,7 @@ The `core` family is the catalogue's core pack less the four reads already in th
 | `bim_drag_run` | ctx.edit: `drag_run` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_set_system_design` | ctx.edit: `set_system_design` | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_set_duct_insulation` | ctx.edit: `set_run_insulation` | covered | script covers it → retirement candidate (maintainer's call) |
-| `bim_set_slope` | `routes.along` with `slope`; ctx.edit: `set_slope` | covered | script covers it → retirement candidate (maintainer's call) |
+| `bim_set_slope` | `routes.along` with `slope` (drains and vents); `routes.slope` grades pipe already drawn (`set_slope`) | covered | script covers it → retirement candidate (maintainer's call) |
 | `bim_place_pipe_accessory` | ctx.edit: `place_run_accessory` | covered | script covers it → retirement candidate (maintainer's call) |
 
 ## electrical
