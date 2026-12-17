@@ -41,6 +41,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "aav-trap-arm", title: "AAV trap arm",
     builds: "Vents an island sink with an air admittance valve (AAV) joined to its trap arm: a vent riser branches off the top of the sanitary trap arm and ends on the valve's vent inlet, so the valve is connected and vent sizing reads the fixture units it vents. A second, 1½ in. valve sits straight above the open top of a 2 in. lavatory drain riser: one routes.along from the riser's open end to the valve's inlet, with no height or points, rises straight up through a reducer. A third sits over a riser whose top is an elbow into its trap arm: routes.branch face top on the riser makes that elbow a sanitary tee and rises straight into the valve.",
     topics: ["air admittance valve", "AAV", "trap arm", "vent riser", "riser top", "riser top elbow", "elbow to tee", "sanitary tee", "open top", "lavatory riser", "straight up", "vertically aligned", "reducer", "VPC 918", "give the run a height", "has to be below it", "vent", "island sink", "vent takeoff", "branch off sanitary", "vent_in", "open vent connector", "open vent_in connector", "vent off sanitary pipe", "connect AAV", "NO SOURCE CONNECTED", "branch it on that system", "IPC 918", "studor"] },
+  { name: "door-clearance-mep", title: "Door clearance for pipes and fixtures",
+    builds: "Draws an exterior entry door with a 2 in. drain stack 12 in. in front of it, a pipe above the door head and a sink beside the door, then runs the door clearance check (architecture.door_clearance: the leaf swing and a 36 in. IRC R311.3 / 44 in. IBC 1010.1.5 landing on each side) with checks.clashes types and onlyRules, a ruleParams IBC re-check, and linked IFC doors when a link is attached.",
+    topics: ["door clearance", "door", "doorway", "landing", "clear floor", "door swing", "leaf swing", "blocked door", "in front of a door", "egress", "exterior door", "entry door", "IRC R311.3", "IBC 1010.1.5", "VRC", "VCC", "linked door", "IFC door", "linkedOpenings", "pipe in front of door", "drain stack", "washer box", "P-trap", "standpipe", "MEP", "checks.clashes", "door_clearance", "onlyRules", "ruleParams", "checks.rules"] },
   { name: "riser-trap-arm", title: "Riser trap arm",
     builds: "Routes a wall lavatory's 1¼ in. trap arm as a side branch off a vertical 2 in. riser with no height: the arm takes the waste connector's height and falls 1/4 in. per ft back to the riser, where the sanitary tee lands below the waste by that fall.",
     topics: ["riser", "vertical riser", "side branch", "branch off riser", "riser branch", "connector height", "branch height", "trap arm", "lavatory", "p-trap", "waste connector", "sloped branch", "slope", "fall", "sanitary tee", "no height", "leave the height out", "runs straight up and down", "give the branch its height", "route at that height to meet it", "elevation_ft"] },
@@ -67,6 +70,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "move-stack-legs", title: "Move stack with a multi-leg lateral",
     builds: "Draws a four-storey 1 in. PVC condensate stack on a lateral that leaves a sloped drain on a combination wye, runs north, then east, then up into the stack, and moves the stack diagonally with plumbing.moveStack. Each leg that runs the way the stack moves stretches on its own slope, the wye stays, and the vertical piece at the foot takes up the height.",
     topics: ["plumbing", "condensate", "move stack", "stack", "riser", "lateral", "multi-leg lateral", "two legs", "stretch leg", "shrink leg", "change length", "combination wye", "sloped drain", "move_elements", "redline"] },
+  { name: "cap-open-duct-riser", title: "Cap an open duct riser end",
+    builds: "Draws three 8\"x8\" outside air risers, each with an 8\"x3\" tap 3 ft up and an open foot below it. Caps riser A's foot where it is with routes.capEnd; trims riser B's dead leg back to the tap's end clearance and caps it there (routes.trimExtend with toFitting and closeWith \"cap\"); trims riser C's leg to a chosen height and caps it in the same step (toHeight with cap: true). checks.openEnds then lists none of the three feet.",
+    topics: ["cap", "cap end", "capEnd", "cap in place", "open end", "open riser", "duct riser", "dead leg", "closeWith", "cap: true", "end clearance", "tapEndClearanceMm", "outside air", "routes.capEnd", "routes.trimExtend", "checks.openEnds"] },
   { name: "vent-dead-leg-trim", title: "Vent dead leg trim",
     builds: "Draws a 3 in. PVC vent-through-roof riser with a header tee and a capped dead leg below it, trims the leg back to the tee along the riser's own axis (the tee becomes a 90 degree elbow and the cap goes), then raises the terminal 12 in. above the roof.",
     topics: ["vent", "VTR", "vent through roof", "riser", "dead leg", "trim", "extend", "vertical run", "trim back to tee", "tee to elbow", "IPC 905.2", "axis", "routes.trimExtend"] },
@@ -326,6 +332,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["branch", "branches", "close branch", "finish branch", "abandon branch", "read-only branch", "hosted branch", "history"],
   },
   {
+    name: "branch-merge-into",
+    title: "Merge one branch into another",
+    builds: "Lists hosted branches with their parents, then starts a trade branch from a shared branch (step \"fork\"), merges a branch into another branch (step \"merge\", previewed with creates, edits, deletes and conflicts, then approved by a person and landed as one revision on the target), or pulls the parent's changes into a branch (step \"rebase\"). Main is never a target: it only changes through proposeMerge.",
+    topics: ["branch", "branches", "merge into", "branch to branch", "merge branch into branch", "branch from branch", "parent branch", "rebase", "integrate trades", "conflicts", "resolutions", "hosted branch"],
+  },
+  {
     name: "grouped-lengths",
     title: "Grouped lengths",
     builds: "Create a window using a metric width or read W101 on the metric Showcase Window Schedule. Check the grouped feet and inches from a site measurement too.",
@@ -391,6 +403,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Demand profile",
     builds: "One panel's load worked three ways: the code's standard method, a project profile derived from it with one line changed and the engineer's reason on that line, and a whole project profile whose formula rule reads the floor area as a fact. Then the derived profile is saved in the project as a demand_profile catalog record, read by name, and the panel schedule is printed under it. Last, the panel names the profile as its own with a reason, so its schedule and reads follow it.",
     topics: ["demand profile", "demand factors", "load calculation", "electrical.loads", "panel loads", "override", "formula", "facts", "diversity", "firm standard", "save demand profile", "demand_profile", "project profile"],
+  },
+  {
+    name: "dual-rated-voltage",
+    title: "Dual-rated (208/230 V) equipment",
+    builds: "A 208/230 V air handler whose power connector lists both ratings (`voltage: [208, 230]`), circuited with create_service_link from a 120/208 V single-phase unit panel that refuses 230 V-only equipment. electrical.loads reads its 20 A MCA at the 208 V the panel supplies: 4,160 VA, 20 A on the circuit.",
+    topics: ["dual-rated", "dual rated", "208/230", "208-230", "rated voltages", "voltage", "air handler", "heat pump", "split system", "create_service_link", "electrical.loads", "profile_incompatible", "can't serve it", "120/208 V single-phase"],
   },
   {
     name: "change-equipment-type",
@@ -546,6 +564,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Wall head below a named slab",
     builds: "Lowers a slab until the wall top cannot follow, checks the 120 mm difference from its intended height, then restores the slab with the designed 20 mm clearance.",
     topics: ["wall", "wall top", "structure above", "slab underside", "junctions", "clearance", "offset"],
+  },
+  {
+    name: "precast-bearing-check",
+    title: "Precast bearing and member clashes",
+    builds: "Builds a precast bay (inverted-tee girders on columns, double tees on their ledges, a topping and a drop beam) and checks structure against structure with checks.clashReport({ types: [\"structure\"] }): a tee seated 1 in. and a beam through a column are reported, the 4 in. seats, girders on columns and topping over the tees are not. Then fixes both, checks again and lists the three rules: struct.member_clash and struct.bearing_length (errors) and struct.beam_end_unsupported (a warning for an end on nothing, which may be a cantilever).",
+    topics: ["structural", "precast", "double tee", "inverted tee", "ledge", "bearing length", "bearing", "seat", "corbel", "girder", "column", "member clash", "beam through column", "structure against structure", "hard clash", "unsupported beam end", "beam end on nothing", "cantilever", "ACI 318 16.2.6.2", "coordination", "struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported"],
   },
   {
     name: "clashes-near-ids",

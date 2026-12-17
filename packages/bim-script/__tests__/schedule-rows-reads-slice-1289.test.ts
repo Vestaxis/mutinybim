@@ -4,7 +4,7 @@
  * #1289: a script's `documents.scheduleRows` and the sheet print the same value. Both open the
  * schedule through one engine; a script runs on its reads slice, so a slice missing what a field
  * walks (a stack's fixtures, its branch pipes) printed fewer fixture units than the sheet with no
- * sign of it (project 6271: B-01 read 6 DFU in a script, 21 on the sheet). Now a slice that doesn't
+ * sign of it (for example, a stack reading 6 DFU in a script vs 21 on the sheet). Now a slice that doesn't
  * hold every kind the schedule reads is refused, naming the kinds to add.
  */
 import type { ScheduleDefinitionV2 } from "@permitzip/bim-kernel";

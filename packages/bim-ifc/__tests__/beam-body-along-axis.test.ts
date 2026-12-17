@@ -85,12 +85,14 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
     expect(beams(landImport(emptyModel(), back.records).model)).toHaveLength(2);
   });
 
-  it("lands every showcase beam on import (all 72 campus beams and S-503's 2 tie beams convert cleanly)", () => {
+  it("lands all 72 campus beams, two S-503 tie beams and four S-601 envelopes on their original axes", () => {
     const model = createShowcaseDemoModel("beam-body-showcase");
     // S-501's seven and S-202's four precast members go out as their real outline, a mesh, and come back linked: #1217.
     // S-503's two RB24/16 tie beams are plain beams (a type that names the section) and go out as boxes.
     const level = beams(model).filter((b) => b.classId !== "struct.beam_precast");
-    expect(level).toHaveLength(74);
+    const bay = level.filter((b) => b.id.startsWith("pc-"));
+    expect(bay.map((b) => b.id).sort()).toEqual(["pc-dt-1", "pc-dt-2", "pc-it-1", "pc-it-2"]);
+    expect(level).toHaveLength(78);
     const { back, of } = roundTrip(model);
     expect(back.report.classes.find((c) => c.label === "Steel beams")).toMatchObject({ converted: 72, linked: [] });
     // The tie beams come back as precast beams: the importer reads the catalogue section they name.
@@ -101,6 +103,6 @@ describe("exportIfc: a level beam's body runs along the beam (#258 item 11)", ()
       expect(Math.hypot(got.start.x - el.start.x, got.start.y - el.start.y)).toBeLessThan(1);
       expect(Math.hypot(got.end.x - el.end.x, got.end.y - el.end.y)).toBeLessThan(1);
     }
-    expect(beams(landImport(emptyModel(), back.records).model)).toHaveLength(74);
+    expect(beams(landImport(emptyModel(), back.records).model)).toHaveLength(level.length);
   }, 120_000);
 });

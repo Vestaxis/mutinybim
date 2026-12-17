@@ -1,7 +1,7 @@
 /**
  * @jest-environment node
  *
- * Stack schedules on a construction set (project 6271 cleanup):
+ * Stack schedules on a construction set:
  * - #1290: `stack.floors` and `stack.level_range` count building stories only. A datum level a stack
  *   passes ("U.S. 2ND FLOOR BEAM") is not a floor, by the rule #1260 cuts risers with.
  * - #1291: a stack's DFU is carried by each of its pieces, so a combined (itemize: false) row and a

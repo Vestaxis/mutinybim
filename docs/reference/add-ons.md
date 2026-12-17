@@ -181,7 +181,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | IFC import rules | 2 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |
-| Lint rules | 11 |
+| Lint rules | 13 |
 | Material layer sets | 9 |
 | Materials | 41 |
 | Parameter sets | 1 |
@@ -208,7 +208,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Field providers | 1 |
 | Linked model categories in plans | 1 |
 | Linked model elements as reference geometry | 2 |
-| Lint rules | 1 |
+| Lint rules | 4 |
 | Materials | 6 |
 | Measure rules | 4 |
 | Network adapters | 1 |
