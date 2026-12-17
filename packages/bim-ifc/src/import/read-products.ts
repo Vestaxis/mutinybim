@@ -1,4 +1,4 @@
-import { FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, runSizeSchema, type ImportFeature, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
+import { FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, MESH_GEOMETRY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, runSizeSchema, type ImportFeature, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
 import { parameterUnit, fromCanonical, fromSI, isUnitCode, measure, toSI, unitAllowed, type Measure, type Quantity, type UnitCode } from "@permitzip/bim-units";
 import { isIfcGuid } from "../guid";
 import { collectSpatialLevels, FACILITY_PART_STEP_TYPES, FACILITY_ROOT_STEP_TYPES } from "../facility-tree";
@@ -1232,12 +1232,14 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const storeyId = storeyOf(e.id);
     const readOpts = {
       boundsFrame: frame,
-      preserveFaceSets: storeyId !== null && facilityLevels.has(storeyId),
-      meshPrisms: column || slab || entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall") || (entity === "IfcCovering" && predefinedType === "CEILING"),
+      preserveFaceSets: !spatial && storeyId !== null && facilityLevels.has(storeyId),
+      // A room drawn as faces reads as its floor outline only when they close round one upright prism (`explainFaces`).
+      meshPrisms: entity === "IfcSpace" || column || slab || entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall") || (entity === "IfcCovering" && predefinedType === "CEILING"),
       meshPrismsAlong: entity === "IfcBeam" || entity === "IfcBeamStandardCase" || general.includes("IfcBeam"),
       slottedPrisms: entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall"),
       notchedPrisms: slab,
       footprints: entity === "IfcSpace",
+      explainFaces: entity === "IfcSpace",
       arcOutlines: true,
       memberSections: column || entity === "IfcBeam" || entity === "IfcBeamStandardCase" || general.includes("IfcBeam") || entity === "IfcMember" || entity === "IfcMemberStandardCase" || general.includes("IfcMember"),
       topCuts: entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall"),
@@ -1267,6 +1269,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       }
       for (const m of maps) geo.readTypeMap(file.entities.get(m), frame, shape, readOpts);
     }
+    // Keep the indexed mesh for the link, but report why it could not define a room.
+    if (shape.unread === MESH_GEOMETRY && shape.facesWhy) shape.unread = shape.facesWhy;
     const hasShape = shape.extrusions.length > 0 || shape.sweptDisks.length > 0 || shape.meshes.length > 0 || shape.points.length > 0 || semanticAlignment !== undefined;
     // A roof with no shape of its own is made of its parts (its slabs), and a stair of its flights and landings: the rule reads them.
     const made = !hasShape && (e.type === "IFCROOF" || (e.type === "IFCSTAIR" && stairsOfFlights.has(e.id))) ? madeParts.get(e.id) : undefined;
