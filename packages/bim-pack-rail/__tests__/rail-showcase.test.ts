@@ -10,10 +10,10 @@
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { modelSetupOf, type ModelState } from "@permitzip/bim-kernel";
 import { PackSet } from "@permitzip/bim-kernel/packs";
-import { runPackLint } from "@permitzip/bim-pack";
+import { runPackLint, withPackSet } from "@permitzip/bim-pack";
 import { addOnPack as BRIDGE_PACK, BRIDGE_LINT } from "@permitzip/bim-pack-bridge";
 import { isPackRefusal } from "@permitzip/bim-pack/runtime";
-import { runScript, sliceModel, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
+import { runScript, searchReference, sliceModel, type ScriptDefinition, type ScriptOutput } from "@permitzip/bim-script";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import {
   addOnPack,
@@ -32,6 +32,11 @@ describe("@permitzip/bim-pack-rail Showcase integration", () => {
   const model = createShowcaseDemoModel("rail-showcase", { optIn: [BRIDGE_PACK, addOnPack] });
   const packSet = PackSet.create([BRIDGE_PACK, addOnPack]);
   const findings = runPackLint(model, packSet);
+
+  it.each(["overhead line equipment schedule", "OLE mast schedule"])("finds the rail schedule for %s", (query) => {
+    const names = withPackSet(packSet, () => searchReference(query, 5).map(hit => hit.name));
+    expect(names).toContain(RAIL_READ.oleSchedule);
+  });
 
   it("pins the rail add-on beside bridge and adds the 360 m corridor plus check scenarios", () => {
     expect(modelSetupOf(model).pins).toEqual(

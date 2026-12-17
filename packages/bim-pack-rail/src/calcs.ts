@@ -225,7 +225,7 @@ export const RAIL_PACK_READS: readonly PackReadDef[] = [
   },
   {
     id: RAIL_READ.oleSchedule,
-    label: "OLE mast and portal structure schedule",
+    label: "Overhead line equipment schedule for OLE masts and portal structures",
     run: (model) => ({ rows: buildRailOleSchedule(model.elements) }),
   },
   {
