@@ -744,6 +744,17 @@ describe("Reinforcement edit and geometry invariants", () => {
         expect(check(a, b.map(p => ({ ...p, y: p.y + 1e-8 })))).toHaveLength(1);
       }
     }
+    // Translation plus a 500 mm axial shift gives a 1500 mm overlap at exactly 150 mm separation.
+    const shifted = [pt(0.2, 0.2), pt(1200.2, 1600.2)];
+    const receiver = [pt(180.2, 490.2), pt(1380.2, 2090.2)];
+    for (const a of [shifted, [...shifted].reverse()]) {
+      for (const b of [receiver, [...receiver].reverse()]) {
+        expect(check(a, b)).toHaveLength(0);
+        expect(check(b, a)).toHaveLength(0);
+        expect(check(a, b.map(p => ({ ...p, y: p.y - 1e-8 })))).toHaveLength(0);
+        expect(check(a, b.map(p => ({ ...p, y: p.y + 1e-8 })))).toHaveLength(1);
+      }
+    }
     // A large common offset along the bar must not relax a transverse limit.
     expect(check([pt(1e8), pt(1e8 + 1000)], [pt(1e8, 150.00000001), pt(1e8 + 1000, 150.00000001)])).toHaveLength(1);
     const cases = [
