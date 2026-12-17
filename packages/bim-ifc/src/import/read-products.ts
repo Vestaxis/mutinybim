@@ -1,7 +1,7 @@
 import { FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, OUTLINE_WITH_HOLES, TOP_CUTS, paramUnitBinding, recordImportObjectEvidence, type ImportFeature, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type ParamValue } from "@permitzip/bim-kernel";
 import { parameterUnit, fromCanonical, fromSI, isUnitCode, measure, toSI, unitAllowed, type Measure, type Quantity, type UnitCode } from "@permitzip/bim-units";
 import { isIfcGuid } from "../guid";
-import { collectSpatialLevels } from "../facility-tree";
+import { collectSpatialLevels, FACILITY_PART_STEP_TYPES, FACILITY_ROOT_STEP_TYPES } from "../facility-tree";
 import { boxClass, generalEntitiesOf, isPhysicalEntity } from "../mapping";
 import { readStep, type ReadEntity, type StepFile, type StepToken } from "../read";
 import { fittingMakeOf } from "../fitting-params";
@@ -482,6 +482,10 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     for (const child of refs(r.args[4])) container.set(child, target);
   }
   const { storeys, spatialLevelIds: storeyIds } = collectSpatialLevels(file, all, world, containedContainerIds);
+  // Resolve this per container. A mixed file can use the same tessellation
+  // for a facility component and a structural member in a building storey.
+  const facilityKinds = new Set<string>([...FACILITY_ROOT_STEP_TYPES, ...FACILITY_PART_STEP_TYPES]);
+  const facilityLevels = new Set(storeys.filter((s) => s.facilityKind && facilityKinds.has(s.facilityKind)).map((s) => s.sourceId));
   const storeyOf = (id: number): string | null => {
     let at = container.get(id) ?? parent.get(id);
     for (let i = 0; i < 10 && at !== undefined; i++) {
@@ -1155,8 +1159,10 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const column = entity === "IfcColumn" || entity === "IfcColumnStandardCase" || general.includes("IfcColumn");
     const slab = /^IfcSlab(StandardCase|ElementedCase)?$/.test(entity) || general.includes("IfcSlab");
     const material = materialOf.get(e.id) ?? (type ? (materialOf.get(type.id) ?? null) : null);
+    const storeyId = storeyOf(e.id);
     const readOpts = {
       boundsFrame: frame,
+      preserveFaceSets: storeyId !== null && facilityLevels.has(storeyId),
       meshPrisms: column || slab || entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall") || (entity === "IfcCovering" && predefinedType === "CEILING"),
       meshPrismsAlong: entity === "IfcBeam" || entity === "IfcBeamStandardCase" || general.includes("IfcBeam"),
       slottedPrisms: entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall"),
@@ -1302,7 +1308,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       name,
       longName: spatial ? str(e.args[7]) : null,
       tag: spatial ? null : str(e.args[7]),
-      storeyId: storeyOf(e.id),
+      storeyId,
       typeId: type ? globalIdOf(type) : null,
       typeName: type ? str(type.args[2]) : null,
       hostId,

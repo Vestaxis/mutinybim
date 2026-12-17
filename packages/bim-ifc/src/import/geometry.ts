@@ -40,6 +40,8 @@ export interface ReadShapeOptions {
    * edge as that extrusion (see `meshPrismAlong`). For beams: a beam's length is its longest edge, whichever way it lies.
    */
   readonly meshPrismsAlong?: boolean;
+  /** Retain the source topology when a facility rule needs its original faces and winding. */
+  readonly preserveFaceSets?: boolean;
   /**
    * When the shape is only a bounding box, read its FootPrint (one closed polyline inside that box) as the outline
    * pushed up the box's height (see `footprintPrism`). For spaces: ArchiCAD writes zones as a box and a footprint.
@@ -883,7 +885,7 @@ export class GeometryReader {
       case "IFCTRIANGULATEDIRREGULARNETWORK": {
         // Only a proven solid may substitute for its faces. Terrain and every
         // other mesh retain the indexed geometry in the same placement frame.
-        if (e.type !== "IFCTRIANGULATEDIRREGULARNETWORK" && (opts.meshPrisms || opts.meshPrismsAlong)) {
+        if (!opts.preserveFaceSets && e.type !== "IFCTRIANGULATEDIRREGULARNETWORK" && (opts.meshPrisms || opts.meshPrismsAlong)) {
           const prism = this.fitFaces(this.faceSetFaces(e, frame), opts);
           if (prism && typeof prism !== "string") {
             this.pushPrism(prism, out);
