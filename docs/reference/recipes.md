@@ -108,9 +108,22 @@ A riser (a VTR, a stack) with a capped dead leg below a header tee: trim the leg
 
 1. Read the riser piece and its takeoffs: reads.kinds with run_segment and run_fitting; the tee's id is in the piece's `branches`.
 2. routes.trimExtend({ mode: "axis", primaryId: <riser piece>, toFitting: <tee id> }): the leg and its cap go and the tee becomes an elbow; closeWith: "cap" keeps the tee and plugs the riser just past it.
-3. routes.trimExtend({ mode: "axis", primaryId, end: "top", toHeight }) or by: units.ft(n) to move the open terminal; routes.deleteRun removes a whole run, never part of one.
+3. A header smaller than the riser (a reducing tee): the same call gives a riser-size elbow and a reducer on the header just past it (one undo step), so no capped pocket is left; outside drainage and vent systems ask for it with closeWith: "elbow".
+4. routes.trimExtend({ mode: "axis", primaryId, end: "top", toHeight }) or by: units.ft(n) to move the open terminal; routes.deleteRun removes a whole run, never part of one.
 
 Uses: `routes.trimExtend`, `routes.branch`, `routes.along`
+
+## Tap a branch next to a datum level on a riser
+
+Task: duct routing
+
+A riser is cut only where it passes a building story, never at a datum (a ceiling, a beam underside, a top of steel, a roof bearing), so a branch can be tapped right next to a datum line; the takeoff end clearance applies only at the story cuts and the riser's ends. Each piece is filed under the story it runs through.
+
+1. Check the levels: building.isBuildingStory(ctx, level) reads a level's buildingStory, else its name (U.S., B.O., T.O., TOS, BOS, beam, joist, truss, bearing, ceiling, roof read as datums).
+2. A level whose name reads wrong: building.setBuildingStory(ctx, level, false) for a datum, true for a story, null to read the name again. It applies to risers routed afterwards.
+3. routes.along with a point at the same plan position and a new height rises the riser; routes.branch({ trunk: <the piece at the tap height>, height }) taps it.
+
+Uses: `building.isBuildingStory`, `building.setBuildingStory`, `building.level`, `routes.along`, `routes.branch`
 
 ## Walls, doors and windows
 
@@ -228,6 +241,7 @@ Task: tags
 Tags on elements in a plan view.
 
 1. A plan view (documents.planView, or one the model has); documents.autoTag tags every duct, pipe, terminal or fixture clear of the others; documents.tag places one where you say.
+2. Structural framing: documents.autoTag with categories ["beam", "column", "slab"] (or "wall", "footing") prints each member's piece mark (values.mark), beams at midspan; dedupeBy: "mark" gives one tag per piece, so a double tee's flange and stems get one tag. See the precast-framing-tags example.
 
 Uses: `documents.planView`, `documents.autoTag`, `documents.tag`
 
@@ -237,9 +251,9 @@ Task: dimensions
 
 A dimension tied to the elements it measures, so it follows them when they move.
 
-1. A plan view; documents.autoDimension for every run, wall or grid line (each, or one chain); documents.dimension for one between two points, with refs to the elements' ends.
+1. A plan view; documents.autoDimension for every run, wall or grid line (each, or one chain); a grid chain sits inside the bubbles on a side, with `overall: true` for the first-to-last string; documents.dimension for one between two points, with refs to the elements' ends; drafting.dimension with three or more points for a string through points you choose.
 
-Uses: `documents.planView`, `documents.autoDimension`, `documents.dimension`
+Uses: `documents.planView`, `documents.autoDimension`, `documents.dimension`, `drafting.dimension`
 
 ## Checks and lint
 
@@ -291,6 +305,32 @@ Capture count, length and area from one calibrated PDF page as evidence separate
 
 Uses: `documents.recordReferenceMeasurement`, `documents.reviewReferenceMeasurement`, `documents.takeoffSchedule`
 
+## Beam concrete volume
+
+Task: beam concrete volume
+
+Read the concrete volume of beams drawn as plain beams (cast-in-place, or precast drawn as a box with a type that names its section) from a schedule of struct.beam with qto.volume in cubic yards and a total. A beam that names a catalogue section is measured by that section's area; any other is width × vertical depth × plan length from its own size, else its type's; a beam with no size has no volume (a blank cell, never zero).
+
+1. building.beam with width and depth (or typeId of a sized type); add values: { "struct.section": "IT42/24" } to a plain beam that is a catalogue section drawn as its box.
+2. documents.schedule with classes ["struct.beam"] and columns qto.length, { path: "qto.volume", unit: "yd3", total: true } and qto.measured_from (which basis gave each number); totals: true.
+3. documents.scheduleRows: cells["qto.volume"] is m³ (null when the beam states no size); totals["qto.volume"] is the sum.
+4. cost.takeoff: the same values by classId (struct.beam, struct.beam_precast, struct.beam_steel) for pricing.
+
+Uses: `building.beam`, `documents.schedule`, `documents.scheduleRows`, `cost.takeoff`
+
+## Precast concrete framing and its concrete volume
+
+Task: precast concrete
+
+Draw a precast parking bay (columns, an L-beam, an inverted-tee girder, double tees and spandrels) with the Structural pack's precast catalogue, then read its concrete volume and weight by member class and price it with a private book.
+
+1. building.column with section "PC24X24"; building.footing under each column.
+2. building.beam with section "L42/24" or "IT42/24" for the ledger beams (an L-beam's ledge is on its left looking from `from`), "12DT30" for the tees, "SP72/8" for spandrels. An unknown name is refused with the list of sections.
+3. cost.takeoff: qto.volume (m³, true section area × length) and qto.mass by classId (struct.beam_precast, struct.column_precast, struct.footing_pad).
+4. cost.price with the estimator's own CostSourceDef (rates by classId, measure qto.volume, per yd3). Money stays in the script's process, never in the model.
+
+Uses: `building.column`, `building.footing`, `building.beam`, `cost.takeoff`, `cost.price`
+
 ## IFC export
 
 Task: ifc export
@@ -325,6 +365,20 @@ Run an engineering calculation from a script and act on the answer.
 1. ctx.calcs() lists them; ctx.calc runs one on the model the script has (name the code edition); read run.values by key and use them in edits; ctx.label says what was decided.
 
 Uses: `ctx.calcs`, `ctx.calc`, `ctx.label`
+
+## Concrete footings and columns (ACI 318-19)
+
+Task: structural design
+
+Check a spread footing, a wall footing or a tied concrete column to ACI 318-19 with ctx.calc, and read pass or fail, the governing check and each value with its clause. Report only: nothing is edited.
+
+1. struct.spread_footing: plan size (width_x_ft, width_y_ft), thickness_in, column size and column_type (concrete, masonry, steel_base_plate), service dead_kip and live_kip (or pu_kip), allowable_bearing_psf from the geotechnical report, bottom bars_x (and bars_y). Checks soil bearing, punching and one-way shear, flexure and minimum steel, spacing, development and column bearing.
+2. struct.wall_footing: width_ft, thickness_in, wall_thickness_in, dead_klf and live_klf per foot of wall, allowable_bearing_psf, transverse_bars { size, spacing_in }, optional longitudinal_bars.
+3. struct.rc_column: b_in, h_in, f'c, bar_size, bars_per_b_face, bars_per_h_face, pu_kip and mu_kip_ft (or dead_kip and live_kip), optional mu_minor_kip_ft (Bresler) and unsupported_length_ft (slenderness flag).
+4. Read run.values by key (passes, governing, max_utilisation, utilisation_<check>) and run.issues (every failure is an error; an info says a licensed engineer must review). Loads combine only D and L (the larger of 1.4D and 1.2D + 1.6L).
+5. Footing loads from the model: the Pad Footing Schedule's gravity_dead, gravity_live and gravity_equipment columns (documents.scheduleRows). A live sheet: add_field_block with calc { template: "struct.spread_footing" } on a pad footing.
+
+Uses: `ctx.calc`, `ctx.calcs`, `documents.scheduleRows`, `ctx.report`
 
 ## Prestressed precast member check
 
@@ -650,8 +704,9 @@ Create, switch, and propose merges for hosted model branches in dedicated script
 2. Create a branch in its own script with `branches.create(ctx, { name })` (optionally `fromRevision`), preview with `bim_run_script`, and land with `bim_apply_output`. Never mix branch actions with model edits in the same script.
 3. Run subsequent read and edit scripts on the new branch (automatically active for the thread, or target any branch explicitly with the optional `branch` parameter on core MCP tools).
 4. Switch branches with `branches.checkout(ctx, { target })` (branch id, exact name, or `"main"`), pull newer Main updates into the current branch with `branches.rebaseFromMain(ctx)`, and when work is ready for human review call `branches.proposeMerge(ctx, { summary })` in its own script.
+5. When a branch is finished or abandoned, close it in its own script with `branches.close(ctx, { target, reason })`. A person approves the close; the branch keeps its history and becomes read-only (never deleted).
 
-Uses: `branches.current`, `branches.list`, `branches.create`, `branches.checkout`, `branches.rebaseFromMain`, `branches.proposeMerge`
+Uses: `branches.current`, `branches.list`, `branches.create`, `branches.checkout`, `branches.rebaseFromMain`, `branches.proposeMerge`, `branches.close`
 
 ## Photorealistic rendering, PBR materials & walkthroughs
 

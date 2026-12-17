@@ -4,6 +4,86 @@
 
 Copy and adapt a script to build, export or check a model.
 
+## Air terminal design airflow
+
+Saves a 6x6 ceiling exhaust grille drawn without an airflow parameter, places three on an ERV bath exhaust run, gives each 50 CFM and connects them with mechanical.connectDiffusers, then sizes the run from the 150 CFM the grilles put on it.
+
+Run it: `npm run example -- air-terminal-design-airflow`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/air-terminal-design-airflow.ts`](../../packages/bim-script/examples/air-terminal-design-airflow.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Air terminal design airflow: bath exhaust grilles on an ERV exhaust run.
+ *
+ * The grilles are a library part drawn without an `airflow` parameter (a
+ * plain 6x6 ceiling grille: a face and a neck). `mechanical.connectDiffusers`
+ * gives each one a design airflow (`cfm`) and connects it into the exhaust
+ * run in one step. A part whose type has no `airflow` parameter keeps the
+ * value as `mechanical.airflow`, the same key the Mechanical add-on's own
+ * terminals keep, and its neck carries it up the run: the run upstream of
+ * all three grilles carries 150 CFM, and `mechanical.sizeDucts` sizes it
+ * from that flow without being told a CFM.
+ *
+ * 50 CFM per bath is a common intermittent bath exhaust rate; check the code
+ * and the project's engineer for the rate that applies.
+ *
+ * Run it: `npm run example -- air-terminal-design-airflow`.
+ */
+import { building, defineScript, equipment, mechanical, parts, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+/** Design exhaust per bath. */
+const BATH_CFM = 50;
+
+export default defineScript({
+  kind: "layout",
+  notes: { publicNote: "Give bath exhaust grilles a design airflow and connect them into the ERV exhaust run." },
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting", "part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+
+    // 1. A 6x6 ceiling exhaust grille with a 4 in. neck and no airflow parameter.
+    const grille = parts.part("Exhaust grille, ceiling", { type: "6x6, 4 in. neck", category: "air_terminal" });
+    grille.box({ length: inch(6), width: inch(6), height: inch(2) });
+    grille.connector("top", { id: "neck", label: "Neck", domain: "duct", systemKind: "exhaust_air", shape: "round", diameter: inch(4) });
+    ctx.edit({ type: "save_part_types", label: "Exhaust grille, 6x6", types: [{ typeId: "example.exhaust-grille-6x6", definition: grille.build() }] });
+
+    // 2. The ERV's exhaust run above the ceiling, 6 in. round at 10 ft.
+    const ea = routes.along(ctx, {
+      id: "ea-baths",
+      level,
+      domain: "duct",
+      size: routes.round(inch(6)),
+      system: { id: "ea-erv", kind: "exhaust_air", name: "ERV exhaust" },
+      height: ft(10),
+      points: [at(0, 0), at(36, 0)],
+    });
+
+    // 3. One grille per bath in the ceiling at 9 ft.
+    const grilles = [8, 18, 28].map((x, i) =>
+      equipment.place(ctx, { level, type: "example.exhaust-grille-6x6", at: at(x, 4), height: ft(9), mark: `EG-${i + 1}` }),
+    );
+
+    // 4. Design airflow on each grille and connected into the run, in one step.
+    const connected = mechanical.connectDiffusers(ctx, { from: grilles.map((part) => ({ part, cfm: BATH_CFM })), into: ea.segment(1) });
+
+    // 5. Size the run from the flow the grilles put on it (no cfm given).
+    const sized = mechanical.sizeDucts(ctx, { segments: [ea.segment(1)], shape: "round" });
+
+    ctx.report("airflow", {
+      grilles: connected.terminals.map((t) => ({ id: t.elementId, cfm: t.cfm })),
+      runCfm: sized.segments[0]?.cfm,
+      suggested: sized.segments[0]?.suggested,
+    });
+    ctx.label(`${grilles.length} bath exhaust grilles at ${BATH_CFM} CFM each on the ERV exhaust run`);
+  },
+});
+```
+
 ## Duct top/bottom face taps and SMACNA tees
 
 Routes a rectangular supply trunk with a bottom-face drop branch turning horizontally, SMACNA vaned tee, bullhead tee, curved pants wye, and a branch off a rectangular vertical riser.
@@ -551,6 +631,223 @@ export default defineScript({
 });
 ```
 
+## Precast parking bay
+
+Draws one bay of a precast parking structure from the precast catalogue: PC24X24 columns on pad footings, an L42/24 exterior beam and an IT42/24 interior girder, three 12DT30 double tees spanning 60 ft on their ledges, and SP72/8 spandrels. Reports concrete cubic yards and tons by member class from the true sections and prices them with a synthetic private estimator's book.
+
+Run it: `npm run example -- precast-parking-bay`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/precast-parking-bay.ts`](../../packages/bim-script/examples/precast-parking-bay.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * One bay of a precast parking structure, drawn with the precast catalogue,
+ * then measured and priced.
+ *
+ * Four 24 x 24 in. precast columns on pad footings carry an L-beam on the
+ * exterior line and an inverted tee on the interior line, 62 ft apart. Three
+ * 12 ft x 30 in. double tees span the 60 ft between the beams' webs and bear
+ * on their 6 x 12 in. ledges, so the tees' tops are flush with the beams'.
+ * Flat 8 in. spandrels close the two sides at barrier height. Each member is
+ * drawn with its real cross-section in 3D, plans and sections; an unknown
+ * section name is refused with the list of what the catalogue has.
+ *
+ * The report gives the concrete volume of each kind of member in cubic yards
+ * (true section area x length), its weight in tons where known, and a price from a
+ * private, synthetic estimator's book: the model holds quantities only.
+ *
+ * The catalogue's outlines are typical PCI Design Handbook proportions,
+ * entered by hand and not checked against the handbook (`verified: false`).
+ * A precast producer's shop drawings govern.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- precast-parking-bay`.
+ */
+import { building, cost, defineScript, units, type CostSourceDef } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Far outside the Showcase campus, so it runs on an empty model or the demo.
+const X0 = 700;
+const Y0 = 700;
+const at = (x: number, y: number) => ({ x: ft(X0 + x), y: ft(Y0 + y) });
+
+const BAY = 36; // column bay along the beams, ft
+const SPAN = 62; // beam line to beam line, ft: the tees are 60 ft between the 24 in. webs
+const DECK = 11; // Level 2 deck, ft
+const M3_PER_YD3 = 0.764554857984;
+
+const ESTIMATOR = "estimator-1";
+// Synthetic installed rates for this example, never real pricing.
+const book: CostSourceDef = {
+  id: "precast-estimate",
+  party: { kind: "gc", id: ESTIMATOR, label: "Example estimator" },
+  basis: "estimate",
+  currency: "USD",
+  effectiveDate: "2026-12-16",
+  visibility: { kind: "party_only" },
+  rates: () =>
+    ([
+      ["struct.beam_precast", 1_150_00, "Precast beams and tees, furnished and erected"],
+      ["struct.column_precast", 1_350_00, "Precast columns, furnished and erected"],
+      ["struct.footing_pad", 650_00, "Cast-in-place pad footings, formed, reinforced and placed"],
+    ] as const).map(([classId, minor, description]) => ({
+      classId,
+      measure: "qto.volume",
+      per: "yd3",
+      unitRate: { minor, currency: "USD" },
+      description,
+      provenance: { ownedBy: { party: ESTIMATOR }, source: "precast-estimate", date: "2026-12-16" },
+    })),
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {
+    tee: { type: "text", label: "Double tee section", default: "12DT30", maxLength: 12 },
+  },
+  run(ctx, v) {
+    // The model's own Level 1 and Level 2 when it has them; otherwise new ones, the deck 11 ft up.
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
+    const l1 = named("Level 1") ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const l2 = named("Level 2") ?? building.level(ctx, { name: "Level 2", elevation: ft(DECK) });
+
+    // Columns on pad footings; their tops stop under the 42 in. beams.
+    for (const [x, y, mark] of [[0, 0, "C1"], [BAY, 0, "C2"], [0, SPAN, "C3"], [BAY, SPAN, "C4"]] as const) {
+      building.footing(ctx, { level: l1, at: at(x, y), width: ft(8), thickness: inch(30), mark: `F${mark.slice(1)}` });
+      building.column(ctx, { level: l1, at: at(x, y), topLevel: l2, topOffset: inch(-42), section: "PC24X24", mark });
+    }
+
+    // Exterior L-beam: drawn west to east, its ledge is on its left (north), under the tees.
+    building.beam(ctx, { level: l2, from: at(0, 0), to: at(BAY, 0), section: "L42/24", mark: "LB-1" });
+    // Interior inverted tee: a ledge each side, one for this bay's tees and one for the next bay's.
+    building.beam(ctx, { level: l2, from: at(0, SPAN), to: at(BAY, SPAN), section: "IT42/24", mark: "IT-1" });
+
+    // Three double tees side by side, each 60 ft between the beams' web faces.
+    const tees = [6, 18, 30].map((x, i) =>
+      building.beam(ctx, { level: l2, from: at(x, 1), to: at(x, SPAN - 1), section: v.tee, mark: `DT-${i + 1}` }),
+    );
+
+    // Flat spandrels outside the columns, their tops at 42 in. above the deck.
+    for (const [x, mark] of [[-16 / 12, "SP-1"], [BAY + 16 / 12, "SP-2"]] as const) {
+      building.beam(ctx, { level: l2, from: at(x, 0), to: at(x, SPAN), section: "SP72/8", baseOffset: inch(42), mark });
+    }
+
+    // Concrete by kind of member: true section area x length, in cubic yards; weight in tons.
+    const lines = cost.takeoff(ctx).filter((t) => t.classId === "struct.beam_precast" || t.classId === "struct.column_precast" || t.classId === "struct.footing_pad");
+    const sum = (classId: string, key: string) => lines.filter((t) => t.classId === classId && t.measure.key === key).reduce((s, t) => s + t.value, 0);
+    const quantities = ["struct.beam_precast", "struct.column_precast", "struct.footing_pad"].map((classId) => ({
+      classId,
+      cubicYards: Math.round((sum(classId, "qto.volume") / M3_PER_YD3) * 10) / 10,
+      // A footing without a supplied unit mass has no weight estimate.
+      tons: lines.some((t) => t.classId === classId && t.measure.key === "qto.mass")
+        ? Math.round((sum(classId, "qto.mass") / 907.18474) * 10) / 10
+        : null,
+    }));
+
+    // Priced in this script's process with the estimator's private book; no money is saved to the model.
+    const priced = cost.price(ctx, "precast-estimate", ESTIMATOR, { sources: [book] });
+    const ours = priced.lines.filter((l) => l.classId === "struct.beam_precast" || l.classId === "struct.column_precast" || l.classId === "struct.footing_pad");
+
+    ctx.report("Precast parking bay", {
+      tees: tees.length,
+      teeSection: v.tee,
+      quantities,
+      priced: ours.map((l) => ({ classId: l.classId, quantity: l.quantity, per: l.per, amount: l.amount })),
+      coverage: priced.coverage.status,
+    });
+    ctx.note({ publicNote: "Draw one precast parking bay from the precast catalogue and price its concrete." });
+    ctx.label("Precast parking bay: columns, L-beam, inverted tee, double tees and spandrels");
+  },
+});
+```
+
+## Beam concrete volume
+
+Draws 18 x 30 in. and 14 x 24 in. cast-in-place beams, an IT42/24 inverted tee drawn as a plain beam that names its section, and a sketched beam with no size, then puts a beam concrete schedule (qto.volume on struct.beam, in cubic yards, with a total and a MEASURED FROM column) in the model and reads it back. The tee is measured by its catalogue section, not its box; the unsized beam's volume is blank, not zero.
+
+Run it: `npm run example -- beam-concrete-volume`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/beam-concrete-volume.ts`](../../packages/bim-script/examples/beam-concrete-volume.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Concrete volume of beams drawn as plain beams, read from a schedule.
+ *
+ * A construction set often draws its concrete framing as plain beams: a
+ * cast-in-place girder or beam with a width and depth, or a precast inverted
+ * tee drawn as the box around it with a type that names its section. This
+ * script draws four such beams and one sketched beam with no size yet, then
+ * puts a beam concrete schedule (`qto.volume` on `struct.beam`, in cubic
+ * yards, with a grand total) in the model and reads it back:
+ *
+ * - CIP-G1, CIP-G2: 18 x 30 in. cast-in-place girders, 30 ft. Width x depth
+ *   x plan length: 18 x 30 x 360 / 46,656 = 4.17 yd3 each.
+ * - CIP-B1: a 14 x 24 in. beam framing between them, 24 ft: 2.07 yd3.
+ * - CIP-IT1: an IT42/24 inverted tee drawn as a plain 32 x 42 in. box that
+ *   names its section. The takeoff uses the catalogue's section area, 1,152
+ *   in2 (24 x 42 web + two 6 x 12 ledges), not the 1,344 in2 box: 10.67 yd3
+ *   over 36 ft, where the box would say 12.44.
+ * - CIP-X1: no size and no section. Its length is measured, its volume is
+ *   left blank: an unsized beam is no quantity to price.
+ *
+ * The MEASURED FROM column says, per row, which basis gave the number.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- beam-concrete-volume`.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Far outside the Showcase campus and the precast parking bay example.
+const X0 = 820;
+const Y0 = 700;
+const at = (x: number, y: number) => ({ x: ft(X0 + x), y: ft(Y0 + y) });
+const M3_PER_YD3 = 0.764554857984;
+const SCHEDULE = "Beam Concrete Takeoff";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["beam", "view", "element_type"] },
+  run(ctx) {
+    const named = (name: string) => ctx.model.levels().find((l) => l.kind === "level" && l.name === name)?.id;
+    const l2 = named("Level 2") ?? building.level(ctx, { name: "Level 2", elevation: ft(11) });
+
+    // Cast-in-place girders and a beam: a stated width and depth, no catalogue section.
+    building.beam(ctx, { level: l2, from: at(0, 0), to: at(30, 0), width: inch(18), depth: inch(30), material: "architecture.concrete_slab", mark: "CIP-G1" });
+    building.beam(ctx, { level: l2, from: at(0, 24), to: at(30, 24), width: inch(18), depth: inch(30), material: "architecture.concrete_slab", mark: "CIP-G2" });
+    building.beam(ctx, { level: l2, from: at(15, 0), to: at(15, 24), width: inch(14), depth: inch(24), material: "architecture.concrete_slab", mark: "CIP-B1" });
+    // A precast inverted tee drawn as a plain beam: the 32 x 42 in. box around it, and the section it names.
+    building.beam(ctx, { level: l2, from: at(0, 40), to: at(36, 40), width: inch(32), depth: inch(42), values: { "struct.section": "IT42/24" }, mark: "CIP-IT1" });
+    // Sketched, not sized yet.
+    building.beam(ctx, { level: l2, from: at(0, 50), to: at(20, 50), mark: "CIP-X1" });
+
+    documents.schedule(ctx, {
+      name: SCHEDULE,
+      classes: ["struct.beam"],
+      columns: [
+        "mark",
+        { id: "qto.length", kind: "field", path: "qto.length", heading: "LENGTH", unit: "ft" },
+        { id: "qto.volume", kind: "field", path: "qto.volume", heading: "CONCRETE", unit: "yd3", total: true },
+        { id: "qto.measured_from", kind: "field", path: "qto.measured_from", heading: "MEASURED FROM" },
+      ],
+      filters: [{ path: "mark", op: "contains", value: "CIP-" }],
+      sort: ["mark"],
+      totals: true,
+    });
+
+    const read = documents.scheduleRows(ctx, SCHEDULE);
+    const yd3 = (m3: unknown) => (typeof m3 === "number" ? Math.round((m3 / M3_PER_YD3) * 100) / 100 : null);
+    ctx.report("Beam concrete takeoff", {
+      rows: read.rows.map((r) => ({ mark: r.cells["mark"], cubicYards: yd3(r.cells["qto.volume"]), measuredFrom: r.cells["qto.measured_from"] })),
+      totalCubicYards: yd3(read.totals["qto.volume"]),
+    });
+    ctx.note({ publicNote: "Draw plain concrete beams and read their concrete volume from a beam schedule." });
+    ctx.label("Beam concrete takeoff: cast-in-place beams, an inverted tee drawn as a plain beam, an unsized beam");
+  },
+});
+```
+
 ## Short pipe takeoff
 
 Continues a level branch into its main across a 30 mm gap with one takeoff and no short straight stub.
@@ -577,6 +874,86 @@ export default defineScript({
     routes.continueToSide(ctx, { segment: branch.segment(1), end: "end", trunk: main.segment(1), id: "demo-short-takeoff-join" });
     ctx.note({ publicNote: "Demonstrate the short straight branch connection on a synthetic piping system." });
     ctx.label("Continue the short branch into its main");
+  },
+});
+```
+
+## Water closet on a closet bend
+
+Places a floor-mounted water closet and routes its 3 in. PVC waste down, level 16 in. and around a turn, with a closet bend under the outlet named by its slot (fittings.drain_turn_vh). Two default long sweeps don't fit that leg: set closet_bend off to read the refusal, which names the family whose take-out it used and the shorter family and slot that fit. Lists the fittings slots a sanitary run fills (routes.fittingSlots).
+
+Run it: `npm run example -- wc-closet-bend`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/wc-closet-bend.ts`](../../packages/bim-script/examples/wc-closet-bend.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A water closet's 3 in. waste on a closet bend (#1253).
+ *
+ * A floor-mounted water closet drains straight down. Its 3 in. PVC waste
+ * drops to 2 ft below the floor, turns level, runs 16 in., and turns again.
+ * The system's default for a vertical drop turning level is a long sweep.
+ * Two long sweeps need 1'-8 13/16" of that 16 in. leg, so the kernel refuses
+ * the route, names the family whose take-out it used, and names a shorter
+ * family that fits and its slot (`fittings.drain_turn_vh`).
+ *
+ * A closet bend under the outlet takes far less. `fittings: { drain_turn_vh:
+ * { family: "dwv.closet_bend" } }` names it for the drop-to-level turn only.
+ * The level-to-level turn keeps the long sweep, because a 3 in. short sweep
+ * or 1/4 bend is not made for that turn. `pipe_elbow_90` would do the same:
+ * on a drain it names one family for every 90° turn the family is made for.
+ *
+ * `routes.fittingSlots` lists the slots a run fills. A slot it doesn't fill
+ * (`elbow_round` is a duct and conduit slot) is refused by name rather than
+ * ignored.
+ *
+ * Set `closet_bend` off to read the refusal. Run it: `npm run example --
+ * wc-closet-bend`, or paste it to an assistant connected to the MutinyBIM
+ * tool server.
+ */
+import { building, defineScript, equipment, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Clear of the building in the Showcase demo, beside the P-107 sheet's own copy.
+const X = 330_000;
+const Y = 250_000;
+const at = (dx: number, dy: number) => ({ x: units.mm(X + dx), y: units.mm(Y + dy) });
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["part", "part_type", "mep_system", "run_segment", "run_fitting"] },
+  parameters: {
+    closet_bend: { type: "boolean", label: "Use a closet bend under the outlet (off: the default long sweep, refused)", default: true },
+  },
+  run(ctx, { closet_bend }) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    const sanitary = { id: ctx.id("wc-closet-bend-san"), kind: "sanitary", name: "Sanitary (closet bend example)" } as const;
+
+    // The slots a 3" sanitary run fills: drain_turn_vh is a vertical drop turning level.
+    ctx.report("Slots a sanitary pipe run fills", routes.fittingSlots(ctx, { domain: "pipe", systemKind: "sanitary" }));
+    const bends = routes.fittingTypes(ctx, { domain: "pipe", service: "drainage" }).filter((f) => f.fittingTypes.includes("elbow"));
+    ctx.report("Drainage bends", bends.map((f) => ({ id: f.id, name: f.name })));
+
+    const wc = equipment.place(ctx, { id: "wc-1a", level, type: "builtin:water-closet-floor@1", at: at(0, 0), mark: "WC-1A" });
+    // The waste connector is 150 mm behind the closet's centre: the leg starts straight below it.
+    const legStart = at(-150, -Math.round(16 * 25.4));
+    const run = routes.along(ctx, {
+      id: "wc-1a-waste",
+      level,
+      domain: "pipe",
+      size: routes.pipe(inch(3), "pvc"),
+      system: sanitary,
+      height: ft(-2),
+      from: routes.atConnector(wc.id, "waste"),
+      points: [legStart, at(-150 + Math.round(5 * 304.8), -Math.round(16 * 25.4))],
+      capEnd: true,
+      ...(closet_bend ? { fittings: { drain_turn_vh: { family: "dwv.closet_bend" } } } : {}),
+    });
+
+    const placed = ctx.model.ofKind("run_fitting").filter((f) => f.id.startsWith(run.prefix) && f.fittingType === "elbow").map((f) => ({ id: f.id, family: f.family, label: f.label }));
+    ctx.report("Elbows placed", placed);
+    ctx.note({ publicNote: "Route a water closet's 3 in. waste on a closet bend where a long sweep doesn't fit." });
+    ctx.label(closet_bend ? "WC-1A waste: closet bend under the outlet, long sweep at the level turn" : "WC-1A waste on the default long sweeps");
   },
 });
 ```
@@ -706,7 +1083,7 @@ export default defineScript({
     const pipe = (inches: number) => routes.pipe(units.in(inches), "pvc");
     const base = { level, domain: "pipe" as const, system };
     const heightOf = (id: string, key: "start" | "end") => Number(Reflect.get(Reflect.get(ctx.model.get(id), key) as object, "z"));
-    // The kernel cuts a vertical run at every level it passes and numbers the pieces from its start.
+    // The kernel cuts a vertical run at every building story it passes (never at a datum) and numbers the pieces from its start.
     const pieces = (route: { segment(n: number): string }) => {
       const ids: string[] = [];
       for (let n = 1; ctx.model.find(route.segment(n)); n++) ids.push(route.segment(n));
@@ -770,9 +1147,15 @@ Run it: `npm run example -- vent-dead-leg-trim`, or paste it to an assistant con
  * same call with `toHeight` extends the top so the terminal stands 12 in.
  * above the roof.
  *
- * When no elbow fits (a smaller header, say), the tee stays and the riser
- * is capped just below it; `closeWith: "cap"` asks for that outright and
- * `closeWith: "elbow"` refuses with the reason instead.
+ * A second riser's header is a size smaller (2 in. on the 3 in. riser, a
+ * reducing tee). The same call turns that tee into a 3 in. elbow and puts a
+ * 3x2 reducer on the header just past it, still one undo step, so no capped
+ * pocket is left under the header (a vent or drain system does this by
+ * default; elsewhere ask for it with `closeWith: "elbow"`). Where the
+ * system's library has a reducing elbow, that one fitting is used instead.
+ * `closeWith: "cap"` keeps the tee and caps the riser just below it; an
+ * elbow that can't be made (a turn no elbow makes, a branch larger than the
+ * run) refuses with the reason.
  *
  * The script draws its own synthetic riser first (outside the building in
  * the Showcase demo), so it runs on any model. To trim a riser already in
@@ -812,8 +1195,107 @@ export default defineScript({
     // Raise the terminal to 12 in. above the 16 ft reference roof (the top is the riser's open end).
     routes.trimExtend(ctx, { mode: "axis", primaryId: piece, end: "top", toHeight: v.terminal, id: "demo-vtr-raise" });
 
-    ctx.note({ publicNote: "Trim a capped vent dead leg back to its header tee and raise the VTR above the roof." });
-    ctx.label("Trim the VTR's dead leg back to its header tee (now an elbow) and raise the terminal 12 in. above the roof");
+    // A second riser 20 ft east whose header is 2 in.: the same trim gives a 3 in. elbow and a 3x2 reducer on the header.
+    const riser2 = routes.along(ctx, { ...base, id: "demo-vtr2-riser", height: units.ft(16), points: [{ ...at(20, 0), height: units.ft(16) }, { ...at(20, 0), height: units.ft(6) }], capEnd: true });
+    routes.branch(ctx, { ...base, id: "demo-vtr2-header", size: routes.pipe(units.in(2), "pvc"), trunk: riser2.segment(1), height: units.ft(10), points: [at(20, 0), at(32, 0)] });
+    const piece2 = riser2.segment(1);
+    const tee2 = (Reflect.get(ctx.model.get(piece2), "branches") as readonly string[])[0];
+    if (!tee2) throw new Error("The second header tee is missing.");
+    routes.trimExtend(ctx, { mode: "axis", primaryId: piece2, toFitting: tee2, id: "demo-vtr2-trim" });
+
+    ctx.note({ publicNote: "Trim capped vent dead legs back to their header tees (a reducer goes on a smaller header) and raise the VTR above the roof." });
+    ctx.label("Trim the VTRs' dead legs back to their header tees (now elbows; a 3x2 reducer on the 2 in. header) and raise the terminal 12 in. above the roof");
+  },
+});
+```
+
+## Riser datum taps
+
+Routes a 12 in. supply riser from Level 1 through a "U.S. 2ND FLOOR BEAM" datum and the story above, and taps an 8 in. branch 6 in. above the datum. The riser is cut only at building stories, so it runs through the datum as one piece. Marks a "Pipe Rack" level a datum with building.setBuildingStory and reads both back with building.isBuildingStory.
+
+Run it: `npm run example -- riser-datum-taps`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/riser-datum-taps.ts`](../../packages/bim-script/examples/riser-datum-taps.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Tap a branch right above a beam datum on a riser (#1251).
+ *
+ * A supply riser rises from Level 1 through the "U.S. 2ND FLOOR BEAM" datum
+ * (2 ft below the next story up) and on through that story. A riser is cut only where it passes a building
+ * story, so it runs through the beam datum as one piece and a branch can be
+ * tapped 6 in. above the datum line. (Before, every datum cut the riser, and
+ * the takeoff end clearance kept branches about a foot clear of it.)
+ *
+ * The datum reads from its name: underside, bottom and top-of names ("U.S.",
+ * "B.O.", "T.O.", "TOS", "BOS"), beams, joists, trusses, bearings, ceilings
+ * and roofs. A level whose name reads as a story can be marked a datum with
+ * `building.setBuildingStory` (here, a pipe rack); `true` marks a datum-named
+ * level a story, and `null` goes back to its name.
+ *
+ * Synthetic, on its own system, far outside the building, so it runs on any
+ * model. Run it: `npm run example -- riser-datum-taps`.
+ */
+import { building, defineScript, routes, units } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const inch = units.in;
+// Far outside the Showcase campus.
+const at = (x: number, y: number) => ({ x: units.mm(300_000 + x * 304.8), y: units.mm(300_000 + y * 304.8) });
+
+export default defineScript({
+  kind: "route",
+  reads: { levels: true, kinds: ["mep_system", "run_segment", "run_fitting"] },
+  parameters: {
+    tap_above_datum: { type: "quantity", kind: "length", unit: "in", label: "Branch height above the beam datum", default: inch(6) },
+  },
+  run(ctx, v) {
+    const level1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    // The next building story up: the model's own (Showcase's Level 2 at 12 ft), else a Level 2 at 13 ft.
+    const above = ctx.model.levels()
+      .filter((l) => l.elevationMm > 0 && building.isBuildingStory(ctx, l.id))
+      .sort((a, b) => a.elevationMm - b.elevationMm)[0];
+    const storyMm = above?.elevationMm ?? 13 * 304.8;
+    if (!above) building.level(ctx, { name: "Level 2", elevation: ft(13) });
+    // The beam underside, 2 ft below that story: its name reads as a datum.
+    const datumMm = storyMm - 2 * 304.8;
+    const beam = building.level(ctx, { name: "U.S. 2ND FLOOR BEAM", elevation: units.mm(datumMm) });
+    const rack = building.level(ctx, { name: "Pipe Rack", elevation: ft(8) });
+    // "Pipe Rack" reads as a story from its name; it is a datum.
+    building.setBuildingStory(ctx, rack, false);
+
+    const system = { id: ctx.id("riser-datum-sa"), kind: "supply_air" as const, name: "Riser datum demo" };
+    const base = { level: level1, domain: "duct" as const, system };
+    // 12" round supply at 7 ft, rising at x = 10 ft through the rack, the beam datum and the story above to 4 ft over it, then on east.
+    const riser = routes.along(ctx, {
+      ...base, id: "demo-riser-datum", size: routes.round(inch(12)), height: ft(7),
+      points: [at(0, 0), at(10, 0), { ...at(10, 0), height: units.mm(storyMm + 4 * 304.8) }, at(20, 0)],
+    });
+    // Heights of a piece's ends above Level 1, and the floor it is filed under.
+    const heightOf = (id: string, key: "start" | "end") => Number(Reflect.get(Reflect.get(ctx.model.get(id), key) as object, "z"));
+    const floorOf = (id: string) => String(Reflect.get(Reflect.get(ctx.model.get(id), "partition") as object, "level"));
+    const pieces: string[] = [];
+    for (let n = 1; ctx.model.find(riser.segment(n)); n++) pieces.push(riser.segment(n));
+    const plumb = pieces.filter((id) => Math.abs(heightOf(id, "start") - heightOf(id, "end")) > 1);
+    const tapHeightMm = datumMm + units.in_(v.tap_above_datum, "mm");
+    const host = plumb.find((id) => Math.min(heightOf(id, "start"), heightOf(id, "end")) < tapHeightMm && Math.max(heightOf(id, "start"), heightOf(id, "end")) > tapHeightMm);
+    if (!host) throw new Error("No riser piece at the tap height");
+
+    // The branch: off the riser's side just above the beam datum, 8 ft north.
+    routes.branch(ctx, {
+      ...base, id: "demo-riser-datum-branch", trunk: host, size: routes.round(inch(8)), height: units.mm(tapHeightMm),
+      points: [at(10, 0), at(10, 8)],
+    });
+
+    ctx.report("Riser through the beam datum", {
+      beamDatumIsStory: building.isBuildingStory(ctx, beam),
+      pipeRackIsStory: building.isBuildingStory(ctx, rack),
+      riserPieces: plumb.length,
+      // One piece per building story the riser runs through: Level 1, then the story above.
+      riserFloors: plumb.map(floorOf),
+      branchHostedOn: host,
+    });
+    ctx.note({ publicNote: "Route a riser through a beam datum and tap a branch just above it; the riser is cut only at building stories." });
+    ctx.label("Tap a branch just above a beam datum on a riser");
   },
 });
 ```
@@ -1449,6 +1931,68 @@ export default defineScript({
 });
 ```
 
+## Grid dimension strings on a framing plan
+
+A 330 ft precast parking deck grid (twelve numbered lines 30 ft apart, four lettered lines 60 ft apart) on a 1/16 in = 1 ft framing plan. Bay strings run along the top and down the left just inside the grid bubbles, each with its overall dimension further out, and a twelve-point drafting.dimension string runs along the bottom. Every dimension follows its grid lines.
+
+Run it: `npm run example -- grid-dimension-chains`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/grid-dimension-chains.ts`](../../packages/bim-script/examples/grid-dimension-chains.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Grid dimension strings on a framing plan: a precast parking deck with twelve
+ * grid lines 30'-0" apart and four lettered lines 60'-0" apart, at 1/16" = 1'-0" so the whole deck fits on one sheet.
+ * The numbered grids get a bay string along the top, just inside the bubbles,
+ * with the 330'-0" overall further out; the lettered grids get the same down the
+ * left side. A twelve-point drafting.dimension draws a second bay string along
+ * the bottom; each of its points follows a grid line's south end.
+ */
+import { building, defineScript, documents, drafting, units } from "@permitzip/bim-script";
+
+const BAYS = 11;
+const BAY_FT = 30;
+const ROWS = 3;
+const ROW_FT = 60;
+const RUN_FT = 20;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["grid", "view", "drawing_item"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Dimension a framing plan's grid lines");
+    ctx.note({ publicNote: "Synthetic parking deck grid; bay strings sit inside the grid bubbles with an overall dimension." });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const north = ROWS * ROW_FT;
+    const east = BAYS * BAY_FT;
+    const numbered = Array.from({ length: BAYS + 1 }, (_, i) =>
+      building.grid(ctx, { level, label: String(i + 1), from: { x: units.ft(i * BAY_FT), y: units.ft(-RUN_FT) }, to: { x: units.ft(i * BAY_FT), y: units.ft(north + RUN_FT) } }));
+    const lettered = ["A", "B", "C", "D"].map((label, i) =>
+      building.grid(ctx, { level, label, from: { x: units.ft(-RUN_FT), y: units.ft(i * ROW_FT) }, to: { x: units.ft(east + RUN_FT), y: units.ft(i * ROW_FT) } }));
+    const plan = documents.planView(ctx, { level, name: "Level 1 Framing Plan", scale: 192, discipline: "structure" });
+
+    // Along the top and down the left, just inside the bubbles; each with its overall.
+    documents.autoDimension(ctx, { view: plan, elements: numbered, mode: "chain", side: "top", overall: true });
+    documents.autoDimension(ctx, { view: plan, elements: lettered, mode: "chain", side: "left", overall: true });
+
+    // Twelve points, one string 1/4" inside the south ends: each point follows its grid line.
+    const south = numbered.map((_, i) => ({ x: units.ft(i * BAY_FT), y: units.ft(-RUN_FT) }));
+    const bottom = drafting.dimension(ctx, {
+      view: plan,
+      points: south,
+      kind: "linear",
+      direction: "horizontal",
+      offset: units.in(-0.25),
+      refs: numbered.map((elementId) => ({ elementId, anchor: "start" as const })),
+    });
+
+    const sheet = documents.sheet(ctx, { number: "S-101", name: "LEVEL 1 FRAMING PLAN", discipline: "structure" });
+    documents.place(ctx, sheet, plan, { x: units.mm(400), y: units.mm(300) });
+    ctx.report(`${numbered.length} numbered and ${lettered.length} lettered grid lines dimensioned on ${plan}`, { plan, sheet, bottom, bays: BAYS, overallFt: east });
+  },
+});
+```
+
 ## Proof a printed sheet against the model
 
 A small plan placed on a sheet, then checked with Print Proof: two rooms whose name and number print on the same spot are reported as two collisions, with where they land on the paper.
@@ -1484,6 +2028,60 @@ export default defineScript({
     documents.place(ctx, sheet, plan, { x: units.mm(300), y: units.mm(250) });
     const proof = documents.proofSheet(ctx, sheet, { labelsOnly: true });
     ctx.report(`Sheet ${proof.sheetNumber}: ${proof.counts.collision} label collision(s)`, proof);
+  },
+});
+```
+
+## Fit long title block values and proof the sheet
+
+Two structural sheets on the built-in 36x24 title block. The long project name and sheet title of the first wrap to two lines inside their slots; Print Proof finds nothing. The second has a client line too long even at 1.8 mm text and a plan running under the title block: Print Proof reports one title_block_overflow and one viewport_overhang.
+
+Run it: `npm run example -- title-block-fit`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/title-block-fit.ts`](../../packages/bim-script/examples/title-block-fit.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Long title block values fit their slots, and Print Proof flags the ones that cannot.
+ *
+ * On the built-in 36x24 (ARCH D) title block, a project name or sheet title longer than its
+ * slot wraps at word boundaries onto a second line, then shrinks (down to 1.8 mm text) if two
+ * lines are still too long. The SVG on screen and the PDF print the same lines at the same size.
+ * A value that does not fit even then prints cut short with "…", and `documents.proofSheet`
+ * reports it as `title_block_overflow`: the sheet is not issuable until it is shortened.
+ * The same proof reports a viewport that runs under the title block as `viewport_overhang`.
+ */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Fit long title block values and proof the sheets");
+    ctx.note({ publicNote: "Two structural sheets: one whose long values wrap to fit, one with a value too long for any slot and a plan under the title block." });
+    const fields = { project_name: "Multi-Modal Transportation Facility (Parking Garage)", drawn_by: "AB", checked_by: "CD" };
+    // Wraps: the project name and the title each take two lines of their slot at their own size.
+    const fits = documents.sheet(ctx, { number: "S-611", name: "SCHEDULES - FOUNDATIONS, COLUMNS & PRECAST PIECES", discipline: "structural", fields });
+    // Does not fit: a 90-character client line is cut short even at 1.8 mm text.
+    const tooLong = documents.sheet(ctx, {
+      number: "S-612",
+      name: "PRECAST CONNECTION DETAILS",
+      discipline: "structural",
+      fields: { ...fields, client: "Metropolitan Regional Transit Authority, Capital Programs and Facilities Design Division" },
+    });
+    // A plan placed so its right edge runs under the title block strip.
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const plan = documents.planView(ctx, { level, name: "Level 1 - Precast Key Plan", scale: 96, crop: { from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(60), y: units.ft(40) } } });
+    documents.place(ctx, tooLong, plan, { x: units.mm(760), y: units.mm(300) }, 96);
+
+    const ok = documents.proofSheet(ctx, fits);
+    // Existing plan labels can fill a bounded report before these two findings.
+    // Keep the complete counts and show the details this example demonstrates.
+    const bad = documents.proofSheet(ctx, tooLong, { kinds: ["title_block_overflow", "viewport_overhang"] });
+    ctx.report(`${ok.sheetNumber}: ${ok.counts.title_block_overflow} title block overflow(s); ${bad.sheetNumber}: ${bad.counts.title_block_overflow} overflow(s), ${bad.counts.viewport_overhang} viewport overhang(s)`, {
+      fits: { sheet: ok.sheetNumber, findings: ok.findings.map((f) => f.kind) },
+      tooLong: { sheet: bad.sheetNumber, counts: bad.counts, findings: bad.findings.map((f) => f.kind), messages: bad.findings.map((f) => f.message) },
+    });
   },
 });
 ```
@@ -2840,6 +3438,67 @@ export default defineScript({
 });
 ```
 
+## Close a finished hosted branch
+
+Lists the model's hosted branches and which can be closed, then (step "close") closes the named branch with an optional reason. A person approves the close; the branch keeps its history and becomes read-only, never deleted. Main, merged and closed branches are refused.
+
+Run it: `npm run example -- branch-close`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-close.ts`](../../packages/bim-script/examples/branch-close.ts).
+
+```ts
+/**
+ * Close a finished or abandoned hosted branch without deleting it.
+ *
+ * Step "inspect" (the default) reports the branches on this model and which
+ * of them can be closed. It changes nothing, so it also runs on a model
+ * server without branches.
+ *
+ * Step "close" closes the branch named in `target` (its id, composite
+ * `<model>~<id>` or exact name) in its own script, with an optional reason.
+ * A person approves every close. The branch keeps its history and becomes
+ * read-only; nothing is deleted. Main, a merged or already-closed branch and
+ * a branch you may not edit are refused.
+ *
+ * On Showcase (`npm run demo`), sheet G-707 walks through closing the
+ * "MEP test branch (carried into unified set)" copy.
+ *
+ * Read-only start: npm run example -- branch-close
+ */
+import { defineScript, branches } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  notes: { publicNote: "Close a finished hosted branch; it keeps its history and becomes read-only." },
+  parameters: {
+    step: {
+      type: "choice", label: "Step", default: "inspect",
+      choices: [
+        { value: "inspect", label: "List branches and which can be closed" },
+        { value: "close", label: "Close the target branch" },
+      ],
+    },
+    target: { type: "text", label: "Branch to close (id or exact name)", default: "", maxLength: 200 },
+    reason: { type: "text", label: "Why it is closed (optional)", default: "", maxLength: 400 },
+  },
+  run(ctx, { step, target, reason }) {
+    const all = branches.list(ctx);
+    if (step === "close") {
+      if (!target.trim()) throw new Error("Name the branch to close in target (its id or exact name).");
+      branches.close(ctx, { target, ...(reason.trim() ? { reason } : {}) });
+      ctx.label(`Close branch "${target.trim()}"${reason.trim() ? `: ${reason.trim()}` : ""}`);
+      return;
+    }
+    if (step !== "inspect") throw new Error("Choose inspect or close.");
+    ctx.report("Branches", {
+      current: branches.current(ctx),
+      closable: all.filter((b) => b.state === "open" || b.state === "merge_proposed").map((b) => ({ id: b.id, name: b.name, state: b.state })),
+      notClosable: all.filter((b) => b.state !== "open" && b.state !== "merge_proposed").map((b) => ({ id: b.id, name: b.name, state: b.state })),
+      note: all.length === 0 ? "No hosted branches on this model (or this server edits Main only)." : "Run again with step \"close\" and a target to close one.",
+    });
+  },
+});
+```
+
 ## Grouped lengths
 
 Create a window using a metric width or read W101 on the metric Showcase Window Schedule. Check the grouped feet and inches from a site measurement too.
@@ -3279,6 +3938,96 @@ export default defineScript({
 });
 ```
 
+## Precast framing piece-mark tags
+
+A precast parking deck bay: columns on a grid, inverted-tee girders and double tees (each a flange slab and two stems sharing one piece mark). One documents.autoTag call tags every column, girder and double tee on the framing plan with its piece mark, the girders at midspan, and dedupeBy: "mark" prints one tag per piece.
+
+Run it: `npm run example -- precast-framing-tags`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/precast-framing-tags.ts`](../../packages/bim-script/examples/precast-framing-tags.ts).
+
+```ts
+/**
+ * Precast framing tags: one tag per piece on a parking-deck framing plan.
+ *
+ * The script models one bay of a precast parking deck. Two lines of
+ * inverted tee (IT) girders sit on columns, and double tees (DT) span 60 ft
+ * between them. Each DT is three model elements that share its piece mark:
+ * a 12 ft flange (a slab) and two stems (beams) 5 ft apart. Then it tags
+ * every DT, IT and column on a framing plan with documents.autoTag:
+ *
+ * - members print their piece mark (`values.mark`);
+ * - `dedupeBy: "mark"` gives each piece one tag, so a DT is labelled once,
+ *   not once per stem and once more for its flange;
+ * - a beam's tag sits at midspan, clear of the stems beside it, the grid
+ *   lines and the other tags.
+ *
+ * Piece marks must be unique per piece for `dedupeBy: "mark"`. If your
+ * marks repeat for typical pieces, keep a unique value (say `piece`) on
+ * each element and pass `dedupeBy: "piece"` instead.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- precast-framing-tags`.
+ */
+import { defineScript, units, building, documents } from "@permitzip/bim-script";
+
+const ft = units.ft;
+const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
+
+/** Double tees: 12 ft wide, spanning 60 ft east-west, four of them side by side. */
+const DT_WIDTH = 12;
+const SPAN = 60;
+const DTS = 4;
+/** Stems sit 2'-6" each side of the tee's centreline. */
+const STEM_OFFSET = 2.5;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 2", elevation: ft(10.5) });
+    const bay = DT_WIDTH * DTS;
+
+    // Grid lines along the girders (1, 2) and across the bay (A, B, C).
+    building.grid(ctx, { level, from: at(0, -6), to: at(0, bay + 6), label: "1" });
+    building.grid(ctx, { level, from: at(SPAN, -6), to: at(SPAN, bay + 6), label: "2" });
+    for (const [i, y] of [0, bay / 2, bay].entries()) building.grid(ctx, { level, from: at(-6, y), to: at(SPAN + 6, y), label: "ABC"[i] });
+
+    // Columns at the grid intersections, and IT girders between them on both lines.
+    for (const [line, x] of [[1, 0], [2, SPAN]] as const) {
+      for (const [i, y] of [0, bay / 2, bay].entries()) {
+        building.column(ctx, { level, at: at(x, y), width: units.in(24), depth: units.in(24), height: ft(10), mark: `C${line}${"ABC"[i]}` });
+      }
+      for (const [i, [y0, y1]] of ([[0, bay / 2], [bay / 2, bay]] as const).entries()) {
+        building.beam(ctx, { level, from: at(x, y0), to: at(x, y1), width: units.in(24), depth: units.in(34), mark: `IT-${line}${i + 1}` });
+      }
+    }
+
+    // Double tees: a flange and two stems, all three with the tee's piece mark.
+    for (let i = 0; i < DTS; i++) {
+      const mark = `DT-${101 + i}`;
+      const y0 = i * DT_WIDTH;
+      const centre = y0 + DT_WIDTH / 2;
+      building.floor(ctx, { level, points: [at(1, y0), at(SPAN - 1, y0), at(SPAN - 1, y0 + DT_WIDTH), at(1, y0 + DT_WIDTH)], thickness: units.in(4), spanDirectionDeg: 0, mark });
+      for (const dy of [-STEM_OFFSET, STEM_OFFSET]) {
+        building.beam(ctx, { level, from: at(1, centre + dy), to: at(SPAN - 1, centre + dy), width: units.in(8), depth: units.in(30), mark });
+      }
+    }
+
+    // The framing plan, every DT, IT and column tagged once by its piece mark.
+    const plan = documents.planView(ctx, { level, name: "Level 2 - Precast Framing", scale: 96, discipline: "structure" });
+    const done = documents.autoTag(ctx, { view: plan, categories: ["beam", "column", "slab"], dedupeBy: "mark", leaders: "never" });
+    const samePiece = done.skipped.filter((s) => s.code === "same_piece").length;
+    const unplaced = done.skipped.filter((s) => s.code === undefined);
+    ctx.report("Tags", { tagged: done.tagged, samePiece, unplaced: unplaced.map((s) => `${s.elementId}: ${s.reason}`) });
+
+    const sheet = documents.sheet(ctx, { number: "S-201", name: "Level 2 precast framing plan" });
+    documents.place(ctx, sheet, plan, { x: units.mm(300), y: units.mm(280) });
+
+    ctx.label(`${done.tagged} piece marks on the Level 2 framing plan (${samePiece} elements share a tagged piece)`);
+  },
+});
+```
+
 ## Feeder schedule
 
 Lists the two feeders using F225 and updates their shared description on Showcase E-101. Add a remarks column in Edit template to see the change.
@@ -3361,8 +4110,9 @@ export default defineScript({
     const bedroom = building.room(ctx, { level, number: "101", name: "Bedroom", outline: box(0, 14) });
     const living = building.room(ctx, { level, number: "102", name: "Living room", outline: box(14, 32) });
 
-    // The unit's panel, on the bedroom wall: mounted on the wall, its door faces the room and its working space is in front of it.
-    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@1", at: at(2, 13.5), onWall: "nearest", mark: "LP-1" });
+    // The unit's panel, on the bedroom wall: its door faces the room and its working space is in front of it.
+    // `height` is the bottom of the enclosure: 48 in. puts the top of this 30 in. load center at 6'-6".
+    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@2", at: at(2, 13.5), onWall: "nearest", height: units.in(48), mark: "LP-1" });
 
     // Receptacles by code spacing: the add-on proposes them, with the clause for each; the script keeps them all.
     const proposal = ctx.propose("electrical.receptacles", { typeId: "builtin:duplex-receptacle@1", roomIds: [bedroom, living], options: { mode: "dwelling", edition: NEC } });
@@ -3487,7 +4237,7 @@ export default defineScript({
     building.walls(ctx, { level, points: [at(24, 0), at(24, 20)], thickness: units.in(4), height: ft(10) });
     const lab = building.room(ctx, { level, number: "101", name: "Lab", outline: box(0, 24) });
     const office = building.room(ctx, { level, number: "102", name: "Office", outline: box(24, 40) });
-    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@1", at: at(2, 19.5), onWall: "nearest", mark: "LP-1" });
+    const panel = equipment.place(ctx, { level, type: "builtin:panelboard-125-208-1ph@2", at: at(2, 19.5), onWall: "nearest", height: units.in(48), mark: "LP-1" });
 
     // Receptacles along the walls, each room on its own circuit.
     const proposal = ctx.propose("electrical.receptacles", { typeId: "builtin:duplex-receptacle@1", roomIds: [lab, office], options: { mode: "dwelling", edition: NEC } });
@@ -3558,7 +4308,7 @@ export default defineScript({
       mark: "P2",
       values: { panel_name: "P2" },
     });
-    equipment.changeType(ctx, { parts: placed.id, type: "builtin:panelboard-225-mcb@1" });
+    equipment.changeType(ctx, { parts: placed.id, type: "builtin:panelboard-225-mcb@2" });
     ctx.label("P2 is a panelboard");
   },
 });
@@ -4131,6 +4881,194 @@ export default defineScript({
 });
 ```
 
+## Precast connection details
+
+A typical precast double-tee stem bearing on an inverted-tee ledge, drafted with the Structural add-on's parametric detail components (random-oriented fiber bearing pad, embed plates with headed studs, slug plate and AWS field fillet weld symbol, #4 ledge bar with an ACI 180° hook, longitudinal bars and strand pattern), dimensions and callout stacks; fits the crop, runs drafting.check and places it on sheet S-505.
+
+Run it: `npm run example -- precast-connection-details`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/precast-connection-details.ts`](../../packages/bim-script/examples/precast-connection-details.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Precast connection detail: a typical double-tee (DT) stem bearing on an
+ * inverted-tee (IT) beam ledge, as drawn for a parking-garage construction
+ * set, built with the Structural add-on's parametric detail components and
+ * placed on sheet S-505 at 1-1/2" = 1'-0".
+ *
+ * - `structural.bearing_pad` (random-oriented fiber) between the DT stem and
+ *   the IT ledge.
+ * - `structural.embed_plate` in the ledge top and, turned over, in the stem
+ *   bottom, joined by a loose slug plate with a field fillet weld
+ *   (`structural.weld_symbol`).
+ * - Ledge reinforcing: a #4 bar with an ACI standard 180° hook
+ *   (`structural.rebar_hook`), longitudinal bars (`structural.rebar_section`)
+ *   and the IT's bottom strands (`structural.strand_pattern`).
+ *
+ * Options are listed by `drafting.catalog(ctx)`; a length option takes a
+ * Measure. The script fits the crop, runs `drafting.check` and reports it.
+ */
+import { defineScript, units, documents, drafting } from "@permitzip/bim-script";
+
+const inch = units.in;
+const pt = (x: number, y: number) => ({ x: inch(x), y: inch(y) });
+
+// Section geometry, inches: IT web face at x = 0, ledge top at y = 12, DT stem end 1" off the web.
+const LEDGE_TOP = 12;
+const LEDGE_END = 9;
+const IT_TOP = 36;
+const PAD_T = 0.5;
+const STEM_BOTTOM = LEDGE_TOP + PAD_T;
+const STEM_END = 1;
+const STEM_CUT = 10.25;
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Draft the typical DT stem to IT ledge bearing connection detail and place it on a structural sheet." });
+    const cat = drafting.catalog(ctx);
+    const structural = cat.components.filter((c) => c.id.startsWith("structural."));
+
+    const detail = drafting.view(ctx, {
+      name: "TYP. DT STEM BEARING AT IT LEDGE",
+      scale: 8, // 1-1/2" = 1'-0"
+      discipline: "structure",
+    });
+
+    // ── Concrete: IT beam in section (web + ledge) and the DT stem end ──
+    drafting.region(ctx, {
+      view: detail,
+      points: [pt(-12, 0), pt(LEDGE_END, 0), pt(LEDGE_END, LEDGE_TOP), pt(0, LEDGE_TOP), pt(0, IT_TOP), pt(-12, IT_TOP)],
+      hatch: "concrete",
+      tone: "halftone",
+      lineStyle: "wide",
+    });
+    drafting.region(ctx, {
+      view: detail,
+      rect: { at: pt(STEM_END, STEM_BOTTOM), width: inch(STEM_CUT - STEM_END), height: inch(IT_TOP - STEM_BOTTOM) },
+      hatch: "concrete",
+      tone: "halftone",
+      lineStyle: "wide",
+    });
+    drafting.breakLine(ctx, { view: detail, from: pt(-11, IT_TOP + 1.5), to: pt(-11, -1.5), maskSide: "right", maskDepth: inch(3) });
+    drafting.breakLine(ctx, { view: detail, from: pt(STEM_CUT - 0.5, STEM_BOTTOM - 1), to: pt(STEM_CUT - 0.5, IT_TOP + 1.5), maskSide: "right", maskDepth: inch(3) });
+
+    // ── Bearing: 3-1/2" x 1/2" random-oriented fiber pad on the ledge ──
+    drafting.component(ctx, {
+      view: detail,
+      symbol: "structural.bearing_pad",
+      at: pt(1.5, LEDGE_TOP),
+      width: inch(3.5),
+      height: inch(PAD_T),
+      options: { pad: "random_fiber" },
+    });
+
+    // ── Weld plate connection: embeds in the ledge top and the stem bottom, slug plate between ──
+    drafting.component(ctx, {
+      view: detail,
+      symbol: "structural.embed_plate",
+      at: pt(5.25, LEDGE_TOP - 3.375),
+      width: inch(3.25),
+      options: { studs: 2, stud: "1/2", thickness: inch(0.375), studLength: inch(3) },
+    });
+    // Turned over (half turn + mirror): plate flush with the stem bottom, studs up into the stem.
+    drafting.component(ctx, {
+      view: detail,
+      symbol: "structural.embed_plate",
+      at: pt(8.5, STEM_BOTTOM + 3.375),
+      width: inch(3.25),
+      rotationDeg: 180,
+      mirror: true,
+      options: { studs: 2, stud: "1/2", thickness: inch(0.375), studLength: inch(3) },
+    });
+    drafting.region(ctx, {
+      view: detail,
+      rect: { at: pt(6, LEDGE_TOP), width: inch(2), height: inch(PAD_T) },
+      hatch: "steel_section",
+      lineStyle: "wide",
+    });
+
+    // ── Ledge reinforcing and IT strands ──
+    // #4 ledge bar with a standard 180° hook at the ledge end (half turn + mirror: hook turns down).
+    drafting.component(ctx, {
+      view: detail,
+      symbol: "structural.rebar_hook",
+      at: pt(LEDGE_END - 0.75, 7.25),
+      width: inch(16.25),
+      rotationDeg: 180,
+      mirror: true,
+      options: { bar: "#4", hook: "180" },
+    });
+    for (const [x, y] of [[6.84, 4.94], [-4.3, 7.75], [-9.3, 7.75], [-4.3, 32.75], [-9.3, 32.75]] as const) {
+      drafting.component(ctx, { view: detail, symbol: "structural.rebar_section", at: pt(x, y), options: { bar: "#5" } });
+    }
+    drafting.component(ctx, {
+      view: detail,
+      symbol: "structural.strand_pattern",
+      at: pt(-8.25, 1.75),
+      options: { strand: "1/2", rows: 2, columns: 4, spacing: inch(2) },
+    });
+
+    // ── Weld symbol: 1/4" fillet, 3" long, field weld, arrow at the slug's outer end ──
+    drafting.component(ctx, {
+      view: detail,
+      symbol: "structural.weld_symbol",
+      at: pt(8.05, LEDGE_TOP + 0.3),
+      width: inch(12),
+      height: inch(6),
+      options: { side: "arrow", size: "1/4", length: "3", fieldWeld: true, tail: "TYP." },
+    });
+
+    // ── Dimensions (a positive offset sits on the right of from → to) ──
+    drafting.dimension(ctx, { view: detail, from: pt(0, 0), to: pt(LEDGE_END, 0), offset: inch(0.45), suffix: " LEDGE" });
+    drafting.dimension(ctx, { view: detail, from: pt(LEDGE_END, 0), to: pt(LEDGE_END, LEDGE_TOP), offset: inch(0.4) });
+
+    // ── Notes ──
+    drafting.calloutStack(ctx, {
+      view: detail,
+      side: "left",
+      x: inch(-17),
+      topY: inch(IT_TOP + 2),
+      width: inch(2.6),
+      notes: [
+        { text: "PRECAST INVERTED TEE (IT)\nSEE PLAN FOR MARK", to: pt(-6, 24) },
+        { text: "#5 LONGIT. BARS", to: pt(-4, 33) },
+        { text: "#4 LEDGE BAR W/ STD.\n180° HOOK @ 8\" O.C.", to: pt(4.5, 3.5) },
+        { text: "(8) 1/2\" Ø 270K STRANDS", to: pt(-7.25, 2.5) },
+      ],
+    });
+    drafting.calloutStack(ctx, {
+      view: detail,
+      side: "right",
+      x: inch(24),
+      topY: inch(IT_TOP + 2),
+      width: inch(2.8),
+      notes: [
+        { text: "PRECAST DOUBLE TEE STEM\n1\" CLR. TO IT WEB", to: pt(5, 28) },
+        { text: "PL 3/8\" EMBED W/ (2) 1/2\" Ø\nHEADED STUDS, STEM & LEDGE", to: pt(7.2, STEM_BOTTOM + 1.5) },
+        { text: "1/2\" SLUG PL, FIELD WELD\nAFTER ERECTION", to: pt(7, LEDGE_TOP + 0.25) },
+        { text: "3-1/2\" x 1/2\" RANDOM-ORIENTED\nFIBER BEARING PAD", to: pt(3, LEDGE_TOP + 0.25) },
+      ],
+    });
+
+    drafting.fitCrop(ctx, detail, { margin: inch(0.35) });
+    const qa = drafting.check(ctx, detail);
+
+    // ── Place on S-505 ──
+    const sheet = documents.sheet(ctx, { number: "S-505", name: "PRECAST CONNECTION DETAILS", discipline: "structure" });
+    documents.place(ctx, sheet, detail, { x: inch(14), y: inch(11) });
+
+    ctx.report("Precast connection detail", {
+      structuralComponents: structural.length,
+      parametric: structural.filter((c) => (c.options?.length ?? 0) > 0).map((c) => c.id),
+      qa: { ok: qa.ok, items: qa.itemCount, notes: qa.noteCount, dims: qa.dimCount, issues: qa.issues },
+    });
+    ctx.label("Precast DT-to-IT ledge bearing detail on S-505");
+  },
+});
+```
+
 ## Civil site constraints
 
 Creates a synthetic terrain, parcel, phase limits, access and drainage lines, and a utility run. Checks exact native evidence against supplied criteria and reports missing external evidence separately.
@@ -4265,6 +5203,106 @@ export default defineScript({
       ctx.note({ publicNote: "Checked the terrain at the exterior wall and compared the last 3 m with its design grade." });
     }
     ctx.label("Check terrain contact and design grade along an exterior wall");
+  },
+});
+```
+
+## Concrete footings and columns (ACI 318-19)
+
+Checks a precast parking garage's spread footings F9 and F16, wall footing WF4 and 34 x 34 in. precast column with struct.spread_footing, struct.wall_footing and struct.rc_column: soil bearing, punching and one-way shear, flexure and minimum steel, bar spacing and development, and the column's P-M strength by strain compatibility, each with its ACI 318-19 clause. Report only. Set showcase to check Showcase footing F2B from its gravity load path.
+
+Run it: `npm run example -- concrete-foundation-design`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/concrete-foundation-design.ts`](../../packages/bim-script/examples/concrete-foundation-design.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Concrete foundations and columns of a precast parking garage, checked to
+ * ACI 318-19 with three Structural calcs (#1225), report only (no edits):
+ *
+ * - struct.spread_footing: F9 (9 x 9 x 2 ft, 9 #7 each way) and F16
+ *   (16 x 16 x 3 ft, 16 #8 each way) under 34 x 34 in. precast columns;
+ * - struct.wall_footing: WF4 (6 ft x 24 in., #6 at 10 in.) under a 10 in.
+ *   precast wall panel;
+ * - struct.rc_column: the 34 x 34 in. precast column, 12 #9, f'c 6000 psi.
+ *
+ * Loads are service dead and live; each calc factors them (the larger of
+ * 1.4D and 1.2D + 1.6L) and reports every check with its clause. The
+ * allowable bearing pressure is the geotechnical report's number: 4,000 psf
+ * here is an assumption for the example. A licensed engineer reviews any
+ * result before it is used.
+ *
+ * Set showcase to true on the Showcase model to check pad footing F2B with
+ * the dead and live load its gravity load path carries, read from the Pad
+ * Footing Schedule (the same check S-101 prints live).
+ *
+ * Run it: `npm run example -- concrete-foundation-design`.
+ */
+import { defineScript, documents, units } from "@permitzip/bim-script";
+
+const ALLOWABLE_PSF = 4000;
+const COLUMN = { column_x_in: 34, column_y_in: 34 };
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["view", "component", "column", "beam", "slab", "part", "part_type", "element_type"] },
+  parameters: { showcase: { type: "boolean", label: "Check Showcase footing F2B from its load path", default: false } },
+  run(ctx, { showcase }) {
+    // One calc run, summed up: pass or fail, what governs, and the numbers a reviewer looks at first.
+    const check = (calc: string, inputs: Record<string, unknown>, keys: readonly string[]) => {
+      const r = ctx.calc({ calc, inputs });
+      if (!r.ok) throw new Error(r.reason);
+      const v = (key: string) => r.run.values.find((x) => x.key === key);
+      const errors = r.run.issues.filter((i) => i.severity === "error").map((i) => i.message);
+      return {
+        mark: String(inputs.mark),
+        passes: v("passes")?.value === true,
+        governing: v("governing")?.value ?? "Axial load and bending",
+        largestDemandOverCapacity: v("max_utilisation")?.value ?? v("utilisation")?.value,
+        values: Object.fromEntries(keys.map((k) => [k, `${v(k)?.value} ${v(k)?.unit === "1" ? "" : (v(k)?.unit ?? "")}`.trim()])),
+        errors,
+        // A passing ratio still needs the engineer's review and the limits of the method.
+        notices: r.run.issues.filter((i) => i.severity !== "error").map((i) => i.message),
+      };
+    };
+
+    if (showcase) {
+      // Schedule values use canonical SI. Changing the display units must not change the check.
+      const rows = documents.scheduleRows(ctx, "Pad Footing Schedule");
+      const f2b = rows.rows.find((row) => row.cells.mark === "F2B");
+      if (!f2b) throw new Error("Open the Showcase model: its Pad Footing Schedule has F2B.");
+      const n = (id: string) => {
+        const value = f2b.cells[id];
+        if (typeof value !== "number" || !Number.isFinite(value)) throw new Error(`F2B needs a numeric ${id} in the Pad Footing Schedule.`);
+        return value;
+      };
+      const kip = (id: string) => units.in_(units.of("force", n(id), "N"), "kip");
+      const result = check(
+        "struct.spread_footing",
+        {
+          mark: "F2B", width_x_ft: units.in_(units.m(n("width")), "ft"), width_y_ft: units.in_(units.m(n("depth")), "ft"), thickness_in: units.in_(units.m(n("thickness")), "in"),
+          column_x_in: 10, column_y_in: 10, column_type: "steel_base_plate", base_plate_x_in: 14, base_plate_y_in: 14,
+          dead_kip: kip("gravity_dead") + kip("gravity_equipment"), live_kip: kip("gravity_live"),
+          allowable_bearing_psf: 2500, bars_x: { size: "#6", count: 7 },
+        },
+        ["bearing_pressure", "pu", "phi_vc_two_way", "as_min_x", "as_provided_x"],
+      );
+      ctx.report("Showcase F2B spread footing (ACI 318-19)", result);
+      return;
+    }
+
+    const footings = [
+      check("struct.spread_footing", { mark: "F9", width_x_ft: 9, width_y_ft: 9, thickness_in: 24, ...COLUMN, dead_kip: 180, live_kip: 70, allowable_bearing_psf: ALLOWABLE_PSF, bars_x: { size: "#7", count: 9 } }, ["bearing_pressure", "pu", "vu_two_way", "phi_vc_two_way", "mu_y", "phi_mn_y"]),
+      check("struct.spread_footing", { mark: "F16", width_x_ft: 16, width_y_ft: 16, thickness_in: 36, ...COLUMN, dead_kip: 600, live_kip: 250, allowable_bearing_psf: ALLOWABLE_PSF, bars_x: { size: "#8", count: 16 } }, ["bearing_pressure", "pu", "vu_two_way", "phi_vc_two_way", "vu_one_way_y", "phi_vc_one_way_y", "as_min_y", "as_provided_y"]),
+    ];
+    const wall = check("struct.wall_footing", { mark: "WF4", width_ft: 6, thickness_in: 24, wall_thickness_in: 10, dead_klf: 10, live_klf: 4, allowable_bearing_psf: 3000, transverse_bars: { size: "#6", spacing_in: 10 }, longitudinal_bars: { size: "#6", count: 8 } }, ["bearing_pressure", "vu", "phi_vc", "mu", "phi_mn", "as_min", "as_provided"]);
+    const column = check("struct.rc_column", { mark: "C-34", b_in: 34, h_in: 34, fc_psi: 6000, bar_size: "#9", bars_per_b_face: 4, bars_per_h_face: 4, tie_size: "#4", tie_spacing_in: 16, pu_kip: 1400, mu_kip_ft: 250, unsupported_length_ft: 10.5 }, ["phi_pn_max", "phi_pn", "phi_mn", "rho_g", "klu_r"]);
+    ctx.report("Precast garage foundations and columns (ACI 318-19)", {
+      basis: `f'c 4,000 psi foundations, 6,000 psi precast column, Grade 60 bars; allowable soil pressure ${ALLOWABLE_PSF.toLocaleString("en-US")} psf (assumed: use the geotechnical report's value)`,
+      footings,
+      wall,
+      column,
+      allPass: [...footings, wall, column].every((c) => c.passes),
+    });
   },
 });
 ```
@@ -6499,7 +7537,8 @@ Run it: `npm run example -- clashes-near-ids`, or paste it to an assistant conne
  * Two pipes cross at the west end, an unrelated pair crosses 30 m east, and a
  * third new pipe runs clear 60 m east. Checking the two new pipes by id finds
  * the west crossing only: each id is checked within the scope radius around
- * it, never across the span between scattered ids.
+ * it, never across the span between scattered ids. `involving: true` keeps
+ * only the findings that name one of the ids, not every finding near them.
  *
  * Run locally with `npm run example -- clashes-near-ids`.
  */
@@ -6533,6 +7572,8 @@ export default defineScript({
     const near = checks.clashes(ctx, { ids, types: ["hard", "clearance"] });
     ctx.report("Clashes near the new pipes", near.map((f) => ({ rule: f.rule, elements: f.elementIds })));
     ctx.report("Report near the new pipes", checks.clashReport(ctx, { scope: "all", ids, types: ["hard", "clearance"], detail: "summary" }));
+    // Near is not naming: `involving: true` keeps only findings that name one of the ids.
+    ctx.report("Clashes the new pipes are in", checks.clashes(ctx, { ids, involving: true, types: ["hard", "clearance"] }).map((f) => f.elementIds));
     ctx.report("Whole model", checks.clashReport(ctx, { scope: "all", types: ["hard", "clearance"], detail: "summary" }));
     if (ctx.decisions.storybook({ limit: 1 }).strictProvenance) {
       ctx.note({ publicNote: "Drew test pipes and checked only the clashes near the new ones." });
@@ -6578,14 +7619,14 @@ export default defineScript({
     for (let i = 0; i < 4; i++) {
       const y = 6 + 12 * i;
       building.beam(ctx, {
-        id: `pr-dt-${i + 1}`, level, from: p(0, y), to: p(RAMP_FT, y), width: ft(12), depth: inch(30),
+        id: `pr-dt-${i + 1}`, level, from: p(0, y), to: p(RAMP_FT, y), section: "12DT30",
         startOffset: ft(0), endOffset: ft(RISE_FT), mark: `DT-R${i + 1}`,
       });
     }
     // Spandrels along both edges follow the same slope, 3 ft above the tees' tops.
-    for (const [side, y] of [["S", -0.33], ["N", 48.33]] as const) {
+    for (const [side, y] of [["S", -1 / 3], ["N", 48 + 1 / 3]] as const) {
       building.beam(ctx, {
-        id: `pr-spandrel-${side}`, level, from: p(0, y), to: p(RAMP_FT, y), width: inch(8), depth: ft(5),
+        id: `pr-spandrel-${side}`, level, from: p(0, y), to: p(RAMP_FT, y), section: "SP60/8",
         startOffset: ft(3), endOffset: ft(3 + RISE_FT), mark: `SP-${side}`,
       });
     }
@@ -6673,6 +7714,108 @@ export default defineScript({
       ctx.note({ publicNote: "Checked the stair arrival before and after extending the opening, then restored the flush edge." });
     }
     ctx.label("Check a stair against its upper slab and repair a 500 mm gap");
+  },
+});
+```
+
+## Stairs, guards and a parking garage against IBC limits
+
+A three-tier precast parking deck with a U-stair tower. Reports risers, guards, clear height and tier openness against IBC 2021, then sets a 98 in clear height for the project and checks again.
+
+Run it: `npm run example -- building-code-review`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/building-code-review.ts`](../../packages/bim-script/examples/building-code-review.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Check a small open parking garage and its stair tower against the building code
+ * (IBC 2021 1011 stairs, 1015 guards, 406 parking garages): every result is a fail,
+ * a pass with its measurement, or unverified when the model lacks what the check needs.
+ * Then the project raises the garage clear height to 8'-2" for a van-accessible route
+ * (ADA 2010 502.5) with checks.configureRules, and the same check reads the new limit.
+ * Run locally with `npm run example -- building-code-review`.
+ */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+const { ft } = units;
+const inch = units.in;
+// Plan in feet, clear of anything else in the model.
+const at = (x: number, y: number) => ({ x: ft(1000 + x), y: ft(1000 + y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+type Xy = readonly [number, number];
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Check a parking garage and its stairs against IBC 2021 1011, 1015 and 406");
+    ctx.note({ publicNote: "Add a sample garage and stairs to compare measured geometry with IBC 2021 limits. Set the project garage clearance to 98 in for the example van route." });
+    const p1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const p2 = building.level(ctx, { name: "Garage P2", elevation: ft(10) });
+    const p3 = building.level(ctx, { name: "Garage P3", elevation: ft(20) });
+    const ids: string[] = [];
+    const keep = (id: string) => (ids.push(id), id);
+
+    // Three 60 ft x 40 ft decks. "parking" in the mark and use makes each a vehicle area.
+    const deck = (level: string, mark: string) => keep(building.floor(ctx, { level, points: rect(0, 0, 60, 40), thickness: inch(10), mark, occupancy: "parking_garage" }));
+    deck(p1, "PARKING DECK P1");
+    deck(p2, "PARKING DECK P2");
+    deck(p3, "PARKING ROOF P3");
+    // Inverted tees under P2: 28 in deep leaves 7'-8"; 40 in deep leaves 6'-8".
+    building.beam(ctx, { level: p2, from: at(20, 0), to: at(20, 40), width: inch(24), depth: inch(28), mark: "IT-1" });
+    building.beam(ctx, { level: p2, from: at(40, 0), to: at(40, 40), width: inch(24), depth: inch(40), mark: "IT-2" });
+
+    const wall = (level: string, from: Xy, to: Xy, height: number) =>
+      building.wall(ctx, { level, from: at(from[0], from[1]), to: at(to[0], to[1]), thickness: inch(8), height: inch(height) });
+    // Tier P1 is half below grade: full-height retaining walls east and west, 6'-4" walls north and south.
+    wall(p1, [0, 0], [0, 40], 110);
+    wall(p1, [60, 0], [60, 40], 110);
+    wall(p1, [0, 0], [60, 0], 76);
+    wall(p1, [0, 40], [60, 40], 76);
+    // Tier P2: 42 in spandrels all round.
+    const ring: readonly (readonly [Xy, Xy])[] = [[[0, 0], [60, 0]], [[60, 0], [60, 40]], [[60, 40], [0, 40]], [[0, 40], [0, 0]]];
+    for (const [a, b] of ring) wall(p2, a, b, 42);
+    // Roof P3: 42 in east and west, a 2'-0" parapet north, nothing modelled south.
+    wall(p3, [0, 0], [0, 40], 42);
+    wall(p3, [60, 0], [60, 40], 42);
+    wall(p3, [0, 40], [60, 40], 24);
+
+    // Stair tower against the east side: floors with an opening over the flights, and walls round it up to its roof.
+    // The floors stop at the walls' outer faces (8 in walls on lines 1 ft, 13 ft and 77.5 ft).
+    const tower = rect(60, 0.67, 77.83, 13.33);
+    keep(building.floor(ctx, { level: p1, points: tower, thickness: inch(8), mark: "STAIR 1 FLOOR" }));
+    for (const level of [p2, p3]) {
+      keep(building.floor(ctx, { level, points: tower, holes: [rect(64, 1.5, 77, 12)], thickness: inch(8), mark: "STAIR 1 FLOOR" }));
+    }
+    const towerWalls: readonly (readonly [Xy, Xy])[] = [[[60, 1], [77.83, 1]], [[77.5, 1], [77.5, 13]], [[77.83, 13], [60, 13]]];
+    for (const [a, b] of towerWalls) {
+      building.wall(ctx, { level: p1, from: at(a[0], a[1]), to: at(b[0], b[1]), thickness: inch(8), topLevel: p3, topOffset: ft(8) });
+    }
+    // U stairs, 5 ft wide with 11 in treads. P1 to P2: 18 risers of 6.67 in. P2 to P3: 16 risers of 7.5 in.
+    const stair = (level: string, topLevel: string, risers: number) => keep(building.stair(ctx, {
+      level, topLevel, risers, flight1Risers: risers / 2, form: "u_shape", turn: "left", width: ft(5),
+      from: at(64, 4), to: at(64 + ((risers / 2 - 1) * 11) / 12, 4),
+    }));
+    stair(p1, p2, 18);
+    stair(p2, p3, 16);
+
+    const review = () => checks.buildingCode(ctx, { ids, status: ["fail", "unverified"] });
+    const brief = (r: ReturnType<typeof review>) => ({
+      summary: r.summary,
+      items: r.items.map((i) => `${i.status.toUpperCase()} ${i.section} ${i.subject}: ${i.message}`),
+    });
+    const before = review();
+    ctx.report("Building code, as the IBC 2021 limits stand", brief(before));
+    ctx.report("Openness of each garage tier", checks.buildingCode(ctx, { ids, rules: ["architecture.garage_openness"] }).items
+      .map((i) => ({ tier: i.subject, status: i.status, ...i.values })));
+
+    // The project's van-accessible route needs 98 in (8'-2"): a project setting, kept with the model.
+    checks.configureRules(ctx, {
+      rules: { "architecture.garage_clear_height": { params: { min_clear_height_in: 98 } } },
+      note: "Van-accessible parking route: 98 in vertical clearance (ADA 2010 502.5)",
+    });
+    const after = checks.buildingCode(ctx, { ids, rules: ["architecture.garage_clear_height"] });
+    ctx.report("Garage clear height with the project's 98 in limit", after.items.map((i) => ({ deck: i.elementIds[0], status: i.status, measured_in: i.measured, required_in: i.required })));
   },
 });
 ```

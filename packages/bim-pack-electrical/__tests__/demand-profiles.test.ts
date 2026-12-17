@@ -1010,7 +1010,9 @@ describe("area served by a panel", () => {
     const board = new ElectricalLoadEngine(necElectricalRules("2023")).report(b.head, "mdp")!;
     const limit = next.capacity.limits.find((l) => l.kind === "upstream")!;
     expect(limit.amps - next.capacity.loadA).toBeCloseTo(board.capacity.headroomA!, 6);
-    expect(read(b, "electrical.check", { method: "dwelling_optional", facts: { floor_area: 50 } })).toMatchObject({ refused: expect.stringContaining("one served area") });
+    // The whole model has several boards: one floor_area can't serve them all. Scoped to H1 alone, it can.
+    expect(read(b, "electrical.check", { panel: undefined, method: "dwelling_optional", facts: { floor_area: 50 } })).toMatchObject({ refused: expect.stringContaining("one served area") });
+    expect(read(b, "electrical.check", { method: "dwelling_optional", facts: { floor_area: 50 } })).toMatchObject({ scope: { panel: "H1", nodes: ["H1"] } });
   });
 });
 

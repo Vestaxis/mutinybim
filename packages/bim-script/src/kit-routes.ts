@@ -16,11 +16,13 @@ import {
   sub3,
   unitSystemOf,
   reviewRouteSelection,
+  routeFittingSlotsFor,
   type BranchCollection,
   type Command,
   type ConduitType,
   type ElementId,
   type FittingFamily,
+  type FittingSlot,
   type LegalRunAngles,
   type PipeMaterial,
   type RunAngleConstraintsInput,
@@ -300,7 +302,7 @@ export interface TrimExtendRunsOptions {
   readonly by?: Measure;
   /** `axis`: trim back to this takeoff (tee, wye, tap) hosted on the run. */
   readonly toFitting?: string;
-  /** `axis` with `toFitting`: `elbow` (the takeoff becomes an elbow), `cap` (keep it, plug the run just past it), or `auto` (default: an elbow where one fits, else the cap). */
+  /** `axis` with `toFitting`: `elbow` (the takeoff becomes an elbow, with a reducer on a smaller branch), `cap` (keep it, plug the run just past it), or `auto` (default: an elbow where one fits; for a smaller branch only on drainage and vent systems; else the cap). */
   readonly closeWith?: "auto" | "elbow" | "cap";
   readonly id?: string;
 }
@@ -313,7 +315,14 @@ export interface ResizeRunsOptions {
   /** The straight pieces that take the new size (a run's `segment(n)` ids). */
   readonly segments: readonly string[];
   readonly size: RunSize;
-  /** With one segment: only the stretch between these distances from its start. */
+  /**
+   * With one segment: only the stretch between these distances from its start.
+   * Taps and wyes on the segment stay where they are, each on the piece that
+   * holds it. An end that lands on a tap (within its end clearance) moves just
+   * clear of it so the tap stays on the larger main: past the tap when the new
+   * size is smaller, over it when larger. The preview reports
+   * "stretch end moved off a tap" with where it went.
+   */
   readonly from?: Measure;
   readonly to?: Measure;
   /** The transition placed where a neighbour keeps its size; absent: the system's default. */
@@ -420,6 +429,19 @@ export const routes = {
    */
   fittingTypes(ctx: ScriptContext, filter: { readonly domain?: RunDomain; readonly service?: "water" | "drainage" | "vent" | "gas" } = {}): readonly FittingFamily[] {
     return onWorking(ctx, "routes.fittingTypes", () => fittingFamilies().filter((f) => (!filter.domain || f.domain === filter.domain) && (!filter.service || (f.pipe?.services ?? []).includes(filter.service))));
+  },
+  /**
+   * The `fittings` slots a route of `domain` on a system of `systemKind` fills,
+   * so a script names one the kernel will use (#1253): duct and conduit turns
+   * fill `elbow_round` / `elbow_rect` / `elbow_oval`; pressure pipe
+   * `pipe_elbow_90` / `pipe_elbow_45`; a gravity drain chooses each turn by
+   * which way the flow changes direction (`drain_turn_vh` is a vertical drop
+   * turning level, the turn under a floor outlet). `route_run` refuses a slot
+   * not listed here; on a drain `pipe_elbow_90` and `pipe_elbow_45` still name
+   * one family for every turn it is made for.
+   */
+  fittingSlots(ctx: ScriptContext, spec: { readonly domain: RunDomain; readonly systemKind: string }): readonly FittingSlot[] {
+    return onWorking(ctx, "routes.fittingSlots", () => routeFittingSlotsFor(spec.domain, spec.systemKind as Parameters<typeof routeFittingSlotsFor>[1]));
   },
   /**
    * The fittings hosted on a straight piece (branch tees and wyes, valves,
@@ -568,8 +590,10 @@ export const routes = {
    * - `mode: "axis"` trims or extends `primaryId` along its own axis: the only trim a vertical run (riser, stack) takes.
    *   Give one of `toHeight`, `by` or `toFitting`. The moved end is open or capped (a cap moves with it).
    *   `toFitting` trims back to a takeoff hosted on the run, e.g. a capped dead leg below a vent's header tee:
-   *   the leg and its cap go and the tee becomes an elbow, or (`closeWith: "cap"`, or when no elbow fits)
-   *   the tee stays and the run is capped just past it.
+   *   the leg and its cap go and the tee becomes an elbow. A smaller branch gets an elbow at the run's size
+   *   and a reducer on the branch just past it (or one reducing elbow from the library), in the same undo step:
+   *   always with `closeWith: "elbow"`, and with `auto` on drainage and vent systems. With `closeWith: "cap"`
+   *   (or `auto` elsewhere, or when no elbow fits) the tee stays and the run is capped just past it.
    */
   trimExtend(ctx: ScriptContext, opts: TrimExtendRunsOptions): void {
     assertKnownOptions(opts, TRIM_EXTEND_OPTIONS, "routes.trimExtend");
