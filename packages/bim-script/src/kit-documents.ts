@@ -49,6 +49,12 @@ import {
   detailComponents,
   detailsLinkedToElement,
   diagramKinds,
+  designOptionSelectedIds,
+  designOptionPairSheetCommands,
+  layoutDesignOptionPair,
+  measureDesignOption,
+  type DesignOptionBrief,
+  type DesignOptionEvidence,
   elementCoordinationTrace,
   elementsAabb,
   elementsLinkedToDetail,
@@ -81,9 +87,11 @@ import {
   prepareQuestionExchangePacket,
   prepareQuestionExchangeResponse,
   polygonBounds,
+  preparePublicationReview,
   projectIssueVariant,
   resolveUnderlayFrame,
   resolveViewProps,
+  reviewSourceIntake,
   type HideDrafting,
   reviewAudienceDates,
   reviewQuestionExchangeReply,
@@ -147,6 +155,8 @@ import {
   type ProfileSeries,
   type ProfileStructureMarker,
   type ProfileViewSpec,
+  type PublicationClaim,
+  type PublicationDraft,
   type QuestionExchangePacket,
   type QuestionExchangeReplyInput,
   type QuestionExchangeResponse,
@@ -162,6 +172,8 @@ import {
   type SheetTableGraphics,
   type SheetTableHeaderFill,
   type SheetTableTitleAlign,
+  type SourceIntakeInput,
+  type SourceIntakeReview,
   type StoredDiagramKind,
   type TagStylePreset,
   type TitleBlockDefinition,
@@ -192,6 +204,9 @@ import {
   type ViewportTitle,
   type VisualStyle,
   type DocumentEvidenceAnchor,
+  type DesignFactKey,
+  type DesignFactPin,
+  savedDesignFactEvidence,
   type IssuedArtifactType,
   type PartyPrivateNote,
   type RecordLink,
@@ -254,6 +269,7 @@ import {
   type FormatStandardNoteOptions,
 } from "./standard-notes";
 import { drafting, type DetailViewSpec } from "./kit-drafting";
+import { resolveSheetElement } from "./sheet-reference";
 import { onCompleteWorking, onUneditedInput, onWorking, onWorkingWithTouched, sliceOf } from "./working";
 import { clarificationEvidenceReview, type ClarificationEvidenceReview, type ClarificationEvidenceReviewSpec } from "./clarification-evidence";
 import { openingReviewSchedule, planOpeningReview, type OpeningReviewSchedule, type OpeningReviewSpec } from "./opening-review";
@@ -895,7 +911,7 @@ export interface ProfileViewInputSpec {
 /** A saved 3D view with optional camera (`fovDeg`, `lookFrom`, `eye`/`target`), projection, and 3D crop box. */
 export interface View3dSpec extends Camera3dSpec {
   readonly name: string;
-  /** Fit the 3D crop box to these element ids, grown out to nearby levels and grid lines. */
+  /** Fit the 3D crop box to these element ids, grown out to nearby levels and grid lines. The camera (`lookFrom`, default south-west) aims at the fitted box. */
   readonly fitElements?: readonly string[];
   /** Fit the 3D crop box to this typed 3D region. */
   readonly fitRegion?: { readonly min: Point3Spec; readonly max: Point3Spec };
@@ -2205,19 +2221,6 @@ export interface ViewSettingsReport {
 /** One standard general-notes set (`documents.listStandardNoteSets`). */
 export type StandardNoteSetSummary = ReturnType<typeof listStandardNoteSets>[number];
 
-function resolveSheetElement(model: ModelState, sheetRef: string): Extract<ModelState["elements"][string], { kind: "sheet" }> {
-  const trimmed = sheetRef.trim();
-  const direct = model.elements[trimmed];
-  if (direct && direct.kind === "sheet" && !direct.deleted) return direct;
-  const lower = trimmed.toLowerCase();
-  for (const el of Object.values(model.elements)) {
-    if (el.kind === "sheet" && !el.deleted && (el.number.toLowerCase() === lower || el.title.toLowerCase() === lower)) {
-      return el;
-    }
-  }
-  throw new ScriptRunError(`Sheet "${sheetRef}" was not found.`);
-}
-
 export interface ExportModelSpec {
   /** Registered export format id: `"glb"` (glTF 2.0 binary, default), `"obj"` (Wavefront OBJ), `"stl"` (Binary STL), `"ifc"`, `"dwg"` (AutoCAD DWG), `"dxf"` (AutoCAD DXF), or `"<pack>.<name>"`. */
   readonly format?: string;
@@ -2340,9 +2343,42 @@ export interface UnderlaySummary {
   readonly externalDrawingCount?: number;
 }
 
+/** Proposed source-reviewed metadata and an optional fresh native publication draft. */
+export interface PublicationMetadataInput {
+  readonly claims: readonly PublicationClaim[];
+  readonly draft?: PublicationDraft;
+}
+
+export type PublicationMetadataReview = ReturnType<typeof preparePublicationReview>["report"];
+
+function publicationReview(ctx: ScriptContext, input: PublicationMetadataInput) {
+  const slice = sliceOf(ctx);
+  if (!slice || (!slice.complete && !slice.reads.kinds?.includes("organization"))) {
+    throw new ScriptRunError('Read the "organization" kind to review existing publication evidence.');
+  }
+  return onWorking(ctx, "documents.previewPublicationMetadata", (model) => preparePublicationReview(model, input));
+}
+
 export type { ComponentCatalog, ComponentRatingQuery, ComponentRatingReview, PinnedComponentCatalog } from "@permitzip/bim-kernel";
 
 export const documents = {
+  /** Measure the drawn plan outlines named in a typed brief on this script's authorized slice. */
+  measureDesignOption(ctx: ScriptContext, brief: DesignOptionBrief): DesignOptionEvidence {
+    const records = Object.fromEntries(designOptionSelectedIds(brief).map((id) => [id, ctx.model.find(id)]));
+    return measureDesignOption(brief, records);
+  },
+  /** Stage a same-scale comparison sheet from two supplied reports and their brief. */
+  drawDesignOptionPair(ctx: ScriptContext, input: { readonly brief: DesignOptionBrief; readonly base: DesignOptionEvidence;
+    readonly left: DesignOptionEvidence; readonly right: DesignOptionEvidence; readonly titles: readonly [string, string]; readonly number: string }): string | null {
+    const layout = layoutDesignOptionPair(input.brief, input.base, input.left, input.right);
+    if (layout.status !== "laid_out") {
+      ctx.report("Design comparison not drawn", layout.reason);
+      return null;
+    }
+    const sheetId = ctx.id("design-option-pair");
+    for (const step of designOptionPairSheetCommands(layout, { sheetId, titles: input.titles, number: input.number })) ctx.edit(step);
+    return sheetId;
+  },
   /**
    * Preview exact-audience dates without changing the model or sending anything.
    * Business-day rules need explicit weekends, holidays and coverage. Missing
@@ -2357,6 +2393,26 @@ export const documents = {
     return onWorking(ctx, "documents.issueVariantPlan", (model) => projectIssueVariant(model, selection).plan);
   },
 
+  /** Preview a sourced registry and the values permitted on a fresh draft, without saving anything. */
+  previewPublicationMetadata(ctx: ScriptContext, input: PublicationMetadataInput): PublicationMetadataReview {
+    return publicationReview(ctx, input).report;
+  },
+  /** Stage registry evidence and an optional new draft for ordinary model approval. Never updates an issued set. */
+  stagePublicationMetadata(ctx: ScriptContext, input: PublicationMetadataInput, digest: string): { readonly draftId?: string } {
+    const prepared = publicationReview(ctx, input);
+    if (prepared.report.digest !== digest) throw new ScriptRunError("Review the current publication metadata again and use its exact digest.");
+    const draft = prepared.report.draft;
+    ctx.edit({ type: "set_project_publication", claims: [...prepared.claims], reviewDigest: digest,
+      expectedRevision: prepared.report.baseRevision,
+      ...(draft ? { draft: { number: draft.number, name: draft.name } } : {}),
+    });
+    if (!draft) return {};
+    const draftId = ctx.id("publication-draft");
+    ctx.edit({ type: "create_sheet", sheetId: draftId, number: draft.number, name: draft.name, discipline: "general",
+      fields: { ...draft.fields, issue_purpose: "DRAFT / NOT ISSUED" },
+    });
+    return { draftId };
+  },
   /** Uses the existing draft sheet fields; never sets names, approvals or seal statements. */
   bindReviewedTitleBlock(ctx: ScriptContext, sheetId: string, profile: ReviewedTitleProfile): void {
     ctx.model.get(sheetId);
@@ -2397,6 +2453,10 @@ export const documents = {
     });
   },
 
+  /** Review declared mount witnesses and copy/link alias conflicts without reading or changing source files. */
+  reviewSourceIntake(input: SourceIntakeInput): SourceIntakeReview {
+    return reviewSourceIntake(input);
+  },
   ...projectTemplates,
   /** Preview supplied observations. Only the local host inspects and stages exact files. */
   reviewAudienceIssue(audience: IssueAudience, rules: readonly AudienceRule[], included: readonly AudienceEvidence[]) {
@@ -2433,6 +2493,15 @@ export const documents = {
   /** Show the declared checklist, not a permission to issue. Scripts cannot supply verified approvals. */
   deliverableMatrix(ctx: ScriptContext, template: DeliverableTemplate, evidence: DeliverableEvidence = {}): DeliverableMatrix {
     return onWorking(ctx, "documents.deliverableMatrix", (model) => buildDeliverableMatrix(model, template, evidence));
+  },
+  /** Read public evidence pins for one fact from the saved model. This does not select or approve a baseline. */
+  designFactEvidence(ctx: ScriptContext, fact: DesignFactKey): readonly DesignFactPin[] {
+    const slice = sliceOf(ctx);
+    // Check declared scope. A list of IDs may cover a small snapshot by coincidence.
+    if (!slice || !sliceHoldsAll({ reads: slice.reads }, "determination")) {
+      throw new ScriptReadError('Include "determination" in reads.kinds to read the saved facts.');
+    }
+    return savedDesignFactEvidence(sliceAsModel(slice), fact);
   },
 
   /** Explain what blocks each phase, without changing, issuing or sharing a model. */
@@ -2661,11 +2730,14 @@ export const documents = {
   /** A saved 3D view with its 3D crop box, projection, and camera (`lookFrom` preset or explicit `eye`/`target`, `fovDeg` 5–120°, `orthoHeight`). Returns the view's id. */
   view3d(ctx: ScriptContext, spec: View3dSpec): string {
     const viewId = spec.id ?? ctx.id("view3d");
-    const hasCamera = spec.lookFrom !== undefined || spec.eye !== undefined || spec.target !== undefined || spec.up !== undefined || spec.fovDeg !== undefined || spec.orthoHeight !== undefined;
+    // An explicit eye, target, up or height places the camera here; otherwise the kernel aims it
+    // at the crop box it fits (the script's slice may lack the levels and grid lines the fit grows to).
+    const placesCamera = spec.eye !== undefined || spec.target !== undefined || spec.up !== undefined || spec.orthoHeight !== undefined;
+    if (spec.fovDeg !== undefined) validFovDeg(spec.fovDeg);
     const resolved = onWorking(ctx, "documents.view3d", (model) => {
       const { box, cropBox, fit } = cropBoxForCreate(model, spec);
       const base = spec.lookFrom ? cameraLookingFrom(box, spec.lookFrom) : defaultCamera(box);
-      const camera = hasCamera ? cameraFromSpec(base, spec) : undefined;
+      const camera = placesCamera ? cameraFromSpec(base, spec) : undefined;
       return { cropBox, fit, camera };
     });
     ctx.edit({
@@ -2673,6 +2745,8 @@ export const documents = {
       viewId,
       name: spec.name,
       ...(resolved.camera ? { camera: resolved.camera } : {}),
+      ...(!resolved.camera && spec.lookFrom ? { lookFrom: spec.lookFrom } : {}),
+      ...(!resolved.camera && spec.fovDeg !== undefined ? { fovDeg: spec.fovDeg } : {}),
       ...(spec.projection ? { projection: spec.projection } : {}),
       ...(resolved.cropBox ? { cropBox: resolved.cropBox } : {}),
       ...(resolved.fit ? { fit: resolved.fit } : {}),
@@ -4568,7 +4642,7 @@ export const documents = {
     at: { readonly x: Measure; readonly y: Measure },
     opts: KeynoteListOptions,
   ): string {
-    const sheetId = onWorking(ctx, "documents.keynoteList", (m) => resolveSheetElement(m, sheetRef).id);
+    const sheetId = onWorking(ctx, "documents.keynoteList", (m) => resolveSheetElement(ctx, m, sheetRef).id);
     const itemId = opts.id ?? ctx.id("keynotes");
     const title = opts.title ?? "PLAN REFERENCE NOTES (KEYNOTES)";
     ctx.edit({
@@ -4756,7 +4830,7 @@ export const documents = {
     at: { readonly x: Measure; readonly y: Measure },
     opts: PlaceSpecSheetOptions,
   ): string {
-    const sheetId = onWorking(ctx, "documents.placeSpecSheet", (m) => resolveSheetElement(m, sheetRef).id);
+    const sheetId = onWorking(ctx, "documents.placeSpecSheet", (m) => resolveSheetElement(ctx, m, sheetRef).id);
     const itemId = opts.id ?? ctx.id("spec-sheet");
     const columns = opts.columns ?? 3;
     ctx.edit({
@@ -4793,7 +4867,7 @@ export const documents = {
     at: { readonly x: Measure; readonly y: Measure },
     opts: PlaceLegendOptions = {},
   ): string {
-    const sheetId = onWorking(ctx, "documents.placeLegend", (m) => resolveSheetElement(m, sheetRef).id);
+    const sheetId = onWorking(ctx, "documents.placeLegend", (m) => resolveSheetElement(ctx, m, sheetRef).id);
     const itemId = opts.id ?? ctx.id(opts.discipline ? `legend-${opts.discipline}` : "legend");
     const defaultTitle = opts.discipline ? `${opts.discipline.toUpperCase()} LEGEND` : "MODEL LEGEND";
     const title = opts.title ?? defaultTitle;
@@ -4887,7 +4961,7 @@ export const documents = {
     at: { readonly x: Measure; readonly y: Measure },
     opts: PlaceCalcBlockOptions = {},
   ): string {
-    const sheetId = onWorking(ctx, "documents.placeCalcBlock", (m) => resolveSheetElement(m, sheetRef).id);
+    const sheetId = onWorking(ctx, "documents.placeCalcBlock", (m) => resolveSheetElement(ctx, m, sheetRef).id);
     const itemId = opts.id ?? ctx.id(`calc-${templateId}`);
     const mergedOptions: Record<string, string | number | boolean> = {
       ...((opts.options ?? {}) as Record<string, string | number | boolean>),
@@ -4953,7 +5027,7 @@ export const documents = {
     box: { readonly x: Measure; readonly y: Measure; readonly width: Measure; readonly height: Measure },
     options?: { readonly id?: string; readonly title?: string; readonly params?: Readonly<Record<string, string | number | boolean>> },
   ): string {
-    const sheetId = onWorking(ctx, "documents.placeChart", (m) => resolveSheetElement(m, sheet).id);
+    const sheetId = onWorking(ctx, "documents.placeChart", (m) => resolveSheetElement(ctx, m, sheet).id);
     const x = measureIn(box.x, "mm");
     const y = measureIn(box.y, "mm");
     const w = measureIn(box.width, "mm");
@@ -4993,7 +5067,7 @@ export const documents = {
    */
   inspectSheetLayout(ctx: ScriptContext, sheetRef: string): SheetLayoutInspection {
     return onWorking(ctx, "documents.inspectSheetLayout", (model) => {
-      const sheet = resolveSheetElement(model, sheetRef);
+      const sheet = resolveSheetElement(ctx, model, sheetRef);
       const scene = buildSheetSceneFor(model, sheet.id, { projectName: "" });
       const r2 = (n: number) => Math.round(n * 100) / 100;
       const items: SheetLayoutItemBox[] = [];
@@ -5130,29 +5204,20 @@ export const documents = {
     sheetRef: string,
     opts: {
       readonly label?: string;
+      /** Paper millimetres from the image's top-left corner, not model millimetres. */
       readonly regionMm?: RenderBox;
       readonly includeMarkups?: boolean;
       readonly includeResolvedMarkups?: boolean;
       readonly monochromeSheet?: boolean;
       readonly highlightIds?: readonly string[];
+      /** Saved 3D views: draw linked models (the architect's IFC) as halftone context. Default true. */
+      readonly linkedModels?: boolean;
       readonly dpi?: number;
       readonly maxPx?: number;
     } = {},
   ): ScriptRenderRequest {
     const req = onWorking(ctx, "documents.renderSheet", (model): ScriptRenderRequest => {
-      const trimmed = sheetRef.trim();
-      const direct = model.elements[trimmed];
-      let sheet = direct && direct.kind === "sheet" && !direct.deleted ? direct : undefined;
-      if (!sheet) {
-        const lower = trimmed.toLowerCase();
-        for (const el of Object.values(model.elements)) {
-          if (el.kind === "sheet" && !el.deleted && (el.number.toLowerCase() === lower || el.title.toLowerCase() === lower)) {
-            sheet = el;
-            break;
-          }
-        }
-      }
-      if (!sheet) throw new ScriptRunError(`Sheet "${sheetRef}" was not found.`);
+      const sheet = resolveSheetElement(ctx, model, sheetRef);
       return {
         kind: "sheet",
         targetId: sheet.id,
@@ -5162,6 +5227,7 @@ export const documents = {
         ...(opts.includeResolvedMarkups ? { includeResolvedMarkups: true } : {}),
         ...(opts.monochromeSheet !== undefined ? { monochromeSheet: opts.monochromeSheet } : {}),
         ...(opts.highlightIds && opts.highlightIds.length > 0 ? { highlightIds: [...opts.highlightIds] } : {}),
+        ...(opts.linkedModels === false ? { linkedModels: false } : {}),
         ...(opts.dpi !== undefined ? { dpi: opts.dpi } : {}),
         ...(opts.maxPx !== undefined ? { maxPx: opts.maxPx } : {}),
       };
@@ -5169,17 +5235,24 @@ export const documents = {
     ctx.render(req);
     return req;
   },
-  /** Queues a view PNG image to be rasterized by the host and attached to `bim_run_script`'s answer. */
+  /**
+   * Queues a view PNG image to be rasterized by the host and attached to `bim_run_script`'s answer.
+   * `regionMm` is in PAPER mm of the view's printed frame (not model mm). A saved 3D view prints
+   * from its camera, clipped to its 3D crop box, with linked models as halftone context.
+   */
   renderView(
     ctx: ScriptContext,
     viewRef: string,
     opts: {
       readonly label?: string;
+      /** Paper millimetres from the image's top-left corner, not model millimetres (use `modelRegion` or `around` to crop by the model). */
       readonly regionMm?: RenderBox;
       readonly modelRegion?: RenderBox;
       readonly around?: readonly string[];
       readonly padding?: Measure;
       readonly highlightIds?: readonly string[];
+      /** Saved 3D views: draw linked models (the architect's IFC) as halftone context. Default true. */
+      readonly linkedModels?: boolean;
       readonly dpi?: number;
       readonly maxPx?: number;
     } = {},
@@ -5209,6 +5282,7 @@ export const documents = {
         ...(opts.modelRegion ? { modelRegionMm: renderBox(opts.modelRegion, "modelRegion", true) } : {}),
         ...(opts.around ? { aroundIds: [...opts.around], ...(opts.padding ? { aroundPadMm: mm(opts.padding, "padding") } : {}) } : {}),
         ...(opts.highlightIds && opts.highlightIds.length > 0 ? { highlightIds: [...opts.highlightIds] } : {}),
+        ...(opts.linkedModels === false ? { linkedModels: false } : {}),
         ...(opts.dpi !== undefined ? { dpi: opts.dpi } : {}),
         ...(opts.maxPx !== undefined ? { maxPx: opts.maxPx } : {}),
       };

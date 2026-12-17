@@ -23,6 +23,8 @@ export interface KitExample {
 export const KIT_EXAMPLES_PATH = "packages/bim-script/examples";
 
 const ABOUT: readonly Omit<KitExample, "source">[] = [
+  { name: "check-door-travel", title: "Check the Showcase hinge door", fixture: "showcase",
+    builds: "Reports the first contact bracket for HD-1 from its saved angle to the end of its swing.", topics: ["hinge", "travel", "first contact"] },
   { name: "air-terminal-design-airflow", title: "Air terminal design airflow",
     builds: "Saves a 6x6 ceiling exhaust grille drawn without an airflow parameter, places three on an ERV bath exhaust run, gives each 50 CFM and connects them with mechanical.connectDiffusers, then sizes the run from the 150 CFM the grilles put on it.",
     topics: ["air terminal", "grille", "exhaust grille", "diffuser", "design airflow", "cfm", "mechanical.airflow", "connectDiffusers", "bath exhaust", "ERV", "airflow parameter", "flow propagation", "sizeDucts", "mep.air_terminal"] },
@@ -35,6 +37,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "copy-to-typical-floors", title: "Copy a unit to typical floors",
     builds: "Copies unit 1B's supply trunk, its tapped branch, two diffusers and the bulkhead soffit from Level 1 to Levels 2 and 3 in one edit with building.copyToLevels: ids and marks follow the level token (sa-1b-* to sa-2b-*, 1B-SD-1 to 2B-SD-1), heights stay above each floor, links inside the unit are rewired to the copies and the trunk's start on the shared main comes back as an open end per floor.",
     topics: ["copy to levels", "copyToLevels", "copy_to_levels", "typical floor", "typical floors", "paste aligned", "paste aligned to selected levels", "copy ductwork", "copy to level", "repeat floor", "multi-story", "level token", "open ends", "soffit", "tap", "rewire links"] },
+  {
+    name: "level-area-coverage",
+    title: "Check area by level",
+    builds: "Measures only the supplied native slabs and rooms per level and distinguishes stacked area from planar projection. Missing native inputs stay unreviewed.",
+    topics: ["level area", "mezzanine", "setback", "basement", "floor coverage"],
+  },
   { name: "linked-wall-receptacle", title: "Linked wall receptacle",
     builds: "Locks a duplex to the nearest linked finish face on the first level and reports its IFC GlobalId and station.",
     topics: ["snapToLinkedWall", "linked wall", "IFC wall", "receptacle", "wall hosting"] },
@@ -50,6 +58,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "plumbing-venting-check", title: "Plumbing venting check",
     builds: "Lays out a lavatory with a dry vent, a water closet and a floor drain on a wet-vented 3 in. branch, then runs the plumbing venting rules by name (checks.rules, onlyRules) and reports trap to vent, wet vent, dry vent and air admittance valve findings with their IPC clauses.",
     topics: ["plumbing", "venting", "vent", "trap arm", "trap arm length", "trap to vent", "vent length", "IPC 909", "Table 909.1", "wet vent", "IPC 912", "dry vent", "IPC 905", "air admittance valve", "AAV", "IPC 918", "vent header", "lint", "code check", "onlyRules", "named rules", "checks.rules", "large model"] },
+  { name: "cleanout-equivalents", title: "Cleanout equivalents",
+    builds: "Lays out a water closet, a hand sink and a floor drain on a 4 in. PVC building drain to a sewer manhole, then proposes and places the cleanouts the code asks for (plumbing.proposeCleanouts): the closet and sink have confirmed removable access to the first turn (VPC/IPC 708.1.6, 708.1.5 Exception 1). The 40 ft interval starts at that turn (708.1.4). The floor drain and sewer junction require separate access (708.1.3). The check (cleanout-required-missing) flags exactly the proposed spots and none once they are in. Each cleanout is PVC like its drain and keeps 18 in. clear in front of its plug (708.1.10).",
+    topics: ["cleanout", "cleanouts", "cleanout equivalent", "propose cleanouts", "proposeCleanouts", "cleanout-required-missing", "IPC 708", "708.1.4", "708.1.6", "708.1.5", "708.1.3", "708.1.10", "VPC", "Virginia", "removable trap", "p-trap", "slip joint", "integral trap", "water closet", "change of direction", "40 ft", "sewer junction", "building drain", "manhole", "clearance", "PVC cleanout", "base of stack", "upper end", "code edition"] },
   { name: "precast-parking-bay", title: "Precast parking bay",
     builds: "Draws one bay of a precast parking structure from the precast catalogue: PC24X24 columns on pad footings, an L42/24 exterior beam and an IT42/24 interior girder, three 12DT30 double tees spanning 60 ft on their ledges, and SP72/8 spandrels. Reports concrete cubic yards and tons by member class from the true sections and prices them with a synthetic private estimator's book.",
     topics: ["precast", "prestressed", "double tee", "12DT30", "inverted tee", "L-beam", "spandrel", "parking garage", "parking structure", "precast column", "concrete volume", "cubic yards", "takeoff", "pricing", "cost"] },
@@ -105,6 +116,20 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "One fixed equipment instance and two native room outlines. Compares its footprint, named inlet and service envelope while leaving an unmeasurable clearance explicit.",
     topics: ["technical room", "equipment fit", "service clearance", "space", "variants", "coordination"] },
   {
+    name: "native-space-region-options",
+    title: "Generate options while keeping selected rooms",
+    builds: "Read-only native placement options for the synthetic Showcase Plotter room. Copy a returned option ID and the layout digest to stage that option for normal approval.",
+    fixture: "showcase",
+    topics: ["space layout", "room placement options", "retained space", "preview"],
+  },
+  {
+    name: "guarded-space-redraw",
+    title: "Keep one space while redrawing another",
+    builds: "Checks an out-of-region outline and a permitted redraw on synthetic Showcase sheet G-907. Optionally stages only the permitted redraw.",
+    fixture: "showcase",
+    topics: ["space redraw", "held room", "region guard", "reviewed changes"],
+  },
+  {
     name: "audience-calendar-review",
     title: "Consultant calendar review",
     builds: "Projects only synthetic consultant dates, showing fixed dates, explicit calendar- and business-day offsets, pending events and estimated windows. Run report-only or preview an unissued review sheet.",
@@ -147,6 +172,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["sheets", "title block", "long project name", "text fit", "wrap", "shrink", "overflow", "print proof", "drawing area", "viewport overhang", "issuable"],
   },
   {
+    name: "publication-metadata-review",
+    title: "Source-reviewed publication metadata",
+    builds: "Keeps five synthetic project facts separate, excludes masked and registry-only values from paper, and optionally stages one fresh unissued draft with native title block fields.",
+    topics: ["publication", "project metadata", "address", "contact", "contract", "project code", "title block", "draft", "mask"],
+  },
+  {
     name: "reviewed-title-block",
     title: "Bind reviewed project and contract identifiers",
     builds: "A synthetic native cover and index title block, with separate identifiers and an explicit administrative signature-field exception that never names a signer.",
@@ -169,6 +200,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Check an external author plot",
     builds: "A synthetic receipt review sheet compares an expected A1 plot with supplied measurements of correct and shrunk content, without pretending to render or read a file.",
     topics: ["sheets", "external plot", "PDF", "scale", "title block", "receipt"],
+  },
+  {
+    name: "ifc-interchange-architecture",
+    title: "Native and IFC interchange witness",
+    builds: "One elevated wall with a hosted door and window, an authored shared frame, and explicit sizes and opening metadata for independent IFC readback.",
+    topics: ["IFC4", "interchange", "shared coordinates", "opening geometry", "wall", "door", "window"],
   },
   {
     name: "procurement-only-ledger",
@@ -290,6 +327,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["change order", "cost", "price book", "quantity delta", "owner", "gc", "no price", "5d"],
   },
   {
+    name: "source-intake-review",
+    title: "Source intake and alias review",
+    builds: "Reviews synthetic mount witnesses, ambiguous sources and per-row copy/link destination collisions. Run report-only or preview an unissued review sheet. No source filesystem access.",
+    topics: ["source mount", "relink", "intake", "immutable originals", "alias", "copy", "link", "collision"],
+  },
+  {
     name: "quantity-handoff",
     title: "Quantity handoff with PDF reference evidence",
     builds: "A model wall, a takeoff schedule and count, length and area from a synthetic calibrated PDF page. The length is reviewed and the other measurements stay pending.",
@@ -356,6 +399,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["office", "walls", "rooms", "doors", "windows", "levels", "sheets", "floor plan", "architecture"],
   },
   {
+    name: "design-option-brief",
+    title: "Review a typed native plan brief",
+    builds: "Measures the selected native spaces and retained slab outline on Showcase G-905. Reports required and preferred area outcomes without editing the model.",
+    fixture: "showcase",
+    topics: ["design options", "native branch", "space program", "area brief", "held footprint"],
+  },
+  {
     name: "door-trim",
     title: "Door trim",
     builds: "A door schedule rounds the length of two jambs and a head to whole feet. Read the same estimate for D104 on Showcase sheet A-103.",
@@ -417,6 +467,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["change type", "panelboard", "disconnect", "single line", "equipment"],
   },
   {
+    name: "swap-terminal-neck-size",
+    title: "Swap terminal neck size",
+    builds: "A kitchen exhaust grille E2 with a 4\"x4\" inlet on a 4\"x4\" branch, swapped for the 50 CFM grille whose inlet is 6\"x4\". routes.resize with retypeEnd resizes the branch and changes E2's type in one edit: E2 keeps its place, mark and connection, and no transition is placed.",
+    topics: ["swap grille", "change terminal type", "neck size", "retypeEnd", "resize", "resize branch", "exhaust grille", "ERV", "balance", "transition", "profile_incompatible", "changeType"],
+  },
+  {
     name: "service-runs",
     title: "Service runs",
     builds: "Read the HP-1 feeder's assigned conduit and the unassigned transformer feeder. Preview clearing or restoring the HP-1 coordination span without rewiring the panels.",
@@ -436,6 +492,20 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "On Showcase E-001, prepare and inspect an isolated review wall, delete it in another active group and phase, then undo your own delete. Check the implicit defaults and explicitly authored membership.",
     fixture: "showcase",
     topics: ["undo", "delete", "restore", "active group", "active phase", "wall", "showcase"],
+  },
+  {
+    name: "discard-branch-changes",
+    title: "Discard a branch's changes to some elements",
+    builds: "On a branch of Showcase, delete the E-001 review wall, rename its view and add a level, then discard those changes: the wall comes back with its original id, the view takes Main's name and the new level is removed, in one step. Refused on Main and for ids on neither side.",
+    fixture: "showcase",
+    topics: ["discard changes", "discard branch changes", "revert to main", "reset to main", "restore from main", "throw away changes", "branch", "original ids", "showcase"],
+  },
+  {
+    name: "undo-own-revision",
+    title: "Undo your own saved revision",
+    builds: "On Showcase E-001, save a change (delete the isolated review wall), then undo your own saved revision from a script: the preview restores the wall with its original id and approval lands one undo step. Another person's revision, or one someone changed since, is refused.",
+    fixture: "showcase",
+    topics: ["undo", "undo my change", "revert", "roll back", "take back", "saved revision", "history", "restore", "original ids", "branch", "showcase"],
   },
   {
     name: "mechanical-details",
@@ -505,11 +575,29 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["plumbing", "typical unit", "load template", "bath group", "bathroom group", "load point", "soil stack", "stack", "sanitary", "dfu", "water closet", "minimum drain size", "waste connection", "size system", "slope"],
   },
   {
+    name: "vent-header-stacks",
+    title: "Vent header joining three stacks",
+    builds: "Three bath stacks whose stack vents join one vent header to a single roof terminal, and plumbing.sizeSystem's vent proposal: each stack vent sized by Table 906.1 on its stack's DFU at the base and its developed length to the open air (906.1), the header on the sum of the stacks and the length from the base of the most distant stack (904.5), each pipe naming its ventKind.",
+    topics: ["plumbing", "vent", "vent sizing", "stack vent", "vent stack", "vent header", "header", "904.5", "906.1", "906.2", "table 906.1", "developed length", "dfu", "stack", "size system"],
+  },
+  {
     name: "export-3d-object",
     // Spelled as its name, so the reference index lists the name alone and keeps its size budget.
     title: "Export 3D object",
     builds: "Air handler in a room with fine GLB/OBJ exports (isolated unit + room).",
     topics: ["export", "export 3d", "3d export", "exportmodel", "3d", "glb", "gltf", "obj", "stl", "sketchup", "blender", "rhino", "cad", "mesh", "part"],
+  },
+  {
+    name: "equipment-assembly",
+    title: "Editable supply cabinet",
+    builds: "Build a cabinet with two sizes, a filter, fan curve, supply and inlet ports and an internal flow path. Open the result in the part editor.",
+    topics: ["part editor", "internal flow", "equipment assembly", "fan curve", "sizes", "section links"],
+  },
+  {
+    name: "angled-connectors",
+    title: "Angled air and power connectors",
+    builds: "Place a synthetic cylinder with an angled duct opening that follows its diameter. Set the opening’s width axis and link motor voltage and horsepower to parameters.",
+    topics: ["radial connector", "angled connector", "widthAxis", "power connector", "motor horsepower", "connectorAt", "parametric part"],
   },
   {
     name: "native-equipment-interface",
@@ -560,10 +648,23 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["wall", "floor", "slab", "wall base", "junctions", "surface binding", "coordination", "clearance", "offset"],
   },
   {
+    name: "insulation-fit",
+    title: "Roof insulation fit and penetration",
+    builds: "Check two explicit Showcase A-201 proxies for solid overlap, an intended air gap and a contact mismatch without changing the model.",
+    fixture: "showcase",
+    topics: ["insulation fit example", "roof insulation example", "insulation", "lining", "air gap", "penetration"],
+  },
+  {
     name: "wall-top-slab-clearance",
     title: "Wall head below a named slab",
     builds: "Lowers a slab until the wall top cannot follow, checks the 120 mm difference from its intended height, then restores the slab with the designed 20 mm clearance.",
     topics: ["wall", "wall top", "structure above", "slab underside", "junctions", "clearance", "offset"],
+  },
+  {
+    name: "rafter-insulation",
+    title: "Insulate one rafter bay",
+    builds: "Places a 600 × 2000 mm field between two parallel rafters. Its 160 mm thickness perpendicular to the roof gives 0.192 m³. Set resize to change it to 120 mm.",
+    topics: ["rafter insulation", "roof insulation", "batt insulation", "rafter bay", "parallel rafters"],
   },
   {
     name: "precast-bearing-check",
@@ -576,6 +677,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Check clashes near new pipes",
     builds: "Draws a pipe across an existing one, a clear pipe 60 m away and an unrelated crossing between them. `checks.clashes({ ids })` at the default scope finds the crossing near the new pipes only.",
     topics: ["clash", "clashes", "ids", "near", "scope", "new work", "pipe", "coordination", "clash report"],
+  },
+  {
+    name: "pipe-iso-in-context",
+    title: "Pipe iso in the context of the building",
+    builds: "Fits a saved 3D view to three cold-water pipes (`fitElements`), looks from the south-east and renders it: the camera aims at the fitted box, the picture clips to it, and linked architectural IFC draws as halftone context. Pipes in the next bay and on the floor above stay out. `regionMm` on a render is paper mm, not model mm.",
+    topics: ["3d view", "iso", "isometric", "pipe iso", "coordination", "fit elements", "zoom to pipes", "linked IFC walls", "crop box", "render view", "linked model", "ifc", "context", "construction documents", "paper mm"],
   },
   {
     name: "parking-ramp",
