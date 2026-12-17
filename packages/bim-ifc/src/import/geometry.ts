@@ -5,7 +5,7 @@ import { closedMesh, mergeCoplanar, type MeshFace } from "./mesh-faces";
 import { notchedPrismFromFaces, type NotchedPrismFace } from "./notched-prism";
 import { trimmedBox } from "./box-trims";
 import { cappedPrism, clipFootCut, clipTopCut, withFootCut, withTopCut } from "./top-cuts";
-import { readFacetedBrep, readPolygonalFaceSet, readShellBasedSurfaceModel, readTriangulatedFaceSet } from "./mesh-geometry";
+import { readFacetedBrep, readPolygonalFaceSet, readShellBasedSurfaceModel, readTriangulatedFaceSet, shellPoint } from "./mesh-geometry";
 import { resolveAxis2PlacementLinear, type AlignmentCurveCache } from "./alignment-reader";
 import { readDirectrixSweptAreaSolid, readSectionedSolidHorizontal } from "./sectioned-solid-reader";
 import { add, apply, compose, IDENTITY, mul, rotate, type Frame } from "./frame";
@@ -1163,7 +1163,7 @@ export class GeometryReader {
         if (refs.length < 3) return "a face that couldn't be read";
         const pts: ImportPoint[] = [];
         for (const r of refs) {
-          const q = this.point(r);
+          const q = shellPoint(this.file, r, this.scale);
           if (!q) return "a face that couldn't be read";
           pts.push(apply(frame, q));
         }
@@ -1289,7 +1289,7 @@ export class GeometryReader {
       for (const bound of bounds.items) {
         const loop = this.entity(this.entity(bound)?.args[0]);
         const refs = loop?.type === "IFCPOLYLOOP" && loop.args[0]?.kind === "list" ? loop.args[0].items : [];
-        const pts = refs.map((r) => this.point(r));
+        const pts = refs.map((r) => shellPoint(this.file, r, this.scale));
         if (pts.length < 3 || pts.some((p) => !p)) return null;
         loops.push(pts.map((p) => apply(frame, p as ImportPoint)));
       }
@@ -1375,7 +1375,7 @@ export class GeometryReader {
         const b = this.entity(bound);
         const loop = this.entity(b?.args[0]);
         const refs = loop?.type === "IFCPOLYLOOP" && loop.args[0]?.kind === "list" ? loop.args[0].items : [];
-        const pts = refs.map((r) => this.point(r));
+        const pts = refs.map((r) => shellPoint(this.file, r, this.scale));
         if (pts.length < 3 || pts.some((p) => !p)) return "a face that couldn't be read";
         const placed = pts.map((p) => apply(frame, p as ImportPoint));
         const sense = b?.args[1]?.kind === "enum" && b.args[1].value === "F" ? -1 : 1;
@@ -1404,6 +1404,7 @@ export class GeometryReader {
   private brepPoints(shellRef: StepToken | undefined, frame: Frame, out: ShapeReading): void {
     const shell = this.entity(shellRef);
     const faces = shell?.args[0]?.kind === "list" ? shell.args[0].items : [];
+    const start = out.points.length;
     for (const f of faces) {
       const face = this.entity(f);
       const bounds = face?.args[0]?.kind === "list" ? face.args[0].items : [];
@@ -1411,8 +1412,12 @@ export class GeometryReader {
         const loop = this.entity(this.entity(b)?.args[0]);
         const pts = loop?.args[0]?.kind === "list" ? loop.args[0].items : [];
         for (const p of pts) {
-          const q = this.point(p);
-          if (q) out.points.push(apply(frame, q));
+          const q = shellPoint(this.file, p, this.scale);
+          if (!q) {
+            out.points.length = start;
+            return;
+          }
+          out.points.push(apply(frame, q));
         }
       }
     }
