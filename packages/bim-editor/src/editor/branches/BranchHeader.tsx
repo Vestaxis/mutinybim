@@ -9,9 +9,10 @@ import { withBranch } from '../../contracts/building-model/branch-href'
 import type { VersionEntry } from '../../contracts/building-model/branch-versions'
 import { BranchBanner, type BranchRebaseConflictBanner } from './BranchBanner'
 import { BranchPicker } from './BranchPicker'
-import { useBranches, type BranchChannel } from './useBranches'
+import { parentNameOf, useBranches, type BranchChannel } from './useBranches'
 
 const CloseBranchDialog = dynamic(() => import('./CloseBranchDialog').then((m) => m.CloseBranchDialog), { ssr: false })
+const MergeIntoBranchDialog = dynamic(() => import('./MergeIntoBranchDialog').then((m) => m.MergeIntoBranchDialog), { ssr: false })
 const NewBranchDialog = dynamic(() => import('./NewBranchDialog').then((m) => m.NewBranchDialog), { ssr: false })
 
 export const CANT_START_BRANCHES = 'You can view this model but not start branches. Ask a project admin for model editing access.'
@@ -63,11 +64,16 @@ export function addressHere(pathname: string, search: URLSearchParams): string {
  */
 export function BranchHeader({ channel, connected, canEdit, revision, versions, startFrom, onPersonChose, onBranchesLoaded, actions, trailing, onProposeMerge, projectName, railWidth, children }: BranchHeaderProps) {
   const { router, pathname, searchParams: search } = useEditorNavigation()
-  const { state, reload, create, close, rebaseFromMain } = useBranches(channel, connected)
+  const { state, reload, create, close, rebaseFromMain, mergeInto, canMergeInto } = useBranches(channel, connected)
+  const [mergingFrom, setMergingFrom] = useState<BranchRef | null>(null)
   useEffect(() => {
     if (state.status === 'ready') onBranchesLoaded?.(state.branches)
   }, [state, onBranchesLoaded])
-  const current = channel?.branch() ?? null
+  const welcomed = channel?.branch() ?? null
+  // The listed record carries the parent (#1339); the session's own record may not.
+  const current = welcomed && state.status === 'ready' ? (state.branches.find((b) => b.branchId === welcomed.branchId) ?? welcomed) : welcomed
+  const listed = state.status === 'ready' ? state.branches : []
+  const parentName = current ? parentNameOf(current, listed) : 'Main'
   const [newOpen, setNewOpen] = useState(false)
   const [fromKey, setFromKey] = useState<string | undefined>(undefined)
   const [closing, setClosing] = useState<BranchRef | null>(null)
@@ -145,6 +151,8 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
             {...(onProposeMerge ? { onProposeMerge } : {})}
             rebaseConflict={rebaseConflict}
             onDismissConflict={() => setRebaseConflict(null)}
+            parentName={parentName}
+            {...(canEdit && canMergeInto ? { onMergeIntoBranch: () => setMergingFrom(current) } : {})}
           />
         </div>
       ) : null}
@@ -158,6 +166,15 @@ export function BranchHeader({ channel, connected, canEdit, revision, versions, 
           toast.success(`Started branch “${branch.name}”. Main is not changed.`)
           open(branch)
         }}
+      />
+      <MergeIntoBranchDialog
+        source={canEdit && canMergeInto && current?.modelId === mergingFrom?.modelId ? mergingFrom : null}
+        branches={listed}
+        onOpenChange={(isOpen) => {
+          if (!isOpen) setMergingFrom(null)
+        }}
+        onMerge={mergeInto}
+        onMerged={(reply) => toast.success(reply.message)}
       />
       <CloseBranchDialog
         branch={closing}
