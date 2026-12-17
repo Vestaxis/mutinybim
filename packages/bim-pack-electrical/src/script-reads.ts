@@ -8,7 +8,7 @@ import { feederTypeText, feederTypes } from "./catalog/feeder-types";
 import { loadClasses } from "./catalog/load-classes";
 import { NEC_DEMAND_METHODS, demandChoiceProblem, electricalRulesForProfile, necElectricalRules, necRulesFor, profileElectricalRules, type NecDemandMethod } from "./calc/aggregation-rules";
 import { proposeFeederType } from "./calc/feeder-type";
-import { electricalCheck } from "./connections/check";
+import { electricalCheck, nodesBelow } from "./connections/check";
 import { ElectricalLoadEngine, hasIncompleteLoad, type ElectricalNodeReport, vaPerAmp } from "./connections/engine";
 import { distributionEquipment } from "./connections/panel";
 import { connectedLoadFacts } from "./planned-row-facts";
@@ -212,7 +212,7 @@ function resolveRules(model: Pick<ModelState, "elements">, nec: (typeof NEC_EDIT
 }
 
 const LOADS_INPUT = z.object({ panel: z.string().min(1).max(200), nec_edition: edition, occupancy, method, profile, facts });
-const CHECK_INPUT = z.object({ nec_edition: edition, occupancy, method, profile, facts });
+const CHECK_INPUT = z.object({ panel: z.string().min(1).max(200).optional().describe("Check only this panel (mark, panel name or id) and everything it feeds; absent: the whole model."), nec_edition: edition, occupancy, method, profile, facts });
 const CATALOG_INPUT = z.object({ kind: z.enum(["all", "connection_types", "feeder_types", "templates", "demand_profiles", "load_classes"]).optional() });
 const REBALANCE_INPUT = z.object({ panel: z.string().min(1).max(200), keep_circuits: z.array(z.string().min(1)).max(200).optional(), max_moves: z.number().int().min(1).max(84).optional() });
 const TEMPLATE_INPUT = z.object({
@@ -348,16 +348,21 @@ function followNodes(asked: { readonly occupancy?: unknown; readonly method?: un
 function checkRead(model: ModelState, input: unknown) {
   const parsed = CHECK_INPUT.safeParse(input ?? {});
   if (!parsed.success) return issuesIn(parsed.error);
+  const panelId = parsed.data.panel !== undefined ? findPanelId(model.elements, parsed.data.panel) : null;
+  if (parsed.data.panel !== undefined && !panelId) return noPanel(model.elements, parsed.data.panel);
   const r = resolveModelElectricalRules(model, parsed.data.nec_edition, demandChoice(parsed.data));
   if ("refused" in r) return r;
-  if (r.rules.areaUpstreamRulesId && parsed.data.facts?.floor_area !== undefined && new ElectricalLoadEngine(r.rules).distribution(model).length > 1) {
+  const engine = new ElectricalLoadEngine(r.rules);
+  const scoped = panelId ? nodesBelow(engine, model, panelId) : null;
+  if (r.rules.areaUpstreamRulesId && parsed.data.facts?.floor_area !== undefined && (scoped ?? engine.distribution(model)).length > 1) {
     return { refused: "A floor_area applies to one served area. Set each panel's area or zone separately, or use electrical.loads for one panel." };
   }
   // With no method asked for, each panel that names its own profile (with a reason) is checked under it.
-  const items = refusable(() => electricalCheck(new ElectricalLoadEngine(r.rules), model, { followNodes: followNodes(parsed.data) }));
+  const items = refusable(() => electricalCheck(engine, model, { followNodes: followNodes(parsed.data), ...(panelId ? { panelId } : {}) }));
   if ("refused" in items) return items;
   return {
     items: items.map((i) => ({ severity: i.severity, says: i.message, elementIds: i.elementIds })),
+    ...(scoped ? { scope: { panel: parsed.data.panel, nodes: scoped.map((id) => engine.loads(model, id)?.info.name ?? id) } } : {}),
     rules: { id: r.rules.id, label: r.rules.label, placeholder: r.rules.placeholder },
     ...(r.note ? { note: r.note } : {}),
   };

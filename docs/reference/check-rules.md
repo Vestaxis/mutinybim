@@ -34,6 +34,16 @@ From an add-on.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `architecture.stair_arrival` | warning | 1 | `default`, `coordination`, `issue` | none | Check the stair exit against its named upper slab |
+| `architecture.stair_riser_tread` | error | 1 | `default`, `issue` | [`riser_min_in`](#architecturestair_riser_tread), [`riser_max_in`](#architecturestair_riser_tread), [`tread_min_in`](#architecturestair_riser_tread), [`uniformity_in`](#architecturestair_riser_tread); limits: Parameters default to IBC 2021 1011.5.2, 1011.5.4; a project sets its own with checks.configureRules. | Stair riser height, tread depth and their uniformity in a flight, the floor slabs included (IBC 2021 1011.5.2, 1011.5.4) |
+| `architecture.stair_width` | error | 1 | `default`, `issue` | [`min_width_in`](#architecturestair_width), [`reduced_min_width_in`](#architecturestair_width), [`reduced_below_occupants`](#architecturestair_width), [`occupant_load`](#architecturestair_width); limits: Parameters default to IBC 2021 1011.2; a project sets its own with checks.configureRules. | Stair narrower than the minimum width (IBC 2021 1011.2) |
+| `architecture.stair_landing` | error | 1 | `default`, `issue` | [`straight_run_cap_in`](#architecturestair_landing); limits: Parameters default to IBC 2021 1011.6; a project sets its own with checks.configureRules. | Stair landing shallower than the stair width in the direction of travel (IBC 2021 1011.6) |
+| `architecture.stair_flight_rise` | error | 1 | `default`, `issue` | [`max_rise_ft`](#architecturestair_flight_rise); limits: Parameters default to IBC 2021 1011.8; a project sets its own with checks.configureRules. | Stair flight rising more than 12 ft between landings (IBC 2021 1011.8) |
+| `architecture.stair_headroom` | error | 1 | `default`, `issue` | [`min_headroom_in`](#architecturestair_headroom); limits: Parameters default to IBC 2021 1011.3; a project sets its own with checks.configureRules. | Stair headroom under 80 in above the nosing line or a landing (IBC 2021 1011.3) |
+| `architecture.guard_height` | error | 1 | `default`, `issue` | [`min_height_in`](#architectureguard_height), [`drop_in`](#architectureguard_height), [`reach_in`](#architectureguard_height), [`band_in`](#architectureguard_height), [`max_gap_in`](#architectureguard_height), [`exempt_words`](#architectureguard_height); limits: Parameters default to IBC 2021 1015.2, 1015.3; a project sets its own with checks.configureRules. | Open side of a stair, landing or floor more than 30 in above the surface below without a 42 in guard (IBC 2021 1015.2, 1015.3) |
+| `architecture.garage_clear_height` | error | 1 | `default`, `issue` | [`min_clear_height_in`](#architecturegarage_clear_height), [`sample_spacing_ft`](#architecturegarage_clear_height), [`vehicle_area_words`](#architecturegarage_clear_height); limits: Parameters default to IBC 2021 406.2.2; a project sets its own with checks.configureRules. | Parking garage clear height under 7 ft over a traffic area (IBC 2021 406.2.2) |
+| `architecture.garage_vehicle_barrier` | error | 1 | `default`, `issue` | [`min_height_in`](#architecturegarage_vehicle_barrier), [`drop_in`](#architecturegarage_vehicle_barrier), [`band_in`](#architecturegarage_vehicle_barrier), [`max_gap_in`](#architecturegarage_vehicle_barrier), [`vehicle_area_words`](#architecturegarage_vehicle_barrier); limits: Parameters default to IBC 2021 406.4.3; a project sets its own with checks.configureRules. | Parking deck edge dropping more than 1 ft without a 2'-9" vehicle barrier (IBC 2021 406.4.3; loads per ASCE 7 4.5.3 not checked) |
+| `architecture.garage_openness` | warning | 1 | `default`, `issue` | [`min_open_area_pct`](#architecturegarage_openness), [`min_open_length_pct`](#architecturegarage_openness), [`min_open_sides`](#architecturegarage_openness), [`band_in`](#architecturegarage_openness), [`vehicle_area_words`](#architecturegarage_openness); limits: Parameters default to IBC 2021 406.5.2; a project sets its own with checks.configureRules. | Open parking garage tier with openings under 20% of the perimeter wall area or 40% of its length, or on fewer than 2 sides (IBC 2021 406.5.2) |
+| `architecture.building_code_unverified` | info | 1 | `default`, `issue` | limits: Uses the enabled building-code checks and their configured limits. checks.buildingCode lists missing evidence alongside passes and failures. | Missing model evidence for stair, guard or parking garage checks |
 
 ## civil
 
@@ -242,6 +252,99 @@ Built in.
 ## Parameters
 
 The parameters each rule declares, with the value it uses when nobody has set one.
+
+### architecture.stair_riser_tread
+
+Stair riser height, tread depth and their uniformity in a flight, the floor slabs included (IBC 2021 1011.5.2, 1011.5.4). Pack `architecture`, error.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `riser_min_in` | number | `4` | in | 0 to 12 | Lowest riser allowed (IBC 2021 1011.5.2). |
+| `riser_max_in` | number | `7` | in | 1 to 12 | Highest riser allowed (IBC 2021 1011.5.2). |
+| `tread_min_in` | number | `11` | in | 6 to 24 | Shallowest tread allowed, nosing to nosing (IBC 2021 1011.5.2). |
+| `uniformity_in` | number | `0.375` | in | 0 to 2 | Largest difference between the tallest and shortest riser, or deepest and shallowest tread, in one flight, the floors at the foot and head included (IBC 2021 1011.5.4). |
+
+### architecture.stair_width
+
+Stair narrower than the minimum width (IBC 2021 1011.2). Pack `architecture`, error.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `min_width_in` | number | `44` | in | 24 to 120 | Narrowest stair allowed (IBC 2021 1011.2). |
+| `reduced_min_width_in` | number | `36` | in | 24 to 120 | Narrowest stair allowed when it serves fewer occupants than reduced_below_occupants (IBC 2021 1011.2 exception 1). |
+| `reduced_below_occupants` | number | `50` | occupants | 0 to 10000 | Occupant load under which the reduced width applies. |
+| `occupant_load` | number | `50` | occupants | 0 to 100000 | Occupant load the stairs serve (IBC 2021 1004). The default assumes 50 or more. |
+
+### architecture.stair_landing
+
+Stair landing shallower than the stair width in the direction of travel (IBC 2021 1011.6). Pack `architecture`, error.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `straight_run_cap_in` | number | `48` | in | 0 to 240 | On a straight run, a landing need be no deeper than this even on a wider stair (IBC 2021 1011.6). |
+
+### architecture.stair_flight_rise
+
+Stair flight rising more than 12 ft between landings (IBC 2021 1011.8). Pack `architecture`, error.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `max_rise_ft` | number | `12` | ft | 1 to 40 | Highest a flight may rise between floors or landings (IBC 2021 1011.8). |
+
+### architecture.stair_headroom
+
+Stair headroom under 80 in above the nosing line or a landing (IBC 2021 1011.3). Pack `architecture`, error.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `min_headroom_in` | number | `80` | in | 60 to 120 | Least clear height above the nosing line and landings (IBC 2021 1011.3). |
+
+### architecture.guard_height
+
+Open side of a stair, landing or floor more than 30 in above the surface below without a 42 in guard (IBC 2021 1015.2, 1015.3). Pack `architecture`, error.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `min_height_in` | number | `42` | in | 24 to 72 | Lowest guard allowed, above the walking surface or the stair nosing line (IBC 2021 1015.3). |
+| `drop_in` | number | `30` | in | 0 to 120 | A guard is required where the surface below is more than this far down (IBC 2021 1015.2). |
+| `reach_in` | number | `36` | in | 0 to 120 | How far out from the edge the drop is measured (IBC 2021 1015.2). |
+| `band_in` | number | `12` | in | 0 to 48 | How far either side of the edge a modelled guard, wall or railing may stand. |
+| `max_gap_in` | number | `6` | in | 0 to 36 | Largest vertical gap below or between modelled pieces that still reads as one guard. |
+| `exempt_words` | string list | `roof ordinary`, `canopy` |  |  | Words that mark a slab as no walking surface (an ordinary roof, a canopy): matched like vehicle_area_words. Its edges are not checked. |
+
+### architecture.garage_clear_height
+
+Parking garage clear height under 7 ft over a traffic area (IBC 2021 406.2.2). Pack `architecture`, error.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `min_clear_height_in` | number | `84` | in | 60 to 240 | Least clear height over vehicle and pedestrian traffic areas, from the deck to the lowest beam, stem, slab, duct, pipe or fixture above (IBC 2021 406.2.2). |
+| `sample_spacing_ft` | number | `10` | ft | 1 to 50 | Grid spacing for points on the deck, besides the corners of everything above it. |
+| `vehicle_area_words` | string list | `parking`, `garage`, `ramp`, `vehicle`, `drive aisle` |  |  | Words that mark a slab as a vehicle area: matched against the slab's mark, live-load use and other text values, and its type's name. |
+
+### architecture.garage_vehicle_barrier
+
+Parking deck edge dropping more than 1 ft without a 2'-9" vehicle barrier (IBC 2021 406.4.3; loads per ASCE 7 4.5.3 not checked). Pack `architecture`, error.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `min_height_in` | number | `33` | in | 12 to 72 | Lowest vehicle barrier allowed above the deck, 2'-9" (IBC 2021 406.4.3). Design loads are ASCE 7 4.5.3 and are not checked here. |
+| `drop_in` | number | `12` | in | 0 to 120 | A barrier is required where the deck edge drops more than this (IBC 2021 406.4.3). |
+| `band_in` | number | `24` | in | 0 to 72 | How far either side of the edge a modelled barrier, spandrel or wall may stand. |
+| `max_gap_in` | number | `12` | in | 0 to 36 | Largest vertical gap below or between modelled pieces (cables, rails) that still reads as one barrier. |
+| `vehicle_area_words` | string list | `parking`, `garage`, `ramp`, `vehicle`, `drive aisle` |  |  | Words that mark a slab as a vehicle area: matched against the slab's mark, live-load use and other text values, and its type's name. |
+
+### architecture.garage_openness
+
+Open parking garage tier with openings under 20% of the perimeter wall area or 40% of its length, or on fewer than 2 sides (IBC 2021 406.5.2). Pack `architecture`, warning.
+
+| Parameter | Type | Default | Unit | Range | What it changes |
+| --- | --- | --- | --- | --- | --- |
+| `min_open_area_pct` | number | `20` | % | 0 to 100 | Openings on each tier as a share of its total perimeter wall area, perimeter times tier height (IBC 2021 406.5.2). |
+| `min_open_length_pct` | number | `40` | % | 0 to 100 | Aggregate length of the openings as a share of the tier's perimeter (IBC 2021 406.5.2). |
+| `min_open_sides` | number | `2` | sides | 1 to 4 | Fewest sides (N, E, S, W) the openings are spread over (IBC 2021 406.5.2). |
+| `band_in` | number | `24` | in | 0 to 72 | How far either side of the deck edge a spandrel, wall, column or beam counts as perimeter construction. |
+| `vehicle_area_words` | string list | `parking`, `garage`, `ramp`, `vehicle`, `drive aisle` |  |  | Words that mark a slab as a vehicle area: matched against the slab's mark, live-load use and other text values, and its type's name. |
 
 ### feeder-raceway
 
