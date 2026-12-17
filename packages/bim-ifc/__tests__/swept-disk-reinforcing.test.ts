@@ -22,7 +22,7 @@ import { bindModelPacks, contribute, definePack, PackSet, unbindModelPacks, with
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { exportIfc } from "../src/export";
 import { GeometryWriter } from "../src/geometry";
-import { StepGraph } from "../src/step";
+import { serializeStep, StepGraph } from "../src/step";
 import { GeometryReader, IDENTITY } from "../src/import/geometry";
 import { readIfcSource } from "../src/import/read-products";
 import { readStep } from "../src/read";
@@ -323,6 +323,30 @@ describe("IFC 4.3 IfcSweptDiskSolid(Polygonal) and reinforcing round-trip", () =
     expect(shape.sweptDisks).toHaveLength(0);
     expect(shape.unread).not.toBeNull();
   });
+});
+
+it("preserves a thin wall and a solid sibling through the STEP writer", () => {
+  const shape = diskPair("#30=IFCSWEPTDISKSOLID(#4,8.001,7.999,$,$);", "#30,#7");
+  const graph = new StepGraph();
+  const writer = new GeometryWriter(graph, graph.add("IFCGEOMETRICREPRESENTATIONSUBCONTEXT", []));
+  const body = writer.sweptDisks(shape.sweptDisks);
+  const text = serializeStep({
+    description: [""], implementationLevel: "2;1", fileName: "disk.ifc", timeStamp: "2026-12-16T00:00:00",
+    author: [""], organization: [""], preprocessor: "", originatingSystem: "", authorization: "", schemas: ["IFC4X3_ADD2"],
+  }, graph);
+  const result = new GeometryReader(readStep(text), 1).readShape({ kind: "ref", id: body!.ref }, IDENTITY);
+  expect(result.sweptDisks.map(p => [p.radiusMm, p.innerRadiusMm])).toEqual([[8.001, 7.999], [8, undefined]]);
+});
+
+it.each([0, -1, 8, 9, NaN, Infinity])("refuses a whole sweep set before writing an invalid bore (%s)", (innerRadiusMm) => {
+  const solid = { radiusMm: 8, pointsMm: [{ x: 0, y: 0, z: 0 }, { x: 25, y: 0, z: 0 }] };
+  const broken = { ...solid, innerRadiusMm };
+  for (const paths of [[solid, broken], [broken, solid]]) {
+    const graph = new StepGraph();
+    const writer = new GeometryWriter(graph, graph.add("IFCGEOMETRICREPRESENTATIONSUBCONTEXT", []));
+    expect(writer.sweptDisks(paths)).toBeNull();
+    expect(graph.all()).toHaveLength(1);
+  }
 });
 
 it("keeps the apex of a shallow sampled curve in the STEP directrix", () => {

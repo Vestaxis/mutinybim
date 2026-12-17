@@ -1,5 +1,5 @@
 import { sweptDiskArcs, sweptDiskBends, tiltedZ, type ClassSolidPart, type SweptDiskPath, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
-import { $, bool, en, int, list, real, str, typed, type StepGraph, type StepRef, type StepValue } from "./step";
+import { $, bool, en, int, list, real, stepReal, str, typed, type StepGraph, type StepRef, type StepValue } from "./step";
 
 /**
  * Placements and simple bodies. Coordinates are millimetres (the project
@@ -206,11 +206,17 @@ export class GeometryWriter {
    * specifications. Preserve STEP precision for explicit arcs: rounding to 0.01 mm
    * can collapse a short trim or straighten its three defining points.
    */
-  sweptDisks(paths: readonly SweptDiskPath[]): StepRef | null {
+  sweptDisks(paths: readonly (SweptDiskPath & { readonly innerRadiusMm?: number })[]): StepRef | null {
+    // Preflight the full set before adding STEP entities. A bore must remain
+    // strictly inside the outer radius even at the precision written to disk.
+    for (const { radiusMm, innerRadiusMm, pointsMm } of paths) {
+      if (!Number.isFinite(radiusMm) || radiusMm <= EPS || pointsMm.length < 2) return null;
+      if (innerRadiusMm !== undefined && (!Number.isFinite(innerRadiusMm) || innerRadiusMm <= 0 ||
+          Number(stepReal(innerRadiusMm)) >= Number(stepReal(radiusMm)))) return null;
+    }
     const rounded = (n: number) => real(Math.round(n * 100) / 100);
     const solids: StepRef[] = [];
     for (const path of paths) {
-      if (!(Number.isFinite(path.radiusMm) && path.radiusMm > EPS) || path.pointsMm.length < 2) continue;
       const arcs = sweptDiskArcs(path);
       // Span indices refer to the original stations, before polygonal cleanup.
       const bends = arcs.length ? null : sweptDiskBends(path);
@@ -218,7 +224,7 @@ export class GeometryWriter {
       // Millimetre coordinates rounded to hundredths distort a shallow arc
       // reconstructed from three control points. Keep its tangent positions.
       const r = arcs.length ? real : bends?.filleted ? (v: number) => real(Math.round(v * 1e7) / 1e7) : rounded;
-      if (clean.length < 2) continue;
+      if (clean.length < 2) return null;
       const closed = Boolean(path.closed) && clean.length >= 3;
 
       const coords: Vec3[] = [];
@@ -308,10 +314,11 @@ export class GeometryWriter {
         }
       }
 
-      if (coords.length < 2 || segments.length === 0) continue;
+      if (coords.length < 2 || segments.length === 0) return null;
       const pointList = this.g.add("IFCCARTESIANPOINTLIST3D", [list(coords.map((p) => list([r(p.x), r(p.y), r(p.z)]))), $]);
       const directrix = this.g.add("IFCINDEXEDPOLYCURVE", [pointList, list(segments), bool(false)]);
-      solids.push(this.g.add("IFCSWEPTDISKSOLID", [directrix, r(path.radiusMm), $, $, $]));
+      const inner = path.innerRadiusMm === undefined ? $ : real(path.innerRadiusMm);
+      solids.push(this.g.add("IFCSWEPTDISKSOLID", [directrix, real(path.radiusMm), inner, $, $]));
     }
     if (solids.length === 0) return null;
     const rep = this.g.add("IFCSHAPEREPRESENTATION", [this.body, str("Body"), str("AdvancedSweptSolid"), list(solids)]);
