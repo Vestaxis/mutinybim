@@ -22,10 +22,10 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Block hops | 1 |
 | Built-in part types | 46 |
 | Calculations | 11 |
-| Catalog record types | 4 |
+| Catalog record types | 5 |
 | Commands | 1 |
 | Connection fields | 3 |
-| Demand rule sets | 2 |
+| Demand rule sets | 12 |
 | Derived-zone rules | 1 |
 | Design limit defaults | 7 |
 | Diagram graphs | 3 |
@@ -37,13 +37,13 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Fitting families | 5 |
 | Form schedules | 10 |
 | Link-type catalogs | 1 |
-| Lint rules | 15 |
+| Lint rules | 17 |
 | Load sections | 1 |
 | Materials | 9 |
 | Measure rules | 1 |
 | Network adapters | 1 |
-| Pack reads | 14 |
-| Parameter sets | 4 |
+| Pack reads | 15 |
+| Parameter sets | 5 |
 | Position policies | 1 |
 | Preview calculations | 1 |
 | Proposers | 1 |
@@ -80,11 +80,11 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 | Drawn-source checks | 1 |
 | Field providers | 2 |
 | Field resolvers | 4 |
-| Fitting families | 54 |
+| Fitting families | 60 |
 | Form schedules | 3 |
 | Gravity outfalls | 1 |
 | Linked model categories in plans | 2 |
-| Lint rules | 39 |
+| Lint rules | 40 |
 | Load sections | 3 |
 | Materials | 15 |
 | Measure rules | 1 |
@@ -130,7 +130,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Fitting families | 20 |
 | Linked model categories in plans | 5 |
 | Linked model elements as reference geometry | 4 |
-| Lint rules | 6 |
+| Lint rules | 7 |
 | Load sections | 1 |
 | Materials | 7 |
 | Measure rules | 1 |
@@ -200,7 +200,8 @@ Steel beams, columns and pad footings, a wide-flange catalogue, live load by use
 | --- | --- |
 | Add-on library rows | 5 |
 | Bodies by class | 3 |
-| Calculations | 1 |
+| Calculation sheets | 1 |
+| Calculations | 2 |
 | Derived-zone rules | 1 |
 | Element classes | 9 |
 | Field providers | 1 |

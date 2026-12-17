@@ -13,6 +13,8 @@ const ADDED_AFTER_5C = ["connector-touching-not-joined", "connector-shape-size-m
 
 /** Add-on rules added in round 14: Mechanical's two route checks (run in its systems group, after its makeup air check) and Structural's footing check (Structural became first-party, so it runs in every model, last). */
 const ADDED_ROUND_14 = ["duct-rated-crossing", "duct-ceiling-clearance", "struct.footing_unsupported"];
+/** #1247: Mechanical's opposed-takeoff advice on a level duct, after its route checks (the kernel no longer refuses opposed takeoffs). */
+const ADDED_OPPOSED_TAKEOFFS = ["duct-opposed-takeoffs"];
 
 /** Plumbing WS-2 (#206) clear-water, backflow taxonomy and code lint rules (IPC 604.8 / 607.3 / 608 / 803.2 / 903.5 / 1003.3, IFGC 402.4 / 408.4 / 501.2). */
 const ADDED_PLUMBING_WS2 = [
@@ -93,7 +95,7 @@ const ADDED_PLUMBING_DWV_VENTS = [
   "vent-takeoff-below-centerline",
 ];
 
-/** Plumbing venting layout rules (#1128: IPC 904.5, 905.2, 905.4, 905.5, 909.1, 909.2, 912.1, 912.2.1, 918), after the WS-2 code rules. */
+/** Plumbing venting layout rules (#1128: IPC 904.5, 905.2, 905.4, 905.5, 909.1, 909.2, 912.1, 912.2.1, 918; #1176: 706.3, 911), after the WS-2 code rules. */
 const ADDED_PLUMBING_VENT_LAYOUT = [
   "trap-arm-length",
   "trap-arm-fall",
@@ -104,13 +106,14 @@ const ADDED_PLUMBING_VENT_LAYOUT = [
   "vent-drain-back",
   "air-admittance-valve-check",
   "vent-header-sizing",
+  "common-vent",
 ];
 
 describe("c6x-lint-order", () => {
   it("runs every rule in the batch 5c order, each unchanged", () => {
     const now = activeLintRules()
       .filter((r) => r.id !== "feeder-raceway") // Project modeling threshold, after the load group (#1158).
-      .filter((r) => !ADDED_AFTER_5C.includes(r.id) && !ADDED_ROUND_14.includes(r.id) && !ADDED_PLUMBING_WS2.includes(r.id) && !ADDED_PLUMBING_DWV_VENTS.includes(r.id) && !ADDED_PLUMBING_VENT_LAYOUT.includes(r.id) && !ADDED_PHOTOMETRICS.includes(r.id) && !ADDED_CIVIL.includes(r.id) && !ADDED_WS6.includes(r.id) && !ADDED_PRINT_PROOF.includes(r.id) && r.id !== OPEN_RUN_END && r.id !== OPEN_PART_CONNECTOR && r.id !== ORPHANED_FITTING && r.id !== PENETRATION && !ADDED_ENVELOPE.includes(r.id) && !ADDED_JUNCTIONS.includes(r.id))
+      .filter((r) => !ADDED_AFTER_5C.includes(r.id) && !ADDED_ROUND_14.includes(r.id) && !ADDED_OPPOSED_TAKEOFFS.includes(r.id) && !ADDED_PLUMBING_WS2.includes(r.id) && !ADDED_PLUMBING_DWV_VENTS.includes(r.id) && !ADDED_PLUMBING_VENT_LAYOUT.includes(r.id) && !ADDED_PHOTOMETRICS.includes(r.id) && r.id !== "electrical.demand_area_review" && r.id !== "electrical.load_evidence" && !ADDED_CIVIL.includes(r.id) && !ADDED_WS6.includes(r.id) && !ADDED_PRINT_PROOF.includes(r.id) && r.id !== OPEN_RUN_END && r.id !== OPEN_PART_CONNECTOR && r.id !== ORPHANED_FITTING && r.id !== PENETRATION && !ADDED_ENVELOPE.includes(r.id) && !ADDED_JUNCTIONS.includes(r.id))
       .map((r): Row => [r.id, r.severity, r.pack, r.version, r.reads, r.title]);
     expect(activeLintRules().filter((r) => r.id === "feeder-raceway").map(lintRuleRank)).toEqual([710]);
     // Conduit checks are add-on rules between distribution and shared loads.

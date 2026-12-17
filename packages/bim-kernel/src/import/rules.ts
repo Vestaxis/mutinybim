@@ -13,10 +13,12 @@ import { CEILING_HEIGHT_MAX_MM, CEILING_HOLES_MAX, CEILING_OUTLINE_MAX_POINTS, t
 import { FITTING_TYPES, RUN_DOMAINS, type FittingType, type HostedOn, type RunPoint, type RunPort } from "../routing/types";
 import { angleBetween, dir3, dist3, dot3, hostedPoints, segmentAxis, segmentLength3, sub3 } from "../routing/geometry";
 import { hasSides, onItsSide } from "../routing/orientation";
+import { matchesBranchHeading, OPPOSITE_BRANCH_PORT, oppositeHostedOn } from "../routing/hosted-double";
 import { branchFitsTrunk, connectorDomainOf, fittingLabel, sameSize, sizeFitsDomain, systemRules, transitionReason } from "../routing/rules";
 import { convert, isUnitCode } from "@permitzip/bim-units";
 import { familyMismatch, fittingFamilies, fittingFamily, resolveParams, type FittingFamily } from "../routing/fittings/library";
 import { jointIssue, pipeParams } from "../routing/pipe/families";
+import { isPitchedOrLevel } from "../routing/pipe/gravity";
 import { isGravity, pipeDesignSchema } from "../routing/pipe/design";
 import { accessoryIssue, hostedPipeIssues } from "../routing/pipe/run-checks";
 import { pipeTurnAngles } from "../routing/pipe/turn-angles";
@@ -511,6 +513,8 @@ const slab: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
+    // IfcRelVoidsElement can remove material even when the slab's own profile is complete.
+    if ((p.openings ?? 0) > 0) return fail("the file cuts openings separately, so importing the slab outline alone would fill them in");
     const prism = slabPrism(p.geometry);
     if (typeof prism === "string") return fail(prism);
     const outline = prism.outline.map(roundPlan);
@@ -642,6 +646,15 @@ function rectangularTurn(p: ImportProduct, outline: readonly Vec2[]): { readonly
   return { rotationDeg: ((deg % 360) + 360) % 360, size: firstIsX ? { x: first, y: second } : { x: second, y: first } };
 }
 
+/** Native members are solid. A rolled or hollow profile's outer dimensions cannot stand in for its section (#923). */
+function incompleteMemberSection(p: ImportProduct): boolean {
+  const [only] = p.geometry.extrusions;
+  return p.geometry.extrusions.length === 1 && !!(only?.outerBound || only?.holes?.length || only?.topCuts?.length);
+}
+
+/** A separate IfcRelVoidsElement cuts the member even if its own body is a complete prism. */
+const MEMBER_CUT = "the file cuts openings in it separately, and a beam or column here can't have those cuts";
+
 const column: ImportRuleDef = {
   id: "kernel.column",
   label: "Straight columns",
@@ -649,8 +662,10 @@ const column: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
+    if ((p.openings ?? 0) > 0) return fail(MEMBER_CUT);
     const prism = verticalPrism(p.geometry);
     if (!prism) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight, upright piece");
+    if (incompleteMemberSection(p)) return fail("its section isn't a solid rectangle");
     const turn = rectangularTurn(p, prism.outline);
     if (!turn) return fail("its section isn't a rectangle");
     const material = p.material?.trim().slice(0, 80);
@@ -679,10 +694,13 @@ const beam: ImportRuleDef = {
   convert(p, ctx) {
     const level = needLevel(ctx, p);
     if (typeof level === "string") return fail(level);
+    if ((p.openings ?? 0) > 0) return fail(MEMBER_CUT);
     // Pushed straight up, a beam is its plan footprint (a flat strip) when that is longer than the push: it lies along it.
     const along = straightSweep(p.geometry);
     const sweep = along && Math.abs(along.end.z - along.start.z) > 1 ? (lyingSweep(p.geometry) ?? along) : along;
-    if (!sweep) return fail(p.geometry.unread ? `its shape is ${p.geometry.unread}` : "it isn't one straight piece with a constant section");
+    if (!sweep && p.geometry.unread) return fail(`its shape is ${p.geometry.unread}`);
+    if (incompleteMemberSection(p) || (!sweep && p.geometry.extrusions.length === 1)) return fail("its section isn't a solid rectangle or circle");
+    if (!sweep) return fail("it isn't one straight piece with a constant section");
     if (Math.abs(sweep.end.z - sweep.start.z) > 1) return fail("it slopes");
     if (!sweep.upright) return fail("its section is turned about its own length");
     // The sweep runs along the middle of the section. The beam's line is the face the file says (the top when it
@@ -753,7 +771,7 @@ const opening: ImportRuleDef = {
     const p = found ? { ...product, hostId: found.sourceId } : product;
     if (!p.hostId) return fail(NO_HOST_IN_FILE);
     const host = ctx.converted(p.hostId);
-    if (!host || host.kind !== "wall") return fail(LINKED_HOST);
+    if (!host || host.kind !== "wall") return fail(notWallHost(ctx.product?.(p.hostId) ?? null) ?? LINKED_HOST);
     const openingType = ctx.fields.openingType;
     if (typeof openingType !== "string") return fail(`${ctx.cls.label} doesn't say what kind of opening it is`);
     const b = p.geometry.bounds;
@@ -785,6 +803,18 @@ const opening: ImportRuleDef = {
     return { ok: true, records: [sill === null ? plain : { ...plain, values: { ...plain.values, [OPENING_SILL_KEY]: sill } }] };
   },
 };
+
+/**
+ * Why a door or window isn't in a wall when the file puts it in an element that isn't one (a window frame written as
+ * a building element proxy): "the file puts it in a building element proxy, not a wall". Null when it is a wall.
+ */
+function notWallHost(host: ImportProduct | null): string | null {
+  if (!host) return null;
+  const entities = [host.entity, ...(host.generalEntities ?? [])];
+  if (entities.some((e) => /^IfcWall/i.test(e))) return null;
+  const words = host.entity.replace(/^Ifc/i, "").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+  return `the file puts it in ${/^[aeiou]/.test(words) ? "an" : "a"} ${words}, not a wall`;
+}
 
 /**
  * The level a converted host wall stands on: the one `kernel.wall` read for it, else the opening's own when the wall
@@ -1222,6 +1252,21 @@ function hostedOn(host: RunSegment, s: number, out: RunPoint, off: RunPoint): Ho
   return { ...placement, angleDeg, downstreamSign: forward < 0 ? 1 : -1 };
 }
 
+/** Where a double fitting's second opening sits: the same place on the run, turned to the other side (`hosted-double.ts`). */
+function oppositeAt(host: RunSegment, hosted: HostedOn, outward: RunPoint): { readonly branch: RunPoint; readonly outward: RunPoint } {
+  const stored = hosted.angleDeg === undefined ? hosted : { ...hosted, dir: { x: outward.x, y: outward.y } };
+  const o = oppositeHostedOn(host, stored);
+  const at = hostedPoints(host, o.s, o.side, o.dir, o.face, o.t, undefined, o);
+  return { branch: at.branch, outward: at.outward };
+}
+
+/** A round opening can lie on the axis itself. Match heading as well as position,
+ * measuring angles in plan so an allowed pipe pitch doesn't change the heading. */
+function leavesOpening(branch: JoinedEnd, direction: RunPoint): boolean {
+  if (branch.segment.domain !== "pipe") return angleBetween(branch.away, direction) <= 1;
+  return isPitchedOrLevel(branch.segment) && matchesBranchHeading(branch.away, direction);
+}
+
 /**
  * A fitting where a branch leaves the side of a run. The file says which run and where by a connection point on that
  * run between its ends, joined to the fitting: the run it is on is the host, and the point's place along it is the
@@ -1231,6 +1276,8 @@ function branchFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level): 
   const sides: Array<{ readonly meeting: RunMeeting; readonly s: number }> = [];
   const ends: Array<{ readonly port: ImportPort; readonly meeting: RunMeeting }> = [];
   for (const port of p.ports) {
+    // Opposed pipes need separate openings, even when both meet at one point.
+    if (port.connectedTo.length > 1) return fail("one of its openings joins more than one thing");
     for (const far of ctx.joinedTo(port)) {
       const meeting = runMeeting(ctx, level, port, far);
       if (typeof meeting === "string") return fail(meeting);
@@ -1242,9 +1289,11 @@ function branchFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level): 
   const [on] = sides;
   if (!on) return fail(ends.length > 1 ? RUN_SPLIT_AT_IT : NO_PLACE_ON_RUN);
   if (sides.length > 1) return fail("the file puts it on the side of more than one run");
-  const [out] = ends;
+  // One branch; or two from opposite sides at one point, a double fitting (`hosted-double.ts`), the second named `branch_2` when the file names it.
+  const ordered = ends.length === 2 && ends[0]?.port.name?.trim() === OPPOSITE_BRANCH_PORT ? [ends[1]!, ends[0]!] : ends;
+  const [out, out2] = ordered;
   if (!out) return fail("the file joins nothing to its branch");
-  if (ends.length > 1) return fail("it has more than one branch, and a branch fitting here has one");
+  if (ends.length > 2) return fail("it has more than two branches, and a branch fitting here has one, or two from opposite sides");
   const host = on.meeting.segment;
   // A branch fitting's place follows its host, so it is on the host's level and its heights are from that floor.
   const hostLevel = ctx.level(on.meeting.product) ?? level;
@@ -1265,25 +1314,40 @@ function branchFitting(p: ImportProduct, ctx: ImportRuleContext, level: Level): 
   const axis = segmentAxis(host);
   const { here, floor, facing } = on.meeting;
   const off = sub3({ x: here.x, y: here.y, z: here.z - floor }, { x: host.start.x + axis.x * on.s, y: host.start.y + axis.y * on.s, z: host.start.z + axis.z * on.s });
-  const hosted = hostedOn(host, on.s, facing ? dir3(facing) : branch.away, off);
+  // A double fitting's run connection point faces neither branch: its first branch says which way out.
+  const hosted = hostedOn(host, on.s, facing && !out2 ? dir3(facing) : branch.away, off);
   if (typeof hosted === "string") return fail(hosted);
-  if (!branchFitsTrunk(branch.segment.size, host.size, hosted.face, rules.branchMayEqualTrunk, hosted.t).ok) {
+  const fits = (leg: JoinedEnd) => branchFitsTrunk(leg.segment.size, host.size, hosted.face, rules.branchMayEqualTrunk, hosted.t).ok;
+  if (!fits(branch)) {
     return fail(rules.branchMayEqualTrunk ? "its branch is larger than the run it leaves" : "its branch does not fit on the face of the run it leaves");
   }
   const at = hostedPoints(host, hosted.s, hosted.side, hosted.dir, hosted.face, hosted.t, undefined, hosted);
   const angle = hosted.angleDeg === undefined ? {} : { angleDeg: hosted.angleDeg };
   if (dist3(at.branch, branch.at) > MEET_MM) return fail("its branch doesn't start on the face of the run it leaves");
+  const branch2 = out2 ? endAt(out2.meeting, hostLevel.elevationMm) : null;
+  const second = branch2 ? oppositeAt(host, hosted, at.outward) : null;
+  if (out2) {
+    if (!branch2 || !second) return fail("its second branch doesn't meet the end of the run joined to it");
+    if (branch2.segment.id === host.id || branch2.segment.systemId !== host.systemId) return fail("its second branch joins the run it sits on, or a run of another system");
+    if (hosted.face) return fail("it has two branches, and only branches from the sides of a run share one fitting");
+    if (!fits(branch2)) return fail(rules.branchMayEqualTrunk ? "its second branch is larger than the run it leaves" : "its second branch does not fit on the face of the run it leaves");
+    if (dist3(second.branch, branch2.at) > MEET_MM || !leavesOpening(branch, at.outward) || !leavesOpening(branch2, second.outward)) return fail("it has two branches that don't leave opposite sides of the run at one point");
+  }
   const name = p.name?.trim() ?? "";
   // The file has one type for every branch fitting: its name says which when it is one of this system's own words, else the system's usual one.
   const shape = BRANCH_SHAPES.find((type) => fittingLabel(type, rules, branch.segment.size).toLowerCase() === name.toLowerCase()) ?? rules.branch;
   const portName = out.port.name?.trim() ?? "";
-  const make = fileMake(p, { fittingType: shape, domain: host.domain, sizes: [branch.segment.size], main: host.size, systemKind: system.systemKind, ...angle });
+  const sizes = branch2 ? [branch.segment.size, branch2.segment.size] : [branch.segment.size];
+  const make = fileMake(p, { fittingType: shape, domain: host.domain, sizes, main: host.size, systemKind: system.systemKind, ...angle });
   const record: RunFitting = {
     ...fittingBase(ctx, p, hostLevel, host, system),
     fittingType: shape,
     label: (name || fittingLabel(shape, rules, branch.segment.size)).slice(0, 120),
     position: at.onAxis,
-    ports: [{ id: ID_WORD.test(portName) ? portName : "branch", position: at.branch, direction: at.outward, size: branch.segment.size, link: { elementId: branch.segment.id, port: branch.end } }],
+    ports: [
+      { id: branch2 ? "branch" : ID_WORD.test(portName) ? portName : "branch", position: at.branch, direction: at.outward, size: branch.segment.size, link: { elementId: branch.segment.id, port: branch.end } },
+      ...(branch2 && second ? [{ id: OPPOSITE_BRANCH_PORT, position: second.branch, direction: second.outward, size: branch2.segment.size, link: { elementId: branch2.segment.id, port: branch2.end } }] : []),
+    ],
     ...angle,
     host: hosted.angleDeg === undefined ? hosted : { ...hosted, dir: { x: at.outward.x, y: at.outward.y } },
     ...(make ? { family: make.family.id, ...(make.params ? { params: make.params } : {}) } : {}),

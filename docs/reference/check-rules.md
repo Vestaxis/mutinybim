@@ -2,7 +2,7 @@
 
 # Check rules
 
-The default rule set: every check (lint) rule MutinyBIM and the first-party add-ons run, as shipped: 138 rules in 10 packs, 2 with parameters. Read from the rules themselves, so a new rule or a changed default appears here in the same commit.
+The default rule set: every check (lint) rule MutinyBIM and the first-party add-ons run, as shipped, by pack, and the parameters each rule declares. Read from the rules themselves, so a new rule or a changed default appears here in the same commit.
 
 ## Rulesets
 
@@ -29,7 +29,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## architecture
 
-1 rule, from an add-on.
+From an add-on.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -37,7 +37,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## civil
 
-25 rules, from an add-on.
+From an add-on.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -69,7 +69,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## clearance
 
-4 rules, built in.
+Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -80,7 +80,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## coordination
 
-18 rules, built in.
+Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -105,7 +105,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## documents
 
-10 rules, built in.
+Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -122,7 +122,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## electrical
 
-14 rules, from an add-on.
+From an add-on.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -132,6 +132,8 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 | `ocpd-ignitable-material` | error | 1 | `default`, `issue` | none | A panel or other overcurrent device in or next to a clothes closet or laundry (NEC 240.24(D)) |
 | `aic-below-available` | error | 1 | `default`, `issue` | none | A panel whose interrupting rating is below the fault current available at it (NEC 110.9) |
 | `equipment-missing-disconnect` | warning | 1 | `default`, `issue` | none | Remote HVAC / motor equipment fed without a local disconnect within sight (NEC 440.14 / 430.102) |
+| `electrical.demand_area_review` | warning | 1 | `default`, `issue` | none | Review the floor area used for demand before issue |
+| `electrical.load_evidence` | warning | 1 | `default`, `issue` | none | Verify missing device and feeder loads before issue |
 | `conduit-bend-radius` | error | 1 | `default`, `issue` | none | Conduit or SE cable bend radius below minimum or unverifiable |
 | `conduit-size-unlisted` | warning | 1 | `default`, `issue` | none | Conduit or SE cable segment uses an unlisted trade size |
 | `conduit-fill` | warning | 1 | `default`, `issue` | none | Assigned conduit exceeds its fill limit or cannot be verified |
@@ -143,7 +145,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## placement
 
-4 rules, built in.
+Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -154,7 +156,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## process
 
-3 rules, built in.
+Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -164,7 +166,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## struct
 
-1 rule, from an add-on.
+From an add-on.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -172,7 +174,7 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 
 ## systems
 
-58 rules, built in.
+Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
@@ -223,11 +225,13 @@ A stored `enabled: true` undoes a lower layer's `enabled: false`. It never adds 
 | `vent-drain-back` | warning | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Vent pipe that cannot drain back to a drain by gravity, or is joined to no drain (IPC 905.2) |
 | `air-admittance-valve-check` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Air admittance valve off its fixtures' floor, off a horizontal branch, too low, on too long a vent, or with no vent to the open air in the system (IPC 918.3.1 / 918.4 / 918.7). Its listing (918.1), access and ventilation (918.5) and prohibited locations (918.8) are for review: the model does not show them |
 | `vent-header-sizing` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Vent header smaller than the summed fixture units of its stacks and the longest developed length need (IPC 904.5 / Table 906.1) |
+| `common-vent` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | A short-pattern double sanitary tee may serve back-to-back water closets only if a project exception allows both horizontal developed lengths (IPC 706.3) |
 | `zone-pressure-off-target` | warning | 1 | `default`, `issue` | none | A zone positive where it should be negative (or the reverse) |
 | `building-pressure-off-target` | warning | 1 | `default`, `issue` | none | The building's net air against its slightly positive target |
 | `pressurization-airflow-missing` | info | 1 | `default`, `issue` | none | An exhaust fan, makeup air unit or unit with no airflow typed |
 | `makeup-air-tempering-unknown` | info | 1 | `default`, `issue` | none | Makeup air whose tempering or design temperatures aren't stated |
 | `duct-rated-crossing` | warning | 1 | `default`, `issue` | none | A duct crosses a rated wall or smoke barrier with no damper there |
+| `duct-opposed-takeoffs` | warning | 1 | `default`, `issue` | none | Two branches leave opposite faces of a level duct close together (an opposed takeoff) |
 | `connector-touching-not-joined` | warning | 1 | `default`, `issue` | none | Two open ends that touch and face each other but aren't joined |
 | `connector-shape-size-mismatch` | warning | 1 | `default`, `issue` | none | Two joined parts whose openings differ in shape or size, with no transition |
 | `connector-end-type-mismatch` | warning | 1 | `default`, `issue` | none | Joined ends whose end types don't join, or join only with a fitting that isn't there |

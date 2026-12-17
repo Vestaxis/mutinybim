@@ -27,7 +27,7 @@ const EXTRA_PLUMBING_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "plumbing.configureCodeRules",
-    summary: "Configure project/jurisdiction plumbing code rule overrides on the `plumbing_settings` catalog entry (non-IPC/UPC or firm standards). venting takes the limits the venting lint rules read: trapToVentMaxFtByTrapIn (IPC Table 909.1; replaces the table whole), trapArmMaxFallDiameters (909.2), fixtureOutletToTrapMaxIn (1002.1), wetVentMaxUpstreamFixtures (912.2.1), dryVentMinRiseAboveFloodRimIn (905.4 / 905.5), aavMinAboveDrainIn, aavStackMinAboveFloodRimIn, aavRequireSameFloor and aavRequireOpenAirVent (918), ventUpsizeOverFt (906.2).",
+    summary: "Configure project/jurisdiction plumbing code rule overrides on the `plumbing_settings` catalog entry (non-IPC/UPC or firm standards). venting takes the limits the venting lint rules read: trapToVentMaxFtByTrapIn (IPC Table 909.1; replaces the table whole), trapArmMaxFallDiameters (909.2), backToBackWcMinIn (706.3 exception: back-to-back water closets on a double sanitary tee; 0 for none), fixtureOutletToTrapMaxIn (1002.1), wetVentMaxUpstreamFixtures (912.2.1), dryVentMinRiseAboveFloodRimIn (905.4 / 905.5), aavMinAboveDrainIn, aavStackMinAboveFloodRimIn, aavRequireSameFloor and aavRequireOpenAirVent (918), ventUpsizeOverFt (906.2).",
     topics: ["plumbing", "code", "rules", "ipc", "upc", "cleanout", "vent", "wet", "circuit", "island", "stack", "velocity", "slope", "settings", "jurisdiction", "configure", "trap arm", "trap to vent", "table 909.1", "dry vent", "air admittance valve", "aav"],
     signature: "configureCodeRules(ctx: ScriptContext, spec: PlumbingCodeRulesSpec): PlumbingCodeRulesResolved",
     example: `import { defineScript, plumbing } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    const rules = plumbing.configureCodeRules(ctx, { codeBasis: "UPC 2021", cleanouts: { maxSpacingFt: 100, maxDirectionChangeDeg: 135 }, water: { maxHotVelocityFps: 5 } });\n    ctx.report("Code rules", { codeBasis: rules.codeBasis, configured: rules.configured });\n  },\n});\n`,
@@ -2169,6 +2169,38 @@ export type PartReloadImpact = { readonly scope: "selected_instance"; readonly m
     readonly references: PartReloadRows<{ readonly id: string; readonly kind: "route" | "served_by" | "feeds"; readonly port?: string; readonly status: "read" | "not_read" | "not_confirmed" }>;
     readonly connectedRun?: { readonly connectorId: string; readonly reason: string };
   });
+export interface PartParameterReviewSpec { readonly typeId: string; readonly sourceJson: string; readonly partIds?: readonly string[] }
+export interface PartParameterSide {
+  readonly label: string;
+  readonly kind: "number" | "length" | "angle" | "text" | "boolean" | "choice" | "material";
+  readonly binding: "type" | "instance";
+  readonly computed: boolean;
+  readonly unitToken: string | null;
+  readonly quantity: { readonly kind: string; readonly unit: string } | null;
+}
+export interface PartParameterReviewRow {
+  readonly name: string;
+  readonly fieldKey: string;
+  readonly status: "added" | "unchanged" | "conflicting";
+  readonly reason?: "duplicate_source_key" | "duplicate_target_key" | "different_definition";
+  readonly changedFields: readonly string[];
+  readonly proposed: readonly PartParameterSide[];
+  readonly existing: readonly PartParameterSide[];
+  readonly proposalCount: number;
+  readonly existingCount: number;
+  readonly sameLabelOtherKeys: readonly string[];
+  readonly usage: { readonly storedTypeValue: boolean; readonly typeTagField: boolean; readonly selectedPartsWithStoredValue: readonly string[] };
+}
+export type PartParameterReview = { readonly mode: "preview_only"; readonly modelId: string; readonly revision: number; readonly typeId: string } & (
+  { readonly status: "not_checked"; readonly reason: string } | {
+    readonly status: "review"; readonly targetVersion: number; readonly targetSnapshot: "input" | "working";
+    readonly source: { readonly itemId: string; readonly key: string; readonly revision: number; readonly contentHash: string; readonly itemHash: "matches" | "not_declared"; readonly packageVerification: "not_checked" };
+    readonly counts: { readonly added: number; readonly unchanged: number; readonly conflicting: number };
+    readonly targetOnlyCount: number;
+    readonly rows: readonly PartParameterReviewRow[];
+    readonly sourceIssues: { readonly total: number; readonly messages: readonly string[] };
+    readonly usage: { readonly scope: "supplied_parts_only"; readonly otherUses: "not_checked"; readonly parts: readonly { readonly id: string; readonly status: "matching_part" | "other_type" | "not_a_part" | "not_read"; readonly snapshot?: "input" | "working" }[] };
+  });
 export type PartCategory = PartTypeDefinition["category"];
 export type Mechanism = Pick<Extract<NonNullable<PartTypeDefinition["model"]>, { schema: 3 }>, "bodies" | "joints" | "closures">;
 export type PartPosition = NonNullable<PartTypeDefinition["positions"]>[number];
@@ -2479,10 +2511,15 @@ export interface MoveRiserSpec { readonly riser: string | RouteHandle; readonly 
 export interface MovedRiser extends RiserCollection { readonly movedIds: readonly string[]; readonly delta: { readonly x: number; readonly y: number } }
 export interface MoveStackSpec { readonly stack: string | RouteHandle; readonly to?: { readonly x: Measure; readonly y: Measure }; readonly by?: { readonly x: Measure; readonly y: Measure } }
 export interface TrimExtendRunsOptions {
-  readonly mode: "corner" | "single" | "multiple";
+  readonly mode: "corner" | "single" | "multiple" | "axis";
   readonly primaryId: string;
-  readonly targetIds: readonly string[];
+  readonly targetIds?: readonly string[];
   readonly keepSide?: "auto" | "start" | "end";
+  readonly end?: "start" | "end" | "top" | "bottom";
+  readonly toHeight?: Measure;
+  readonly by?: Measure;
+  readonly toFitting?: string;
+  readonly closeWith?: "auto" | "elbow" | "cap";
   readonly id?: string;
 }
 export interface ResizeRunsOptions {
@@ -2702,6 +2739,19 @@ export interface DaylightSpec {
   enabled?: boolean; skyModel?: DaylightSkyModel; outdoorHorizontalFc?: number;
   sunAzimuthDeg?: number; sunElevationDeg?: number; directSunNormalFc?: number; includeElectric?: boolean;
 }
+export type DemandProfileData = { readonly id: string } & Readonly<Record<string, unknown>>;
+export interface DemandProfileSaveSpec {
+  readonly profile: DemandProfileData; readonly edition: string; readonly description?: string;
+  readonly facts?: Readonly<Record<string, number>>;
+}
+export interface NodeDemandProfileSpec {
+  readonly profile: string | null; readonly reason?: string; readonly facts?: Readonly<Record<string, number>> | null;
+}
+export interface DemandProfileItem {
+  readonly id: string; readonly revision: number; readonly contentHash?: string; readonly key: string;
+  readonly name: string; readonly description?: string; readonly trade: string; readonly edition?: string;
+  readonly profile: Readonly<Record<string, unknown>>; readonly facts?: Readonly<Record<string, number>>;
+}
 export interface LuminaireSourceEvidenceSpec {
   /** Exact placed native lighting fixture IDs, at most eight. */
   readonly fixtureIds: readonly string[];
@@ -2846,6 +2896,8 @@ export interface StairArrivalCheck {
   readonly gapMm?: number;
 }
 export type ClashType = "hard" | "self" | "soft" | "clearance" | "dedicated_space" | "ceiling" | "placement" | "connectors" | "junctions";
+/** routes.hostedOn: one fitting hosted on a straight piece. A double fitting (two branches from opposite sides at one station) has openings \`branch\` and \`branch_2\`. */
+export interface HostedFittingInfo { readonly id: string; readonly family: string | null; readonly label: string; readonly stationMm: number; readonly double: boolean; readonly openings: readonly { readonly port: string; readonly joinedTo: { readonly elementId: string; readonly port: string } | null }[]; }
 /** routes.reachableFrom: where the walk starts, and optionally one system (id or name) whose segments and fittings it walks. */
 export interface ReachableFromOptions { readonly seeds: readonly string[]; readonly system?: string; }
 /** Every part, segment and fitting the seeds reach (part.links, run_fitting.ports[].link, run_fitting.host, run_segment.links and branches, both ways), and the segments and fittings none reaches. Ids sorted. */
@@ -2860,6 +2912,7 @@ export interface ClashCheckSpec {
   readonly minSeverity?: "error" | "warning" | "info";
   readonly scope?: "touched" | "level" | "all";
   readonly level?: string;
+  /** Only findings within the scope radius (10 ft) of each id, or that depend on one. Scattered ids never check the span between them. */
   readonly ids?: readonly string[];
   readonly includeLinked?: boolean;
   readonly tolerance?: Measure;
@@ -2896,6 +2949,43 @@ export interface ClashReport {
   readonly by_rule: Readonly<Record<string, number>>;
   readonly turned_off?: readonly { readonly rule: string; readonly title: string; readonly setBy: "firm" | "project"; readonly note?: string }[];
   readonly findings?: readonly (CompactClashFinding | Finding)[];
+}
+export interface GroupedLintOptions {
+  readonly ruleset?: "default" | "coordination" | "documents" | "issue";
+  readonly skipRules?: readonly string[];
+}
+export interface LintFindingSample {
+  readonly id: string;
+  readonly severity: "error" | "warning" | "info";
+  readonly elements: readonly string[];
+  readonly message: string;
+}
+export interface LintFindingGroup {
+  readonly rule: string;
+  readonly level: string;
+  readonly count: number;
+  readonly bySeverity: Readonly<Record<"error" | "warning" | "info", number>>;
+  readonly sample?: LintFindingSample;
+}
+export type LintRuleCheck =
+  | { readonly rule: string; readonly status: "checked"; readonly subjects: number }
+  | { readonly rule: string; readonly status: "skipped"; readonly reason: "disabled" | "outside_ruleset" | "no_targets" }
+  | { readonly rule: string; readonly status: "unsupported"; readonly reason: string };
+export interface GroupedLintReport {
+  readonly ruleset: "default" | "coordination" | "documents" | "issue";
+  readonly modelCoverage: "complete_native_model" | "script_slice_only";
+  readonly linkedModels: "excluded";
+  readonly total: number;
+  readonly groups: readonly LintFindingGroup[];
+  readonly omittedGroups: number;
+  readonly omittedFindings: number;
+  readonly coverage: {
+    readonly checked: number;
+    readonly skipped: number;
+    readonly unsupported: number;
+    readonly rules: readonly LintRuleCheck[];
+    readonly omittedRules: number;
+  };
 }
 export interface OpenEndDisposition {
   readonly status: ConnectorDispositionStatus;
@@ -3641,7 +3731,7 @@ export interface PlumbingCodeRulesSpec {
     readonly stackVentMaxStories?: number; readonly stackVentMaxDfu?: number;
     /** IPC Table 909.1: most developed length (ft) from trap weir to vent, by trap size in inches; replaces the table whole. */
     readonly trapToVentMaxFtByTrapIn?: Readonly<Record<string, number>>;
-    readonly trapArmMaxFallDiameters?: number; readonly fixtureOutletToTrapMaxIn?: number; readonly wetVentMaxUpstreamFixtures?: number;
+    readonly trapArmMaxFallDiameters?: number; readonly backToBackWcMinIn?: number; readonly fixtureOutletToTrapMaxIn?: number; readonly wetVentMaxUpstreamFixtures?: number;
     readonly dryVentMinRiseAboveFloodRimIn?: number; readonly aavMinAboveDrainIn?: number; readonly aavStackMinAboveFloodRimIn?: number;
     readonly aavRequireSameFloor?: boolean; readonly aavRequireOpenAirVent?: boolean; readonly ventUpsizeOverFt?: number;
   };
@@ -3668,7 +3758,7 @@ export interface PlumbingCodeRulesResolved {
     readonly islandVentProhibitWaterCloset: boolean; readonly islandVentRequireReturnVent: boolean; readonly islandVentRequireCleanout: boolean;
     readonly stackVentMaxStories: number | null; readonly stackVentMaxDfu: number | null;
     readonly trapToVentMaxFtByTrapIn: Readonly<Record<string, number>>;
-    readonly trapArmMaxFallDiameters: number; readonly fixtureOutletToTrapMaxIn: number; readonly wetVentMaxUpstreamFixtures: number;
+    readonly trapArmMaxFallDiameters: number; readonly backToBackWcMinIn: number; readonly fixtureOutletToTrapMaxIn: number; readonly wetVentMaxUpstreamFixtures: number;
     readonly dryVentMinRiseAboveFloodRimIn: number; readonly aavMinAboveDrainIn: number; readonly aavStackMinAboveFloodRimIn: number;
     readonly aavRequireSameFloor: boolean; readonly aavRequireOpenAirVent: boolean; readonly ventUpsizeOverFt: number;
   };
