@@ -127,7 +127,7 @@ export interface BridgeSubstructureRecord {
 
 export interface BridgePileSpec {
   readonly mark: string;
-  readonly pileType: "bored" | "driven" | "cfa" | "caisson" | "micropile";
+  readonly pileType: "bored" | "driven" | "cfa" | "caisson" | "micropile" | "unknown";
   readonly xMm: number;
   readonly yMm: number;
   readonly cutOffElevationMm: number;
@@ -144,6 +144,24 @@ export interface BridgePileSpec {
   readonly concreteGrade?: string;
   readonly mesh?: BridgeStoredMesh;
   readonly meta?: BridgeAssetMetadata;
+}
+
+/** Use the same fields for placement, as-built edits and import/re-export. */
+export function pileValues(p: BridgePileSpec): Record<string, string | number> {
+  return {
+    [BRIDGE_PARAM.pileMark]: p.mark,
+    [BRIDGE_PARAM.pileType]: p.pileType,
+    [BRIDGE_PARAM.pileDiameterMm]: p.diameterMm,
+    [BRIDGE_PARAM.pileCutOffMm]: p.cutOffElevationMm,
+    [BRIDGE_PARAM.pileDesignToeMm]: p.designToeElevationMm,
+    ...(p.actualToeElevationMm !== undefined ? { [BRIDGE_PARAM.pileActualToeMm]: p.actualToeElevationMm } : {}),
+    ...(p.asBuiltEccentricityMm !== undefined ? { [BRIDGE_PARAM.pileEccentricityMm]: p.asBuiltEccentricityMm } : {}),
+    ...(p.maxEccentricityMm !== undefined ? { [BRIDGE_PARAM.pileMaxEccentricityMm]: p.maxEccentricityMm } : {}),
+    ...(p.rockheadElevationMm !== undefined ? { [BRIDGE_PARAM.pileRockheadMm]: p.rockheadElevationMm } : {}),
+    ...(p.requiredRockSocketMm !== undefined ? { [BRIDGE_PARAM.pileRequiredSocketMm]: p.requiredRockSocketMm } : {}),
+    ...(p.concreteGrade ? { [BRIDGE_PARAM.concreteGrade]: p.concreteGrade } : {}),
+    [BRIDGE_PARAM.volumeM3]: computePileVolumeM3(p),
+  };
 }
 
 export interface BridgePileRecord {
@@ -192,7 +210,7 @@ export function bearingValues(b: BridgeBearingSpec): Record<string, string | num
   };
 }
 
-function bearingQuantity(product: ImportProduct, key: string, unit: "mm" | "kN") {
+function bridgeQuantity(product: ImportProduct, key: string, unit: "mm" | "kN") {
   const stated = product.measuredProperties?.MutinyBIM_Parameters?.[key];
   if (stated === undefined) return product.properties.MutinyBIM_Parameters?.[key];
   return stated?.kind === (unit === "mm" ? "length" : "force") ? measureIn(stated, unit) : null;
@@ -971,16 +989,51 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       if (!cylinder) return { ok: false, reason: product.geometry.unread ?? "the pile is not a single solid cylinder" };
       const { start, end, diameter } = cylinder;
       const [head, toe] = start.z < end.z ? [end, start] : [start, end];
-      const pt = (product.predefinedType ?? "BORED").toLowerCase();
-      const pileType: BridgePileSpec["pileType"] =
-        pt === "driven" ? "driven" : pt === "cohesion" || pt === "friction" ? "cfa" : "bored";
+      const params = product.properties.MutinyBIM_Parameters;
+      const mark = params?.[BRIDGE_PARAM.pileMark] ?? product.tag ?? product.name ?? product.sourceId;
+      const pt = product.predefinedType?.toLowerCase();
+      // Friction and cohesion describe load transfer, not a construction method.
+      const method = pt === "driven" || pt === "bored" ? pt : undefined;
+      const pileType = params?.[BRIDGE_PARAM.pileType] ?? method ?? "unknown";
+      if (typeof mark !== "string" || !mark.trim() || (method && pileType !== method) ||
+          (pileType !== "bored" && pileType !== "driven" && pileType !== "cfa" && pileType !== "caisson" && pileType !== "micropile" && pileType !== "unknown")) {
+        return { ok: false, reason: "the pile mark or construction method is inconsistent" };
+      }
+      const grade = params?.[BRIDGE_PARAM.concreteGrade];
+      if (grade !== undefined && (typeof grade !== "string" || !grade.trim())) return { ok: false, reason: "the pile concrete grade is invalid" };
+      const values: Record<string, number> = {};
+      for (const key of [BRIDGE_PARAM.pileDiameterMm, BRIDGE_PARAM.pileCutOffMm, BRIDGE_PARAM.pileDesignToeMm, BRIDGE_PARAM.pileActualToeMm,
+        BRIDGE_PARAM.pileEccentricityMm, BRIDGE_PARAM.pileMaxEccentricityMm, BRIDGE_PARAM.pileRockheadMm, BRIDGE_PARAM.pileRequiredSocketMm]) {
+        const value = bridgeQuantity(product, key, "mm");
+        if (value === undefined) continue;
+        if (typeof value !== "number" || !Number.isFinite(value)) return { ok: false, reason: "the pile has an invalid length or unit" };
+        values[key] = value;
+      }
+      const actual = values[BRIDGE_PARAM.pileActualToeMm];
+      const design = values[BRIDGE_PARAM.pileDesignToeMm];
+      const eccentricity = values[BRIDGE_PARAM.pileEccentricityMm];
+      const limit = values[BRIDGE_PARAM.pileMaxEccentricityMm];
+      const rockhead = values[BRIDGE_PARAM.pileRockheadMm];
+      const socket = values[BRIDGE_PARAM.pileRequiredSocketMm];
+      if ((eccentricity !== undefined && eccentricity < 0) || (limit !== undefined && limit <= 0) || (socket !== undefined && socket < 0)) {
+        return { ok: false, reason: "the pile socket or eccentricity is invalid" };
+      }
+      // The solid follows the actual toe if measured. Never promote a measured
+      // toe to a design value, or let properties replace the measured solid.
+      const shift = head.z - (values[BRIDGE_PARAM.pileCutOffMm] ?? head.z);
+      if ((actual !== undefined && design === undefined) || Math.abs((values[BRIDGE_PARAM.pileDiameterMm] ?? diameter) - diameter) > 0.001 ||
+          Math.abs((actual ?? design ?? (toe.z - shift)) + shift - toe.z) > 0.001) {
+        return { ok: false, reason: "the pile dimensions disagree with the solid or the design toe is missing" };
+      }
       const spec: BridgePileSpec = {
-        mark: product.tag ?? product.name ?? product.sourceId,
-        pileType,
-        xMm: head.x,
-        yMm: head.y,
-        cutOffElevationMm: head.z,
-        designToeElevationMm: toe.z,
+        mark, pileType, xMm: head.x, yMm: head.y, cutOffElevationMm: head.z,
+        designToeElevationMm: design === undefined ? toe.z : design + shift,
+        ...(actual !== undefined ? { actualToeElevationMm: toe.z } : {}),
+        ...(eccentricity !== undefined ? { asBuiltEccentricityMm: eccentricity } : {}),
+        ...(limit !== undefined ? { maxEccentricityMm: limit } : {}),
+        ...(rockhead !== undefined ? { rockheadElevationMm: rockhead + shift } : {}),
+        ...(socket !== undefined ? { requiredRockSocketMm: socket } : {}),
+        ...(grade !== undefined ? { concreteGrade: grade } : {}),
         toeOffsetMm: { x: toe.x - head.x, y: toe.y - head.y },
         diameterMm: diameter,
       };
@@ -993,12 +1046,7 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
         authoredRev: {},
         levelId: level.id,
         classId: BRIDGE_CLASS.pile,
-        values: {
-          [BRIDGE_PARAM.pileDiameterMm]: spec.diameterMm,
-          [BRIDGE_PARAM.pileCutOffMm]: spec.cutOffElevationMm,
-          [BRIDGE_PARAM.pileDesignToeMm]: spec.designToeElevationMm,
-          [BRIDGE_PARAM.volumeM3]: computePileVolumeM3(spec),
-        },
+        values: pileValues(spec),
         bridgePile: spec,
       };
       return { ok: true, records: [importedElement(rec, product, ctx, level)] };
@@ -1029,9 +1077,9 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       }
       if (typeof mark !== "string" || !mark.trim()) return { ok: false, reason: "the bearing mark is invalid" };
       const dof = params?.[BRIDGE_PARAM.bearingDof];
-      const presetOffsetMm = bearingQuantity(product, BRIDGE_PARAM.bearingPresetMm, "mm");
-      const designLoadKn = bearingQuantity(product, BRIDGE_PARAM.bearingLoadKn, "kN");
-      const maxMovementMm = bearingQuantity(product, BRIDGE_PARAM.bearingMaxMovementMm, "mm");
+      const presetOffsetMm = bridgeQuantity(product, BRIDGE_PARAM.bearingPresetMm, "mm");
+      const designLoadKn = bridgeQuantity(product, BRIDGE_PARAM.bearingLoadKn, "kN");
+      const maxMovementMm = bridgeQuantity(product, BRIDGE_PARAM.bearingMaxMovementMm, "mm");
       if (dof === undefined && (presetOffsetMm !== undefined || maxMovementMm !== undefined)) {
         return { ok: false, reason: "the bearing has movement data but no movement setting" };
       }

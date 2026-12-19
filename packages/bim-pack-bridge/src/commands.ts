@@ -9,6 +9,7 @@ import {
   decodeBridgeBearing,
   decodeBridgePile,
   pileElevationIssue,
+  pileValues,
   type BridgeAlignmentRecord,
   type BridgeBearingRecord,
   type BridgeDeckSegmentRecord,
@@ -577,12 +578,7 @@ function execPlacePile(model: ModelState, command: PackCommand): ExecuteResult {
     levelId: d.levelId,
     classId: BRIDGE_CLASS.pile,
     values: {
-      [BRIDGE_PARAM.pileDiameterMm]: d.diameterMm,
-      [BRIDGE_PARAM.pileCutOffMm]: d.cutOffElevationMm,
-      [BRIDGE_PARAM.pileDesignToeMm]: d.designToeElevationMm,
-      ...(d.actualToeElevationMm !== undefined ? { [BRIDGE_PARAM.pileActualToeMm]: d.actualToeElevationMm } : {}),
-      ...(d.asBuiltEccentricityMm !== undefined ? { [BRIDGE_PARAM.pileEccentricityMm]: d.asBuiltEccentricityMm } : {}),
-      [BRIDGE_PARAM.volumeM3]: vol,
+      ...pileValues(spec),
       ...(d.meta?.assetId ? { [BRIDGE_PARAM.assetId]: d.meta.assetId } : {}),
       ...(d.meta?.uniclassCode ? { [BRIDGE_PARAM.uniclassCode]: d.meta.uniclassCode } : {}),
     },
@@ -611,16 +607,12 @@ function execUpdatePileAsBuilt(model: ModelState, command: PackCommand): Execute
   };
   const issue = pileElevationIssue(nextSpec);
   if (issue) refuse("invalid_value", issue, [id]);
-  const vol = computePileVolumeM3(nextSpec);
   const nextRec: BridgePileRecord = {
     ...existing,
     version: existing.version + 1,
     values: {
       ...existing.values,
-      [BRIDGE_PARAM.pileCutOffMm]: nextSpec.cutOffElevationMm,
-      ...(nextSpec.actualToeElevationMm !== undefined ? { [BRIDGE_PARAM.pileActualToeMm]: nextSpec.actualToeElevationMm } : {}),
-      ...(nextSpec.asBuiltEccentricityMm !== undefined ? { [BRIDGE_PARAM.pileEccentricityMm]: nextSpec.asBuiltEccentricityMm } : {}),
-      [BRIDGE_PARAM.volumeM3]: vol,
+      ...pileValues(nextSpec),
     },
     bridgePile: nextSpec,
   };
