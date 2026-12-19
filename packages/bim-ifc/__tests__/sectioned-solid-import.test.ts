@@ -220,3 +220,21 @@ it("accepts duplicated endpoint coordinates in legacy RC3 exports without closin
   expect(deck(arc).bounds!.max.x).toBeGreaterThan(1100);
   expect(deck(arc.replace("((1,2,4))", "((1,3,2))")).bounds).toBeNull();
 });
+
+it.each([
+  "IFCISHAPEPROFILEDEF(.AREA.,$,$,0.6,0.4,0.02,0.04,$,$,$)",
+  "IFCTSHAPEPROFILEDEF(.AREA.,$,$,0.4,0.6,0.02,0.04,$,$,$,$,$)",
+  "IFCRECTANGLEHOLLOWPROFILEDEF(.AREA.,$,$,0.6,0.4,0.01,$,$)",
+  "IFCCIRCLEHOLLOWPROFILEDEF(.AREA.,$,$,0.3,0.01)",
+  "IFCROUNDEDRECTANGLEPROFILEDEF(.AREA.,$,$,0.6,0.4,0.05)",
+])("never lofts an approximate profile bound as a complete solid for %s", profile => {
+  const text = SECTIONED_AND_SWEPT_SOLID_IFC.replace("IFCRECTANGLEPROFILEDEF(.AREA.,$,$,0.6,0.4)", profile)
+    .replace("(#40,#41)", "(#60,#60)");
+  const products = readIfcSource(text, { sourceId: "test", label: "Test", disciplines: ["structural", "civil"] }).products;
+  const bodies = products.filter(p => p.entity === "IfcSlab" || p.entity === "IfcBeam");
+  expect(bodies).toHaveLength(2);
+  for (const p of bodies) {
+    expect(p.geometry.meshes?.length ?? 0).toBe(0);
+    expect(p.geometry.unread).toBeTruthy();
+  }
+});
