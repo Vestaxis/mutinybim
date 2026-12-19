@@ -81,36 +81,41 @@ function orientLoop(loop: readonly Vec2[], ccw: boolean): Vec2[] {
   return cleaned;
 }
 
-/** Split edges without cutting off corners. A cyclic change in the start of
- * a loop must not introduce a twist between otherwise identical stations. */
-function correspondingRings(loops: Vec2[][]): Vec2[][] {
-  const count = loops.reduce((n, loop) => Math.max(n, loop.length), 0);
-  let start: Vec2 | undefined;
-  return loops.map((loop) => {
-    let first = 0;
-    if (start) {
-      const distance = (p: Vec2) => Math.hypot(p.x - start!.x, p.y - start!.y);
-      for (let i = 1; i < loop.length; i++) if (distance(loop[i]!) < distance(loop[first]!)) first = i;
+function nearest(points: Vec2[], to: Vec2): number {
+  let index = 0, best = Infinity;
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i]!;
+    const d = Math.hypot(p.x - to.x, p.y - to.y);
+    if (d < best) { index = i; best = d; }
+  }
+  return index;
+}
+
+/** A bevel can terminate at one corner. Match both ends of that edge to
+ * the same point instead of inserting a vertex on an unrelated side.
+ * Require exactly one circuit of the smaller ring, with no skipped corner. */
+function correspondingRings(loops: Vec2[][]): Vec2[][] | null {
+  if (!loops.length) return [];
+  const reference = loops.reduce((a, b) => a.length >= b.length ? a : b);
+  const rings: Vec2[][] = [];
+  for (const loop of loops) {
+    if (loop.length === reference.length) {
+      const first = nearest(loop, reference[0]!);
+      rings.push(loop.slice(first).concat(loop.slice(0, first)));
+      continue;
     }
-    start = loop[first]!;
-    const ordered = loop.slice(first).concat(loop.slice(0, first));
-    if (loop.length === count) return ordered;
-    const lengths = ordered.map((p, i) => {
-      const q = ordered[(i + 1) % ordered.length]!;
-      return Math.hypot(p.x - q.x, p.y - q.y);
-    });
-    const extra = count - loop.length;
-    const perimeter = lengths.reduce((a, b) => a + b, 0);
-    let distance = 0, used = 0;
-    return ordered.flatMap((p, i) => {
-      distance += lengths[i]!;
-      const end = Math.round(extra * distance / perimeter);
-      const n = 1 + end - used;
-      used = end;
-      const q = ordered[(i + 1) % ordered.length]!;
-      return Array.from({ length: n }, (_, j) => ({ x: p.x + (q.x - p.x) * j / n, y: p.y + (q.y - p.y) * j / n }));
-    });
-  });
+    const match = reference.map(p => nearest(loop, p));
+    let steps = 0;
+    for (let i = 0; i < match.length; i++) {
+      const a = match[i]!, b = match[(i + 1) % match.length]!;
+      if (a === b) continue;
+      if ((a + 1) % loop.length !== b) return null;
+      steps++;
+    }
+    if (steps !== loop.length) return null;
+    rings.push(match.map(i => loop[i]!));
+  }
+  return rings;
 }
 
 type SectionProfile = Pick<SectionedStation, "outer" | "holes">;
@@ -120,12 +125,42 @@ type SectionProfile = Pick<SectionedStation, "outer" | "holes">;
 export function correspondingSectionProfiles(profiles: readonly SectionProfile[]): { outer: Vec2[]; holes: Vec2[][] }[] | null {
   const cells = profiles[0]?.holes?.length ?? 0;
   if (profiles.some(p => (p.holes?.length ?? 0) !== cells || areaRingsProblem(p.outer, p.holes))) return null;
+  const compare = (a: Vec2, b: Vec2) => a.x - b.x || a.y - b.y;
   const normalize = (loop: readonly Vec2[], ccw: boolean) => {
     const ring = orientLoop(loop, ccw);
-    return ring.filter((p, i) => cross(ring[(i + ring.length - 1) % ring.length]!, p, ring[(i + 1) % ring.length]!) !== 0);
+    const corners = ring.filter((p, i) => cross(ring[(i + ring.length - 1) % ring.length]!, p, ring[(i + 1) % ring.length]!) !== 0);
+    const first = corners.reduce((best, p, i) => compare(p, corners[best]!) < 0 ? i : best, 0);
+    return corners.slice(first).concat(corners.slice(0, first));
   };
-  const outer = correspondingRings(profiles.map(p => normalize(p.outer, true)));
-  const holes = Array.from({ length: cells }, (_, c) => correspondingRings(profiles.map(p => normalize(p.holes![c]!, false))));
+  const boundaries = profiles.map(p => normalize(p.outer, true));
+  if (boundaries.some(r => r.length < 3)) return null;
+  const outer = correspondingRings(boundaries);
+  if (!outer) return null;
+  const voids = profiles.map(p => (p.holes ?? []).map(h => normalize(h, false)));
+  if (voids.some(row => row.some(h => h.length < 3))) return null;
+  // Cell order in the file is arbitrary. Follow centres between stations,
+  // since sorting by an edge can interchange two cells as their widths vary.
+  if (cells > 1) {
+    const centre = (ring: Vec2[]) => {
+      let x = 0, y = 0;
+      for (const p of ring) { x += p.x; y += p.y; }
+      return { x: x / ring.length, y: y / ring.length };
+    };
+    voids[0]!.sort((a, b) => compare(a[0]!, b[0]!));
+    for (let i = 1; i < voids.length; i++) {
+      const row = voids[i]!;
+      const centres = row.map(centre);
+      const order = voids[i - 1]!.map(h => nearest(centres, centre(h)));
+      if (new Set(order).size !== cells) return null;
+      voids[i] = order.map(j => row[j]!);
+    }
+  }
+  const holes: Vec2[][][] = [];
+  for (let c = 0; c < cells; c++) {
+    const cell = correspondingRings(voids.map(row => row[c]!));
+    if (!cell) return null;
+    holes.push(cell);
+  }
   return outer.map((ring, i) => ({ outer: ring, holes: holes.map(cell => cell[i]!) }));
 }
 
@@ -157,6 +192,11 @@ function bridgeHolesIntoPolygon(outerCcw: readonly Vec2[], holesCw: readonly (re
     let bestScore = Infinity;
     for (let i = 0; i < poly.length; i++) {
       const v = poly[i]!;
+      // A prior bridge duplicates its endpoints. Only join the occurrence
+      // whose interior angle contains the new edge, or clipping can stall.
+      const prev = poly[(i + poly.length - 1) % poly.length]!, next = poly[(i + 1) % poly.length]!;
+      const incoming = cross(prev, v, m), outgoing = cross(v, next, m);
+      if (cross(prev, v, next) >= 0 ? Math.min(incoming, outgoing) < 0 : Math.max(incoming, outgoing) <= 0) continue;
       const dist = Math.hypot(v.x - m.x, v.y - m.y);
       const penalty = v.x < m.x - 1e-6 ? 1e6 : 0;
       const score = dist + penalty;
@@ -165,6 +205,7 @@ function bridgeHolesIntoPolygon(outerCcw: readonly Vec2[], holesCw: readonly (re
         bestIdx = i;
       }
     }
+    if (!Number.isFinite(bestScore)) return [];
     const orderedHole: Vec2[] = [];
     for (let k = 0; k < hole.length; k++) {
       orderedHole.push({ ...hole[(maxIdx + k) % hole.length]! });
@@ -374,44 +415,32 @@ export function tessellateSectionedSolid(
     return idx;
   };
 
-  // Emit outer skin quads between consecutive stations.
-  const outerIdx: number[][] = [];
-  for (let s = 0; s < stations.length; s++) {
-    const frame = stations[s]!.frame;
-    const ring = outerRings[s]!;
-    outerIdx.push(ring.map((pt) => pushPt(toWorld(frame, pt, shift))));
-  }
-  for (let s = 0; s < stations.length - 1; s++) {
-    const r0 = outerIdx[s]!;
-    const r1 = outerIdx[s + 1]!;
-    const n = r0.length;
-    for (let i = 0; i < n; i++) {
-      const j = (i + 1) % n;
-      // Outward winding: (r0[i], r0[j], r1[j]) and (r0[i], r1[j], r1[i]) when outer is CCW looking along -normal.
-      indices.push(r0[i]!, r0[j]!, r1[j]!, r0[i]!, r1[j]!, r1[i]!);
-    }
-  }
-
-  // Emit inner hollow-cell tunnel walls (already CW, so outward normal points into the void).
-  const holesIdx: number[][][] = [];
-  for (const cellRings of holeRingsByCell) {
-    const cellIdx: number[][] = [];
-    holesIdx.push(cellIdx);
-    for (let s = 0; s < stations.length; s++) {
-      const frame = stations[s]!.frame;
-      const ring = cellRings[s]!;
-      cellIdx.push(ring.map((pt) => pushPt(toWorld(frame, pt, shift))));
-    }
-    for (let s = 0; s < stations.length - 1; s++) {
-      const r0 = cellIdx[s]!;
-      const r1 = cellIdx[s + 1]!;
-      const n = r0.length;
-      for (let i = 0; i < n; i++) {
-        const j = (i + 1) % n;
-        indices.push(r0[i]!, r0[j]!, r1[j]!, r0[i]!, r1[j]!, r1[i]!);
+  // A terminating chamfer shares its vertex and contributes only one
+  // triangle on the final span. Never emit a zero-area second triangle.
+  const skin = (rings: Vec2[][]) => {
+    const ids = rings.map((ring, s) => {
+      const index = new Map<Vec2, number>();
+      return ring.map(p => {
+        let id = index.get(p);
+        if (id === undefined) {
+          id = pushPt(toWorld(stations[s]!.frame, p, shift));
+          index.set(p, id);
+        }
+        return id;
+      });
+    });
+    for (let s = 1; s < ids.length; s++) {
+      const a = ids[s - 1]!, b = ids[s]!;
+      for (let i = 0; i < a.length; i++) {
+        const j = (i + 1) % a.length;
+        if (a[i] !== a[j]) indices.push(a[i]!, a[j]!, b[j]!);
+        if (b[i] !== b[j]) indices.push(a[i]!, b[j]!, b[i]!);
       }
     }
-  }
+    return ids;
+  };
+  const outerIdx = skin(outerRings);
+  const holesIdx = holeRingsByCell.map(skin);
 
   // Cap the actual skin vertices so every boundary edge is used exactly twice.
   if (capEnds) {
@@ -474,11 +503,12 @@ export function sweepSectionAlongAlignment(
         verticalOffsetMm: verOff,
         cantMode,
       });
-      const outer = rOuterA.map((p, idx) => ({
+      const original = k === 0 ? a : k === subSteps ? b : undefined;
+      const outer = original ? original.outer : rOuterA.map((p, idx) => ({
         x: p.x + (rOuterB[idx]!.x - p.x) * t,
         y: p.y + (rOuterB[idx]!.y - p.y) * t,
       }));
-      const holes =
+      const holes = original ? original.holes :
         nHoles > 0
           ? rHolesA.map((ha, hIdx) =>
               ha.map((p, idx) => ({
