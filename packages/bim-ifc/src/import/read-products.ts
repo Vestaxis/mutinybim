@@ -15,7 +15,7 @@ import { specificEntityOf } from "./legacy-entities";
 import { GeometryReader, boundsIn, boundsOf, compose, hostFrame, type Frame } from "./geometry";
 import { boxEvidence, pieceEvidence } from "./box-evidence";
 import { hasGlazedLeaf, stylesByItem } from "./glazed-leaf";
-import { buildAlignmentNestsIndex, readSemanticAlignment, type AlignmentCurveCache } from "./alignment-reader";
+import { buildAlignmentNestsIndex, readSemanticAlignment, resolveLinearStation, type AlignmentCurveCache } from "./alignment-reader";
 
 /**
  * Read a linked IFC model into the importer's neutral products (round 9
@@ -487,14 +487,36 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   // Positioning is independent of containment and STEP order. A conflicting
   // or dangling reference cannot establish a unique track-relative frame.
   const positioning = new Map<number, string | null>();
+  const positioningAxes = new Map<string, ReadEntity>();
   for (const rel of all("IFCRELPOSITIONS")) {
     const link = rel.args[4], products = rel.args[5];
     const axis = link?.kind === "ref" ? file.entities.get(link.id) : undefined;
     const id = axis?.type === "IFCALIGNMENT" && products?.kind === "list" ? globalIdOf(axis) : null;
+    if (axis && id) positioningAxes.set(id, axis);
     for (const child of refs(products)) {
       const prior = positioning.get(child);
       positioning.set(child, prior === undefined || prior === id ? id : null);
     }
+  }
+
+  const linearCurves: AlignmentCurveCache = new Map();
+  function stationOf(product: ReadEntity, placement: ReadEntity | undefined): ImportProduct["positioningStation"] {
+    const basis = positioning.get(product.id);
+    if (!basis || placement?.type !== "IFCLINEARPLACEMENT") return;
+    const entity = (t: StepToken | undefined) => t?.kind === "ref" ? file.entities.get(t.id) : undefined;
+    const axis = entity(placement.args[1]);
+    if (axis?.type !== "IFCAXIS2PLACEMENTLINEAR") return;
+    const curve = entity(entity(axis.args[0])?.args[4]);
+    const shape = entity(positioningAxes.get(basis)?.args[6]);
+    if (!curve || !shape) return;
+    const matches = refs(shape.args[2]).some(id => {
+      const rep = file.entities.get(id);
+      return rep?.type === "IFCSHAPEREPRESENTATION" && str(rep.args[1])?.toLowerCase() === "axis" && refs(rep.args[3]).includes(curve.id);
+    });
+    if (!matches) return;
+    const station = resolveLinearStation(file, axis, scale, linearCurves);
+    if (!station || station.offset.x !== 0 || station.distMm < 0) return;
+    return { distanceAlongMm: station.distMm, offsetLateralMm: station.offset.y, offsetVerticalMm: station.offset.z };
   }
 
   // Storeys (plus IFC 4.3 facility/bridge parts), and what each spatial element sits in.
@@ -1511,6 +1533,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     // An alignment can omit its placement, but a broken reference must not turn into the world origin.
     const unresolved = placementRef?.kind !== "null" && !geo.resolvedPlacement(placementRef);
     const frame = world(placementRef);
+    const positioningStation = unresolved ? undefined : stationOf(e, placement);
     // A wall, column, slab or ceiling drawn as a brep that is a straight upright prism reads as that prism (a wall's, thin slots and all; hollow tubes/walls stay linked as "an outline with holes"); a beam, as a prism along its length.
     const column = entity === "IfcColumn" || entity === "IfcColumnStandardCase" || general.includes("IfcColumn");
     const slab = /^IfcSlab(StandardCase|ElementedCase)?$/.test(entity) || general.includes("IfcSlab");
@@ -1716,6 +1739,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
         unread: shape.unread ?? (shape.topCut ? TOP_CUTS : shape.footCut ? FOOT_CUTS : shape.holed ? OUTLINE_WITH_HOLES : null),
       },
       ...(semanticAlignment ? { alignment: semanticAlignment } : {}),
+      ...(positioningStation ? { positioningStation } : {}),
       ...(positioning.get(e.id) ? { positioningAlignmentId: positioning.get(e.id)! } : {}),
       placement: !unresolved ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points, shape.sweptDisks, shape.meshes) } : null,
       ...(lineFace ? { lineFace } : {}),

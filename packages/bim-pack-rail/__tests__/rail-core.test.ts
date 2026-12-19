@@ -1,3 +1,4 @@
+import { buildDemoRailModel } from "../examples/corridor-demo";
 import { PERMITZIP_DESIGN_CRITERIA } from "@permitzip/bim-calc";
 import { asElementId, asRevision, DEFAULT_SETTINGS, executeCommand, landImport, withUpgradePolicy, type Command, type Level, type ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, importIfc, readIfcSource, readStep } from "@permitzip/bim-ifc";
@@ -7,6 +8,9 @@ import {
   buildRailOleSchedule,
   buildRailSummary,
   decodeRailTrackCorridor,
+  decodeRailTurnout,
+  decodeRailOleStructure,
+  decodeRailSignalingAsset,
   decodeRailClearanceEnvelope,
   buildRailTrackSchedule,
   RAIL_CALCS,
@@ -1154,6 +1158,67 @@ END-ISO-10303-21;`;
       source.replace(".SLEEPER.", ".FROG."), source.replace(".SLEEPER.", ".NOTDEFINED."),
       source.replace("(#21)", "(#21,#22)"), source.replace("(#21)", "(#22,#21)")]) {
       expect(buildRailSummary(load(bad).elements)).toMatchObject({ individualSleeperCount: 0, trackCorridorCount: 0 });
+    }
+  });
+});
+
+it("retains marks and verified stations for the turnout, masts, signal and balises through two exchanges", () => {
+  const packs = PackSet.create([BRIDGE_PACK, RAIL_PACK]);
+  withPackSet(packs, () => {
+    const source = buildDemoRailModel();
+    const write = (model: ModelState) => exportIfc({ model, project: { id: "p", name: "Rail assets" }, facility: { kind: "railway" }, timeStamp: "2026-12-11T09:00:00Z" }).text;
+    const load = (text: string) => {
+      const base = makeBaseModel();
+      const plan = importIfc(text, { model: base, sourceId: "asset", sourceKey: "asset", label: "Stations", referenceId: "link", disciplines: ["structural", "civil", "electrical"] });
+      return withUpgradePolicy(() => true, () => landImport(base, plan.records)).model;
+    };
+    const assets = (m: ModelState) => Object.values(m.elements).flatMap(el => {
+      const a = decodeRailTurnout(el)?.railTurnout ?? decodeRailOleStructure(el)?.railOle ?? decodeRailSignalingAsset(el)?.railSignal;
+      return a ? [{ mark: a.mark, station: a.linearPlacement, x: a.xMm, y: a.yMm, z: "baseZMm" in a ? a.baseZMm : a.zMm }] : [];
+    }).sort((a, b) => a.mark.localeCompare(b.mark));
+    const expected = assets(source);
+    expect(expected).toHaveLength(8);
+    const original = write(source);
+    let text = original;
+    for (let cycle = 0; cycle < 2; cycle++) {
+      const model = load(text);
+      const actual = assets(model);
+      const turnout = Object.values(model.elements).map(decodeRailTurnout).find(Boolean)?.railTurnout;
+      expect(turnout).toMatchObject({ turnoutType: "simple", hand: "right", frogRatio: "1:18.5", lengthMm: 45000, divergingRadiusMm: 1200000 });
+      const schedule = (m: ModelState) => buildRailOleSchedule(m.elements).map(({ id: _id, ...row }) => row);
+      expect(schedule(model)).toEqual(schedule(source));
+      expect(Object.values(model.elements).map(decodeRailSignalingAsset).find(s => s?.railSignal.mark === "SIG-4230")?.railSignal)
+        .toMatchObject({ aspectOrModel: "4-Aspect LED", category: "signal" });
+      expect(actual.map(a => a.mark)).toEqual(expected.map(a => a.mark));
+      for (const [i, a] of actual.entries()) {
+        const e = expected[i]!;
+        expect(model.elements[a.station!.alignmentId]).toMatchObject({ kind: "bridge.alignment" });
+        expect(a.station!.distanceAlongMm).toBe(e.station!.distanceAlongMm);
+        expect(a.station!.offsetLateralMm).toBe(e.station!.offsetLateralMm ?? 0);
+        expect(a.station!.offsetVerticalMm).toBe(e.station!.offsetVerticalMm ?? 0);
+        for (const k of ["x", "y", "z"] as const) expect(Math.abs(a[k] - e[k])).toBeLessThan(0.1);
+      }
+      text = write(model);
+    }
+    for (const [field, tamper, missing] of [
+      ["rail.frog_ratio", "rail.unrecognized_ratio", "PTS-421"],
+      ["rail.diverging_radius_mm", "rail.unrecognized_radius", "PTS-421"],
+      ["rail.mast_height_mm',$,IFCREAL(7800.", "rail.mast_height_mm',$,IFCREAL(7000.", "OLE-42/01"],
+      ["rail.voltage_kv", "rail.unrecognized_voltage", "OLE-42/01"],
+    ] as const) {
+      expect(original).toContain(field);
+      expect(assets(load(original.replace(field, tamper))).map(a => a.mark)).not.toContain(missing);
+    }
+    const expr = original.match(/IFCPOINTBYDISTANCEEXPRESSION\(IFCLENGTHMEASURE\(90000\.\)[^;]+/)![0];
+    const sensor = original.match(/(#\d+)=IFCSENSOR\([^;]+BG-4210[^;]+;/)![1]!;
+    const extra = `#999999=IFCRELPOSITIONS('0000000000000000000029',$,$,$,#999998,(${sensor}));`;
+    for (const bad of [original.replace(/#\d+=IFCRELPOSITIONS\([^;]+;/g, ""),
+      original.replace("ENDSEC;\nEND-ISO", extra + "\nENDSEC;\nEND-ISO"),
+      original.replace(expr, expr.replace("90000.", "900000.")),
+      original.replace(expr, expr.replace("0.,0.,$,", "0.,0.,10.,")),
+      original.replace(expr, expr.replace(/#\d+/, "#999998"))]) {
+      expect(bad).not.toBe(original);
+      expect(assets(load(bad)).find(a => a.mark === "BG-4210")?.station).toBeUndefined();
     }
   });
 });

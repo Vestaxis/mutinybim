@@ -1,9 +1,11 @@
+import { readAsset, mastDetails, signalDetails, turnoutDetails } from "./asset-settings";
 import { z } from "zod";
 import { readWireSettings, wireParameters } from "./wire-settings";
 import {
   aabbOf,
   asElementId,
   evaluateHorizontal2d,
+  evaluateAlignmentFrame,
   type ElementId,
   type KindSolidShape,
   type Level,
@@ -622,7 +624,7 @@ export const RAIL_ELEMENT_KINDS: readonly ElementKindItem[] = [
     nature: "physical",
     ifcAlignment: (el) => {
       const placement = decodeRailTurnout(el)?.railTurnout.linearPlacement;
-      return placement ? { placement } : null;
+      return placement ? { placement, positionedBy: placement.alignmentId } : null;
     },
     anchor: (el) => {
       const r = decodeRailTurnout(el);
@@ -641,7 +643,7 @@ export const RAIL_ELEMENT_KINDS: readonly ElementKindItem[] = [
     nature: "physical",
     ifcAlignment: (el) => {
       const placement = decodeRailOleStructure(el)?.railOle.linearPlacement;
-      return placement ? { placement } : null;
+      return placement ? { placement, positionedBy: placement.alignmentId } : null;
     },
     anchor: (el) => {
       const r = decodeRailOleStructure(el);
@@ -685,7 +687,7 @@ export const RAIL_ELEMENT_KINDS: readonly ElementKindItem[] = [
     nature: "physical",
     ifcAlignment: (el) => {
       const placement = decodeRailSignalingAsset(el)?.railSignal.linearPlacement;
-      return placement ? { placement } : null;
+      return placement ? { placement, positionedBy: placement.alignmentId } : null;
     },
     anchor: (el) => {
       const r = decodeRailSignalingAsset(el);
@@ -847,6 +849,22 @@ function makeTrackImportRule(classId: string, label: string): ImportRuleDef {
   };
 }
 
+/** Never infer a chainage from proximity. A station needs a matching IFC
+ * axis, a semantic alignment and agreement with the resolved placement. */
+function assetStation(product: ImportProduct, ctx: ImportRuleContext): RailLinearPlacementSpec | undefined {
+  const basis = product.positioningAlignmentId;
+  const station = product.positioningStation;
+  const origin = product.placement?.origin;
+  if (!basis || !station || !origin) return;
+  const spec = ctx.product?.(basis)?.alignment;
+  if (!spec || station.distanceAlongMm > alignment3dLengthMm(spec)) return;
+  const { origin: expected } = evaluateAlignmentFrame(spec, station.distanceAlongMm, {
+    lateralOffsetMm: station.offsetLateralMm, verticalOffsetMm: station.offsetVerticalMm,
+  });
+  const drift = Math.hypot(expected.x - origin.x, expected.y - origin.y, expected.z - origin.z);
+  return drift <= 0.1 ? { alignmentId: ctx.idFor(basis), ...station } : undefined;
+}
+
 function makeSignalingImportRule(fallback: SignalingAssetCategory): ImportRuleDef {
   const classId = signalingClass[fallback];
   return {
@@ -868,6 +886,10 @@ function makeSignalingImportRule(fallback: SignalingAssetCategory): ImportRuleDe
       if (!category.success || signalingClass[category.data] !== classId) {
         return { ok: false, reason: "its signaling category disagrees with its IFC class" };
       }
+      const asset = readAsset(signalDetails, product.properties.MutinyBIM_Parameters);
+      if (!asset) return { ok: false, reason: "incomplete or invalid rail asset settings" };
+      const mark = product.tag ?? product.name ?? product.sourceId;
+      const linearPlacement = assetStation(product, ctx);
       const rec: RailSignalingAssetRecord = {
         id: asElementId(ctx.idFor(product.sourceId)),
         kind: RAIL_KIND.signalingAsset,
@@ -875,10 +897,13 @@ function makeSignalingImportRule(fallback: SignalingAssetCategory): ImportRuleDe
         authoredRev: {},
         levelId: level.id,
         classId,
-        values: {},
+        values: { mark, ...asset.values },
         railSignal: {
-          mark: product.tag ?? product.name ?? product.sourceId,
+          mark,
+          ...(asset.meta ? { meta: asset.meta } : {}),
+          ...(linearPlacement ? { linearPlacement } : {}),
           category: category.data,
+          ...asset.details,
           xMm: box.cx,
           yMm: box.cy,
           zMm: box.cz,
@@ -1032,6 +1057,11 @@ export const RAIL_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
       const mesh = mergeImportMeshes(product.geometry.meshes, "record");
       if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
+      const asset = readAsset(turnoutDetails, product.properties.MutinyBIM_Parameters);
+      if (!asset) return { ok: false, reason: "incomplete or invalid rail asset settings" };
+      const mark = product.tag ?? product.name ?? product.sourceId;
+      const linearPlacement = assetStation(product, ctx);
+      const body = mesh ?? singlePrismMesh(product);
       const rec: RailTurnoutRecord = {
         id: asElementId(ctx.idFor(product.sourceId)),
         kind: RAIL_KIND.turnout,
@@ -1039,18 +1069,19 @@ export const RAIL_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
         authoredRev: {},
         levelId: level.id,
         classId: RAIL_CLASS.turnout,
-        values: {},
+        values: { mark, ...asset.values },
         railTurnout: {
-          mark: product.tag ?? product.name ?? product.sourceId,
-          turnoutType: "simple",
-          hand: "right",
-          frogRatio: "1:15",
-          divergingRadiusMm: 500_000,
-          lengthMm: Math.max(box.w, box.d),
-          xMm: box.cx,
-          yMm: box.cy,
-          zMm: box.cz,
-          ...(mesh ? { mesh } : {}),
+          mark,
+          ...(asset.meta ? { meta: asset.meta } : {}),
+          ...(linearPlacement ? { linearPlacement } : {}),
+          ...(asset.details ?? {
+            turnoutType: "simple", hand: "right", frogRatio: "1:15",
+            divergingRadiusMm: 500_000, lengthMm: Math.max(box.w, box.d),
+          }),
+          xMm: linearPlacement ? product.placement!.origin.x : box.cx,
+          yMm: linearPlacement ? product.placement!.origin.y : box.cy,
+          zMm: linearPlacement ? product.placement!.origin.z : box.cz,
+          ...(body ? { mesh: body } : {}),
         },
       };
       return { ok: true, records: [importedElement(rec, product, ctx, level)] };
@@ -1067,6 +1098,14 @@ export const RAIL_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
       const mesh = mergeImportMeshes(product.geometry.meshes, "record");
       if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
+      const asset = readAsset(mastDetails, product.properties.MutinyBIM_Parameters);
+      if (!asset) return { ok: false, reason: "incomplete or invalid rail asset settings" };
+      const mark = product.tag ?? product.name ?? product.sourceId;
+      const linearPlacement = assetStation(product, ctx);
+      if (asset.details && Math.abs(asset.details.mastHeightMm - box.h) > 0.1) {
+        return { ok: false, reason: "mast height disagrees with the body" };
+      }
+      const body = mesh ?? singlePrismMesh(product);
       const rec: RailOleStructureRecord = {
         id: asElementId(ctx.idFor(product.sourceId)),
         kind: RAIL_KIND.oleStructure,
@@ -1074,16 +1113,17 @@ export const RAIL_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
         authoredRev: {},
         levelId: level.id,
         classId: RAIL_CLASS.oleStructure,
-        values: {},
+        values: { mark, ...asset.values },
         railOle: {
-          mark: product.tag ?? product.name ?? product.sourceId,
-          structureType: "single_mast",
-          voltageKv: 25,
-          mastHeightMm: Math.max(4000, box.h),
+          mark,
+          ...(asset.meta ? { meta: asset.meta } : {}),
+          ...(linearPlacement ? { linearPlacement } : {}),
+          ...(asset.details ?? { structureType: "single_mast", voltageKv: 25, mastHeightMm: Math.max(4000, box.h) }),
+          mastWidthMm: box.w,
           xMm: box.cx,
           yMm: box.cy,
           baseZMm: box.cz,
-          ...(mesh ? { mesh } : {}),
+          ...(body ? { mesh: body } : {}),
         },
       };
       return { ok: true, records: [importedElement(rec, product, ctx, level)] };
