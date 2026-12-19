@@ -41,11 +41,15 @@ const norm3 = (a: ImportPoint, fallback: ImportPoint): ImportPoint => {
   return l > 1e-12 ? { x: a.x / l, y: a.y / l, z: a.z / l } : fallback;
 };
 
-function numList2d(host: SectionedSolidReaderHost, t: StepToken | undefined): { readonly x: number; readonly y: number } | null {
+function pair2d(host: SectionedSolidReaderHost, t: StepToken | undefined, type: "IFCDIRECTION" | "IFCCARTESIANPOINT"): Vec2 | null {
   const e = host.entity(t);
-  const items = e?.args[0]?.kind === "list" ? e.args[0].items : null;
-  if (!items || items.length < 2) return null;
-  return { x: host.num(items[0]) ?? 0, y: host.num(items[1]) ?? 0 };
+  const items = e?.type === type && e.args[0]?.kind === "list" ? e.args[0].items : null;
+  if (items?.length !== 2) return null;
+  const x = host.num(items[0]), y = host.num(items[1]);
+  if (x === null || y === null || !Number.isFinite(x) || !Number.isFinite(y)) return null;
+  if (type === "IFCCARTESIANPOINT") return { x, y };
+  const length = Math.hypot(x, y);
+  return length > 0 && Number.isFinite(length) ? { x: x / length, y: y / length } : null;
 }
 
 /** Evaluates a 2D `IfcIndexedPolyCurve` (supporting `IfcLineIndex` and 3-point `IfcArcIndex` fillets). */
@@ -108,19 +112,21 @@ function resolveProfile2d(host: SectionedSolidReaderHost, t: StepToken | undefin
     const parent = resolveProfile2d(host, e.args[2], depth + 1);
     if (!parent) return null;
     const op = host.entity(e.args[3]);
-    if (!op) return parent;
-    // IfcCartesianTransformationOperator2D(Axis1, Axis2, LocalOrigin, Scale[, Scale2])
-    const rawA1 = numList2d(host, op.args[0]);
-    const a1Len = rawA1 ? Math.hypot(rawA1.x, rawA1.y) : 0;
-    const ax = a1Len > 1e-12 ? { x: rawA1!.x / a1Len, y: rawA1!.y / a1Len } : { x: 1, y: 0 };
-    const rawA2 = numList2d(host, op.args[1]);
-    const a2Len = rawA2 ? Math.hypot(rawA2.x, rawA2.y) : 0;
-    const ay = a2Len > 1e-12 ? { x: rawA2!.x / a2Len, y: rawA2!.y / a2Len } : { x: -ax.y, y: ax.x };
-    const rawO = numList2d(host, op.args[2]);
-    const ox = (rawO?.x ?? 0) * host.scale;
-    const oy = (rawO?.y ?? 0) * host.scale;
-    const sx = host.num(op.args[3]) ?? 1;
-    const sy = op.type === "IFCCARTESIANTRANSFORMATIONOPERATOR2DNONUNIFORM" ? (host.num(op.args[4]) ?? sx) : sx;
+    if (!op || (op.type !== "IFCCARTESIANTRANSFORMATIONOPERATOR2D" &&
+        op.type !== "IFCCARTESIANTRANSFORMATIONOPERATOR2DNONUNIFORM")) return null;
+    const origin = pair2d(host, op.args[2], "IFCCARTESIANPOINT");
+    const a1 = pair2d(host, op.args[0], "IFCDIRECTION");
+    const a2 = pair2d(host, op.args[1], "IFCDIRECTION");
+    if (!origin || (!a1 && op.args[0]?.kind !== "null") || (!a2 && op.args[1]?.kind !== "null")) return null;
+    // IFC 4.3 IfcBaseAxis(2): Axis2 selects handedness when Axis1 is
+    // present. Alone it determines both axes. Neither case introduces shear.
+    const ax = a1 ?? (a2 ? { x: a2.y, y: -a2.x } : { x: 1, y: 0 });
+    const ay = a2 && ax.x * a2.y - ax.y * a2.x < 0 ? { x: ax.y, y: -ax.x } : { x: -ax.y, y: ax.x };
+    const ox = origin.x * host.scale, oy = origin.y * host.scale;
+    const sx = op.args[3]?.kind === "null" ? 1 : host.num(op.args[3]);
+    const sy = op.type === "IFCCARTESIANTRANSFORMATIONOPERATOR2DNONUNIFORM" && op.args[4]?.kind !== "null"
+      ? host.num(op.args[4]) : sx;
+    if (sx === null || sy === null || sx <= 0 || sy <= 0 || !Number.isFinite(sx) || !Number.isFinite(sy)) return null;
     const xform = (pt: Vec2): Vec2 => ({
       x: ox + ax.x * pt.x * sx + ay.x * pt.y * sy,
       y: oy + ax.y * pt.x * sx + ay.y * pt.y * sy,

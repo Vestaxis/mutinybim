@@ -12,6 +12,7 @@
  * 6. 2,500-bar spatial-hash performance stress test
  * 7. Calcs & BBS schedule takeoff verification
  */
+import { straightLapMm, type LapRun } from "../src/lap";
 import { PackSet, runPackCalc, runPackConformance, runPackLint } from "@permitzip/bim-pack";
 import { canonicalJson, commandSchema, executeCommand, planCommit, type Changeset, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { bindModelPacks, unbindModelPacks, withModelPacks } from "@permitzip/bim-kernel/packs";
@@ -929,4 +930,34 @@ it("edits a joint from the selected host and joint without re-reading its level"
   const moved = applyOk(slice, { type: RC_COMMAND.moveConstructionJoint, id: joint.id, deltaZMm: -50 });
   expect(moved.elements[joint.id]).toMatchObject({ partition: joint.partition, rcJoint: { elevationMm: 500 } });
   expect(moved.elements[host.id]).toEqual(host);
+});
+
+it("agrees with analytic interval overlap across translations, spacing limits and both bar directions", () => {
+  const orientations = [
+    [[0.6, 0.8, 0], [-0.8, 0.6, 0]],
+    [[0.36, 0.48, 0.8], [-0.8, 0.6, 0]],
+    [[0.6, 0, 0.8], [-0.8, 0, 0.6]],
+  ] as const;
+  const run = (start: LapRun["start"], end: LapRun["end"]): LapRun => {
+    const x = end.x - start.x, y = end.y - start.y, z = end.z - start.z;
+    const lengthMm = Math.hypot(x, y, z);
+    return { start, end, lengthMm, unit: { x: x / lengthMm, y: y / lengthMm, z: z / lengthMm } };
+  };
+  for (const [axis, normal] of orientations) for (const origin of [0, -2000000.1, 400000000.2]) {
+    const point = (s: number, offset = 0) => {
+      const coord = (i: 0 | 1 | 2) => origin + Number((s * axis[i] + offset * normal[i]).toFixed(7));
+      return { x: coord(0), y: coord(1), z: coord(2) };
+    };
+    for (const gap of [149.999, 150, 150.001]) for (const length of [1000, 2400, 12000]) {
+      for (const other of [900, 2000, 7500]) for (const t of [-other, -425, 0, 350, 1250, length - 1, length, length + 1]) {
+        const a = point(0), b = point(length), c = point(t, gap), d = point(t + other, gap);
+        const expected = gap > 150 ? 0 : Math.max(0, Math.min(length, t + other) - Math.max(0, t));
+        for (const l of [run(a, b), run(b, a)]) for (const r of [run(c, d), run(d, c)]) {
+          for (const value of [straightLapMm(l, r), straightLapMm(r, l)]) {
+            if (!(Math.abs(value - expected) < 1e-5)) throw new Error(JSON.stringify({ l, r, gap, value, expected }));
+          }
+        }
+      }
+    }
+  }
 });

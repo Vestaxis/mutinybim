@@ -62,6 +62,45 @@ describe("IFC 4.3 sectioned & directrix-swept solid import", () => {
       .products.find(p => p.entity === "IfcSlab")!.geometry;
   }
 
+  function transformedDeck(operator: string) {
+    return deckGeometry(SECTIONED_AND_SWEPT_SOLID_IFC
+      .replace("#40=IFCRECTANGLEPROFILEDEF", `#71=IFCCARTESIANPOINT((1.,2.));
+#72=IFCDIRECTION((0.,2.));
+#73=IFCDIRECTION((1.,-1.));
+#74=IFCDIRECTION((0.,0.));
+#75=IFCCARTESIANPOINT((0.,$));
+#76=${operator};
+#40=IFCDERIVEDPROFILEDEF(.AREA.,$,#70,#76,$);
+#70=IFCRECTANGLEPROFILEDEF`)
+      .replace("(#40,#41)", "(#40,#40)"));
+  }
+
+  it.each([
+    ["2D($,$,#71,$)", 3000, 1000],
+    ["2DNONUNIFORM($,$,#71,2.,0.5)", 6000, 500],
+    ["2DNONUNIFORM(#72,$,#71,2.,$)", 2000, 6000],
+    ["2D($,#21,#71,1.)", 1000, 3000],
+    ["2D(#21,#73,#71,1.)", 3000, 1000],
+  ] as const)("uses IfcBaseAxis for a derived section %s", (op, halfWidth, halfDepth) => {
+    const pts = transformedDeck("IFCCARTESIANTRANSFORMATIONOPERATOR" + op).meshes![0]!.positionsMm;
+    for (let i = 0; i < pts.length; i += 3) {
+      expect(Math.abs(pts[i + 1]! - 1000)).toBeCloseTo(halfWidth, 5);
+      expect(Math.abs(pts[i + 2]! - 12000)).toBeCloseTo(halfDepth, 5);
+    }
+  });
+
+  it.each([
+    "2D($,$,#999,1.)", "2D($,$,#75,1.)", "2D(#999,$,#71,1.)", "2D(#74,$,#71,1.)",
+    "2D($,#71,#71,1.)", "2D($,$,#71,-1.)", "2DNONUNIFORM($,$,#71,1.,0.)", "3D($,$,#6,1.,$)",
+  ])("withholds invalid derived sections %s", op => {
+    expect(transformedDeck("IFCCARTESIANTRANSFORMATIONOPERATOR" + op).meshes?.length ?? 0).toBe(0);
+  });
+
+  it("does not substitute the parent for a missing transformation", () => {
+    expect(deckGeometry(SECTIONED_AND_SWEPT_SOLID_IFC.replace("#40=IFCRECTANGLEPROFILEDEF",
+      "#40=IFCDERIVEDPROFILEDEF(.AREA.,$,#70,#999,$);\n#70=IFCRECTANGLEPROFILEDEF")).meshes?.length ?? 0).toBe(0);
+  });
+
   it.each(["(#43,#45)", "(#42,#44)"])("keeps all section offsets through the interior of a span with positions %s", positions => {
     const text = SECTIONED_AND_SWEPT_SOLID_IFC.replace("(#43,#45)", positions)
       .replace("0.,0.,0.,#36", "2.,1.,0.5,#36")

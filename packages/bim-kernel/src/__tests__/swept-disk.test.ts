@@ -366,3 +366,34 @@ it("keeps the cap perpendicular to the straight direction when a bend reaches th
     expect(mesh.boundsMm!.max.y).toBeCloseTo(100, 8);
   }
 });
+
+describe("swept disk section boundaries", () => {
+  it.each([4, 5, 8, 10, 16, 31, 32])("conserves the signed volume of a %i-sided section at survey coordinates", radialSegments => {
+    const factor = radialSegments / 2 * Math.sin(2 * Math.PI / radialSegments);
+    for (const innerRadiusMm of [undefined, 0.5, 4, 7.99]) {
+      for (const x of [0, 2e6, 4e8]) {
+        for (const [dx, dy, dz] of [[0, 0, 2000], [600, 800, 0], [360, 480, 800], [0, -100, 0]] as const) {
+          const a = { x, y: -x, z: x / 100 };
+          const b = { x: x + dx, y: a.y + dy, z: a.z + dz };
+          const volume = factor * (8 ** 2 - (innerRadiusMm ?? 0) ** 2) * Math.hypot(dx, dy, dz);
+          for (const pointsMm of [[a, b], [b, a]]) {
+            const mesh = tessellateSweptDisk([{ pointsMm, radiusMm: 8, innerRadiusMm }], { radialSegments });
+            assertWatertightManifold(mesh.positionsMm, mesh.indices);
+            // Shift the tetrahedron origin back near the tube to avoid cancellation.
+            const local = mesh.positionsMm.map((v, i) => v - [a.x, a.y, a.z][i % 3]!);
+            expect(Math.abs(signedMeshVolume(local, mesh.indices) / volume - 1)).toBeLessThan(1e-5);
+          }
+        }
+      }
+    }
+  });
+
+  it.each([-1, 0, 8, 9, Infinity, NaN])("rejects a mixed set with bore %s in either order", innerRadiusMm => {
+    const valid = { radiusMm: 8, pointsMm: [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1000 }] };
+    const bad = { ...valid, innerRadiusMm };
+    for (const paths of [[valid, bad], [bad, valid]]) {
+      expect(sweptDiskBoundsMm(paths)).toBeNull();
+      expect(tessellateSweptDisk(paths).indices).toHaveLength(0);
+    }
+  });
+});
