@@ -18,6 +18,8 @@ import { apply, compose, rotate, type Frame } from "./frame";
 export interface ReadProfile2d {
   readonly points: readonly Vec2[];
   readonly holes?: readonly (readonly Vec2[])[];
+  readonly outerBound?: true;
+  readonly unread?: string;
 }
 
 export interface SectionedSolidReaderHost {
@@ -134,7 +136,11 @@ function resolveProfile2d(host: SectionedSolidReaderHost, t: StepToken | undefin
       ...(parent.holes ? { holes: parent.holes.map((h) => h.map(xform)) } : {}),
     };
   }
-  if (e.type !== "IFCARBITRARYCLOSEDPROFILEDEF" && e.type !== "IFCARBITRARYPROFILEDEFWITHVOIDS") return host.profile(t);
+  if (e.type !== "IFCARBITRARYCLOSEDPROFILEDEF" && e.type !== "IFCARBITRARYPROFILEDEFWITHVOIDS") {
+    const profile = host.profile(t);
+    // A conservative box is useful for positioning but cannot close a skin.
+    return profile?.outerBound || profile?.unread ? null : profile;
+  }
   const points = sectionLoop(host, e.args[2]);
   if (!points) return null;
   if (e.type !== "IFCARBITRARYPROFILEDEFWITHVOIDS") return { points };
