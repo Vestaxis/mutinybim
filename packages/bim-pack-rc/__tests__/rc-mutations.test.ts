@@ -165,7 +165,7 @@ describe("Layer 4: 32-case RC fault-injection matrix (100% precision & recall)",
       { id: "pen-enlarge-circle", expectedRule: RC_LINT.penetrationClash, mutate: (m) => applyOk(m, { type: RC_COMMAND.updatePenetration, id: "hw-spigot", diameterMm: 1020 }) },
       { id: "pen-shift-z-up", expectedRule: RC_LINT.penetrationClash, mutate: (m) => applyOk(m, { type: RC_COMMAND.updatePenetration, id: "hw-spigot", centerZMm: 1470 }) },
       { id: "pen-shift-y-and-enlarge", expectedRule: RC_LINT.penetrationClash, mutate: (m) => applyOk(m, { type: RC_COMMAND.updatePenetration, id: "hw-spigot", centerUMm: 1350, diameterMm: 1000 }) },
-      { id: "pen-rect-spigot", expectedRule: RC_LINT.penetrationClash, mutate: (m) => applyOk(m, { type: RC_COMMAND.placePenetration, id: "hw-rect", levelId: "L1", hostId: "hw-1", regionId: "back_wall", name: "Rect", shape: "rectangle", throughAxis: "x", centerUMm: 1400, centerZMm: 1900, widthMm: 500, heightMm: 300 }) },
+      { id: "pen-rect-spigot", expectedRule: RC_LINT.penetrationClash, mutate: (m) => applyOk(m, { type: RC_COMMAND.placePenetration, id: "hw-rect", levelId: "L1", hostId: "hw-1", regionId: "back_wall", name: "Rect", shape: "rectangle", throughAxis: "x", centerUMm: 1400, centerZMm: 1901, widthMm: 500, heightMm: 300 }) },
       { id: "pen-bar-shifted-into-void", expectedRule: RC_LINT.penetrationClash, mutate: (m) => applyOk(m, { type: RC_COMMAND.updateRebarSet, id: "bm46", frame: { originMm: { x: 85, y: 1050, z: 1680 }, uAxis: { x: 1, y: 0, z: 0 }, vAxis: { x: 0, y: 0, z: 1 }, distributionAxis: { x: 0, y: 1, z: 0 } } }) },
 
       // rc.bar_clash_congestion (5)

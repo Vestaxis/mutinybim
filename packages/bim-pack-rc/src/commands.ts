@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { fineLengthText, unitSystemOf, type UnitSystem, asElementId, canonicalJson, draftElements, finish, guard, refuse, TrackedReader, type BimElement, type ExecuteResult, type ModelState, type PackCommand } from "@permitzip/bim-kernel";
 import { sweptDiskBends, type PackCommandDef } from "@permitzip/bim-pack/runtime";
-import { CONCRETE_REGION_ROLES, PENETRATION_SHAPES, type ConcreteStructureSpec, type RcConstructionJointSpec, type RcPenetrationSpec } from "./concrete";
+import { buildConcreteStructureMesh, CONCRETE_REGION_ROLES, PENETRATION_SHAPES, type ConcreteStructureSpec, type RcConstructionJointSpec, type RcPenetrationSpec } from "./concrete";
 import {
   concreteStructureRecord,
   constructionJointRecord,
@@ -11,6 +11,8 @@ import {
   decodeRebarSet,
   isValidConcreteRegion,
   penetrationRecord,
+  penetrationsForHost,
+  constructionJointsForHost,
   rebarSetRecord,
   type RebarSetRecord,
 } from "./elements";
@@ -318,6 +320,34 @@ function validatePenetrationFits(pen: RcPenetrationSpec, host: ConcreteStructure
   }
 }
 
+/** Separate through-tunnels may share a wall but never a surface or volume. */
+function openingsIntersect(a: RcPenetrationSpec, b: RcPenetrationSpec): boolean {
+  const halfHeight = (p: RcPenetrationSpec) => (p.shape === "circle" ? p.diameterMm! : p.heightMm!) / 2;
+  const dz = Math.abs(a.centerZMm - b.centerZMm);
+  if (dz > halfHeight(a) + halfHeight(b)) return false;
+  if (a.throughAxis !== b.throughAxis) return true;
+  const du = Math.abs(a.centerUMm - b.centerUMm);
+  if (a.shape === "rectangle" && b.shape === "rectangle") return du <= (a.widthMm! + b.widthMm!) / 2;
+  if (a.shape === "circle" && b.shape === "circle") return Math.hypot(du, dz) <= halfHeight(a) + halfHeight(b);
+  const [circle, rect] = a.shape === "circle" ? [a, b] : [b, a];
+  return Math.hypot(Math.max(0, du - rect.widthMm! / 2), Math.max(0, dz - rect.heightMm! / 2)) <= halfHeight(circle);
+}
+
+function validateHostOpenings(host: ConcreteStructureSpec, pens: readonly RcPenetrationSpec[], units: UnitSystem): void {
+  for (const [i, pen] of pens.entries()) {
+    validatePenetrationFits(pen, host, units);
+    for (let j = 0; j < i; j++) {
+      const other = pens[j]!;
+      if (pen.regionId === other.regionId && openingsIntersect(pen, other)) {
+        refuse("invalid_value", `Penetrations "${pen.id}" and "${other.id}" touch or intersect.`, [asElementId(host.id)]);
+      }
+    }
+  }
+  if (pens.length && !buildConcreteStructureMesh(host, pens).boundsMm) {
+    refuse("invalid_value", "The openings cannot be cut into a complete concrete body.", [asElementId(host.id)]);
+  }
+}
+
 function validateJointElevation(joint: RcConstructionJointSpec, host: ConcreteStructureSpec, units: UnitSystem): void {
   let minZ = Infinity;
   let maxZ = -Infinity;
@@ -346,6 +376,7 @@ function execCreateConcrete(model: ModelState, command: PackCommand): ExecuteRes
   const parsed = createConcreteStructureSchema.safeParse(command);
   if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.createConcreteStructure}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
   const d = parsed.data;
+  if (new Set(d.regions.map(r => r.id)).size !== d.regions.length) refuse("invalid_value", "Concrete region ids must be unique within a host.");
   for (const r of d.regions) {
     if (!isValidConcreteRegion(r)) {
       refuse("invalid_value", `Concrete region "${r.id}" has non-positive dimensions or top below base.`);
@@ -390,6 +421,7 @@ function execUpdateConcrete(model: ModelState, command: PackCommand): ExecuteRes
   const prev = decodeConcreteStructure(existing);
   if (!existing || !prev) refuse("invalid_value", `Concrete structure "${d.id}" was not found.`, [id]);
   if (d.regions) {
+    if (new Set(d.regions.map(r => r.id)).size !== d.regions.length) refuse("invalid_value", "Concrete region ids must be unique within a host.");
     for (const r of d.regions) {
       if (!isValidConcreteRegion(r)) refuse("invalid_value", `Concrete region "${r.id}" has non-positive dimensions or top below base.`);
     }
@@ -403,6 +435,11 @@ function execUpdateConcrete(model: ModelState, command: PackCommand): ExecuteRes
     ...(d.regions !== undefined ? { regions: d.regions } : {}),
     ...(d.note !== undefined ? { note: d.note } : {}),
   };
+  if (d.regions) {
+    const units = unitSystemOf(model);
+    validateHostOpenings(next, penetrationsForHost(working, next.id), units);
+    for (const joint of constructionJointsForHost(working, next.id)) validateJointElevation(joint, next, units);
+  }
   working[id] = { ...existing, ...concreteStructureRecord(next, existing.partition?.level, existing.version + 1), partition: existing.partition, authoredRev: existing.authoredRev } as BimElement;
   return finish(reader, working, [id], changedFields(existing, "rcSpec", next), () => [], { summary: [`Updated concrete structure ${next.name}.`] });
 }
@@ -504,7 +541,7 @@ function execPlacePenetration(model: ModelState, command: PackCommand): ExecuteR
     ...(hostReg ? { bounds2d: { minXMm: hostReg.minXMm, maxXMm: hostReg.maxXMm, minYMm: hostReg.minYMm, maxYMm: hostReg.maxYMm } } : {}),
     ...(d.note ? { note: d.note } : {}),
   };
-  validatePenetrationFits(pen, host, unitSystemOf(model));
+  validateHostOpenings(host, [...penetrationsForHost(working, host.id), pen], unitSystemOf(model));
   working[id] = penetrationRecord(pen, levelNameOf(working, d.levelId), 1);
   return finish(reader, working, [id], [], () => [], { summary: [`Placed penetration ${pen.name} in ${host.name} (${pen.regionId}).`] });
 }
@@ -532,7 +569,7 @@ function execUpdatePenetration(model: ModelState, command: PackCommand): Execute
     ...(d.heightMm !== undefined ? { heightMm: d.heightMm } : {}),
     ...(d.note !== undefined ? { note: d.note } : {}),
   };
-  validatePenetrationFits(next, host, unitSystemOf(model));
+  validateHostOpenings(host, penetrationsForHost(working, host.id).map(p => p.id === next.id ? next : p), unitSystemOf(model));
   working[id] = { ...existing, ...penetrationRecord(next, existing.partition?.level, existing.version + 1), partition: existing.partition, authoredRev: existing.authoredRev } as BimElement;
   return finish(reader, working, [id], changedFields(existing, "rcPenetration", next), () => [], { summary: [`Updated penetration ${next.name}.`] });
 }

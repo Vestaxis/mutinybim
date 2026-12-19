@@ -1,4 +1,4 @@
-import type { RunPoint, Vec2 } from "@permitzip/bim-kernel";
+import { triangulateProfileLoops, type RunPoint, type Vec2 } from "@permitzip/bim-kernel";
 
 /**
  * Pure-TypeScript parametric cast-in-place reinforced concrete geometry engine.
@@ -154,6 +154,17 @@ export function penetrationVolumeM3(pen: RcPenetrationSpec, hostRegion: Concrete
   return (w * h * thickness) / 1e9;
 }
 
+/** Normalized area of a rectangle or circular segment below a horizontal cut. */
+function openingFractionBelow(pen: RcPenetrationSpec, elevationMm: number): number {
+  const size = pen.shape === "circle" ? pen.diameterMm : pen.heightMm;
+  if (!size) return 0;
+  const t = 2 * (elevationMm - pen.centerZMm) / size;
+  if (t <= -1) return 0;
+  if (t >= 1) return 1;
+  if (pen.shape === "rectangle") return (1 + t) / 2;
+  return (Math.acos(-t) + t * Math.sqrt(1 - t * t)) / Math.PI;
+}
+
 /** Exact net concrete volume (m³) and pour split below/above an optional construction joint. */
 export function computeConcreteVolumeSummary(
   spec: ConcreteStructureSpec,
@@ -192,18 +203,12 @@ export function computeConcreteVolumeSummary(
       lower += below;
       upper += Math.max(0, v - below);
     } else {
-      // Split crosses the sloped top: integrate via trapezoidal slices (100 slices -> <0.001% error).
-      const slices = 100;
-      const dx = Math.max(0, r.maxXMm - r.minXMm);
-      const dy = Math.max(0, r.maxYMm - r.minYMm);
-      let below = 0;
-      for (let i = 0; i < slices; i++) {
-        const t = (i + 0.5) / slices;
-        const top = r.topSlope!.startZMm + (r.topSlope!.endZMm - r.topSlope!.startZMm) * t;
-        const hBelow = Math.max(0, Math.min(top, zSplit) - r.baseZMm);
-        below += ((dx * dy) / slices) * hBelow;
-      }
-      below /= 1e9;
+      // The portion above the joint is a triangular wedge, independent
+      // of which end of the wall is higher.
+      const rise = maxTop - zSplit;
+      const area = (r.maxXMm - r.minXMm) * (r.maxYMm - r.minYMm);
+      const above = area * rise * (rise / (maxTop - minTop)) / 2e9;
+      const below = v - above;
       lower += below;
       upper += Math.max(0, v - below);
     }
@@ -215,8 +220,9 @@ export function computeConcreteVolumeSummary(
     if (!hostReg) continue;
     const pv = penetrationVolumeM3(pen, hostReg);
     voids += pv;
-    if (joint && pen.centerZMm >= joint.elevationMm) upper = Math.max(0, upper - pv);
-    else lower = Math.max(0, lower - pv);
+    const below = joint ? pv * openingFractionBelow(pen, joint.elevationMm) : pv;
+    upper = Math.max(0, upper - (pv - below));
+    lower = Math.max(0, lower - below);
   }
   const net = Math.max(0, gross - voids);
   return {
@@ -239,23 +245,16 @@ function appendRegionMesh(
   pens: readonly RcPenetrationSpec[],
   pos: number[],
   idx: number[],
-): void {
+): boolean {
   const { minXMm: x0, maxXMm: x1, minYMm: y0, maxYMm: y1, baseZMm: zb } = region;
-  if (!(x1 > x0 + EPS && y1 > y0 + EPS)) return;
-
-  // Check if there is a through-wall penetration on this flat-top or sloped-top wall region.
-  const activePen = pens.find((p) => p.regionId === region.id);
-  if (activePen && !region.topSlope) {
-    const built = appendPenetratedWallMesh(region, activePen, pos, idx);
-    if (built) return;
-  }
+  if (!(x1 > x0 + EPS && y1 > y0 + EPS)) return false;
 
   // Standard 8-corner hexahedron (handles both flat-top boxes and sloped-top wingwalls cleanly!).
   const z00 = regionTopZAt(region, x0, y0);
   const z10 = regionTopZAt(region, x1, y0);
   const z11 = regionTopZAt(region, x1, y1);
   const z01 = regionTopZAt(region, x0, y1);
-  if (Math.min(z00, z10, z11, z01) <= zb + EPS) return;
+  if (Math.min(z00, z10, z11, z01) <= zb + EPS) return false;
 
   const base = pos.length / 3;
   // 0..3 bottom CCW from above: (x0,y0), (x1,y0), (x1,y1), (x0,y1)
@@ -277,139 +276,57 @@ function appendRegionMesh(
   quad(0, 3, 2, 1);
   // Top (+Z): CCW from above -> (4, 5, 6, 7)
   quad(4, 5, 6, 7);
-  // South (-Y): (0, 1, 5, 4)
-  quad(0, 1, 5, 4);
-  // East (+X): (1, 2, 6, 5)
-  quad(1, 2, 6, 5);
-  // North (+Y): (2, 3, 7, 6)
-  quad(2, 3, 7, 6);
-  // West (-X): (3, 0, 4, 7)
-  quad(3, 0, 4, 7);
-}
-
-/**
- * Watertight wall with a circular or rectangular through-penetration tunnel.
- * Maps the 2D wall face `(u, z)` onto a clean 4-quadrant annular strip around the hole
- * (for circular holes) or 4 outer strips (for rectangular holes), plus outer edges and
- * interior tunnel barrel walls — 100% watertight manifold with exact volume!
- */
-function appendPenetratedWallMesh(
-  region: ConcreteRegion,
-  pen: RcPenetrationSpec,
-  pos: number[],
-  idx: number[],
-): boolean {
-  const throughX = pen.throughAxis === "x";
-  const u0 = throughX ? region.minYMm : region.minXMm;
-  const u1 = throughX ? region.maxYMm : region.maxXMm;
-  const z0 = region.baseZMm;
-  const z1 = region.topZMm;
-  const t0 = throughX ? region.minXMm : region.minYMm;
-  const t1 = throughX ? region.maxXMm : region.maxYMm;
-
-  const cu = pen.centerUMm;
-  const cz = pen.centerZMm;
-  const halfW = pen.shape === "circle" ? (pen.diameterMm ?? 0) / 2 : (pen.widthMm ?? 0) / 2;
-  const halfH = pen.shape === "circle" ? (pen.diameterMm ?? 0) / 2 : (pen.heightMm ?? 0) / 2;
-  if (!(halfW > 1 && halfH > 1)) return false;
-  // Require the penetration to lie strictly inside the wall face bounds (at least 1 mm frame margin).
-  if (cu - halfW <= u0 + 1 || cu + halfW >= u1 - 1 || cz - halfH <= z0 + 1 || cz + halfH >= z1 - 1) {
-    return false;
-  }
-
-  // Helper to convert (t, u, z) -> world (x, y, z).
-  // Note handedness:
-  // If throughX: (t=x, u=y, z=z) -> (e_t, e_u, e_z) = (X, Y, Z) is RIGHT-HANDED!
-  //   Front face at t1 has outward normal +t (+X); back face at t0 has outward normal -t (-X).
-  // If !throughX (throughY): (t=y, u=x, z=z) -> (e_t, e_u, e_z) = (Y, X, Z) is LEFT-HANDED!
-  //   So we flip triangle winding whenever !throughX so outward normals always point out!
-  const toWorldPt = (t: number, u: number, z: number): [number, number, number] => (throughX ? [t, u, z] : [u, t, z]);
-  const pushV = (t: number, u: number, z: number): number => {
-    const v = pos.length / 3;
-    const [x, y, zz] = toWorldPt(t, u, z);
-    pos.push(x, y, zz);
-    return v;
-  };
-  const pushTri = (a: number, b: number, c: number) => {
-    if (throughX) idx.push(a, b, c);
-    else idx.push(a, c, b);
-  };
-  const pushQuad = (a: number, b: number, c: number, d: number) => {
-    pushTri(a, b, c);
-    pushTri(a, c, d);
-  };
-
-  // Sample closed inner hole loop CCW in (u, z) plane, and matching outer boundary points
-  // projected radially onto the rectangle [u0, u1] × [z0, z1] (using exact 4-corner star projection!).
-  const N = pen.shape === "circle" ? 32 : 4;
-  const innerLoop: Array<[number, number]> = [];
-  const outerLoop: Array<[number, number]> = [];
-
-  if (pen.shape === "circle") {
-    // Place vertices at the 4 diagonal ray directions to the 4 outer corners AND evenly around the circle!
-    const cornerAngles = [
-      Math.atan2(z0 - cz, u0 - cu),
-      Math.atan2(z0 - cz, u1 - cu),
-      Math.atan2(z1 - cz, u1 - cu),
-      Math.atan2(z1 - cz, u0 - cu),
-    ].map((a) => (a < 0 ? a + Math.PI * 2 : a));
-    const angles: number[] = [];
-    for (let i = 0; i < N; i++) angles.push((2 * Math.PI * i) / N);
-    for (const ca of cornerAngles) {
-      if (!angles.some((a) => Math.abs(a - ca) < 1e-3 || Math.abs(a - ca + Math.PI * 2) < 1e-3 || Math.abs(a - ca - Math.PI * 2) < 1e-3)) {
-        angles.push(ca);
+  // Cut both ends of every tunnel into the actual wall faces, including
+  // sloped tops. Share rim indices with the barrel for a closed mesh.
+  for (const axis of ["x", "y"] as const) {
+    const throughX = axis === "x";
+    const low = throughX ? [3, 0, 4, 7] : [0, 1, 5, 4];
+    const high = throughX ? [1, 2, 6, 5] : [2, 3, 7, 6];
+    const holes = pens.filter(p => p.regionId === region.id && p.throughAxis === axis).map(openingLoop);
+    const ends = [low, high].map((corners, end) => {
+      const t = throughX ? (end ? x1 : x0) : (end ? y1 : y0);
+      const outer = corners.map(i => {
+        const id = base + i;
+        return { id, x: pos[id * 3 + (throughX ? 1 : 0)]!, y: pos[id * 3 + 2]! };
+      });
+      const rings = holes.map(loop => loop.map(({ x, y }) => {
+        const id = pos.length / 3;
+        if (throughX) pos.push(t, x, y);
+        else pos.push(x, t, y);
+        return { x, y, id };
+      }));
+      const face = triangulateProfileLoops(outer, rings);
+      if (!face) return null;
+      for (const i of face) idx.push(i);
+      return rings;
+    });
+    const [back, front] = ends;
+    if (!back || !front) return false;
+    for (const [k, ring] of back.entries()) {
+      const opposite = front[k]!;
+      for (let i = 0; i < ring.length; i++) {
+        const j = (i + 1) % ring.length;
+        const a = ring[i]!.id, b = ring[j]!.id, c = opposite[j]!.id, d = opposite[i]!.id;
+        if (throughX) idx.push(a, d, c, a, c, b);
+        else idx.push(a, b, c, a, c, d);
       }
     }
-    angles.sort((a, b) => a - b);
-    for (const ang of angles) {
-      const du = Math.cos(ang);
-      const dz = Math.sin(ang);
-      innerLoop.push([cu + du * halfW, cz + dz * halfH]);
-      // Ray from (cu, cz) along (du, dz) to rectangle [u0, u1] × [z0, z1].
-      let tHit = Infinity;
-      if (du > EPS) tHit = Math.min(tHit, (u1 - cu) / du);
-      else if (du < -EPS) tHit = Math.min(tHit, (u0 - cu) / du);
-      if (dz > EPS) tHit = Math.min(tHit, (z1 - cz) / dz);
-      else if (dz < -EPS) tHit = Math.min(tHit, (z0 - cz) / dz);
-      outerLoop.push([cu + du * tHit, cz + dz * tHit]);
-    }
-  } else {
-    // Rectangular hole: 4 corners CCW in (u, z) paired directly with 4 outer wall corners!
-    innerLoop.push(
-      [cu - halfW, cz - halfH],
-      [cu + halfW, cz - halfH],
-      [cu + halfW, cz + halfH],
-      [cu - halfW, cz + halfH],
-    );
-    outerLoop.push([u0, z0], [u1, z0], [u1, z1], [u0, z1]);
-  }
-
-  const m = innerLoop.length;
-  const fOut: number[] = [];
-  const fIn: number[] = [];
-  const bOut: number[] = [];
-  const bIn: number[] = [];
-  for (let i = 0; i < m; i++) {
-    const [ou, oz] = outerLoop[i]!;
-    const [iu, iz] = innerLoop[i]!;
-    fOut.push(pushV(t1, ou, oz));
-    fIn.push(pushV(t1, iu, iz));
-    bOut.push(pushV(t0, ou, oz));
-    bIn.push(pushV(t0, iu, iz));
-  }
-
-  for (let i = 0; i < m; i++) {
-    const j = (i + 1) % m;
-    // Front face (+t): outer_i -> outer_j -> inner_j -> inner_i (CCW in (u, z) -> normal +t!)
-    pushQuad(fOut[i]!, fOut[j]!, fIn[j]!, fIn[i]!);
-    // Back face (-t): outer_i -> inner_i -> inner_j -> outer_j (CW in (u, z) -> normal -t!)
-    pushQuad(bOut[i]!, bIn[i]!, bIn[j]!, bOut[j]!);
-    // Outer perimeter wall: bOut_i -> bOut_j -> fOut_j -> fOut_i (outward normal!)
-    pushQuad(bOut[i]!, bOut[j]!, fOut[j]!, fOut[i]!);
-    // Inner tunnel barrel wall: fIn_i -> fIn_j -> bIn_j -> bIn_i (pointing INTO the hole = outward from solid!)
-    pushQuad(fIn[i]!, fIn[j]!, bIn[j]!, bIn[i]!);
   }
   return true;
+}
+
+function openingLoop(p: RcPenetrationSpec): Vec2[] {
+  const x = p.centerUMm, y = p.centerZMm;
+  if (p.shape === "rectangle") {
+    const w = (p.widthMm ?? 0) / 2, h = (p.heightMm ?? 0) / 2;
+    return [{ x: x - w, y: y - h }, { x: x + w, y: y - h }, { x: x + w, y: y + h }, { x: x - w, y: y + h }];
+  }
+  const r = (p.diameterMm ?? 0) / 2;
+  const count = 96;
+  return Array.from({ length: count }, (_, i) => {
+    const angle = 2 * Math.PI * i / count;
+    return { x: x + r * Math.cos(angle), y: y + r * Math.sin(angle) };
+  });
 }
 
 /** Build the complete watertight triangle mesh for a `ConcreteStructureSpec` and its penetrations. */
@@ -421,7 +338,9 @@ export function buildConcreteStructureMesh(
   const idx: number[] = [];
   const hostedPens = penetrations.filter((p) => p.hostId === spec.id);
   for (const region of spec.regions) {
-    appendRegionMesh(region, hostedPens, pos, idx);
+    if (!appendRegionMesh(region, hostedPens, pos, idx)) {
+      return { positionsMm: new Float64Array(), indices: new Uint32Array(), boundsMm: null };
+    }
   }
   const positionsMm = Float64Array.from(pos);
   const indices = Uint32Array.from(idx);
@@ -450,13 +369,14 @@ export function signedMeshVolumeM3(mesh: ConcreteMesh): number {
   let vol6 = 0;
   const p = mesh.positionsMm;
   const idx = mesh.indices;
+  const ox = p[0] ?? 0, oy = p[1] ?? 0, oz = p[2] ?? 0;
   for (let i = 0; i + 2 < idx.length; i += 3) {
     const i0 = (idx[i] ?? 0) * 3;
     const i1 = (idx[i + 1] ?? 0) * 3;
     const i2 = (idx[i + 2] ?? 0) * 3;
-    const x0 = p[i0] ?? 0, y0 = p[i0 + 1] ?? 0, z0 = p[i0 + 2] ?? 0;
-    const x1 = p[i1] ?? 0, y1 = p[i1 + 1] ?? 0, z1 = p[i1 + 2] ?? 0;
-    const x2 = p[i2] ?? 0, y2 = p[i2 + 1] ?? 0, z2 = p[i2 + 2] ?? 0;
+    const x0 = (p[i0] ?? 0) - ox, y0 = (p[i0 + 1] ?? 0) - oy, z0 = (p[i0 + 2] ?? 0) - oz;
+    const x1 = (p[i1] ?? 0) - ox, y1 = (p[i1 + 1] ?? 0) - oy, z1 = (p[i1 + 2] ?? 0) - oz;
+    const x2 = (p[i2] ?? 0) - ox, y2 = (p[i2 + 1] ?? 0) - oy, z2 = (p[i2 + 2] ?? 0) - oz;
     vol6 += x0 * (y1 * z2 - z1 * y2) - y0 * (x1 * z2 - z1 * x2) + z0 * (x1 * y2 - y1 * x2);
   }
   return vol6 / 6 / 1e9;
