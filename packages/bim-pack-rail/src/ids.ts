@@ -12,6 +12,7 @@ export const RAIL_MANIFEST: PackManifest = {
 };
 
 export const RAIL_KIND = {
+  sleeper: "rail.sleeper",
   trackCorridor: "rail.track_corridor",
   turnout: "rail.turnout",
   oleStructure: "rail.ole_structure",

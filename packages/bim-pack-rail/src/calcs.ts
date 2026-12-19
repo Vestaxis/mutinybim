@@ -5,6 +5,7 @@ import { fineLengthText, unitSystemOf, type BimElement } from "@permitzip/bim-ke
 import { defineCalc, type PackReadDef, type PackRefusal } from "@permitzip/bim-pack/runtime";
 import {
   decodeRailClearanceEnvelope,
+  decodeRailSleeper,
   decodeRailOleStructure,
   decodeRailOleWire,
   decodeRailSignalingAsset,
@@ -31,7 +32,9 @@ export interface RailSummary {
   readonly clearanceEnvelopeCount: number;
   readonly totalTrackKm: number;
   readonly totalRailSteelTonnes: number;
+  /** Corridor estimates only. Individually modeled sleepers may represent the same track. */
   readonly totalSleepers: number;
+  readonly individualSleeperCount: number;
   readonly totalBallastM3: number;
   readonly totalOleWireLengthM: number;
 }
@@ -72,6 +75,7 @@ export function buildRailSummary(elements: Readonly<Record<string, BimElement>>)
   let totalTrackM = 0;
   let totalRailSteelKg = 0;
   let totalSleepers = 0;
+  let individualSleeperCount = 0;
   let totalBallastM3 = 0;
   let totalOleWireLengthM = 0;
 
@@ -83,6 +87,10 @@ export function buildRailSummary(elements: Readonly<Record<string, BimElement>>)
       totalRailSteelKg += tr.railTrack.railSteelKg;
       totalSleepers += tr.railTrack.sleeperCount;
       totalBallastM3 += tr.railTrack.ballastVolumeM3;
+      continue;
+    }
+    if (decodeRailSleeper(el)) {
+      individualSleeperCount++;
       continue;
     }
     if (decodeRailTurnout(el)) {
@@ -118,6 +126,7 @@ export function buildRailSummary(elements: Readonly<Record<string, BimElement>>)
     totalTrackKm: Math.round((totalTrackM / 1000) * 1000) / 1000,
     totalRailSteelTonnes: Math.round((totalRailSteelKg / 1000) * 100) / 100,
     totalSleepers,
+    individualSleeperCount,
     totalBallastM3: Math.round(totalBallastM3 * 100) / 100,
     totalOleWireLengthM: Math.round(totalOleWireLengthM * 100) / 100,
   };

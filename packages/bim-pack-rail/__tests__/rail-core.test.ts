@@ -1100,3 +1100,40 @@ describe("clearance envelope evidence", () => {
     });
   });
 });
+
+it("retains individual sleeper meshes without inventing track quantities, including on re-export", () => {
+  const packs = PackSet.create([BRIDGE_PACK, RAIL_PACK]);
+  withPackSet(packs, () => {
+    const source = mixedWiresIfc("IFCRAILWAY").split("#20=")[0] + `#20=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(2.5,0.,0.),(0.,0.3,0.),(0.,0.,0.2)),$);
+#21=IFCTRIANGULATEDFACESET(#20,$,.T.,((1,3,2),(1,2,4),(1,4,3),(2,3,4)),$);
+#22=IFCTRIANGULATEDFACESET(#20,$,.T.,((1,2,9)),$);
+#23=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#21));
+#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));
+#25=IFCTRACKELEMENT('0000000000000000000025',$,'Tie',$,$,#7,#24,$,.SLEEPER.);
+#26=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000026',$,$,$,(#25),#10);
+ENDSEC;
+END-ISO-10303-21;`;
+    const load = (text: string) => {
+      const base = makeBaseModel();
+      const plan = importIfc(text, { model: base, sourceId: "ties", sourceKey: "ties", referenceId: "link", label: "Ties", disciplines: ["structural", "civil"] });
+      return withUpgradePolicy(() => true, () => landImport(base, plan.records)).model;
+    };
+    let text = source;
+    for (let n = 0; n < 3; n++) {
+      const model = load(text);
+      expect(buildRailSummary(model.elements)).toMatchObject({
+        individualSleeperCount: 1, totalSleepers: 0, trackCorridorCount: 0, totalTrackKm: 0, totalRailSteelTonnes: 0,
+      });
+      expect(buildRailTrackSchedule(model.elements)).toHaveLength(0);
+      text = exportIfc({ model, project: { id: "p", name: "Ties" }, timeStamp: "2026-12-11T09:00:00Z", facility: { kind: "railway" } }).text;
+      expect(text).toContain(".SLEEPER.");
+      const part = readIfcSource(text, { sourceId: "tie", label: "Tie", disciplines: ["civil"] }).products.find(p => p.entity === "IfcTrackElement")!;
+      expect(part.geometry.bounds?.max).toEqual({ x: 2500, y: 300, z: 200 });
+      expect(part.geometry.meshes?.[0]?.indices.length).toBe(12);
+    }
+    for (const bad of [source.replace(".SLEEPER.", ".FROG."), source.replace(".SLEEPER.", ".NOTDEFINED."),
+      source.replace("(#21)", "(#21,#22)"), source.replace("(#21)", "(#22,#21)")]) {
+      expect(buildRailSummary(load(bad).elements)).toMatchObject({ individualSleeperCount: 0, trackCorridorCount: 0 });
+    }
+  });
+});

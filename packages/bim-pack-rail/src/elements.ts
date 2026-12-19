@@ -78,6 +78,24 @@ export interface RailTrackCorridorSpec {
   readonly meta?: RailAssetMetadata;
 }
 
+/** One explicitly classified occurrence, independent of any estimated
+ * sleeper count on a track corridor. Preserve its body without deriving a
+ * running length, gauge, steel mass or spacing from the bounding box. */
+export interface RailSleeperRecord {
+  readonly id: ElementId;
+  readonly kind: typeof RAIL_KIND.sleeper;
+  readonly version: number;
+  readonly authoredRev: Readonly<Record<string, number>>;
+  readonly levelId: string;
+  readonly classId: typeof RAIL_CLASS.trackElement;
+  readonly railSleeper: { readonly name: string; readonly xMm: number; readonly yMm: number; readonly mesh: RailStoredMesh };
+}
+
+export function decodeRailSleeper(el: BimElement | undefined): RailSleeperRecord | null {
+  const r = el as unknown as RailSleeperRecord | undefined;
+  return r?.kind === RAIL_KIND.sleeper && r.railSleeper ? r : null;
+}
+
 export interface RailTrackCorridorRecord {
   readonly id: ElementId;
   readonly kind: typeof RAIL_KIND.trackCorridor;
@@ -555,7 +573,7 @@ function byKindClass(kind: string, classId: string) {
 
 export const RAIL_CLASSES: readonly PackClass[] = [
   { id: RAIL_CLASS.trackCorridor, label: "Railway track corridor", discipline: "civil", ifc: { entity: "IfcRail", import: { rule: RAIL_CLASS.trackCorridor } }, recognize: byKindClass(RAIL_KIND.trackCorridor, RAIL_CLASS.trackCorridor), description: "Canted railway track superstructure (rails, sleepers, ballast/slab) swept along a 3D alignment" },
-  { id: RAIL_CLASS.trackElement, label: "Railway track element", discipline: "civil", ifc: { entity: "IfcTrackElement", import: { rule: RAIL_CLASS.trackElement } }, recognize: byKindClass(RAIL_KIND.trackCorridor, RAIL_CLASS.trackElement), description: "Sleepers, frogs, derailers, and railway track elements" },
+  { id: RAIL_CLASS.trackElement, label: "Railway track element", discipline: "civil", ifc: { entity: "IfcTrackElement", import: { rule: RAIL_CLASS.trackElement } }, recognize: { ...byKindClass(RAIL_KIND.trackCorridor, RAIL_CLASS.trackElement), elementKinds: [RAIL_KIND.trackCorridor, RAIL_KIND.sleeper] }, description: "Sleepers, frogs, derailers, and railway track elements" },
   { id: RAIL_CLASS.turnout, label: "Railway turnout", discipline: "civil", ifc: { entity: "IfcElementAssembly", predefinedType: "TURNOUTPANEL" }, recognize: byKindClass(RAIL_KIND.turnout, RAIL_CLASS.turnout), description: "Switch and crossing turnout, crossover, or diamond assembly" },
   { id: RAIL_CLASS.oleStructure, label: "OLE mast / portal", discipline: "electrical", ifc: { entity: "IfcElementAssembly", predefinedType: "MAST" }, recognize: byKindClass(RAIL_KIND.oleStructure, RAIL_CLASS.oleStructure), description: "Overhead line equipment mast, cantilever, or portal structure" },
   { id: RAIL_CLASS.oleContactWire, label: "OLE contact wire", discipline: "electrical", ifc: { entity: "IfcCableSegment", predefinedType: "CONTACTWIRESEGMENT", requiresPredefinedType: true }, recognize: byKindClass(RAIL_KIND.oleWire, RAIL_CLASS.oleContactWire), description: "Staggered overhead contact wire and catenary span" },
@@ -567,6 +585,23 @@ export const RAIL_CLASSES: readonly PackClass[] = [
 ];
 
 export const RAIL_ELEMENT_KINDS: readonly ElementKindItem[] = [
+  {
+    kind: RAIL_KIND.sleeper,
+    classId: RAIL_CLASS.trackElement,
+    label: "Railway sleeper",
+    viewCategory: "structure",
+    nature: "physical",
+    anchor: el => {
+      const sleeper = decodeRailSleeper(el)?.railSleeper;
+      return sleeper ? { x: sleeper.xMm, y: sleeper.yMm } : null;
+    },
+    solid: el => {
+      const mesh = decodeRailSleeper(el)?.railSleeper.mesh;
+      return mesh ? { form: "mesh", ...mesh, category: "structure", role: "architecture" } : null;
+    },
+    tagText: el => decodeRailSleeper(el)?.railSleeper.name ?? null,
+    ifcPredefinedType: () => ({ entity: "IfcTrackElement", predefinedType: "SLEEPER" }),
+  },
   {
     kind: RAIL_KIND.trackCorridor,
     label: "Railway track corridor",
@@ -746,7 +781,7 @@ function makeTrackImportRule(classId: string, label: string): ImportRuleDef {
   return {
     id: classId,
     label,
-    forKinds: [RAIL_KIND.trackCorridor],
+    forKinds: classId === RAIL_CLASS.trackElement ? [RAIL_KIND.trackCorridor, RAIL_KIND.sleeper] : [RAIL_KIND.trackCorridor],
     convert(product: ImportProduct, ctx: ImportRuleContext) {
       if (!isMeshOnlyBody(product)) {
         return { ok: false, reason: "the track mesh does not describe the complete body" };
@@ -756,6 +791,15 @@ function makeTrackImportRule(classId: string, label: string): ImportRuleDef {
       if (!box && !mesh) return { ok: false, reason: "it has no readable track geometry or placement" };
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
+      if (classId === RAIL_CLASS.trackElement && product.entity === "IfcTrackElement" && product.predefinedType === "SLEEPER") {
+        if (product.ambiguousPredefinedType || !mesh || !box) return { ok: false, reason: "unverified sleeper type or body" };
+        const sleeper: RailSleeperRecord = {
+          id: asElementId(ctx.idFor(product.sourceId)), kind: RAIL_KIND.sleeper,
+          version: 1, authoredRev: {}, levelId: level.id, classId,
+          railSleeper: { name: product.name ?? "Sleeper", xMm: box.cx, yMm: box.cy, mesh },
+        };
+        return { ok: true, records: [importedElement(sleeper, product, ctx, level)] };
+      }
       const properties = trackProperties.safeParse(product.properties.MutinyBIM_Parameters);
       if (!properties.success || !mesh) return { ok: false, reason: "track geometry or schedule properties are incomplete" };
       const { [RAIL_PARAM.assetId]: assetId, [RAIL_PARAM.uniclassCode]: uniclassCode, ...values } = properties.data;
