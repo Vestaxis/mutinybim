@@ -834,7 +834,9 @@ describe("Reinforcement edit and geometry invariants", () => {
       }
     }
     // A large common offset along the bar must not relax a transverse limit.
-    expect(check([pt(1e8), pt(1e8 + 1000)], [pt(1e8, 150.00000001), pt(1e8 + 1000, 150.00000001)])).toHaveLength(1);
+    for (const x of [1e8, 4e8, 6e9]) {
+      expect(check([pt(x), pt(x + 1000)], [pt(x, 150.00000001), pt(x + 1000, 150.00000001)])).toHaveLength(1);
+    }
     const cases = [
       { other: [pt(0, 30), pt(1000, 430)], pass: false, credit: "294.222528 mm" }, // Only the first 300 mm stay close on the straight axis.
       { other: [pt(0, 30), pt(1000, 217.5)], pass: false, credit: "637.211794 mm" }, // 640 mm on one axis, less than 638 mm on the other.
