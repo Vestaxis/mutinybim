@@ -1,3 +1,4 @@
+import { writeObj } from "../mesh-writers";
 import { asElementId, asRevision, DEFAULT_SETTINGS, type BimElement, type Level, type ModelState } from "../../index";
 import { contribute, definePack, PackSet, withPackSet } from "../../packs";
 import { ELEMENT_KIND_POINT } from "../../registry/element-kind-point";
@@ -158,4 +159,16 @@ describe("floating-origin 3D mesh rebasing and KindSolidContext LOD", () => {
       expect(coarse.nodes.some((n) => n.id === "pt-lod")).toBe(false);
     });
   });
+});
+
+it("keeps the edges of a fine mesh distinct when writing OBJ in metres", () => {
+  const scene = {
+    nodes: [{ id: "part", name: "Part", kind: "component", materialIndex: 0,
+      positions: new Float64Array([0, 0, 0, 1, 0, 0, 0, 0.0004, 0]),
+      normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]) }],
+    materials: [], warnings: [], skipped: { planned: 0, noGeometry: 0, noProvider: 0, noProviderKinds: [] },
+    boundsMm: null, triangleCount: 1, vertexCount: 3, centered: false,
+  };
+  const lines = new TextDecoder().decode(writeObj(scene, { unit: "m", upAxis: "z" })).split("\n");
+  expect(lines).toContain("v 0 0.0000004 0");
 });
