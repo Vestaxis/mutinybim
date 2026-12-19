@@ -17,7 +17,7 @@ import {
   isMeshOnlyBody,
   mergeImportMeshes,
   sweepSectionAlongAlignment,
-  tessellateSectionedSolid,
+  singlePrismMesh,
   sweptDiskArcs,
   sweptDiskPathLengthMm,
   type Alignment3dSpec,
@@ -778,36 +778,6 @@ function importedElement(record: object, product: ImportProduct, ctx: ImportRule
   return { ...record, partition: ctx.partition(level), provenance: ctx.provenance(product) } as BimElement;
 }
 
-/** Mapped ties can lie on a canted alignment far from the origin. Construct
- * the section in its own plane and retain the world-space extrusion vector.
- * Oblique, cut, hollow and approximate profiles must stay linked. */
-function sleeperPrism({ geometry, openings }: ImportProduct): RailStoredMesh | undefined {
-  if (openings || geometry.unread !== null || geometry.meshes?.length || geometry.sweptDisks?.length || geometry.extrusions.length !== 1) return;
-  const e = geometry.extrusions[0]!;
-  if (e.circle || e.outerBound || e.holes?.length || e.topCuts?.length || e.footCuts?.length || e.base.length < 3) return;
-  const origin = e.base[0]!;
-  const local = (p: Point3) => ({ x: p.x - origin.x, y: p.y - origin.y, z: p.z - origin.z });
-  const unit = ({ x, y, z }: Point3) => {
-    const length = Math.hypot(x, y, z);
-    return Number.isFinite(length) && length > 1e-6 ? { x: x / length, y: y / length, z: z / length } : undefined;
-  };
-  const n = unit(e.along);
-  const u = unit(local(e.base[1]!));
-  if (!n || !u) return;
-  const v = unit({ x: n.y * u.z - n.z * u.y, y: n.z * u.x - n.x * u.z, z: n.x * u.y - n.y * u.x });
-  if (!v) return;
-  const dot = (a: Point3, b: Point3) => a.x * b.x + a.y * b.y + a.z * b.z;
-  const outer: Vec2[] = [];
-  for (const point of e.base) {
-    const d = local(point);
-    if (!(Math.abs(dot(d, n)) <= 1e-4)) return;
-    outer.push({ x: dot(d, u), y: dot(d, v) });
-  }
-  const end = { x: origin.x + e.along.x, y: origin.y + e.along.y, z: origin.z + e.along.z };
-  const mesh = tessellateSectionedSolid([origin, end].map(o => ({ frame: { origin: o, normal: n, uAxis: u, vAxis: v }, outer })));
-  return mesh ? { positionsMm: mesh.positionsMm, indices: mesh.indices } : undefined;
-}
-
 function makeTrackImportRule(classId: string, label: string): ImportRuleDef {
   return {
     id: classId,
@@ -815,7 +785,7 @@ function makeTrackImportRule(classId: string, label: string): ImportRuleDef {
     forKinds: classId === RAIL_CLASS.trackElement ? [RAIL_KIND.trackCorridor, RAIL_KIND.sleeper] : [RAIL_KIND.trackCorridor],
     convert(product: ImportProduct, ctx: ImportRuleContext) {
       const isSleeper = classId === RAIL_CLASS.trackElement && product.entity === "IfcTrackElement" && product.predefinedType === "SLEEPER";
-      const mesh = isMeshOnlyBody(product) ? mergeImportMeshes(product.geometry.meshes, "record") : isSleeper ? sleeperPrism(product) : undefined;
+      const mesh = isMeshOnlyBody(product) ? mergeImportMeshes(product.geometry.meshes, "record") : isSleeper ? singlePrismMesh(product) : undefined;
       if (!mesh) return { ok: false, reason: "the track mesh does not describe the complete body" };
       const box = boundsCenterAndSize(product);
       const level = ctx.level(product);
