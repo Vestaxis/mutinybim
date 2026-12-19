@@ -830,6 +830,7 @@ Contract version: **1.14.0**
 - `signKeyLogCheckpoint`
 - `SIGNOFFS_CHECKING_CONTEXT_FEATURE`
 - `SIGNOFFS_DISPOSITIONS_FEATURE`
+- `singlePrismMesh`
 - `SITE_CRS_FEATURE`
 - `type SiteBenchmark`
 - `type SiteContextMassing`
