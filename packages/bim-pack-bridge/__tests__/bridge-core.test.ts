@@ -2,7 +2,7 @@ import { asElementId, asRevision, DEFAULT_SETTINGS, executeCommand, landImport, 
 import { exportIfc, importIfc, readStep } from "@permitzip/bim-ifc";
 import { PackSet, runPackLint, withPackSet } from "@permitzip/bim-pack";
 import {
-  BRIDGE_CLASS,
+  BRIDGE_CLASS, BRIDGE_ELEMENT_KINDS, BRIDGE_KIND, decodeBridgeAccessory, decodeBridgeGeotechStratum,
   BRIDGE_COMMAND,
   BRIDGE_LINT,
   BRIDGE_PACK,
@@ -54,6 +54,36 @@ DATA;
 #7=IFCBRIDGE('0000000000000000000007',$,'Bridge',$,$,#8,$,$,.ELEMENT.,.GIRDER.);
 #8=IFCLOCALPLACEMENT($,#4);
 #9=IFCRELAGGREGATES('0000000000000000000009',$,$,$,#1,(#7));`;
+
+  it.each([
+    ["IFCDISCRETEACCESSORY", "accessory"], ["IFCMECHANICALFASTENER", "fastener"], ["IFCSIGN", "sign"],
+    ["IFCRAILING", "parapet"], ["IFCGEOTECHNICALSTRATUM", "solid"],
+  ])("retains complete %s meshes but never substitutes a partial body", (entity, category) => {
+    withPackSet(packSet, () => {
+      const plan = (items: string) => importIfc(`${bridgeHeader}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,1.,0.),(0.,0.,1.)),$);
+#11=IFCTRIANGULATEDFACESET(#10,$,.T.,((1,3,2),(1,2,4),(1,4,3),(2,3,4)),$);
+#12=IFCTRIANGULATEDFACESET(#10,$,.T.,((1,2,99)),$);
+#13=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(${items}));
+#14=IFCPRODUCTDEFINITIONSHAPE($,$,(#13));
+#15=${entity}('0000000000000000000015',$,'Part',$,$,#8,#14,$,${entity === "IFCMECHANICALFASTENER" ? "$,$," : ""}.NOTDEFINED.);
+#16=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000016',$,$,$,(#15),#7);
+ENDSEC;
+END-ISO-10303-21;`, { model: makeBaseModel(), sourceId: "b", label: "b", referenceId: "r", sourceKey: "b", disciplines: ["structural", "civil"] });
+      const result = plan("#11");
+      const { elements } = withUpgradePolicy(() => true, () => landImport(makeBaseModel(), result.records)).model;
+      const part = Object.values(elements).find(e => e.kind === BRIDGE_KIND.accessory || e.kind === BRIDGE_KIND.geotechStratum);
+      expect(part).toBeDefined();
+      const row = BRIDGE_ELEMENT_KINDS.find(r => r.kind === part!.kind)!;
+      expect(row.anchor!(part!)).toBeTruthy();
+      expect(decodeBridgeAccessory(part)?.bridgeAccessory.category ?? decodeBridgeGeotechStratum(part)?.bridgeStratum.stratumKind).toBe(category);
+      for (const detail of ["coarse", "medium", "fine"] as const) {
+        expect(row.solid!(part!, { elements, floorMm: 0, whole: true, detail })).toMatchObject({ form: "mesh" });
+        if (category === "fastener" || category === "sign") expect(row.solid!(part!, { elements, floorMm: 0, detail: "coarse" })).toBeNull();
+      }
+      for (const items of ["#11,#12", "#12,#11", "#12"]) expect(plan(items).report.stayLinked).toBe(1);
+    });
+  });
 
   it("round trips a driven pile's design and as-built checks independently of the measured solid", () => {
     withPackSet(packSet, () => {

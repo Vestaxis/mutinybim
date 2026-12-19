@@ -362,6 +362,21 @@ describe("@permitzip/bim-pack-rc core model & geometry", () => {
     expect(exported.text).toContain("IFCSWEPTDISKSOLID(");
     expect(exported.text).toContain("IFCRELAGGREGATES(");
 
+    // IFC feature elements belong to their host, never to the spatial container.
+    const hostRef = exported.text.match(/(#\d+)=IFCCIVILELEMENT\(/)![1]!;
+    const jointRef = exported.text.match(/(#\d+)=IFCSURFACEFEATURE\(/)![1]!;
+    const voidRef = exported.text.match(/(#\d+)=IFCVOIDINGFEATURE\(/)![1]!;
+    expect(exported.text.match(/IFCRELADHERESTOELEMENT\([^;]*;/g)).toEqual([
+      expect.stringContaining(`,${hostRef},(${jointRef}));`),
+    ]);
+    expect(exported.text.match(/IFCRELVOIDSELEMENT\([^;]*;/g)).toEqual([
+      expect.stringContaining(`,${hostRef},${voidRef});`),
+    ]);
+    const contained = exported.text.match(/IFCRELCONTAINEDINSPATIALSTRUCTURE\([^;]*;/g)!.join("").match(/#\d+/g)!;
+    expect(contained).toContain(hostRef);
+    expect(contained).not.toContain(jointRef);
+    expect(contained).not.toContain(voidRef);
+
     // Independent web-ifc verification: both concrete headwall AND rebar set tessellate cleanly!
     const api = new WebIFC.IfcAPI();
     await api.Init();

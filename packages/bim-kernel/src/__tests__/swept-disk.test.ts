@@ -22,7 +22,7 @@ import {
   type ModelState,
   type Revision,
 } from "../index";
-import { planPointsOf } from "../drawing/solids";
+import { elementSolid, solidOfShape, planPointsOf } from "../drawing/solids";
 import { exportGlb } from "../export/mesh-targets";
 import { contribute, definePack, PACK_CONTRACT_VERSION, PackSet, bindModelPacks, unbindModelPacks, withPackSet } from "../packs";
 
@@ -396,4 +396,23 @@ describe("swept disk section boundaries", () => {
       expect(tessellateSweptDisk(paths).indices).toHaveLength(0);
     }
   });
+});
+
+it("draws every disk in a multi-part class and remaps faces without joining the bars", () => {
+  const shape = (y: number) => ({ form: "swept_disk", category: "structure", role: "architecture",
+    paths: [{ radiusMm: 8, pointsMm: [0, 2500].map(x => ({ x, y, z: 100 })) }] } as const);
+  const bar = solidOfShape("a", shape(0))!;
+  expect(bar.sizeMm).toBe(16);
+  expect(bar.centerline).toHaveLength(1);
+  expect(solidOfShape("b", { ...shape(0), paths: [] })).toBeNull();
+  const pack = definePack({ id: "bars", name: "Bars", version: "1.0.0", kernel: `^${PACK_CONTRACT_VERSION}` }, [
+    contribute(CLASS_SOLIDS_POINT, [{ classId: "bars.pair", label: "Pair", solids: () => [{ shape: shape(0) }, { shape: shape(200) }] }]),
+  ]);
+  const el = { id: asElementId("pair"), kind: "component", classId: "bars.pair" } as unknown as BimElement;
+  const model: ModelState = { modelId: "bars", revision: 0 as Revision, elements: { pair: el }, connections: [], settings: DEFAULT_SETTINGS };
+  const both = withPackSet(PackSet.create([pack]), () => elementSolid(model, el, 0)!.mesh!);
+  expect(both.positions.length).toBe(2 * bar.mesh!.positions.length);
+  expect(both.indices.length).toBe(2 * bar.mesh!.indices.length);
+  expect(Math.min(...both.indices.slice(bar.mesh!.indices.length))).toBe(bar.mesh!.positions.length / 3);
+  assertWatertightManifold(both.positions, both.indices);
 });

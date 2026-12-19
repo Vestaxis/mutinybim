@@ -165,3 +165,58 @@ it("shifts both the outer and inner profile at each section by its own offsets",
   expect(starts).toEqual([[1000, -500], [1750, 250], [2000, -300], [2750, 450]]
     .map(([x, y]) => ({ list: [{ real: x }, { real: y }] })));
 });
+
+describe("indexed hollow deck section fidelity", () => {
+  const text = SECTIONED_AND_SWEPT_SOLID_IFC.replace("(#40,#41)", "(#40,#40)").replace(
+    "#40=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,6.,2.);",
+    `#40=IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,#70,(#72));
+#70=IFCINDEXEDPOLYCURVE(#71,$,.F.);
+#71=IFCCARTESIANPOINTLIST2D(((-3.,-1.),(3.,-1.),(3.,1.),(-3.,1.),(-3.,-1.)),$);
+#72=IFCINDEXEDPOLYCURVE(#73,(IFCLINEINDEX((1,2,3,4,1))),.F.);
+#73=IFCCARTESIANPOINTLIST2D(((-2.,-0.5),(2.,-0.5),(2.,0.5),(-2.,0.5)),$);`);
+  const deck = (data: string) => readIfcSource(data, { sourceId: "d", label: "Deck", disciplines: ["structural", "civil"] })
+    .products.find(p => p.entity === "IfcSlab")!.geometry;
+  it("reads a complete outline and inner loop", () => {
+    expect(deck(text).meshes).toHaveLength(1);
+  });
+  it.each([
+    ["(#72)", "$"], ["(#72)", "()"], ["(#72)", "(#72,#999)"], ["(#72)", "(#999)"],
+    ["1,2,3,4,1", "1,2,8,3,4,1"], ["1,2,3,4,1", "1,2,3,4"], ["1,2,3,4,1", "1,2,3,4,1.2"],
+    ["-2.,-0.5", "$,-0.5"], ["#40,#40", "#40,#41"], ["#43,#45", "#45,#43"],
+  ])("withholds the whole solid when %s becomes %s", (source, replacement) => {
+    const g = deck(text.replace(source, replacement));
+    expect(g.meshes?.length ?? 0).toBe(0);
+    expect(g.unread).toMatch(/sectioned/i);
+  });
+});
+
+describe("directrix sweep reference frame", () => {
+  const beam = (text: string) => readIfcSource(text, { sourceId: "beam", label: "Beam", disciplines: ["structural"] })
+    .products.find(p => p.entity === "IfcBeam")!.geometry;
+  it.each(["IFCFIXEDREFERENCESWEPTAREASOLID", "IFCDIRECTRIXDERIVEDREFERENCESWEPTAREASOLID"])("projects profile X along the reference for %s", type => {
+    const body = beam(SECTIONED_AND_SWEPT_SOLID_IFC.replace("IFCFIXEDREFERENCESWEPTAREASOLID", type)
+      .replace("#36,$,$,#61", "#36,IFCLENGTHMEASURE(4.),IFCLENGTHMEASURE(15.),#61"));
+    const { min, max } = body.bounds!;
+    expect([min.x, max.x, max.y - min.y, max.z - min.z]).toEqual([4000, 15000, 400, 600]);
+  });
+  it.each(["#999", "$", "#21", "#75"])("rejects an unusable fixed direction %s", ref => {
+    const text = SECTIONED_AND_SWEPT_SOLID_IFC.replace("#62=", "#75=IFCDIRECTION((1.,0.,0.));\n#62=");
+    expect(beam(text.replace(",$,$,#61", ",$,$," + ref)).bounds).toBeNull();
+  });
+});
+
+it("accepts duplicated endpoint coordinates in legacy RC3 exports without closing actual gaps", () => {
+  const section = SECTIONED_AND_SWEPT_SOLID_IFC.replace("IFC4X3_ADD2", "IFC4X3_RC3").replace("(#40,#41)", "(#40,#40)")
+    .replace("#40=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,6.,2.);",
+      `#40=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#70);
+#70=IFCINDEXEDPOLYCURVE(#71,(IFCLINEINDEX((1,2)),IFCLINEINDEX((3,4,5,1))),.F.);
+#71=IFCCARTESIANPOINTLIST2D(((0.,0.),(1.,0.),(1.,0.),(1.,1.),(0.,1.)),$);`);
+  const deck = (data: string) => readIfcSource(data, { sourceId: "d", label: "Deck", disciplines: ["structural"] })
+    .products.find(p => p.entity === "IfcSlab")!.geometry;
+  expect(deck(section).meshes).toHaveLength(1);
+  expect(deck(section.replace("(1.,0.),(1.,0.)", "(1.,0.),(1.,0.1)")).bounds).toBeNull();
+  expect(deck(section.replace("IFC4X3_RC3", "IFC4X3_ADD2")).bounds).toBeNull();
+  const arc = section.replace("IFCLINEINDEX((1,2)),IFCLINEINDEX((3,4,5,1))", "IFCARCINDEX((1,2,4)),IFCLINEINDEX((4,5,1))");
+  expect(deck(arc).bounds!.max.x).toBeGreaterThan(1100);
+  expect(deck(arc.replace("((1,2,4))", "((1,3,2))")).bounds).toBeNull();
+});

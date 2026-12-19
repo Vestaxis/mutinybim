@@ -91,3 +91,37 @@ it.each([0, 30000, 450000000])("measures only complete solids at offset %i mm, i
   expect(closedTriangleMeshVolumeM3(points, [0, 1, 2, ...faces.slice(3)])).toBeUndefined();
   expect(closedTriangleMeshVolumeM3(points, [404, ...faces.slice(1)])).toBeUndefined();
 });
+
+describe("hollow station correspondence", () => {
+  const box = (x: number, y: number) => [{ x, y }, { x: -x, y }, { x: -x, y: -y }, { x, y: -y }];
+  const outer = box(3000, 1000), hole = box(2000, 500);
+  const alignment: Alignment3dSpec = {
+    horizontal: [{ kind: "line", startPoint: { x: 0, y: 0 }, startDirectionRad: 0, lengthMm: 20000 }],
+  };
+  const first = { distanceAlongMm: 0, outer, holes: [hole] };
+  const last = { ...first, distanceAlongMm: 20000 };
+
+  it("preserves corners, volume and closure regardless of ring start, winding or extra edge samples", () => {
+    for (const reverse of [true, false]) for (let i = 0; i < 4; i++) {
+      const rotate = (pts: typeof outer) => {
+        const loop = [...pts.slice(i), ...pts.slice(0, i)];
+        if (reverse) loop.reverse();
+        return [...loop, loop[0]!];
+      };
+      const extra = [outer[0]!, { x: 100, y: 1000 }, ...outer.slice(1)];
+      const end = { ...last, outer: rotate(extra), holes: [rotate(hole)] };
+      const mesh = sweepSectionAlongAlignment(alignment, [end, first])!;
+      expect(mesh.volumeM3).toBeCloseTo(160, 7);
+      expect(closedTriangleMeshVolumeM3(mesh.positionsMm, mesh.indices)).toBeCloseTo(160, 7);
+    }
+  });
+
+  it("rejects ambiguous stations and invalid voids instead of counting the envelope", () => {
+    for (const override of [
+      { distanceAlongMm: 0 }, { distanceAlongMm: NaN }, { holes: [] }, { holes: [[]] },
+      { holes: [hole.slice(0, 2)] }, { holes: [box(3000, 500)] }, { holes: [box(3100, 500)] },
+      { holes: [[...hole, { x: NaN, y: 0 }]] }, { outer: [outer[0]!, outer[2]!, outer[1]!, outer[3]!] },
+    ]) expect(sweepSectionAlongAlignment(alignment, [first, { ...last, ...override }])).toBeNull();
+    expect(sweepSectionAlongAlignment(alignment, [first, first, last])).toBeNull();
+  });
+});
