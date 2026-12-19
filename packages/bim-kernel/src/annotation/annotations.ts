@@ -1,3 +1,4 @@
+import { viewSpotElevationOffsetMm } from "../layout/view-graphics-point";
 import { elementsOfKind } from "../store";
 import { segmentSpansInOutline } from "../geometry";
 import { modelLevels, viewModelLevel } from "../levels";
@@ -13,7 +14,7 @@ import { modelToShared, siteOf, formatSharedFt } from "../site";
 import type { DrawingItem } from "../documents";
 import type { Primitive } from "../drawing/sheet";
 import type { BimElement, ElementId, ModelSettings, ModelState, Vec2, ViewElement } from "../types";
-import { DEFAULT_UNIT_SYSTEM, lengthText, unitSystemOf, type UnitSystem } from "../display-units";
+import { DEFAULT_UNIT_SYSTEM, lengthText, quantityText, unitSystemOf, type UnitSystem } from "../display-units";
 import { querySurfaceElevation } from "../placement/terrain-query";
 import { organizationOf, resolveTextStyle, type TagLeaderEnd, type TagStyleBox, type TagStyleCategory, type TagStyleUnits } from "../organization/model";
 import { fieldPaths, fieldText, isRelationshipField } from "../fields/resolver";
@@ -23,7 +24,7 @@ import { kindFieldValue } from "../kinds";
 import { localBounds, paramNamed, partToWorld } from "../parts";
 import { placedGeometry } from "../part-placed";
 import { drawingHull, outlineRim } from "../view-mapping/outline";
-import { addOnMarkedPoint, addOnRun, addOnTagCategory, addOnTagText, isAddOnRecord } from "./addon-kinds";
+import { addOnAnnotationPoint, addOnRun, addOnTagCategory, addOnTagText, isAddOnRecord } from "./addon-kinds";
 import { tagFieldAliases } from "./tag-types";
 import { outlineAreaMm2, spaceAreaM2, spaceOutlines } from "../spaces/space-geometry";
 import { designOccupants } from "../spaces/space-use";
@@ -68,7 +69,7 @@ export const TERMINATORS = ["tick", "arrow", "dot"] as const;
 
 export interface DimensionStyle {
   readonly units: (typeof DIMENSION_UNITS)[number];
-  /** Round to this many inches (ft_in, in) or millimetres (mm, m). */
+  /** Round to this many feet (ft), inches (ft_in, in) or millimetres (mm, m). */
   readonly roundTo: number;
   readonly terminator: (typeof TERMINATORS)[number];
   /** Cap height of the value, paper mm. */
@@ -449,7 +450,7 @@ function pointOf(model: Pick<ModelState, "elements">, el: BimElement): Point3 | 
       return { ...at, z: levelZ(model, el.levelId) + ceilingHeightAtPoint(el, at) };
     }
     default: {
-      const at = addOnMarkedPoint(el);
+      const at = addOnAnnotationPoint(el);
       return at ? { ...at, z: UNELEVATED_Z_MM } : null;
     }
   }
@@ -603,14 +604,46 @@ export function formatLength(mm: number, style: DimensionStyle): string {
 }
 
 /**
+ * Dimension units of the other system, as the model's system writes them:
+ * a style saved as decimal feet prints metres on a metric model, and
+ * millimetres print feet and inches on an imperial one (the same pairing as
+ * a schedule column's pinned unit, `unitForProfile`).
+ */
+const DIMENSION_UNIT_PAIR: Readonly<Record<UnitSystem, Partial<Record<DimensionStyle["units"], DimensionStyle["units"]>>>> = {
+  metric: { ft_in: "mm", in: "mm", ft: "m" },
+  imperial: { mm: "ft_in", m: "ft" },
+};
+
+/** A rounding step can be kept only when both formats measure it in the same unit. */
+export function dimensionUnitStyle(units: DimensionStyle["units"], previous?: DimensionStyle): Pick<DimensionStyle, "units" | "roundTo"> {
+  const stepUnit = (u: DimensionStyle["units"]) => u === "ft" ? "ft" : u === "mm" || u === "m" ? "mm" : "in";
+  if (previous && stepUnit(previous.units) === stepUnit(units)) return { units, roundTo: previous.roundTo };
+  const roundTo = units === "ft" ? 0.01 : stepUnit(units) === "mm" ? METRIC_DIMENSION_STYLE.roundTo : DEFAULT_DIMENSION_STYLE.roundTo;
+  return { units, roundTo };
+}
+
+/** Dimension or tag style units as a model in `system` prints them: units from the other system read as their pair. */
+export function unitsInSystem<U extends DimensionStyle["units"]>(units: U, system: UnitSystem): DimensionStyle["units"] {
+  return DIMENSION_UNIT_PAIR[system][units] ?? units;
+}
+
+/** The dimension units a model in `system` prints: a choice from the other system reads as its pair. */
+export function dimensionUnitsOf(system: UnitSystem): readonly DimensionStyle["units"][] {
+  return DIMENSION_UNITS.filter((u) => DIMENSION_UNIT_PAIR[system][u] === undefined);
+}
+
+/**
  * A dimension's style: its own fields over the default. A style that names no
  * units follows the model's (`units`): whole millimetres on a metric model,
- * feet and inches otherwise. Units the style names always win.
+ * feet and inches otherwise. Units the style names from the model's own
+ * system win; units from the other system read as their pair, so a model
+ * switched to metric prints its dimensions in metric.
  */
 export function styleOf(spec: Pick<DimSpec, "style"> | undefined, units: UnitSystem = DEFAULT_UNIT_SYSTEM): DimensionStyle {
   const own = spec?.style ?? {};
   const base = units === "metric" && own.units === undefined ? METRIC_DIMENSION_STYLE : DEFAULT_DIMENSION_STYLE;
-  return { ...base, ...own };
+  const pair = own.units === undefined ? undefined : DIMENSION_UNIT_PAIR[units][own.units];
+  return pair ? { ...base, ...own, ...dimensionUnitStyle(pair) } : { ...base, ...own };
 }
 
 // ── Drawing ──────────────────────────────────────────────────────────────────
@@ -782,8 +815,9 @@ export function dimensionLabels(model: Pick<ModelState, "elements"> & { readonly
     case "diameter":
       return values.map((v) => dimText(spec, `Ø ${formatLength(v, style)}`));
     case "spot_elevation": {
-      if (values.length === 0) return [dimText(spec, "EL. ?")];
-      const v = values[0] ?? 0;
+      const offset = view ? viewSpotElevationOffsetMm(model.elements, view) : 0;
+      if (values.length === 0 || offset === null) return [dimText(spec, "EL. ?")];
+      const v = (values[0] ?? 0) + offset;
       const body = formatLength(v, style);
       if (spec.prefix) {
         const sign = v < -1e-4 ? "-" : "";
@@ -952,9 +986,10 @@ export const TAG_FIELDS = [
 /**
  * A floor area as a tag prints it: square feet beside imperial lengths, else square metres.
  * A style that names no units follows the model's (`system`): square metres on a metric model, else square feet.
+ * Units from the other system read as their pair (`unitsInSystem`).
  */
 export function tagAreaText(m2: number, units?: TagStyleUnits, system: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
-  const shown = units ?? (system === "metric" ? "mm" : "ft_in");
+  const shown = units ? unitsInSystem(units, system) : system === "metric" ? "mm" : "ft_in";
   if (shown === "mm" || shown === "m") return `${Math.round(m2 * 10) / 10} m²`;
   return `${Math.round(m2 * 10.7639)} SF`;
 }
@@ -963,11 +998,12 @@ export function tagAreaText(m2: number, units?: TagStyleUnits, system: UnitSyste
  * A length or height as a tag prints it, in the tag style's units. A style that
  * names no units follows the model's (`system`): millimetres on a metric model,
  * as a style set to millimetres prints them (`3810`), else feet and inches.
+ * Units from the other system read as their pair (`unitsInSystem`).
  */
 export function tagLengthText(mm: number, units?: TagStyleUnits, system: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
   const sign = mm < 0 ? "-" : "";
   const abs = Math.abs(mm);
-  switch (units ?? (system === "metric" ? "mm" : "ft_in")) {
+  switch (units ? unitsInSystem(units, system) : system === "metric" ? "mm" : "ft_in") {
     case "ft_in": {
       const inches = Math.round(abs / 25.4);
       return `${sign}${Math.floor(inches / 12)}'-${inches % 12}"`;
@@ -994,8 +1030,8 @@ export function tagFieldValue(model: Pick<ModelState, "elements"> & { readonly s
   const feetInches = (mm: number) => tagLengthText(mm, opts.units, system);
   // Field paths shared with schedules and diagrams ("circuit", "panel.name", "pipe.size", "pipe.length_lf") read through the one resolver.
   if (isRelationshipField(name)) {
-    const unitSystem = !opts.units ? system : opts.units === "mm" || opts.units === "m" ? "metric" : "imperial";
-    const resolved = fieldText(model.elements, el.id, name, { unitSystem });
+    // A style's units are the model's system (a style from the other system reads as its pair), so shared fields follow the model.
+    const resolved = fieldText(model.elements, el.id, name, { unitSystem: system });
     if (resolved || el.kind === "part" || el.kind === "service_link") return resolved;
   }
   const mark = elementMarkText(el);
@@ -1079,7 +1115,7 @@ export function tagFieldValue(model: Pick<ModelState, "elements"> & { readonly s
     if (name === "insulation") return el.insulation ? insulationLabel(el.insulation) : "";
   }
   if (name === "size" || name === "size_with_insulation") {
-    const own = addOnTagText(el, model.elements);
+    const own = addOnTagText(el, model.elements, system);
     if (own !== null) return own;
   }
   // The element's own value by its parameter key (a keynote, a firm field).
@@ -1271,6 +1307,11 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
     // If a mark-only style (e.g. `tst-mark-clean`) was attached to a space, room, ceiling, or run with no `mark`, fall back to the element's template text instead of printing "?".
   }
   const template = spec.template === "auto" ? autoTemplate(model, el) : spec.template;
+  // An add-on kind with no tag category prints its row's tag text under `auto`, instead of a mark it may not carry.
+  if (spec.template === "auto" && template === "mark" && addOnTagCategory(el) === null && !elementMarkText(el)) {
+    const text = addOnTagText(el, model.elements, unitSystemOf(model));
+    if (text) return appendDetailRefLine(model, spec, [text]);
+  }
   const partType = el.kind === "part" ? model.elements[el.typeId] : undefined;
   const mark = elementMarkText(el) || (partType?.kind === "part_type" ? (partType.definition.typeMark ?? "") : "");
   const param = (name: string): string => tagFieldValue(model, el, name);
@@ -1284,7 +1325,7 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
           if (el.flex) return [`${sizeLabel(el.size, unitSystemOf(model))} FLEX`];
           return [`${sizeLabel(el.size, unitSystemOf(model))}${verticalRunTagSuffix(model, el)}`];
         }
-        return [addOnTagText(el, model.elements) ?? (mark || "?")];
+        return [addOnTagText(el, model.elements, unitSystemOf(model)) ?? (mark || "?")];
       case "gas_pipe": {
         // A gas segment tag: size and developed length of the piece (`1" 3 LF`); off gas pipe, a size tag.
         const text = el.kind === "run_segment" ? fieldText(model.elements, el.id, "gas.tag") : "";
@@ -1298,8 +1339,10 @@ export function tagLines(model: Pick<ModelState, "elements"> & { readonly settin
         if (el.kind === "run_fitting" && el.ports[0]) return [insulatedSizeLabel(el.ports[0].size, el.insulation)];
         return [mark || "?"];
       case "air_terminal": {
-        const cfm = param("cfm") || param("airflow");
-        return [mark || typeName || "?", ...(cfm ? [`${cfm} CFM`] : [])];
+        const rawFlow = param("cfm") || param("airflow");
+        const flow = Number(rawFlow);
+        const text = Number.isFinite(flow) && unitSystemOf(model) === "metric" ? quantityText(model, "flow_air", flow, "cfm") : `${rawFlow} CFM`;
+        return [mark || typeName || "?", ...(rawFlow ? [text] : [])];
       }
       case "equipment":
         return [mark || typeName || "?"];

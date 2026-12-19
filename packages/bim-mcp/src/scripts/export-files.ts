@@ -7,6 +7,7 @@ import {
 } from "@permitzip/bim-kernel/formats";
 import type { ScriptExportRequest } from "@permitzip/bim-script";
 import type { ScriptExportedFile } from "../host";
+import { preflightRenders, renderPresentation, type PresentationRenderArtifact, type PresentationRenderOptions } from "../render/job";
 
 export interface ExportArtifactToPersist {
   readonly request: ScriptExportRequest;
@@ -20,6 +21,8 @@ export interface ExportArtifactToPersist {
 
 export interface PersistedExportLocation {
   readonly downloadUrl?: string;
+  /** How a client fetches `downloadUrl` without a browser, in words. */
+  readonly downloadAuth?: string;
   readonly filePath?: string;
 }
 
@@ -30,6 +33,8 @@ export interface ExportScriptRequestsOptions {
   readonly project?: { readonly id: string; readonly name: string; readonly number?: string };
   /** ISO 8601 timestamp passed to deterministic export writers (defaults to current time). */
   readonly timeStamp?: string;
+  /** Threads and time limit for render requests (`rendering.renderStill` / `renderFlythrough`). */
+  readonly render?: PresentationRenderOptions;
 }
 
 const MIME_EXTENSIONS: Readonly<Record<string, string>> = {
@@ -40,6 +45,8 @@ const MIME_EXTENSIONS: Readonly<Record<string, string>> = {
   "model/ifc": ".ifc",
   "image/vnd.dwg": ".dwg",
   "image/vnd.dxf": ".dxf",
+  "image/png": ".png",
+  "application/zip": ".zip",
 };
 
 function sanitizeFileName(raw: string, fallbackStem: string, mime: string): string {
@@ -79,6 +86,7 @@ function defaultFileStem(model: ModelState, req: ScriptExportRequest): string {
     const name = v && v.kind === "view" ? v.name : req.scope.viewId;
     return `${modelPart}-${name}`;
   }
+  if (req.render) return `${modelPart}-${req.render.kind}`;
   if (req.scope.kind === "sheet") {
     const s = model.elements[req.scope.sheetId];
     const name = s && s.kind === "sheet" ? s.number : req.scope.sheetId;
@@ -132,13 +140,20 @@ export async function exportScriptRequests(
   opts: ExportScriptRequestsOptions = {},
 ): Promise<readonly ScriptExportedFile[]> {
   if (requests.length === 0) return [];
+  preflightRenders(requests);
   const timeStamp = opts.timeStamp ?? new Date().toISOString();
   const project = opts.project ?? { id: model.modelId || "model", name: model.modelId || "Building Model" };
   const out: ScriptExportedFile[] = [];
   // Exported files leave the model's audience: export the outside-reader projection (no private notes).
   const shared = projectModelForAudience(model);
-  const built: { readonly req: ScriptExportRequest; readonly artifact: ExportedArtifact }[] = [];
+  const built: { readonly req: ScriptExportRequest; readonly artifact: ExportedArtifact; readonly render?: PresentationRenderArtifact }[] = [];
   for (const req of requests) {
+    if (req.render) {
+      // A presentation render: path traced in a render job from this saved revision, not written by an export target.
+      const render = await renderPresentation(shared, req, opts.render);
+      built.push({ req, artifact: renderArtifact(shared, req, render, timeStamp), render });
+      continue;
+    }
     await ensureTargetLoaded(req.target);
     const artifact = exportTo(req.target, {
       model: shared,
@@ -157,7 +172,7 @@ export async function exportScriptRequests(
     });
     built.push({ req, artifact });
   }
-  for (const { req, artifact } of built) {
+  for (const { req, artifact, render } of built) {
     const bytes = artifact.bytes;
     const mime = artifact.row.mediaType;
     const sha256 = createHash("sha256").update(bytes).digest("hex");
@@ -175,6 +190,7 @@ export async function exportScriptRequests(
         })
       : undefined;
     const downloadUrl = persisted && typeof persisted === "object" ? persisted.downloadUrl : undefined;
+    const downloadAuth = downloadUrl && persisted && typeof persisted === "object" ? persisted.downloadAuth : undefined;
     const filePath = persisted && typeof persisted === "object" ? persisted.filePath : undefined;
     out.push({
       label: req.label,
@@ -186,14 +202,38 @@ export async function exportScriptRequests(
       revision: model.revision,
       scope: req.scope,
       ...(downloadUrl ? { downloadUrl } : {}),
+      ...(downloadAuth ? { downloadAuth } : {}),
       ...(filePath ? { filePath } : {}),
       metadata: {
         summary: artifact.row.summary,
         counts: artifact.row.counts,
+        ...(render ? render.metadata : {}),
         ...(artifact.row.meshManifest ? { mesh_manifest: artifact.row.meshManifest } : {}),
         ...(artifact.row.warnings.length > 0 ? { warnings: artifact.row.warnings } : {}),
       },
     });
   }
   return out;
+}
+
+/** A render described as an export row, so it is hashed, named, persisted and listed like every other export. */
+function renderArtifact(model: ModelState, req: ScriptExportRequest, render: PresentationRenderArtifact, timeStamp: string): ExportedArtifact {
+  return {
+    bytes: render.bytes,
+    row: {
+      target: req.target,
+      targetLabel: req.render?.kind === "flythrough" ? "Flythrough frames (ZIP of PNG)" : "Still (PNG)",
+      modelId: model.modelId,
+      revision: model.revision,
+      scope: toKernelScope(req.scope),
+      fileName: `${defaultFileStem(model, req)}${render.extension}`,
+      mediaType: render.mime,
+      byteLength: render.bytes.byteLength,
+      digest: `sha256:${createHash("sha256").update(render.bytes).digest("hex")}`,
+      timeStamp,
+      summary: render.summary,
+      warnings: render.warnings,
+      counts: render.counts,
+    },
+  };
 }

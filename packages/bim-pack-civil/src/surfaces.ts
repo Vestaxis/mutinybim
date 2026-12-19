@@ -1,8 +1,9 @@
 import { qty, to, unitAllowed, type Quantity, type UnitFor } from "@permitzip/bim-units";
-import type { BimElement, ElementId, ElementKindItem, KindSolidShape, PlanGraphic, SurfaceBoundsMm, SurfaceEvaluator, SurfaceSlope, Tilt, Vec2 } from "@permitzip/bim-kernel";
+import type { BimElement, ElementId, ElementKindItem, KindSolidShape, PlanGraphic, PlanGraphicsContext, SurfaceBoundsMm, SurfaceEvaluator, SurfaceSlope, Tilt, Vec2 } from "@permitzip/bim-kernel";
 import { CIVIL_CLASS } from "./ids";
 import { CIVIL_MATERIAL } from "./materials";
 import { extractGradingContours } from "./contours";
+import { civilViewElevationFrame } from "./vertical-datum";
 
 /**
  * A grading TIN owned by the civil add-on.
@@ -49,6 +50,7 @@ export interface GradingSurface {
    * the international foot and not the survey foot; `linearUnit` is then `m`.
    */
   readonly sourceLinearUnit: string;
+  readonly sourceNotice?: string;
   readonly points: readonly TinVertex[];
   readonly faces: readonly TinFace[];
 }
@@ -107,6 +109,7 @@ export function decodeGradingRecord(record: object): DecodedSurface {
     role?: unknown;
     linearUnit?: unknown;
     sourceLinearUnit?: unknown;
+    sourceNotice?: unknown;
     points?: unknown;
     faces?: unknown;
   };
@@ -139,6 +142,7 @@ export function decodeGradingRecord(record: object): DecodedSurface {
       role: raw.role,
       linearUnit: unit,
       sourceLinearUnit: source,
+      ...(typeof raw.sourceNotice === "string" ? { sourceNotice: raw.sourceNotice } : {}),
       points: points.map((p) => ({
         id: p.id,
         easting: qty("length", p.easting, unit),
@@ -180,6 +184,7 @@ export function gradingSurfaceRecord(
     role: surface.role,
     linearUnit: unit,
     sourceLinearUnit: surface.sourceLinearUnit,
+    ...(surface.sourceNotice ? { sourceNotice: surface.sourceNotice } : {}),
     points: surface.points.map((p) => storedPoint(unit, p)),
     faces: surface.faces.map((f) => ({ a: f.a, b: f.b, c: f.c })),
   };
@@ -482,13 +487,18 @@ export function gradingSurfaceQuery(el: BimElement): SurfaceEvaluator | null {
   };
 }
 
-function gradingPlanGraphics(el: BimElement, discipline: string | undefined, lookingUp: boolean): readonly PlanGraphic[] | null {
+function gradingPlanGraphics(el: BimElement, ctx: PlanGraphicsContext): readonly PlanGraphic[] | null {
   // Draw site grading contours on civil/site/general plans only; keep architectural/structural/MEP sheets clean.
-  if (lookingUp) return [];
-  if (discipline !== undefined && discipline !== "civil" && discipline !== "site") return [];
+  if (ctx.lookingUp) return [];
+  if (ctx.discipline !== undefined && ctx.discipline !== "civil" && ctx.discipline !== "site") return [];
   const decoded = decodeGradingRecord(el);
   if (!decoded.ok) return null;
-  return extractGradingContours(decoded.surface);
+  // Choose contour levels in the same frame used for the view's spot elevations.
+  const frame = civilViewElevationFrame(ctx.elements, ctx.viewHints?.civilSite);
+  return extractGradingContours(decoded.surface, {
+    ...(ctx.unitSystem !== undefined ? { units: ctx.unitSystem } : {}),
+    ...(frame.offsetMm !== 0 ? { elevationOffsetMm: frame.offsetMm } : {}),
+  });
 }
 
 function gradingBoundsOutline(el: BimElement): readonly Vec2[] | null {
@@ -533,6 +543,7 @@ export const GRADING_SURFACE_KIND_ROW: ElementKindItem = {
       { name: "role", form: "text", authored: true },
       { name: "linearUnit", form: "text", authored: true },
       { name: "sourceLinearUnit", form: "text", optional: true },
+      { name: "sourceNotice", form: "text", optional: true },
       { name: "points", form: "civil.tin_vertices", authored: true },
       { name: "faces", form: "civil.tin_faces", authored: true },
     ],
@@ -555,7 +566,7 @@ export const GRADING_SURFACE_KIND_ROW: ElementKindItem = {
     const outline = gradingBoundsOutline(el);
     return outline ? { form: "outline", points: outline, background: true } : null;
   },
-  planGraphics: (el, ctx) => gradingPlanGraphics(el, ctx.discipline, ctx.lookingUp),
+  planGraphics: (el, ctx) => gradingPlanGraphics(el, ctx),
   solid: (el, ctx) => gradingSolid(el, ctx.elements, ctx.whole === true),
   surfaceQuery: (el) => gradingSurfaceQuery(el),
 };

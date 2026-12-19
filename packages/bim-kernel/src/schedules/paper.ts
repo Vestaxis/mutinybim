@@ -1,11 +1,10 @@
 import { withModelPacks, withModelStatePacks } from "../packs/scope";
 import { pushTo } from "../collections";
-import { displayUnit, formatter, fromSI, type DisplayOverride, type DisplayProfile, type Measure, type UnitCode } from "@permitzip/bim-units";
+import { displayUnit, formatter, fromSI, pinnedForProfile, type DisplayOverride, type DisplayProfile, type Measure, type UnitCode } from "@permitzip/bim-units";
 import type { Primitive } from "../drawing/sheet";
 import type { Vec2 } from "../types";
-import type { ScheduleColumnDef, ScheduleDefinitionV2, StaticScheduleAlign } from "./definition";
+import { scheduleColumnPin, type ScheduleColumnDef, type ScheduleDefinitionV2, type StaticScheduleAlign } from "./definition";
 import { openScheduleWithFallback, ScheduleDefinitionError, scheduleProfile, type ScheduleEngineContext, type ScheduleModel } from "./engine/session";
-import { openStaticSchedule } from "./engine/static-rows";
 import { SCHEDULE_VARIES_TEXT, type CellValue, type ColumnValues, type RowGroup, type RowSet, type RowSetColumn } from "./engine/types";
 import { drawFormTable, formTable, type FormTable } from "./forms/layout";
 import { builtinFormTemplate, formScheduleRow } from "./forms/evaluate";
@@ -94,9 +93,12 @@ export function columnDisplayOverride(
   const kind = column.quantityKind;
   if (!kind) return undefined;
   const base = profile.kinds[kind];
-  const explicitUnit = def?.unit;
+  // A unit pinned from the other system reads in its pair (a template's `ft` is `m` on a metric model).
+  const pin = scheduleColumnPin(def, column.unit);
+  const pinned = pin === undefined ? undefined : pinnedForProfile(pin, def?.precision, kind, profile);
+  const explicitUnit = pinned?.unit;
   const unit = explicitUnit ?? (base ? undefined : column.unit);
-  const explicitPrecision = def?.precision ?? column.precision;
+  const explicitPrecision = pinned ? (pinned.precision ?? column.precision) : (def?.precision ?? column.precision);
   const wantsDecimalLength =
     kind === "length" &&
     ((explicitUnit !== undefined && base?.format === "feet_inches" && explicitUnit === base.unit) ||
@@ -324,7 +326,6 @@ function problemTable(def: ScheduleDefinitionV2, messages: readonly string[]): S
  * schedule: its bare column names keep their v1 reading.
  */
 function buildPaperRows(model: ScheduleModel, def: ScheduleDefinitionV2, ctx: ScheduleEngineContext): RowSet {
-  if (def.source.kind === "static") return openStaticSchedule(def, ctx).rows();
   return openScheduleWithFallback(model, def, ctx).rows();
 }
 

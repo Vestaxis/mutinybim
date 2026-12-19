@@ -65,6 +65,7 @@ export const KIND_IDS = [
   // section properties: how a member's cross-section resists bending (beams, columns, joists, deck)
   "section_modulus",
   "second_moment_of_area",
+  "warping_constant",
   "thermal_resistance",
   "thermal_resistance_area",
   "specific_heat",
@@ -83,6 +84,7 @@ export const UNIT_CODES = [
   "%",
   "in/ft",
   "ft/ft",
+  "m/m",
   "ea",
   "ls",
   "occ",
@@ -254,6 +256,9 @@ export const UNIT_CODES = [
   "mm4",
   "cm4",
   "in4",
+  "mm6",
+  "cm6",
+  "in6",
   // thermal resistance, insulation R-value and specific heat
   "K/W",
   "h.degF/Btu",
@@ -294,7 +299,7 @@ export const UNIT_CODES = [
 export const KIND_UNITS = {
   dimensionless: ["1", "%"],
   ratio: ["1", "%"],
-  slope: ["1", "%", "in/ft", "ft/ft"],
+  slope: ["1", "%", "in/ft", "ft/ft", "m/m"],
   count: ["ea", "ls"],
   occupants: ["occ"],
   length: ["m", "mm", "cm", "km", "in", "ft", "yd", "mi", "ftUS"],
@@ -345,6 +350,7 @@ export const KIND_UNITS = {
   airflow_per_person: ["L/s/occ", "cfm/occ"],
   section_modulus: ["mm3", "cm3", "in3"],
   second_moment_of_area: ["mm4", "cm4", "in4"],
+  warping_constant: ["mm6", "cm6", "in6"],
   thermal_resistance: ["K/W", "h.degF/Btu"],
   thermal_resistance_area: ["m2.K/W", "h.ft2.degF/Btu"],
   specific_heat: ["J/kg.K", "kJ/kg.K", "Btu/lb.degF"],

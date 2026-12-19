@@ -1,3 +1,4 @@
+import { editDistance } from "../../edit-distance";
 import { parameterUnit, PARAM_UNIT_BINDINGS, toSI, type Kind, type UnitCode } from "@permitzip/bim-units";
 import { PARAM_NAME } from "../../part-dim";
 import { paramUnitBinding, paramValue, type ParamDef } from "../../parts";
@@ -117,19 +118,20 @@ export function resolveStep(step: RelationshipDef, from: readonly BimElement[], 
   return out;
 }
 
-function registryReader(registry: Registry, classId: string, path: string): PathReader | null {
+function registryReader(registry: Registry, classId: string, path: string, unitSystem: "imperial" | "metric" | undefined): PathReader | null {
   const d = registry.describePath(classId, path);
   if (!d.ok || !d.field.read) return null;
   const field = d.field;
   const read = field.read;
   if (!read) return null;
+  const units = unitSystem === undefined ? {} : { unitSystem };
   const type: FieldType = d.steps.length === 0 ? registryType(field) : { ...withoutTarget(registryType(field)), writer: null, lockedReason: `Read through ${d.steps.map((s) => s.label.toLowerCase()).join(" › ")}`, sourceRef: path };
   return {
     type,
     steps: d.steps,
     ...(field.deps ? { deps: field.deps } : {}),
     ...(field.aggregation ? { aggregation: field.aggregation } : {}),
-    ...(field.sharedBy && d.steps.length === 0 ? { sharedBy: (el: BimElement, elements: Elements) => field.sharedBy?.(el, { elements }) ?? null } : {}),
+    ...(field.sharedBy && d.steps.length === 0 ? { sharedBy: (el: BimElement, elements: Elements) => field.sharedBy?.(el, { elements, ...units }) ?? null } : {}),
     many: d.many,
     coarse: false,
     read(el, elements, reads) {
@@ -139,13 +141,13 @@ function registryReader(registry: Registry, classId: string, path: string): Path
       let at: BimElement[] = [el];
       for (const step of d.steps) at = resolveStep(step, at, elements, reads);
       const first = at[0];
-      return first === undefined ? null : registryCell(read(first, { elements }), type);
+      return first === undefined ? null : registryCell(read(first, { elements, ...units }), type);
     },
     readAt(el, elements, reads) {
       reads.push(el.id);
       const t = typeIdOf(el);
       if (t) reads.push(t);
-      return registryCell(read(el, { elements }), type);
+      return registryCell(read(el, { elements, ...units }), type);
     },
   };
 }
@@ -374,6 +376,8 @@ export class FieldReaders {
   constructor(
     private readonly registry: Registry,
     private readonly elements: () => Elements,
+    /** The model's units, handed to every field read (`FieldReadContext.unitSystem`). */
+    private readonly unitSystem?: "imperial" | "metric",
   ) {}
 
   private partCategoriesOf(classId: string | null): ReadonlySet<string> | undefined {
@@ -405,7 +409,7 @@ export class FieldReaders {
   get(classId: string | null, path: string): PathReader | null {
     const key = `${classId ?? ""}\u0000${path}`;
     if (this.cache.has(key)) return this.cache.get(key) ?? null;
-    const own = classId ? registryReader(this.registry, classId, path) : null;
+    const own = classId ? registryReader(this.registry, classId, path, this.unitSystem) : null;
     const categories = this.partCategoriesOf(classId);
     const reader = own ?? (this.registryOwns(path) ? null : legacyReader(path, this.elements(), categories)) ?? (classId ? this.parameterField(classId, path) : null);
     this.cache.set(key, reader);
@@ -423,7 +427,7 @@ export class FieldReaders {
     if (path.includes(".")) return null;
     const field = this.registry.fieldsFor(classId).find((f) => f.writer.kind === "parameter" && f.writer.name === path && f.read !== undefined);
     if (!field) return null;
-    const reader = registryReader(this.registry, classId, field.path);
+    const reader = registryReader(this.registry, classId, field.path, this.unitSystem);
     return reader ? { ...reader, type: { ...reader.type, label: path.replace(/_/g, " ").toUpperCase() } } : null;
   }
 
@@ -470,7 +474,7 @@ export class FieldReaders {
       const lower = c.toLowerCase();
       const cTail = lower.split(".").pop() ?? lower;
       // A match on the last segment alone ranks just behind a whole-path match.
-      const d = Math.min(editDistance(wanted, lower), editDistance(tail, cTail) + (lower === cTail ? 0 : 0.5));
+      const d = Math.min(editDistance(wanted, lower, { adjacentSwaps: true }), editDistance(tail, cTail, { adjacentSwaps: true }) + (lower === cTail ? 0 : 0.5));
       const limit = Math.max(1, Math.floor(tail.length / 3)) + 0.5;
       const prefix = Math.min(tail.length, cTail.length) >= 3 && (cTail.startsWith(tail) || tail.startsWith(cTail));
       if (d <= limit || prefix) scored.push({ path: c, score: d });
@@ -486,23 +490,6 @@ export class FieldReaders {
     }
     return classes.length === 0 ? this.get(null, path) : null;
   }
-}
-
-/** Levenshtein distance with adjacent swaps (a typo counts once). */
-function editDistance(a: string, b: string): number {
-  const rows: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i]);
-  for (let j = 1; j <= b.length; j++) (rows[0] as number[])[j] = j;
-  for (let i = 1; i <= a.length; i++) {
-    const row = rows[i] as number[];
-    const prev = rows[i - 1] as number[];
-    for (let j = 1; j <= b.length; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      let v = Math.min((prev[j] as number) + 1, (row[j - 1] as number) + 1, (prev[j - 1] as number) + cost);
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, ((rows[i - 2] as number[])[j - 2] as number) + 1);
-      row[j] = v;
-    }
-  }
-  return (rows[a.length] as number[])[b.length] as number;
 }
 
 function withoutTarget(t: FieldType): FieldType {

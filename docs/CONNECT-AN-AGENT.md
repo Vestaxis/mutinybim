@@ -50,6 +50,29 @@ assistant learns the kit instead of a hundred tools.
 | `bim_inspect_network` | One element's connected system, up to its equipment. |
 | `bim_validation_issues` | Open validation issues with the elements involved. |
 
+### Browse all runnable examples
+
+The opening index features a few examples. Call
+`bim_script_reference({ examples: "list" })` to get names in catalog order.
+If `next_offset` is a number, repeat the call with that number as `offset`
+until `next_offset` is null. Use `bim_script_reference({ example: "rooftop-unit" })`
+to read one script. Listing names works even when running scripts is disabled.
+
+### Continue a reference search
+
+For example, call `bim_script_reference({ namespace: "routes", search: "route a drain" })`.
+If the reply includes `next_offset`, keep the namespace, search and any
+`target_add_ons` unchanged and set `offset` to that number. Repeat until
+`next_offset` is absent.
+
+If a connector cannot send `offset`, refresh its tool definitions. Check
+`tools/list` on a fresh connection for an optional integer `offset` on
+`bim_script_reference`. A connector may still hold an older schema. When
+the complete list fits, `remaining_topics` gives the names beyond the
+current page in order. Pass one name as `topic` on its own, keeping any
+`target_add_ons`. If that list is absent on a partial page, narrow the
+search or refresh the connector before continuing.
+
 For sheet review, query `kinds: ["drawing_item"]`. Each row identifies its
 shape and `owner_id`. The first point is in paper mm on a sheet or model mm
 in a view, including plans, sections, elevations and details. For a computed
@@ -300,6 +323,14 @@ the tools keep each script it sends and give it a short id:
 | `script: { id }` | Any later call about the same script: the preview after a check, a second preview with other values. |
 | `script: { id, replace: [{ old, new }] }` | A fix after an error. `old` is exact text that is in the script once (`all: true` changes every place). A replacement that isn't found, or is found more than once, changes nothing and says which one. The answer carries the changed script's own id. |
 | `script: { key, version }` | A script saved in the library. |
+
+If a reply contains `script_id` but your connector only offers `source` or
+`key`, refresh its tool definitions. Check `tools/list` on a fresh connection
+to the same server. The `script` input on the check, run, apply and save tools
+should accept `{ id }`. If the field is still missing, ask the connector
+owner to update the schema. Keep the preview pending until the connector
+can send `apply_with.args` unchanged, including its branch and any receipt.
+If the preview expires, run the script again and review the new result.
 
 What an id is tied to, so nothing can be swapped between the preview you saw
 and the change you approve:

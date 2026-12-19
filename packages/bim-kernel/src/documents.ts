@@ -1,3 +1,4 @@
+import type { LengthLabel } from "./length-label";
 import type { DimSpec, TagSpec } from "./annotation/annotations";
 import { DRAFTING_CATEGORIES, type BattSpec, type ComponentPlacement, type DraftingCategory, type LineStyle, type RegionFill } from "./annotation/detailing";
 import type { SheetFigureSpec } from "./annotation/figures";
@@ -6,8 +7,9 @@ import type { RichTextNote } from "./annotation/rich-text";
 import type { DiagramDefinition } from "./diagrams/definition";
 import type { FieldBlockSpec } from "./blocks/types";
 import type { Discipline, ElementId, ModelElementBase, Partition, Vec2, ViewElement, BimElement } from "./types";
-import type { CropBox3d, View3dCamera } from "./view3d";
+import type { CropBox3d, View3dCamera, WalkProfile } from "./view3d";
 import type { ViewAtmosphere } from "./view-atmosphere";
+import type { Flythrough } from "./flythrough";
 import type { FormScheduleDefinition } from "./schedules/forms/types";
 import type { ScheduleDefinition, ScheduleDefinitionV2 } from "./schedules/definition";
 import type { CategoryOverrides } from "./categories/types";
@@ -86,6 +88,7 @@ export interface ProfileViewSpec {
   readonly maxElevationMm: number;
   readonly stationMajorStepMm?: number;
   readonly elevationMajorStepMm?: number;
+  /** Stationing and elevation units. On a model the model's units decide: a style from the other system reads as its pair (`profileStationStyle`). */
   readonly stationStyle?: "us_feet" | "metric";
   readonly alignmentId?: string;
   readonly series?: readonly ProfileSeries[];
@@ -257,6 +260,19 @@ export const VIEW_RANGE_AND_BROWSER_FEATURE = "views:range_and_browser";
 /** Peers that store and render reflected ceiling plan floor underlays (`ViewProps.showFloorUnderlay`). */
 export const VIEW_FLOOR_UNDERLAY_FEATURE = "views:floor_underlay";
 
+/** Peers that store and draw a plan's site aerial/ortho imagery underlay (`ViewProps.siteImagery`). */
+export const VIEW_SITE_IMAGERY_FEATURE = "views:site_imagery";
+
+/** How a floor plan shows the site's aerial imagery (`ViewProps.siteImagery`). */
+export interface ViewSiteImagery {
+  /** Draw it in this view and on the sheets it is placed on. */
+  readonly show: boolean;
+  /** 10–100. Absent: 60 (a screened background the linework reads over). */
+  readonly opacityPct?: number;
+  /** Grey the picture (a halftone background, the way site plans print it). Absent: off (colour). */
+  readonly halftone?: boolean;
+}
+
 /** Peers that store and resolve reusable first-class view templates (`view_template` elements & `ViewProps.viewTemplateId`). */
 export const VIEW_TEMPLATES_FEATURE = "views:templates";
 
@@ -265,7 +281,7 @@ export const VIEW_TEMPLATES_FEATURE = "views:templates";
  * - `view_range`: `cutHeightMm`, `viewTopMm`, `viewTopRef`, `viewBottomMm`, `viewDepthMm`, `showFloorUnderlay`
  * - `category_overrides`: `categoryOverrides`, `hiddenCategories`, `hiddenDraftingCategories`, `lineWeights`
  * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`
- * - `visual_style`: `visualStyle`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`
+ * - `visual_style`: `visualStyle`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`, `siteImagery`
  * - `discipline`: `discipline`, `browserGroup`, `showReferenceDisciplines`
  * - `annotations`: `hideDeviceMarks`, `showClearanceLabels`
  * - `pack_props`: any add-on `ViewGraphicsHints` records stored on the template
@@ -286,7 +302,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
   view_range: ["cutHeightMm", "viewTopMm", "viewTopRef", "viewBottomMm", "viewDepthMm", "showFloorUnderlay"],
   category_overrides: ["categoryOverrides", "hiddenCategories", "hiddenDraftingCategories", "lineWeights"],
   detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern"],
-  visual_style: ["visualStyle", "showHiddenLines", "hiddenLineCategories", "atmosphere"],
+  visual_style: ["visualStyle", "showHiddenLines", "hiddenLineCategories", "atmosphere", "siteImagery"],
   discipline: ["discipline", "browserGroup", "showReferenceDisciplines"],
   annotations: ["hideDeviceMarks", "showClearanceLabels"],
   pack_props: [],
@@ -295,7 +311,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
 /** Reusable view settings stored on a `view_template` (including any pack-registered `ViewGraphicsHints`). */
 export type ViewTemplateProps = Omit<
   ViewProps,
-  "level" | "levelElevationMm" | "section" | "profile" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "workingFor" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision"
+  "level" | "levelElevationMm" | "section" | "profile" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "flythrough" | "workingFor" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision"
 >;
 
 /** A saved, reusable view template bound live to any number of views via `ViewProps.viewTemplateId`. */
@@ -333,6 +349,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "viewTopMm",
   "viewTopRef",
   "showFloorUnderlay",
+  "siteImagery",
   "browserGroup",
   "sortOrder",
   "discipline",
@@ -382,6 +399,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "camera3d",
   "cropBox3d",
   "atmosphere",
+  "flythrough",
   "workingFor",
 ]);
 
@@ -520,6 +538,9 @@ export function bakeResolvedTemplateProps(
   if (view.viewType !== "three_d") {
     delete out.atmosphere;
   }
+  if (view.viewType !== "floor_plan") {
+    delete out.siteImagery;
+  }
   if ((view.viewType === "schedule" || Boolean(base.diagram)) && out.scale !== undefined && out.scale !== 1) {
     if (base.scale !== undefined) out.scale = base.scale;
     else delete out.scale;
@@ -560,6 +581,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly viewTopRef?: ViewTopRef;
   /** Ceiling plans: draw floor-level doors, swings, devices, and casework below the cut plane as a screened coordination underlay. Absent: off. */
   readonly showFloorUnderlay?: boolean;
+  /** Floor plans: draw the site's aerial/ortho imagery (`site.visualContext.imageryDrape`) under the linework, and print it. Absent: off. */
+  readonly siteImagery?: ViewSiteImagery;
   /** Optional Project Browser folder/group label for organizing views alongside sheets. */
   readonly browserGroup?: string;
   /** Optional numeric sort key for ordering views in the Project Browser. */
@@ -595,7 +618,11 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly stackedRunSpacingMm?: number;
   /** Plans: emit a combined multi-line callout tag (service code, nominal size, and elevation) for each stacked single-line run group, suppressing redundant per-segment labels on grouped runs. Absent: off. */
   readonly stackedRunCallout?: boolean;
-  /** Plans: limit which section/elevation view disciplines show reference marks on this plan (absent: all allowed by each vertical view). */
+  /**
+   * Plans: limit which section/elevation view disciplines show reference marks on this plan (absent: all allowed by each vertical view).
+   * In a plan drawn for one discipline, also the other disciplines whose members (beams, columns, walls, slabs, footings) print their
+   * automatic labels here (`"all"`: every one); absent, another discipline's members print as reference without their labels.
+   */
   readonly showReferenceDisciplines?: readonly string[];
   /** Plans: multiplier for annotative paper-space symbols and `minPaperMm` floors in this view (0.5–3.0). Absent: 1. */
   readonly symbolScale?: number;
@@ -659,10 +686,14 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly lastReviewedRevision?: number;
   /** 3D views only: where the view looks from (`view3d.ts`). */
   readonly camera3d?: View3dCamera;
+  /** Foot-relative collision probes for first-person navigation. */
+  readonly walkProfile?: WalkProfile;
   /** 3D views only: the 3D crop box; it crops while `cropView` is on and shows while `showCropBox` is on. */
   readonly cropBox3d?: CropBox3d;
   /** 3D views only: saved lighting, solar time, HDRI environment, exposure, emitter override, and site-context visibility (`view-atmosphere.ts`). */
   readonly atmosphere?: ViewAtmosphere;
+  /** 3D views only: a saved presentation flythrough (shots, captions, title cards, soundtrack; `flythrough.ts`). Stored only when peers advertise `views:flythrough`. */
+  readonly flythrough?: Flythrough;
   /** 3D views only: the user id whose working 3D view this is. */
   readonly workingFor?: string;
 }
@@ -853,6 +884,8 @@ export interface DrawingItem {
   /** Pinned: Move, Rotate, trims, splits and Delete refuse it until it is unpinned. */
   readonly pinned?: boolean;
   readonly text?: string;
+  /** For a generated caption, text remains the editable fallback for older readers. */
+  readonly lengthLabel?: LengthLabel;
   /** Cap height, paper mm (a rich note's default run size). */
   readonly textSize?: number;
   /** Rich text: a wrapping box of styled paragraphs (`annotation/rich-text`). Its point is the box's top-left. */
@@ -880,6 +913,23 @@ export const PAPER_SIZES: Record<TitleBlockType, Vec2> = {
 /** A sheet's paper: its library title block's, else its built-in title block's. */
 export function sheetPaperSize(sheet: { readonly props?: Pick<SheetProps, "titleBlock" | "titleBlockRow"> }): Vec2 {
   return sheet.props?.titleBlockRow?.definition.paperMm ?? PAPER_SIZES[sheet.props?.titleBlock ?? "arch_d_mutinybim"];
+}
+
+/**
+ * The title block a sheet prints with. A library or custom title block
+ * (`titleBlockRow`) draws in place of the built-in `titleBlock` the sheet
+ * still stores (every sheet keeps one, ARCH D by default), so the row wins,
+ * as it does for the paper and the drawing.
+ */
+export type SheetTitleBlockInUse =
+  | { readonly source: "library"; readonly name: string; readonly rowId: string; readonly revision: number; readonly paperMm: Vec2 }
+  | { readonly source: "built_in"; readonly name: TitleBlockType; readonly paperMm: Vec2 };
+
+export function sheetTitleBlock(sheet: { readonly props?: Pick<SheetProps, "titleBlock" | "titleBlockRow"> }): SheetTitleBlockInUse {
+  const row = sheet.props?.titleBlockRow;
+  if (row) return { source: "library", name: row.name, rowId: row.id, revision: row.revision, paperMm: row.definition.paperMm };
+  const name = sheet.props?.titleBlock ?? "arch_d_mutinybim";
+  return { source: "built_in", name, paperMm: PAPER_SIZES[name] };
 }
 
 export const DEFAULT_PLAN_SCALE = 48;
@@ -935,6 +985,16 @@ export function engineeringScaleLabel(scale: number, unitSystem?: "imperial" | "
     return `1" = ${Math.round(feetPerInch)}'`;
   }
   return `1:${Number(scale.toFixed(2))}`;
+}
+
+/**
+ * The stationing a profile prints on a model in `units`: US feet on an
+ * imperial model, metric on a metric one. A saved `stationStyle` is the
+ * other system's pair when it disagrees, as a schedule column's pinned unit
+ * is, so switching a model to metric switches its profiles too.
+ */
+export function profileStationStyle(units: "imperial" | "metric"): "us_feet" | "metric" {
+  return units === "metric" ? "metric" : "us_feet";
 }
 
 /** Format differential horizontal and vertical scales (e.g. `1" = 50' H, 1" = 5' V`). */

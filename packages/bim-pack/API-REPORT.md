@@ -46,6 +46,7 @@ Contract version: **1.14.0**
 | `kernel.discipline` | 1 | Disciplines |
 | `kernel.drawn_source` | 1 | Drawn-source checks |
 | `kernel.element_kind` | 1 | Element kinds |
+| `kernel.existing_conditions` | 1 | Existing conditions |
 | `kernel.export_target` | 1 | Export formats |
 | `kernel.facet` | 1 | Parameter facets |
 | `kernel.field_provider` | 1 | Field providers |
@@ -159,6 +160,7 @@ Contract version: **1.14.0**
 - `type BlockDependencyDef`
 - `type BlockHopDef`
 - `type BlockTableDef`
+- `type BlockTableModel`
 - `type BodyRecord`
 - `BOUNDARY_QUANTITY_KEYS`
 - `type BoundaryFact`
@@ -398,6 +400,8 @@ Contract version: **1.14.0**
 - `evaluateRunCoverDepth`
 - `evaluateVertical`
 - `type ExecuteResult`
+- `EXISTING_CONDITIONS_POINT`
+- `type ExistingConditionsRow`
 - `type ExtensionPoint`
 - `faceOfSide`
 - `type FacePair`
@@ -451,6 +455,9 @@ Contract version: **1.14.0**
 - `type GravityOutfall`
 - `type GravityOutfallRow`
 - `growAabb`
+- `HARMON_PEAKING_MAX`
+- `HARMON_PEAKING_MIN`
+- `harmonPeakingFactor`
 - `hatchPolygonPrimitives`
 - `headingNumber`
 - `headlineKindValue`
@@ -903,6 +910,7 @@ Contract version: **1.14.0**
 - `type TableReadInput`
 - `type TableReadPage`
 - `type TableReadResult`
+- `tableUnits`
 - `TAG_FIELD_ALIAS_POINT`
 - `TAG_STYLE_PRESET_POINT`
 - `type TagFieldAliasRow`

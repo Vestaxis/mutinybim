@@ -1,7 +1,7 @@
 import { columnVerticalSpan, lineLengthsMm, DEFAULT_SETTINGS, type BimElement, type FieldProvider, type FieldWriter, type ModelState } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to, type Quantity } from "@permitzip/bim-units";
-import { footingThicknessMm } from "./bodies";
+import { drawnFootingThicknessMm } from "./bodies";
 import { STRUCT_KEYS } from "./frame";
 import { structuralLoadPath, type BeamLoadResult, type ColumnLoadResult, type FootingLoadResult } from "./load-path";
 import { memberSectionById } from "./sections";
@@ -45,7 +45,9 @@ function loadPathFor(elements: Elements): LoadPathIndex {
   const idx: LoadPathIndex = {
     beams: new Map(result.beams.map((b) => [b.id, b] as const)),
     columns: new Map(result.columns.map((c) => [c.id, c] as const)),
-    footings: new Map(result.footings.map((f) => [f.id, f] as const)),
+    // The walk has no reaction for a footing without a bearing column.
+    // Keep a real zero (e.g. no equipment) when a column does bear on it.
+    footings: new Map(result.footings.filter((f) => f.columnIds.length > 0).map((f) => [f.id, f] as const)),
   };
   loadPathCache.set(elements, idx);
   return idx;
@@ -215,12 +217,12 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       },
     },
 
-    // Pad footing thickness
+    // Footing thickness: a pad's stated or 18 in.; any other footing's stated one, as its body and volume
     mmLength(
       "thickness",
       "Thickness",
       ["struct.footing"],
-      (el, els) => el.kind === "component" ? footingThicknessMm(els, el) : null,
+      (el, els) => el.kind === "component" ? drawnFootingThicknessMm(els, el) : null,
       locked("Set struct.footing_thickness_mm on the footing or its type."),
       READS_TYPE,
     ),
