@@ -1,6 +1,7 @@
-import { evaluateAlignmentFrame, evaluateHorizontal2d, lengthText, unitSystemOf } from "@permitzip/bim-kernel";
+import { elementsAabb, evaluateAlignmentFrame, evaluateHorizontal2d, lengthText, unitSystemOf } from "@permitzip/bim-kernel";
 import { qty, to } from "@permitzip/bim-units";
-import type { BimElement, RuleContext, RuleDef } from "@permitzip/bim-pack/runtime";
+import { cantBalance } from "./cant";
+import { alignmentSampleDistances, evaluateCant, type BimElement, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
 import {
   kinematicGaugeSection,
   decodeRailClearanceEnvelope,
@@ -47,44 +48,18 @@ interface ObstacleBox {
   readonly maxZ: number;
 }
 
-const IGNORED_OBSTACLE_KINDS = new Set<string>([
-  RAIL_KIND.trackCorridor,
-  RAIL_KIND.clearanceEnvelope,
-  RAIL_KIND.oleWire,
-  RAIL_KIND.turnout,
-  "bridge.alignment",
-  "level",
-]);
+// Only the supported structure kinds are in scope. Ask the kernel for
+// their actual solid extents, including battered tops and imported meshes.
+const STRUCTURE_KINDS = new Set<string>(["bridge.deck_segment", "bridge.substructure"]);
 
-function extractObstacleBox(el: BimElement): ObstacleBox | null {
-  if (IGNORED_OBSTACLE_KINDS.has(el.kind)) return null;
-
-  const deck: unknown = Reflect.get(el, "bridgeDeck");
-  if (typeof deck === "object" && deck !== null) {
-    const b = Reflect.get(deck, "boundsMm") as
-      | { minX: number; minY: number; minZ: number; maxX: number; maxY: number; maxZ: number }
-      | undefined;
-    if (b) return { id: el.id, label: String(Reflect.get(deck, "name") ?? el.id), ...b };
-  }
-
-  const sub: unknown = Reflect.get(el, "bridgeSubstructure");
-  if (typeof sub === "object" && sub !== null) {
-    const base = Reflect.get(sub, "baseOutlineMm") as readonly { x: number; y: number }[] | undefined;
-    const baseZ = Number(Reflect.get(sub, "baseZMm"));
-    const topZ = Number(Reflect.get(sub, "topZMm"));
-    if (Array.isArray(base) && base.length >= 3 && Number.isFinite(baseZ) && Number.isFinite(topZ)) {
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (const p of base) {
-        if (p.x < minX) minX = p.x;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.y > maxY) maxY = p.y;
-      }
-      return { id: el.id, label: String(Reflect.get(sub, "name") ?? el.id), minX, minY, minZ: baseZ, maxX, maxY, maxZ: topZ };
-    }
+function extractObstacleBox(ctx: RuleContext, el: BimElement): ObstacleBox | null {
+  if (STRUCTURE_KINDS.has(el.kind)) {
+    const box = elementsAabb(ctx.model, [el.id], { solidOnly: true });
+    return box ? {
+      id: el.id, label: ctx.name(el.id),
+      minX: box.min.x, minY: box.min.y, minZ: box.min.z,
+      maxX: box.max.x, maxY: box.max.y, maxZ: box.max.z,
+    } : null;
   }
 
   const signal = decodeRailSignalingAsset(el)?.railSignal;
@@ -119,7 +94,7 @@ function extractObstacleBox(el: BimElement): ObstacleBox | null {
 
 const kinematicClearanceRule: RuleDef = {
   id: RAIL_LINT.kinematicClearance,
-  version: 1,
+  version: 2,
   pack: RAIL_PACK_ID,
   severity: "error",
   title: "Kinematic structure-gauge clearance clash",
@@ -133,12 +108,14 @@ const kinematicClearanceRule: RuleDef = {
     const alignment = findAlignmentSpec(ctx.model.elements, env.alignmentId);
     if (!alignment) return;
 
-    const obstacles: ObstacleBox[] = [];
-    for (const cand of Object.values(ctx.model.elements)) {
-      if (cand.id === el.id) continue;
-      const box = extractObstacleBox(cand);
-      if (box) obstacles.push(box);
-    }
+    const obstacles = ctx.once("rail.kinematic_clearance.obstacles", () => {
+      const boxes: ObstacleBox[] = [];
+      for (const cand of Object.values(ctx.model.elements)) {
+        const box = extractObstacleBox(ctx, cand);
+        if (box) boxes.push(box);
+      }
+      return boxes;
+    });
     if (obstacles.length === 0) return;
 
     const stepMm = Math.max(1000, env.stepMm ?? 5000);
@@ -149,6 +126,7 @@ const kinematicClearanceRule: RuleDef = {
     const CELL_MM = 50_000;
     const grid = new Map<string, ObstacleBox[]>();
     for (const ob of obstacles) {
+      if (!ctx.coexists(el.id, ob.id)) continue;
       const x0 = Math.floor(ob.minX / CELL_MM);
       const x1 = Math.floor(ob.maxX / CELL_MM);
       const y0 = Math.floor(ob.minY / CELL_MM);
@@ -238,7 +216,7 @@ const kinematicClearanceRule: RuleDef = {
                 ox,
                 oy,
                 oz,
-                `Structure-gauge clash: "${ob.label}" (${ob.id}) fouls ${env.gaugeStandard} kinematic envelope "${env.name}" at s=${(s / 1000).toFixed(1)} m (half-width ${lengthText(hw, units)} incl. ${lengthText(versineMm, units)} curve throw, height ${lengthText(topZ, units)}; lat overlap ${lengthText(latIntrusion, units)}, vert overlap ${lengthText(vertIntrusion, units)}).`,
+                `Check clearance. Bounds of "${ob.label}" (${ob.id}) overlap ${env.gaugeStandard} kinematic envelope "${env.name}" at s=${(s / 1000).toFixed(1)} m (half-width ${lengthText(hw, units)} incl. ${lengthText(versineMm, units)} curve throw, height ${lengthText(topZ, units)}; lat overlap ${lengthText(latIntrusion, units)}, vert overlap ${lengthText(vertIntrusion, units)}).`,
               );
             }
           }
@@ -250,7 +228,7 @@ const kinematicClearanceRule: RuleDef = {
 
 const cantDeficiencyRule: RuleDef = {
   id: RAIL_LINT.cantDeficiency,
-  version: 1,
+  version: 2,
   pack: RAIL_PACK_ID,
   severity: "error",
   title: "Track cant deficiency / applied cant limit",
@@ -269,23 +247,32 @@ const cantDeficiencyRule: RuleDef = {
     const railHeadDistMm = alignment.railHeadDistanceMm ?? t.gaugeMm + 65;
     const vKmh = t.designSpeedKmh;
     const samples = Math.max(5, Math.min(80, Math.ceil((t.endDistanceMm - t.startDistanceMm) / 5000)));
+    // The uniform budget controls intermediate stations. Preserve all curve
+    // and transition boundaries, where even a brief cant peak can govern.
+    const stations = alignmentSampleDistances(alignment, (t.endDistanceMm - t.startDistanceMm) / samples, {
+      startDistMm: t.startDistanceMm, endDistMm: t.endDistanceMm,
+    });
     let worstDef = 0;
     let worstDefStationMm = t.startDistanceMm;
     let worstDefRadiusM = 0;
     let worstCant = 0;
 
-    for (let i = 0; i <= samples; i++) {
-      const s = t.startDistanceMm + ((t.endDistanceMm - t.startDistanceMm) * i) / samples;
+    let worstCantStationMm = t.startDistanceMm;
+    for (const s of stations) {
       const h = evaluateHorizontal2d(alignment.horizontal, s);
-      const frame = evaluateAlignmentFrame(alignment, s);
-      const appliedCantMm = Math.abs(Math.sin(frame.cantRad) * railHeadDistMm);
-      if (appliedCantMm > worstCant) worstCant = appliedCantMm;
+      const { cantMm } = evaluateCant(alignment.cant, railHeadDistMm, s);
+      if (Math.abs(cantMm) > worstCant) {
+        worstCant = Math.abs(cantMm);
+        worstCantStationMm = s;
+      }
 
       const absK = Math.abs(h.curvaturePerMm);
       if (absK > 1e-11) {
         const radiusM = 1 / absK / 1000;
-        const dEqMm = (railHeadDistMm / 1500) * (11.8 * vKmh * vKmh) / radiusM;
-        const defMm = dEqMm - appliedCantMm;
+        // Alignment cant is left minus right. A positive curvature turns
+        // left, so only a higher right rail reduces the deficiency.
+        const outsideRiseMm = -Math.sign(h.curvaturePerMm) * cantMm;
+        const defMm = cantBalance(vKmh, radiusM, outsideRiseMm, railHeadDistMm).deficiencyMm;
         if (defMm > worstDef) {
           worstDef = defMm;
           worstDefStationMm = s;
@@ -294,8 +281,8 @@ const cantDeficiencyRule: RuleDef = {
       }
     }
 
-    const pt = evaluateAlignmentFrame(alignment, worstDefStationMm).origin;
     if (worstCant > maxAppliedCantMm + 0.5) {
+      const pt = evaluateAlignmentFrame(alignment, worstCantStationMm).origin;
       emitPoint(
         ctx,
         el,
@@ -308,6 +295,7 @@ const cantDeficiencyRule: RuleDef = {
       );
     }
     if (worstDef > maxDefMm + 0.5) {
+      const pt = evaluateAlignmentFrame(alignment, worstDefStationMm).origin;
       emitPoint(
         ctx,
         el,

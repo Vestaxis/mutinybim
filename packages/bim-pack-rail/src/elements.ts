@@ -12,6 +12,7 @@ import {
 } from "@permitzip/bim-kernel";
 import {
   completeSolidSweeps,
+  kindRowOf,
   isMeshOnlyBody,
   mergeImportMeshes,
   sweepSectionAlongAlignment,
@@ -351,7 +352,7 @@ export function trackQuantities(spanMm: number, profile: RailProfileCode, form: 
   };
 }
 
-/** Duck-typed lookup so rail corridors share alignments with `bridge.alignment` or any alignment provider. */
+/** Resolve the same registered alignment the provider exports, independent of record layout. */
 export function findAlignmentSpec(
   elements: Readonly<Record<string, BimElement>>,
   alignmentId: string | undefined,
@@ -359,10 +360,8 @@ export function findAlignmentSpec(
   if (!alignmentId) return null;
   const el = elements[alignmentId];
   if (!el) return null;
-  const spec: unknown = Reflect.get(el, "alignmentSpec");
-  if (typeof spec !== "object" || spec === null) return null;
-  const horiz: unknown = Reflect.get(spec, "horizontal");
-  return Array.isArray(horiz) && horiz.length > 0 ? (spec as Alignment3dSpec) : null;
+  const spec = kindRowOf(el.kind)?.ifcAlignment?.(el)?.alignment;
+  return spec?.horizontal.length ? spec : null;
 }
 
 export function decodeRailTrackCorridor(el: BimElement | undefined): RailTrackCorridorRecord | null {
@@ -563,6 +562,10 @@ export const RAIL_ELEMENT_KINDS: readonly ElementKindItem[] = [
     label: "Railway turnout",
     viewCategory: "structure",
     nature: "physical",
+    ifcAlignment: (el) => {
+      const placement = decodeRailTurnout(el)?.railTurnout.linearPlacement;
+      return placement ? { placement } : null;
+    },
     anchor: (el) => {
       const r = decodeRailTurnout(el);
       return r ? { x: r.railTurnout.xMm, y: r.railTurnout.yMm } : { x: 0, y: 0 };
@@ -578,6 +581,10 @@ export const RAIL_ELEMENT_KINDS: readonly ElementKindItem[] = [
     label: "OLE mast / portal",
     viewCategory: "structure",
     nature: "physical",
+    ifcAlignment: (el) => {
+      const placement = decodeRailOleStructure(el)?.railOle.linearPlacement;
+      return placement ? { placement } : null;
+    },
     anchor: (el) => {
       const r = decodeRailOleStructure(el);
       return r ? { x: r.railOle.xMm, y: r.railOle.yMm } : { x: 0, y: 0 };
@@ -614,6 +621,10 @@ export const RAIL_ELEMENT_KINDS: readonly ElementKindItem[] = [
     label: "Signaling / trackside asset",
     viewCategory: "structure",
     nature: "physical",
+    ifcAlignment: (el) => {
+      const placement = decodeRailSignalingAsset(el)?.railSignal.linearPlacement;
+      return placement ? { placement } : null;
+    },
     anchor: (el) => {
       const r = decodeRailSignalingAsset(el);
       return r ? { x: r.railSignal.xMm, y: r.railSignal.yMm } : { x: 0, y: 0 };

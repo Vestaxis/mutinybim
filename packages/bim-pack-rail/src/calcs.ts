@@ -1,3 +1,4 @@
+import { cantBalance } from "./cant";
 import { z } from "zod";
 import type { Citation } from "@permitzip/bim-calc";
 import { fineLengthText, unitSystemOf, type BimElement } from "@permitzip/bim-kernel";
@@ -169,24 +170,25 @@ export function buildRailOleSchedule(elements: Readonly<Record<string, BimElemen
 export const RAIL_CALCS = [
   defineCalc({
     id: RAIL_CALC.cantEquilibrium,
-    version: "1.0.0",
+    version: "1.1.0",
     domain: "rail",
     title: "Railway equilibrium cant & cant deficiency",
-    summary: "Computes equilibrium cant D_eq and cant deficiency I from speed, horizontal curve radius, and applied cant.",
+    summary: "Computes equilibrium cant D_eq and cant deficiency I from speed, horizontal curve radius, and applied cant (negative when the inside rail is higher).",
     codeFamily: null,
     needsModel: false,
     input: z
       .object({
         speedKmh: z.number().finite().positive(),
         radiusM: z.number().finite().positive(),
-        appliedCantMm: z.number().finite().min(0).default(0),
+        appliedCantMm: z.number().finite().default(0),
       })
       .strict(),
     example: { speedKmh: 200, radiusM: 2500, appliedCantMm: 100 },
     run(input, ctx) {
       const units = unitSystemOf(ctx.model);
-      const dEq = Math.round(((11.8 * input.speedKmh * input.speedKmh) / input.radiusM) * 10) / 10;
-      const def = Math.round((dEq - input.appliedCantMm) * 10) / 10;
+      const balance = cantBalance(input.speedKmh, input.radiusM, input.appliedCantMm);
+      const dEq = Math.round(balance.equilibriumMm * 10) / 10;
+      const def = Math.round(balance.deficiencyMm * 10) / 10;
       return {
         values: [
           { key: "equilibrium_cant_mm", label: "Equilibrium cant", value: dEq, unit: "mm", cite: [EN13803_CITE] },

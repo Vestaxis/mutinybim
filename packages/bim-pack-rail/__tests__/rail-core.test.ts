@@ -1,3 +1,4 @@
+import { PERMITZIP_DESIGN_CRITERIA } from "@permitzip/bim-calc";
 import { asElementId, asRevision, DEFAULT_SETTINGS, executeCommand, landImport, withUpgradePolicy, type Command, type Level, type ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, importIfc, readIfcSource, readStep } from "@permitzip/bim-ifc";
 import { PackSet, runPackLint, withPackSet } from "@permitzip/bim-pack";
@@ -7,6 +8,7 @@ import {
   buildRailSummary,
   decodeRailTrackCorridor,
   buildRailTrackSchedule,
+  RAIL_CALCS,
   RAIL_CLASS,
   RAIL_COMMAND,
   RAIL_LINT,
@@ -272,8 +274,8 @@ ENDSEC;\nEND-ISO`);
           { kind: "constant_gradient", startDistMm: 0, horizontalLengthMm: 200_000, startHeightMm: 0, startGradient: 0.005 },
         ],
         cant: [
-          // Equilibrium cant at V=250 km/h, R=2500m is 11.8 * 62500 / 2500 = 295mm; with R=4000m? Wait: let's use V=160 km/h -> Deq=121mm, applied=90mm -> deficiency=31mm <= 110mm!
-          { kind: "constant_cant", startDistMm: 0, horizontalLengthMm: 200_000, startCantLeftMm: 90, endCantLeftMm: 90, startCantRightMm: 0, endCantRightMm: 0 },
+          // The right (outer) rail is 90 mm higher on this left curve.
+          { kind: "constant_cant", startDistMm: 0, horizontalLengthMm: 200_000, startCantLeftMm: 0, endCantLeftMm: 0, startCantRightMm: 90, endCantRightMm: 90 },
         ],
       });
 
@@ -383,7 +385,9 @@ ENDSEC;\nEND-ISO`);
           measuredMm += Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
         }
       }
-      expect(measuredMm).toBeGreaterThan(400_000);
+      // Banking toward the curve centre shortens the wire path. Stagger,
+      // sag and grade do not fully compensate for that smaller radius.
+      expect(measuredMm).toBeCloseTo(399_975.87, 1);
       expect(summary.totalOleWireLengthM).toBe(Math.round(measuredMm / 10) / 100);
       expect(summary.turnoutCount).toBe(1);
       expect(summary.signalingAssetCount).toBe(1);
@@ -419,6 +423,55 @@ ENDSEC;\nEND-ISO`);
     });
   });
 
+  it("uses the same signed cant convention in the calculation and the track check", () => {
+    for (const appliedCantMm of [-60, 60]) {
+      const calculation = RAIL_CALCS[0].execute({ speedKmh: 100, radiusM: 1000, appliedCantMm }, {
+        code: null, criteria: PERMITZIP_DESIGN_CRITERIA, model: makeBaseModel(),
+      });
+      if (!calculation.ok) throw new Error("Expected a signed cant calculation");
+      expect(calculation.output.detail).toMatchObject({ equilibriumCantMm: 118, cantDeficiencyMm: 118 - appliedCantMm });
+    }
+  });
+
+  it.each([1, -1])("counts adverse cant against either curve direction (%i)", (sign) => {
+    withPackSet(packSet, () => {
+      const issues = (leftMinusRight: number) => {
+        const alignment = exec(makeBaseModel(), {
+          type: BRIDGE_COMMAND.createAlignment, id: "a", levelId: "lv-rail", name: "Curve",
+          horizontal: [{ kind: "circular_arc", startPoint: { x: 0, y: 0 }, startDirectionRad: 0, lengthMm: 100_000, startRadiusMm: sign * 1_000_000 }],
+          cant: [{ kind: "constant_cant", startDistMm: 0, horizontalLengthMm: 100_000, startCantLeftMm: leftMinusRight, startCantRightMm: 0 }],
+        });
+        const track = exec(alignment, {
+          type: RAIL_COMMAND.createTrackCorridor, id: "t", levelId: "lv-rail", name: "Track", alignmentId: "a",
+          startDistanceMm: 0, endDistanceMm: 100_000, designSpeedKmh: 100, maxCantDeficiencyMm: 110,
+        });
+        return runPackLint(track, packSet).filter((f) => f.rule === RAIL_LINT.cantDeficiency);
+      };
+      // 118 mm equilibrium, with the outside rail either 60 mm lower or higher.
+      expect(issues(sign * 60)).toHaveLength(1);
+      expect(issues(-sign * 60)).toHaveLength(0);
+    });
+  });
+
+  it("checks a 200 mm cant peak between uniform samples on a long main", () => {
+    withPackSet(packSet, () => {
+      const segment = (startDistMm: number, horizontalLengthMm: number, startCantLeftMm: number, endCantLeftMm: number) => ({
+        kind: "linear_transition", startDistMm, horizontalLengthMm, startCantLeftMm, endCantLeftMm, startCantRightMm: 0,
+      });
+      const alignment = exec(makeBaseModel(), {
+        type: BRIDGE_COMMAND.createAlignment, id: "a", levelId: "lv-rail", name: "Main",
+        horizontal: [{ kind: "line", startPoint: { x: 0, y: 0 }, startDirectionRad: 0, lengthMm: 5_000_000 }],
+        cant: [segment(0, 1_000_000, 0, 0), segment(1_000_000, 30_000, 0, 200),
+          segment(1_030_000, 30_000, 200, 0), segment(1_060_000, 3_940_000, 0, 0)],
+      });
+      const track = exec(alignment, {
+        type: RAIL_COMMAND.createTrackCorridor, id: "t", levelId: "lv-rail", name: "Track", alignmentId: "a",
+        startDistanceMm: 0, endDistanceMm: 5_000_000, stepMm: 20_000,
+      });
+      expect(runPackLint(track, packSet).filter((f) => f.rule === RAIL_LINT.cantDeficiency)).toHaveLength(1);
+    });
+  });
+
   it("detects cross-discipline kinematic clearance clashes against a bridge pier, cant deficiency, OLE stagger violations, and missing Uniclass data", () => {
     withPackSet(packSet, () => {
       let model = makeBaseModel();
@@ -439,7 +492,7 @@ ENDSEC;\nEND-ISO`);
         ],
       });
 
-      // V=160 km/h on R=500m -> D_eq = 604mm, applied = 60mm -> cant deficiency = 544mm >> 110mm!
+      // V=160 km/h on R=500m -> D_eq = 604mm, adverse cant = 60mm -> cant deficiency = 664mm >> 110mm!
       model = exec(model, {
         type: RAIL_COMMAND.createTrackCorridor,
         id: "trk-fast",
@@ -648,7 +701,7 @@ describe("Rail geometry, quantities and placement", () => {
       expect(landed.dropped).toEqual([]);
       expect(Object.values(landed.model.elements)).toContainEqual(expect.objectContaining({
         classId,
-        provenance: { source: opts.sourceId, ifcGlobalId: expect.any(String) },
+        provenance: { source: opts.sourceId, ifcReferenceId: opts.referenceId, ifcGlobalId: expect.any(String) },
         railSignal: expect.objectContaining({ category }),
       }));
       expect(result.records).toContainEqual(expect.objectContaining({ classId, railSignal: expect.objectContaining({ category }) }));
@@ -817,6 +870,22 @@ END-ISO`);
       const imported = records.map(decodeRailTrackCorridor).find(Boolean)!;
       expect(imported.railTrack.meta).toEqual(meta);
       expect(imported.values).toMatchObject({ "rail.asset_id": meta.assetId, "rail.uniclass_code": meta.uniclassCode });
+    });
+  });
+
+  it("checks the top of a battered pier even when the base is outside the gauge", () => {
+    withPackSet(packs, () => {
+      const base = exec(line(), {
+        ...span, type: RAIL_COMMAND.createClearanceEnvelope, id: "env", name: "Envelope",
+        halfWidthMm: 2000, heightMm: 5000, lateralMarginMm: 0, verticalMarginMm: 0,
+      });
+      const outline = (y: number) => [{ x: 49000, y }, { x: 51000, y }, { x: 51000, y: y + 400 }, { x: 49000, y: y + 400 }];
+      const check = (topY: number) => runPackLint(exec(base, {
+        type: BRIDGE_COMMAND.placeSubstructure, id: "pier", levelId: "lv-rail", name: "Battered pier", role: "pier",
+        baseOutlineMm: outline(3600), topOutlineMm: outline(topY), baseZMm: 0, topZMm: 3000,
+      }), packs).filter(f => f.rule === RAIL_LINT.kinematicClearance);
+      expect(check(1100)).toHaveLength(1);
+      expect(check(3500)).toHaveLength(0);
     });
   });
 
