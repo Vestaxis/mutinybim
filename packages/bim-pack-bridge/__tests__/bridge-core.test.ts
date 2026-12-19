@@ -2,7 +2,7 @@ import { asElementId, asRevision, DEFAULT_SETTINGS, executeCommand, landImport, 
 import { exportIfc, importIfc, readStep } from "@permitzip/bim-ifc";
 import { PackSet, runPackLint, withPackSet } from "@permitzip/bim-pack";
 import {
-  BRIDGE_CLASS, BRIDGE_ELEMENT_KINDS, BRIDGE_KIND, decodeBridgeAccessory, decodeBridgeGeotechStratum,
+  BRIDGE_CLASS, BRIDGE_ELEMENT_KINDS, decodeBridgeAccessory, decodeBridgeGeotechStratum,
   BRIDGE_COMMAND,
   BRIDGE_LINT,
   BRIDGE_PACK,
@@ -72,9 +72,9 @@ ENDSEC;
 END-ISO-10303-21;`, { model: makeBaseModel(), sourceId: "b", label: "b", referenceId: "r", sourceKey: "b", disciplines: ["structural", "civil"] });
       const result = plan("#11");
       const { elements } = withUpgradePolicy(() => true, () => landImport(makeBaseModel(), result.records)).model;
-      const part = Object.values(elements).find(e => e.kind === BRIDGE_KIND.accessory || e.kind === BRIDGE_KIND.geotechStratum);
+      const part = Object.values(elements).find(e => decodeBridgeAccessory(e) || decodeBridgeGeotechStratum(e));
       expect(part).toBeDefined();
-      const row = BRIDGE_ELEMENT_KINDS.find(r => r.kind === part!.kind)!;
+      const row = BRIDGE_ELEMENT_KINDS.find(r => r.kind === String(part!.kind))!;
       expect(row.anchor!(part!)).toBeTruthy();
       expect(decodeBridgeAccessory(part)?.bridgeAccessory.category ?? decodeBridgeGeotechStratum(part)?.bridgeStratum.stratumKind).toBe(category);
       for (const detail of ["coarse", "medium", "fine"] as const) {
