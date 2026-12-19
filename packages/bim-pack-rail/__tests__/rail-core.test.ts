@@ -659,7 +659,9 @@ describe("Rail geometry, quantities and placement", () => {
       const wrong = link[0].replace(`,${link[1]},`, `,${second},`);
       const extra = `#999999=IFCRELPOSITIONS('0000000000000000000029',$,$,$,${second},(${link[2]}));`;
       expect(wireFindings(importWires(input))).toHaveLength(0);
-      for (const replacement of ["", wrong, wrong.replace(`,${second},`, ",#999998,"), link[0] + extra, extra + link[0]]) {
+      const noAxis = link[0].replace(`,${link[1]},`, ",$,");
+      const dangling = link[0].replace(`,${link[1]},`, ",#999998,");
+      for (const replacement of ["", noAxis, wrong, dangling, link[0] + extra, extra + link[0]]) {
         const m = importWires(input.replace(link[0], replacement));
         expect(wireFindings(m)).toMatchObject([{ severity: "warning" }]);
       }
