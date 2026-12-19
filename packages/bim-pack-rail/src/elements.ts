@@ -11,6 +11,7 @@ import {
   type Vec2,
 } from "@permitzip/bim-kernel";
 import {
+  alignment3dLengthMm,
   completeSolidSweeps,
   kindRowOf,
   isMeshOnlyBody,
@@ -432,6 +433,27 @@ export function buildKinematicGaugePolygon(
   ];
 }
 
+export const clearanceSettings = z.object({
+  gaugeStandard: z.enum(["UIC_GC", "UK_W12", "UK_W10", "HS_GAUGE", "CUSTOM"]),
+  halfWidthMm: z.number().finite().min(1000).max(2500),
+  heightMm: z.number().finite().min(3000).max(6000),
+  bogieCentersMm: z.number().finite().min(8000).max(26_000),
+  lateralMarginMm: z.number().finite().min(0).max(500),
+  verticalMarginMm: z.number().finite().min(0).max(500),
+  stepMm: z.number().finite().min(1000).max(15_000),
+});
+
+export function buildClearanceMesh(spec: RailClearanceEnvelopeSpec, alignment: Alignment3dSpec) {
+  const stepMm = spec.stepMm ?? 5000;
+  const count = Math.max(2, Math.ceil((spec.endDistanceMm - spec.startDistanceMm) / stepMm) + 1);
+  if (!Number.isFinite(count) || count > 100_000) return null;
+  const stations = Array.from({ length: count }, (_, i) => {
+    const s = spec.startDistanceMm + ((spec.endDistanceMm - spec.startDistanceMm) * i) / (count - 1);
+    return { distanceAlongMm: s, outer: buildKinematicGaugePolygon(spec, alignment, s) };
+  });
+  return sweepSectionAlongAlignment(alignment, stations, { stepMm, cantMode: "follow" });
+}
+
 function trackCorridorSolidShape(rec: RailTrackCorridorRecord, elements: Readonly<Record<string, BimElement>>): KindSolidShape | null {
   const t = rec.railTrack;
   if (t.mesh && t.mesh.indices.length >= 3) {
@@ -655,6 +677,25 @@ export const RAIL_ELEMENT_KINDS: readonly ElementKindItem[] = [
       return r ? clearanceEnvelopeSolidShape(r) : null;
     },
     tagText: (el) => decodeRailClearanceEnvelope(el)?.railEnvelope.name ?? null,
+    ifcAlignment: el => {
+      const env = decodeRailClearanceEnvelope(el)?.railEnvelope;
+      return env ? { positionedBy: env.alignmentId } : null;
+    },
+    ifcParameters: el => {
+      const env = decodeRailClearanceEnvelope(el)?.railEnvelope;
+      return env ? {
+        [RAIL_PARAM.envelopeName]: env.name,
+        [RAIL_PARAM.startDistanceMm]: env.startDistanceMm,
+        [RAIL_PARAM.endDistanceMm]: env.endDistanceMm,
+        [RAIL_PARAM.gaugeStandard]: env.gaugeStandard,
+        [RAIL_PARAM.halfWidthMm]: env.halfWidthMm,
+        [RAIL_PARAM.heightMm]: env.heightMm,
+        [RAIL_PARAM.bogieCentersMm]: env.bogieCentersMm,
+        [RAIL_PARAM.lateralMarginMm]: env.lateralMarginMm,
+        [RAIL_PARAM.verticalMarginMm]: env.verticalMarginMm,
+        [RAIL_PARAM.stepMm]: env.stepMm ?? 5000,
+      } : null;
+    },
   },
 ];
 
@@ -860,7 +901,79 @@ function makeOleWireImportRule(classId: string, label: string): ImportRuleDef {
   };
 }
 
+const clearanceProperties = clearanceSettings.extend({
+  name: z.string().trim().min(1).max(160),
+  startDistanceMm: z.number().finite().nonnegative(),
+  endDistanceMm: z.number().finite().positive(),
+});
+
+// Only restore an editable clearance when the actual IFC body corroborates
+// the declared gauge and the positioning alignment. No bounding-box defaults.
+function matchesClearance(actual: RailStoredMesh, expected: RailStoredMesh): boolean {
+  if (actual.indices.length !== expected.indices.length) return false;
+  for (let i = 0; i < actual.indices.length; i++) {
+    for (let axis = 0; axis < 3; axis++) {
+      const a = actual.positionsMm[3 * actual.indices[i]! + axis]!;
+      const b = expected.positionsMm[3 * expected.indices[i]! + axis]!;
+      if (Math.abs(a - b) > 0.1) return false;
+    }
+  }
+  return true;
+}
+
 export const RAIL_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
+  {
+    id: RAIL_CLASS.clearanceEnvelope,
+    label: "Railway clearance envelopes",
+    forKinds: [RAIL_KIND.clearanceEnvelope],
+    convert(product: ImportProduct, ctx: ImportRuleContext) {
+      const basis = product.positioningAlignmentId;
+      const alignment = basis && ctx.product?.(basis)?.alignment;
+      if (product.entity !== "IfcVirtualElement" || product.predefinedType !== "CLEARANCE" ||
+          product.ambiguousPredefinedType || !basis || !alignment || !isMeshOnlyBody(product)) {
+        return { ok: false, reason: "a clearance needs a complete mesh and one positioning alignment" };
+      }
+      const level = ctx.level(product);
+      if (!level) return { ok: false, reason: "the clearance has no matching level" };
+      const props = product.properties.MutinyBIM_Parameters;
+      const params = clearanceProperties.safeParse({
+        name: props?.[RAIL_PARAM.envelopeName],
+        startDistanceMm: props?.[RAIL_PARAM.startDistanceMm],
+        endDistanceMm: props?.[RAIL_PARAM.endDistanceMm],
+        gaugeStandard: props?.[RAIL_PARAM.gaugeStandard],
+        halfWidthMm: props?.[RAIL_PARAM.halfWidthMm],
+        heightMm: props?.[RAIL_PARAM.heightMm],
+        bogieCentersMm: props?.[RAIL_PARAM.bogieCentersMm],
+        lateralMarginMm: props?.[RAIL_PARAM.lateralMarginMm],
+        verticalMarginMm: props?.[RAIL_PARAM.verticalMarginMm],
+        stepMm: props?.[RAIL_PARAM.stepMm],
+      });
+      if (!params.success || params.data.startDistanceMm >= params.data.endDistanceMm ||
+          params.data.endDistanceMm > alignment3dLengthMm(alignment) + 0.001) {
+        return { ok: false, reason: "clearance gauge or station limits are incomplete or invalid" };
+      }
+      const spec = { ...params.data, alignmentId: ctx.idFor(basis) };
+      const mesh = mergeImportMeshes(product.geometry.meshes);
+      const expected = buildClearanceMesh(spec, alignment);
+      if (!mesh || !expected || !matchesClearance(mesh, expected)) {
+        return { ok: false, reason: "the clearance shape disagrees with its alignment or gauge" };
+      }
+      const assetId = props?.[RAIL_PARAM.assetId], uniclassCode = props?.[RAIL_PARAM.uniclassCode];
+      const rec: RailClearanceEnvelopeRecord = {
+        id: asElementId(ctx.idFor(product.sourceId)), kind: RAIL_KIND.clearanceEnvelope,
+        version: 1, authoredRev: {}, levelId: level.id, classId: RAIL_CLASS.clearanceEnvelope,
+        values: {
+          ...(typeof assetId === "string" ? { [RAIL_PARAM.assetId]: assetId } : {}),
+          ...(typeof uniclassCode === "string" ? { [RAIL_PARAM.uniclassCode]: uniclassCode } : {}),
+        },
+        railEnvelope: { ...spec, mesh, meta: {
+          ...(typeof assetId === "string" ? { assetId } : {}),
+          ...(typeof uniclassCode === "string" ? { uniclassCode } : {}),
+        } },
+      };
+      return { ok: true, records: [importedElement(rec, product, ctx, level)] };
+    },
+  },
   makeTrackImportRule(RAIL_CLASS.trackCorridor, "Railway rails"),
   makeTrackImportRule(RAIL_CLASS.trackElement, "Railway track elements"),
   makeOleWireImportRule(RAIL_CLASS.oleContactWire, "OLE contact wires"),

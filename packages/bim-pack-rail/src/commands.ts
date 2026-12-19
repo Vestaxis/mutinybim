@@ -24,7 +24,8 @@ import { z } from "zod";
 import { sampleWireSpan } from "./wire-geometry";
 import { wireSettings } from "./wire-settings";
 import {
-  buildKinematicGaugePolygon,
+  buildClearanceMesh,
+  clearanceSettings,
   decodeRailSignalingAsset,
   findAlignmentSpec,
   oleWireLengthM,
@@ -170,13 +171,13 @@ const createClearanceEnvelopeSchema = z
     alignmentId: z.string().trim().min(1),
     startDistanceMm: z.number().finite().min(0),
     endDistanceMm: z.number().finite().positive(),
-    gaugeStandard: z.enum(["UIC_GC", "UK_W12", "UK_W10", "HS_GAUGE", "CUSTOM"]).default("UIC_GC"),
-    halfWidthMm: z.number().finite().min(1000).max(2500).default(1645),
-    heightMm: z.number().finite().min(3000).max(6000).default(4650),
-    bogieCentersMm: z.number().finite().min(8000).max(26_000).default(17_500),
-    lateralMarginMm: z.number().finite().min(0).max(500).default(150),
-    verticalMarginMm: z.number().finite().min(0).max(500).default(150),
-    stepMm: z.number().finite().min(1000).max(15_000).default(5000),
+    gaugeStandard: clearanceSettings.shape.gaugeStandard.default("UIC_GC"),
+    halfWidthMm: clearanceSettings.shape.halfWidthMm.default(1645),
+    heightMm: clearanceSettings.shape.heightMm.default(4650),
+    bogieCentersMm: clearanceSettings.shape.bogieCentersMm.default(17_500),
+    lateralMarginMm: clearanceSettings.shape.lateralMarginMm.default(150),
+    verticalMarginMm: clearanceSettings.shape.verticalMarginMm.default(150),
+    stepMm: clearanceSettings.shape.stepMm.default(5000),
     meta: metaSchema,
   })
   .strict();
@@ -596,13 +597,8 @@ function execCreateClearanceEnvelope(model: ModelState, command: PackCommand): E
     stepMm: d.stepMm,
   };
 
-  const count = Math.max(2, Math.ceil((d.endDistanceMm - d.startDistanceMm) / d.stepMm) + 1);
-  const stations: Array<{ readonly distanceAlongMm: number; readonly outer: readonly Vec2[] }> = [];
-  for (let i = 0; i < count; i++) {
-    const s = d.startDistanceMm + ((d.endDistanceMm - d.startDistanceMm) * i) / (count - 1);
-    stations.push({ distanceAlongMm: s, outer: buildKinematicGaugePolygon(specBase, alignment, s) });
-  }
-  const swept = sweepSectionAlongAlignment(alignment, stations, { stepMm: d.stepMm, cantMode: "follow" });
+  const swept = buildClearanceMesh(specBase, alignment);
+  if (!swept) refuse("invalid_value", "The clearance envelope cannot be swept along this alignment.");
 
   const rec: RailClearanceEnvelopeRecord = {
     id,
@@ -617,7 +613,7 @@ function execCreateClearanceEnvelope(model: ModelState, command: PackCommand): E
     },
     railEnvelope: {
       ...specBase,
-      ...(swept && swept.indices.length >= 3 ? { mesh: { positionsMm: swept.positionsMm, indices: swept.indices } } : {}),
+      mesh: { positionsMm: swept.positionsMm, indices: swept.indices },
       ...(d.meta ? { meta: d.meta } : {}),
     },
   };

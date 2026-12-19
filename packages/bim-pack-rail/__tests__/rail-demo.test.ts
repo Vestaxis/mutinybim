@@ -1,7 +1,7 @@
 /** @jest-environment node */
 import { readStep } from "@permitzip/bim-ifc";
 import { RAIL_DEMO_SCENARIOS, railDemoText, runRailDemo } from "../examples/corridor-demo";
-import { RAIL_LINT } from "../src";
+import { railKit, railShowcaseCommands, RAIL_COMMAND, RAIL_LINT } from "../src";
 
 describe("curved electrified railway corridor CLI demo", () => {
   const report = runRailDemo();
@@ -39,4 +39,17 @@ describe("curved electrified railway corridor CLI demo", () => {
     const text = railDemoText(report);
     expect(text).toContain(`${report.steps.length} of ${report.steps.length} railway defects were each caught by their exact rail check.`);
   });
+});
+
+it("dispatches every rail helper through its own registered command even on reused inputs", () => {
+  const commands = [...railShowcaseCommands({ levelId: "L1", includeCheckScenarios: false }), { type: RAIL_COMMAND.moveSignalingAsset, id: "rail-sig-main-1", distanceAlongMm: 250000 }];
+  for (const [key, build] of Object.entries(railKit)) {
+    const type = RAIL_COMMAND[key as keyof typeof RAIL_COMMAND];
+    const raw = commands.find(c => c.type === type);
+    expect(raw).toBeDefined();
+    const reused = { ...raw, type: "stale.type" };
+    expect(build(reused as never)).toEqual(raw);
+    expect(reused.type).toBe("stale.type");
+  }
+  expect(Object.keys(railKit).sort()).toEqual(Object.keys(RAIL_COMMAND).sort());
 });

@@ -28,7 +28,7 @@ export const railKit = {
     readonly stepMm?: number;
     readonly meta?: RailAssetMetadata;
   }): Command {
-    return { type: RAIL_COMMAND.createTrackCorridor, ...input } as unknown as Command;
+    return { ...input, type: RAIL_COMMAND.createTrackCorridor } as unknown as Command;
   },
 
   placeTurnout(input: {
@@ -47,7 +47,7 @@ export const railKit = {
     readonly branchAlignmentId?: string;
     readonly meta?: RailAssetMetadata;
   }): Command {
-    return { type: RAIL_COMMAND.placeTurnout, ...input } as unknown as Command;
+    return { ...input, type: RAIL_COMMAND.placeTurnout } as unknown as Command;
   },
 
   placeOleStructure(input: {
@@ -66,7 +66,7 @@ export const railKit = {
     readonly mastWidthMm?: number;
     readonly meta?: RailAssetMetadata;
   }): Command {
-    return { type: RAIL_COMMAND.placeOleStructure, ...input } as unknown as Command;
+    return { ...input, type: RAIL_COMMAND.placeOleStructure } as unknown as Command;
   },
 
   createOleWireSpan(input: {
@@ -89,7 +89,7 @@ export const railKit = {
     readonly catenaryWireDiameterMm?: number;
     readonly meta?: RailAssetMetadata;
   }): Command {
-    return { type: RAIL_COMMAND.createOleWireSpan, ...input } as unknown as Command;
+    return { ...input, type: RAIL_COMMAND.createOleWireSpan } as unknown as Command;
   },
 
   placeSignalingAsset(input: {
@@ -107,11 +107,11 @@ export const railKit = {
     readonly heightMm?: number;
     readonly meta?: RailAssetMetadata;
   }): Command {
-    return { type: RAIL_COMMAND.placeSignalingAsset, ...input } as unknown as Command;
+    return { ...input, type: RAIL_COMMAND.placeSignalingAsset } as unknown as Command;
   },
 
   moveSignalingAsset(input: { readonly id: string; readonly distanceAlongMm: number }): Command {
-    return { type: RAIL_COMMAND.moveSignalingAsset, ...input } as unknown as Command;
+    return { ...input, type: RAIL_COMMAND.moveSignalingAsset } as unknown as Command;
   },
 
   createClearanceEnvelope(input: {
@@ -130,6 +130,6 @@ export const railKit = {
     readonly stepMm?: number;
     readonly meta?: RailAssetMetadata;
   }): Command {
-    return { type: RAIL_COMMAND.createClearanceEnvelope, ...input } as unknown as Command;
+    return { ...input, type: RAIL_COMMAND.createClearanceEnvelope } as unknown as Command;
   },
 };

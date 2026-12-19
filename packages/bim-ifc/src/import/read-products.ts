@@ -1457,7 +1457,10 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   let alignmentCurveCache: AlignmentCurveCache | null = null;
   let seen = 0;
   for (const e of file.entities.values()) {
-    if (NOT_PRODUCTS.has(e.type) || groupIds.has(e.id)) continue;
+    // A modeled clearance is a product in its own right. Ordinary virtual
+    // space boundaries must remain excluded from physical takeoffs.
+    const clearance = e.type === "IFCVIRTUALELEMENT" && enumOf(e.args[8]) === "CLEARANCE";
+    if ((NOT_PRODUCTS.has(e.type) && !clearance) || groupIds.has(e.id)) continue;
     const sourceId = globalIdOf(e);
     if (!sourceId) continue;
     const placementRef = e.args[5];

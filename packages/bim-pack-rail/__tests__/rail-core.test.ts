@@ -7,6 +7,7 @@ import {
   buildRailOleSchedule,
   buildRailSummary,
   decodeRailTrackCorridor,
+  decodeRailClearanceEnvelope,
   buildRailTrackSchedule,
   RAIL_CALCS,
   RAIL_CLASS,
@@ -1044,6 +1045,58 @@ END-ISO`);
       expect(clashes("lineside_cabinet", 0)).toBe(true);
       expect(clashes("lineside_cabinet", 4000)).toBe(false);
       expect(clashes("etcs_balise", 0)).toBe(false);
+    });
+  });
+});
+
+describe("clearance envelope evidence", () => {
+  const packs = PackSet.create([BRIDGE_PACK, RAIL_PACK]);
+  function create(gaugeStandard: string) {
+    const levelId = "lv-rail", alignmentId = "axis";
+    let m = exec(makeBaseModel(), {
+      type: BRIDGE_COMMAND.createAlignment, id: alignmentId, levelId, name: "Axis",
+      horizontal: [{ kind: "line", startPoint: { x: 0, y: 0 }, startDirectionRad: 0, lengthMm: 100000 }],
+    });
+    m = exec(m, {
+      type: RAIL_COMMAND.createClearanceEnvelope, id: "env", levelId, name: "Train", alignmentId,
+      startDistanceMm: 5000, endDistanceMm: 95000, gaugeStandard, halfWidthMm: 1651, stepMm: 2500,
+      lateralMarginMm: 0, verticalMarginMm: 100, meta: { assetId: "ENV-01", uniclassCode: "En_80_30" },
+    });
+    return exec(m, { type: RAIL_COMMAND.placeOleStructure, id: "mast", levelId, mark: "M1", alignmentId,
+      distanceAlongMm: 40000, offsetLateralMm: 1100, structureType: "single_mast", voltageKv: 25, mastHeightMm: 7800 });
+  }
+  const file = (model: ModelState) => exportIfc({ model, project: { id: "qc", name: "Train" },
+    timeStamp: "2026-12-11T09:00:00Z", facility: { kind: "railway" } }).text;
+  function read(text: string) {
+    const base = makeBaseModel();
+    const result = importIfc(text, { model: base, sourceId: "rail", sourceKey: "rail", label: "Rail", referenceId: "link", disciplines: ["structural", "civil", "electrical"] });
+    return withUpgradePolicy(() => true, () => landImport(base, result.records)).model;
+  }
+
+  it.each(["CUSTOM", "UIC_GC", "UK_W10", "UK_W12", "HS_GAUGE"])("retains %s dimensions, alignment and the same mast clash over two transfers", gauge => {
+    withPackSet(packs, () => {
+      let m = create(gauge);
+      for (let cycle = 0; cycle <= 2; cycle++) {
+        expect(buildRailSummary(m.elements).clearanceEnvelopeCount).toBe(1);
+        const env = Object.values(m.elements).map(decodeRailClearanceEnvelope).find(Boolean)!.railEnvelope;
+        expect(env).toMatchObject({ name: "Train", gaugeStandard: gauge, startDistanceMm: 5000, endDistanceMm: 95000,
+          halfWidthMm: 1651, stepMm: 2500, lateralMarginMm: 0, verticalMarginMm: 100, meta: { assetId: "ENV-01" } });
+        expect(m.elements[env.alignmentId]).toMatchObject({ kind: "bridge.alignment" });
+        expect(runPackLint(m, packs).filter(f => f.rule === RAIL_LINT.kinematicClearance)).toHaveLength(1);
+        if (cycle < 2) m = read(file(m));
+      }
+    });
+  });
+  it("does not promote ordinary virtual boundaries, missing evidence, out-of-range stations or a mismatched sweep", () => {
+    withPackSet(packs, () => {
+      const text = file(create("UIC_GC"));
+      for (const [from, to] of [
+        [".CLEARANCE.", ".NOTDEFINED."], ["IFCRELPOSITIONS(", "IFCRELASSIGNS("], ["rail.step_mm", "rail.unknown"],
+        ["IFCREAL(1651.)", "IFCREAL(1600.)"], ["IFCREAL(95000.)", "IFCREAL(110000.)"], ["UIC_GC", "invalid"],
+      ] as const) {
+        expect(text).toContain(from);
+        expect(buildRailSummary(read(text.replace(from, to)).elements).clearanceEnvelopeCount).toBe(0);
+      }
     });
   });
 });
