@@ -1072,6 +1072,35 @@ export default defineScript({
 });
 ```
 
+## Read IFC revisions on Main
+
+Reports every hosted IFC revision for a read-only clash report, sheet proof or sheet PDF on an open direct proposal. Refresh on Main after any replacement or placement change.
+
+Run it: `npm run example -- branch-ifc-revisions`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-ifc-revisions.ts`](../../packages/bim-script/examples/branch-ifc-revisions.ts).
+
+```ts
+import { defineScript } from "@permitzip/bim-script";
+
+// Run on Main. Use the complete reported array as reads.linkedRevisions
+// in a separate report on an open direct proposal. Never use model_reference IDs.
+// On that copy, use reads.all and the full pin array, then call
+// documents.renderSheet(ctx, "M-101") or
+// documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } }).
+export default defineScript({
+  kind: "report",
+  reads: { linked: true },
+  parameters: {},
+  run(ctx) {
+    const linked = ctx.model.linkedModels().filter(m => m.source === "host");
+    if (!linked.length || linked.some(m => !m.revision || !/^[a-f0-9]{64}$/.test(m.revision))) {
+      ctx.report("IFC", "No complete hosted revision set. Branch linked checks are unverified.");
+      return;
+    }
+    ctx.report("linkedRevisions", linked.map(m => m.revision));
+  },
+});
+```
+
 ## Linked wall receptacle
 
 Locks a duplex to the nearest linked finish face on the first level and reports its IFC GlobalId and station.
@@ -1988,6 +2017,51 @@ export default defineScript({
     ctx.report("Deck railings", { fence: railing(fence), guard: railing(guard), deckNetSf: Math.round(units.in_(area.netArea, "ft2") * 100) / 100 });
     ctx.note({ publicNote: "A closed railing round a deck and round a light well in it." });
     ctx.label("Closed railings: round a deck and round its light well");
+  },
+});
+```
+
+## Check a pipe through a footing
+
+Preview one water pipe through S-101 pad F2B and one below it. Only the first pipe should clash. Discard the trial pipes.
+
+Run it: `npm run example -- footing-clash --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/footing-clash.ts`](../../packages/bim-script/examples/footing-clash.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Check a pipe through a footing. Preview on Showcase S-101 only, then discard the trial pipes. */
+import { checks, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout", reads: { all: true }, parameters: {},
+  run(ctx) {
+    // At S-101 grid 2/B, F2B is 6 ft square from 8 to 28 in below Level 1.
+    const pad = ctx.model.find("ftg-2b");
+    if (pad?.kind !== "component") {
+      ctx.report("Open Showcase", "Use S-101 footing F2B to try this check.");
+      return;
+    }
+    ctx.note({ publicNote: "Compare two trial pipes against footing F2B on S-101." });
+    // Stay one foot off the grid line to clear the existing kitchen drain.
+    const trials = new Set<string>();
+    const { ft } = units;
+    for (const [id, inches] of [["test-inside", -18], ["test-below", -36]] as const) {
+      const trial = routes.along(ctx, {
+        id, level: "L1", domain: "pipe", size: routes.pipe(units.in(2), "copper"), height: units.in(inches),
+        system: { id: "test-water", kind: "domestic_cold_water", name: "Trial water" },
+        points: [{ x: ft(14), y: ft(14) }, { x: ft(22), y: ft(14) }],
+      });
+      trials.add(trial.segment(1));
+    }
+    const report = checks.clashReport(ctx, { types: ["hard"], scope: "all", ids: [pad.id], involving: true, includeLinked: false });
+    const hits = report.findings?.map(f => f.elementIds) ?? [];
+    const isTrial = (ids: readonly string[]) => ids.some(id => trials.has(id));
+    ctx.report("S-101 F2B | trial pipe clashes", hits.filter(isTrial));
+    ctx.report("S-101 F2B | existing clashes", hits.filter(ids => !isTrial(ids)));
+    if (report.warning || report.turned_off?.length || report.not_checked?.length) {
+      ctx.report("Check limitations", { warning: report.warning, disabled: report.turned_off, skipped: report.not_checked });
+    }
+    ctx.label("Discard this preview after checking the trial pipes against F2B");
   },
 });
 ```
@@ -6702,6 +6776,61 @@ export default defineScript({
 });
 ```
 
+## Review a hosted model pull request
+
+List visible requests, inspect checks and discussion, or preview a comment, reply, finding or request for human review. The host records the assistant alongside the account holder after confirmation.
+
+Run it: `npm run example -- model-pull-requests`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/model-pull-requests.ts`](../../packages/bim-script/examples/model-pull-requests.ts).
+
+```ts
+/**
+ * Inspect model pull requests on a hosted model. The first run lists visible
+ * requests. Replace true in reads with one returned id (in quotes) to open
+ * its discussion with the discussion step. Choose one optional publication step after reading it.
+ * A person confirms the exact post in MutinyBIM. No step approves a review,
+ * changes the reviewers, edits the model or merges a branch.
+ */
+import { pullRequests, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { pullRequests: true },
+  parameters: {
+    step: {
+      type: "choice", label: "Step", default: "inspect",
+      choices: [
+        { value: "inspect", label: "List requests" },
+        { value: "discussion", label: "Open one discussion" },
+        { value: "comment", label: "Comment" },
+        { value: "reply", label: "Reply to an open thread" },
+        { value: "finding", label: "Record a finding on the reviewed revision" },
+        { value: "request", label: "Ask for a human review" },
+      ],
+    },
+    text: { type: "text", label: "Message", default: "", maxLength: 400 },
+    thread: { type: "text", label: "Thread id for a reply", default: "", maxLength: 64 },
+  },
+  run(ctx, { step, text, thread }) {
+    if (step === "inspect") {
+      const rows = pullRequests.list(ctx);
+      ctx.report("Model pull requests", rows === null ? "This host has no model review service." :
+        rows.map(p => ({ id: p.id, number: p.number, title: p.title, status: p.status, version: p.version, blockers: p.blockers })));
+      return;
+    }
+    const pull = pullRequests.get(ctx);
+    if (step === "discussion") {
+      ctx.report("Review", pull ? { title: pull.title, version: pull.version, checks: pull.checks, threads: pull.threads.slice(-5) } : "No model review service.");
+      return;
+    }
+    if (!pull?.canComment || !text.trim()) throw new Error("Open a writable review and supply a message.");
+    if (step === "comment") pullRequests.comment(ctx, { body: text });
+    if (step === "reply") pullRequests.reply(ctx, { threadId: thread, body: text });
+    if (step === "finding") pullRequests.finding(ctx, { body: text, anchor: { kind: "revision", id: String(pull.branchHead), revision: pull.branchHead } });
+    if (step === "request") pullRequests.requestReview(ctx, { body: text });
+  },
+});
+```
+
 ## Automated checks on a merge proposal
 
 Reports the branches proposed into Main (each branch's `proposal` on branches.list) with the automated checks the host ran when it was proposed (clashes around the changed elements, validation issues naming them, Print Proof on the sheets it changed): counts by severity and the top findings. Step "propose" proposes the current branch. Checks inform the review and never block the merge.
@@ -11276,7 +11405,7 @@ Run it: `npm run example -- thermal-design-day-receipt`, or paste it to an assis
  *
  * Run: npm run example -- thermal-design-day-receipt
  */
-import { building, defineScript, mechanical, units } from "@permitzip/bim-script";
+import { building, defineScript, mechanical, thermal, units } from "@permitzip/bim-script";
 
 const ft = units.ft;
 const xy = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
@@ -11309,6 +11438,12 @@ export default defineScript({
       throw new Error("Synthetic solver basis did not retain the authored zone, source or unit.");
     }
     ctx.report("EnergyPlus design-day basis (no dispatch)", review);
+    // Preview a zero-infiltration sensitivity before passing the same option to thermal.runEnergyPlus.
+    const sealed = thermal.compileEpJson(ctx, { infiltrationAch: 0 });
+    if (!sealed.summary.valid || sealed.epJson?.["ZoneInfiltration:DesignFlowRate"]) {
+      throw new Error("The zero ACH trial did not compile as a sealed envelope.");
+    }
+    ctx.report("Zero ACH trial", { digest: sealed.summary.digest, zones: sealed.summary.counts.zones });
   },
 });
 ```
@@ -12036,6 +12171,36 @@ export default defineScript({
     ctx.report("Renders", { still, frames });
     ctx.note({ publicNote: "A synthetic pavilion with a path-traced still of its entry and a short approach flythrough, rendered from the saved model." });
     ctx.label("Pavilion with a rendered still and approach flythrough");
+  },
+});
+```
+
+## Print a sheet to PDF
+
+Save a native paper-size review PDF from Showcase M-101 or a saved sheet in your own model.
+
+Run it: `npm run example -- export-sheet-pdf`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/export-sheet-pdf.ts`](../../packages/bim-script/examples/export-sheet-pdf.ts).
+
+```ts
+/**
+ * Print a single vector PDF from the saved Showcase M-101 plan and schedules.
+ * On a different project use its first sheet. A project without sheets has
+ * nothing to export. No model changes or issue marks are made.
+ */
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const sheets = ctx.model.ofKind("sheet");
+    const sheet = sheets.find(s => s.number === "M-101") ?? sheets[0];
+    if (!sheet) {
+      ctx.report("Sheet PDF", "Save a sheet before exporting a PDF.");
+      return;
+    }
+    documents.exportModel(ctx, { format: "pdf", scope: { sheet: sheet.id } });
   },
 });
 ```
@@ -13659,6 +13824,120 @@ export default defineScript({
 });
 ```
 
+## Window trim on a facade's outside face
+
+A stone surround standing proud of a facade's outside face round a window, and an install kit (sill pan, sealant joint, frame anchors) seated in its rough opening, both mounted with `equipment.place` and `onWall`. The coordination check finds neither outside the building nor a clash: a part on a wall face is held up by that wall, and a window cuts its opening through the wall for a part mounted on it. A kit 100 mm too wide for its window is still a hard clash that says the window is too small, and a bench in mid-air outside is still outside the building.
+
+Run it: `npm run example -- window-trim-on-wall-face`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/window-trim-on-wall-face.ts`](../../packages/bim-script/examples/window-trim-on-wall-face.ts).
+
+```ts
+/**
+ * Facade trim at a window, drawn as two wall-face parts: a stone surround
+ * that stands out from the wall's outside face round the window, and an
+ * install kit (sill pan, sealant joint, frame anchors) seated back from the
+ * face inside the window's rough opening. Each is placed with
+ * `equipment.place({ onWall: { wall, along, toward } })` on the outside
+ * face of the facade, `toward` a point outdoors.
+ *
+ * The coordination check reads them as the building has them: a part
+ * mounted on a face of a wall that is there is held up by that wall, so
+ * neither is outside the building or floating, whichever face it is on,
+ * and touching the face it is mounted on is no clash. For a declared opening
+ * accessory mounted on the wall, a window or door cuts its rough opening through the wall as a
+ * plain `building.wallOpening` does, so the kit, inside the opening, meets
+ * no wall. A kit 100 mm wider than the opening still runs into the jambs: a
+ * `clash-hard` that says the window is too small for it. A duct or a loose
+ * part across a window or doorway still clashes: it hits the glass or the
+ * leaf. A bench standing in mid-air outside, on nothing, is still
+ * `outside-building`.
+ *
+ * Run locally with `npm run example -- window-trim-on-wall-face`.
+ */
+import { building, checks, defineScript, equipment, parts, units } from "@permitzip/bim-script";
+
+const { mm } = units;
+// Plan in mm, clear of anything else in the model. The facade runs west to east along y = 0; outdoors is south.
+const at = (x: number, y: number) => ({ x: mm(800_000 + x), y: mm(y) });
+const rect = (x0: number, y0: number, x1: number, y1: number) => [at(x0, y0), at(x1, y0), at(x1, y1), at(x0, y1)];
+
+/** The window: 900 mm wide, 1200 mm tall, its sill 900 mm up, 2000 mm along the 200 mm facade. */
+const WINDOW = { along: 2000, width: 900, height: 1200, sill: 900 };
+const WALL = 200;
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["wall", "opening", "slab", "part", "part_type"] },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Compare synthetic window trim and install kits against the placement and clash checks. Check support and fit separately." });
+    const level = building.level(ctx, { name: "Level 1", elevation: mm(0) });
+    // A 4 m x 3 m room: its floor runs to the walls' outside faces.
+    const h = WALL / 2;
+    building.floor(ctx, { level, points: rect(-h, -h, 4000 + h, 3000 + h), thickness: mm(150), mark: "SLAB-1" });
+    const wall = (x0: number, y0: number, x1: number, y1: number) => building.wall(ctx, { level, from: at(x0, y0), to: at(x1, y1), thickness: mm(WALL), height: mm(3000) });
+    const facade = wall(0, 0, 4000, 0);
+    wall(4000, 0, 4000, 3000);
+    wall(4000, 3000, 0, 3000);
+    wall(0, 3000, 0, 0);
+    const window = building.window(ctx, { wall: facade, along: mm(WINDOW.along), width: mm(WINDOW.width), height: mm(WINDOW.height), sill: mm(WINDOW.sill), mark: "W-1" });
+
+    // Part y = 0 is the wall face, + away from the wall: the surround stands proud (y >= 0), the kit sits back in the opening (y <= 0).
+    // A box `size` [along, out, up] mm, centred at [along, out] on the face, its base `z` up from the part's base.
+    type Part = ReturnType<typeof parts.part>;
+    const box = (p: Part, [x, y, z]: readonly [number, number, number], [l, w, h]: readonly [number, number, number]) =>
+      p.box({ length: mm(l), width: mm(w), height: mm(h) }, { x: mm(x), y: mm(y), base: mm(z) });
+    const surround = parts.part("Stone window surround", { type: "100 mm band, 50 mm proud", category: "generic", hosting: "wall_face" });
+    const band = 100;
+    const proud = 50;
+    const outer = WINDOW.width + 2 * band;
+    const tall = WINDOW.height + 2 * band;
+    box(surround, [0, proud / 2, 0], [outer, proud, band]);
+    box(surround, [0, proud / 2, tall - band], [outer, proud, band]);
+    box(surround, [-(WINDOW.width + band) / 2, proud / 2, band], [band, proud, WINDOW.height]);
+    box(surround, [(WINDOW.width + band) / 2, proud / 2, band], [band, proud, WINDOW.height]);
+    const kit = (width: number) => {
+      const k = parts.part("Window install kit", { type: `Sill pan, sealant and anchors, ${width} mm`, category: "generic", hosting: "wall_face" });
+      k.param("opening_accessory", { label: "Opening accessory", value: true });
+      // Sill pan along the rough sill and a sealant joint, both 30 mm back from the face (clear of the surround); an anchor in each jamb.
+      box(k, [0, -105, 0], [width, 150, 10]);
+      box(k, [0, -40, WINDOW.height / 2], [width, 20, 20]);
+      box(k, [-(width / 2 - 20), -100, WINDOW.height / 2], [40, 60, 80]);
+      box(k, [width / 2 - 20, -100, WINDOW.height / 2], [40, 60, 80]);
+      return k;
+    };
+    const bench = parts.part("Bench", { type: "Free-standing, 1200 mm", category: "generic" });
+    box(bench, [0, 0, 0], [1200, 400, 450]);
+    ctx.edit({
+      type: "save_part_types",
+      label: "Window trim and install kits",
+      types: [
+        { typeId: "example.window-surround", definition: surround.build() },
+        { typeId: "example.window-kit", definition: kit(WINDOW.width - 10).build() },
+        { typeId: "example.window-kit-wide", definition: kit(WINDOW.width + 100).build() },
+        { typeId: "example.bench", definition: bench.build() },
+      ],
+    });
+
+    // On the facade's outside face, `toward` a point outdoors. Heights are each part's base above the level.
+    const outdoors = at(WINDOW.along, -5000);
+    const onFacade = (along: number) => ({ wall: facade, along: mm(along), toward: outdoors });
+    const sr = equipment.place(ctx, { level, type: "example.window-surround", onWall: onFacade(WINDOW.along), height: mm(WINDOW.sill - band), mark: "SR-1" });
+    const ik = equipment.place(ctx, { level, type: "example.window-kit", onWall: onFacade(WINDOW.along), height: mm(WINDOW.sill), mark: "IK-1" });
+    // The same kit 100 mm too wide for the opening, at a second window.
+    const window2 = building.window(ctx, { wall: facade, along: mm(3200), width: mm(WINDOW.width), height: mm(WINDOW.height), sill: mm(WINDOW.sill), mark: "W-2" });
+    const wide = equipment.place(ctx, { level, type: "example.window-kit-wide", onWall: onFacade(3200), height: mm(WINDOW.sill), mark: "IK-2" });
+    // A bench 3 m out from the facade, 1 m off the ground, on nothing.
+    const out = equipment.place(ctx, { level, type: "example.bench", at: at(1000, -3000), height: mm(1000), mark: "BN-1" });
+
+    const findings = checks.clashes(ctx, { ids: [sr.id, ik.id, wide.id, out.id], involving: true, types: ["placement", "hard", "soft"] });
+    ctx.report("Parts", { surround: sr.id, kit: ik.id, tooWide: wide.id, bench: out.id, windows: [window, window2] });
+    // Expect two: IK-2's hard clash with the wall (W-2 too small for it) and BN-1 outside the building.
+    ctx.report("Findings", findings.map((f) => ({ rule: f.rule, severity: f.severity, elements: f.elementIds, message: f.message })));
+    ctx.label(`Window trim on a facade's outside face: ${findings.length} finding(s)`);
+  },
+});
+```
+
 ## Check an opening against folded sheet faces
 
 Tests a 20 mm box in the empty corner of two supplied faces, touching one face, and crossing it. Reports triangle indices and points without adding model elements.
@@ -13684,6 +13963,38 @@ export default defineScript({
       min: p(190, y - 10, 40), max: p(210, y + 10, 60), triangles,
     });
     ctx.report("Open corner", { clear: at(50), touching: at(10), crossing: at(0) });
+  },
+});
+```
+
+## Check straight runs through linked roofs and slabs
+
+Reads the attached IFC and lists roof and slab findings in a hard clash report. A mesh crossing identifies a face. Check linked bounds in section where face data is unavailable or inconclusive.
+
+Run it: `npm run example -- linked-run-crossings`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/linked-run-crossings.ts`](../../packages/bim-script/examples/linked-run-crossings.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Inspect the hard clashes first. A bounds warning calls for a section check.
+// A mesh crossing locates a face, without determining material depth or support.
+import { checks, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true, linked: true },
+  parameters: {},
+  run(ctx) {
+    const links = ctx.model.linkedModels().filter(m => m.source === "host" && m.elementCount > 0);
+    if (!links.length) {
+      ctx.report("Linked roof and slab crossings", "No linked geometry loaded. Attach an IFC and check its placement before running again.");
+      return;
+    }
+    const report = checks.clashReport(ctx, { scope: "all", types: ["hard"], includeLinked: true, detail: "compact", maxFindings: 100 });
+    ctx.report("Linked roof and slab crossings", {
+      links, totalHard: report.total, shownHard: report.shown,
+      warning: report.shown < report.total ? "Partial list. Narrow the check to the runs at the opening with ids and involving." : report.warning,
+      findings: report.findings?.filter(f => f.linked?.some(link => ["IFCROOF", "IFCSLAB", "IFCSLABSTANDARDCASE", "IFCSLABELEMENTEDCASE"].includes(link.ifcClass.toUpperCase()))),
+    });
   },
 });
 ```
@@ -13783,7 +14094,7 @@ const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system", "wall", "grid"] },
+  reads: { levels: true, linked: true, kinds: ["run_segment", "run_fitting", "mep_system", "wall", "grid"] },
   parameters: {},
   run(ctx) {
     const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
@@ -13814,7 +14125,12 @@ export default defineScript({
     });
 
     const pipes = [branch.segment(1), branch.segment(2), branch.segment(3)];
-    const iso = documents.view3d(ctx, { name: "DCW branch iso", fitElements: pipes, lookFrom: "south_east", projection: "orthographic", id: "iso-dcw-branch" });
+    // Request overhead ceiling context on the architectural link only.
+    const arch = ctx.model.linkedModels().find(link => link.source === "host" && link.id === "showcase-architecture");
+    const iso = documents.view3d(ctx, {
+      name: "DCW branch iso", fitElements: pipes, lookFrom: "south_east", projection: "orthographic", id: "iso-dcw-branch",
+      ...(arch ? { references: { [arch.id]: { visible: true, halftone: true, categories: { IFCCOVERING: { visible: true } } } } } : {}),
+    });
     documents.renderView(ctx, iso, { label: "DCW branch iso", maxPx: 1400 });
 
     ctx.report("Iso", { view: iso, fitted: pipes, leftOut: [east.segment(1), above.segment(1)] });
