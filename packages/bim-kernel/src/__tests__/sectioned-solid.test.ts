@@ -124,4 +124,51 @@ describe("hollow station correspondence", () => {
     ]) expect(sweepSectionAlongAlignment(alignment, [first, { ...last, ...override }])).toBeNull();
     expect(sweepSectionAlongAlignment(alignment, [first, first, last])).toBeNull();
   });
+
+  it.each([[1, 1], [1, -1], [-1, 1], [-1, -1]] as const)("closes a growing chamfer at corner (%i, %i) regardless of ring start", (sx, sy) => {
+    const plain = box(3000, 1000);
+    const bevel = [{ x: 3000, y: 900 }, { x: 2900, y: 1000 }, ...plain.slice(1)].map(p => ({ x: sx * p.x, y: sy * p.y }));
+    const rotate = (p: typeof plain, i: number) => p.slice(i).concat(p.slice(0, i));
+    // The removed triangular pyramid grows from zero to 100 mm on each leg.
+    const expected = 240 - 0.1 * 0.1 * 20 / 6;
+    for (let i = 0; i < plain.length; i++) for (let j = 0; j < bevel.length; j++) {
+      const pair = [rotate(plain, i), rotate(bevel, j).reverse()];
+      for (const [a, b] of [pair, pair.slice().reverse()]) {
+        const mesh = sweepSectionAlongAlignment(alignment, [
+          { distanceAlongMm: 0, outer: a! }, { distanceAlongMm: 20000, outer: b! },
+        ])!;
+        expect(mesh.volumeM3).toBeCloseTo(expected, 8);
+        expect(closedTriangleMeshVolumeM3(mesh.positionsMm, mesh.indices)).toBeCloseTo(expected, 8);
+      }
+    }
+  });
+
+  it("matches the two box girder cells by location even when the file lists them in reverse", () => {
+    const cell = (cx: number) => box(1000, 500).map(p => ({ ...p, x: p.x + cx }));
+    const cells = [cell(-1500), cell(1500)];
+    const mesh = sweepSectionAlongAlignment(alignment, [
+      { ...first, holes: cells }, { ...last, holes: cells.slice().reverse() },
+    ])!;
+    expect(mesh.volumeM3).toBeCloseTo(160, 8);
+    expect(closedTriangleMeshVolumeM3(mesh.positionsMm, mesh.indices)).toBeCloseTo(160, 8);
+  });
+
+  it("tracks stacked voids by position when the wider cell changes over the span", () => {
+    const cell = (y: number, w: number) => box(w, 200).map(p => ({ ...p, y: p.y + y }));
+    const mesh = sweepSectionAlongAlignment(alignment, [
+      { ...first, holes: [cell(-500, 1000), cell(500, 1500)] },
+      { ...last, holes: [cell(500, 1000), cell(-500, 1500)] },
+    ])!;
+    expect(mesh.volumeM3).toBeCloseTo(200, 8);
+  });
+
+  it("keeps a bevel inside a void closed and refuses transitions that skip a corner", () => {
+    const bevel = [{ x: 2000, y: 400 }, { x: 1900, y: 500 }, ...hole.slice(1)];
+    const mesh = sweepSectionAlongAlignment(alignment, [first, { ...last, holes: [bevel] }])!;
+    expect(mesh.volumeM3).toBeCloseTo(160 + 0.1 * 0.1 * 20 / 6, 8);
+    const small = bevel.map(p => ({ x: p.x / 100 + 2500, y: p.y / 100 + 800 }));
+    expect(sweepSectionAlongAlignment(alignment, [
+      { distanceAlongMm: 0, outer }, { distanceAlongMm: 20000, outer: small },
+    ])).toBeNull();
+  });
 });
