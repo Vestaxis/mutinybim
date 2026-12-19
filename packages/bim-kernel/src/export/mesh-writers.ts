@@ -43,9 +43,9 @@ function cleanObjGroupName(raw: string): string {
   return raw.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^_+|_+$/g, "") || "Object";
 }
 
-function formatFloat(n: number): string {
-  const v = Math.abs(n) < 1e-9 ? 0 : n;
-  const s = v.toFixed(6);
+function formatFloat(n: number, decimals = 6): string {
+  const s = n.toFixed(decimals);
+  if (Number(s) === 0) return "0";
   // Trim trailing fractional zeros while keeping clean formatting
   return s.includes(".") ? s.replace(/\.?0+$/, "") || "0" : s;
 }
@@ -330,14 +330,16 @@ export function writeObj(scene: ExportMeshScene, options: ObjWriteOptions = {}):
     const groupName = count === 1 ? baseName : `${baseName}_${count}`;
     lines.push(`o ${groupName}`);
 
+    // Six places in metres can collapse neighbouring vertices in a fine
+    // tessellation. Keep more digits for positions than for unit normals.
     for (let i = 0; i < vCount; i++) {
       const kx = (node.positions[i * 3] ?? 0) * scale;
       const ky = (node.positions[i * 3 + 1] ?? 0) * scale;
       const kz = (node.positions[i * 3 + 2] ?? 0) * scale;
       if (upAxis === "y") {
-        lines.push(`v ${formatFloat(kx)} ${formatFloat(kz)} ${formatFloat(-ky)}`);
+        lines.push(`v ${formatFloat(kx, 12)} ${formatFloat(kz, 12)} ${formatFloat(-ky, 12)}`);
       } else {
-        lines.push(`v ${formatFloat(kx)} ${formatFloat(ky)} ${formatFloat(kz)}`);
+        lines.push(`v ${formatFloat(kx, 12)} ${formatFloat(ky, 12)} ${formatFloat(kz, 12)}`);
       }
     }
 

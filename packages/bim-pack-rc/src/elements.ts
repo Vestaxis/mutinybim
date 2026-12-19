@@ -389,23 +389,24 @@ function constructionJointSectionGraphics(el: BimElement, ctx: SectionGraphicsCo
   if (!host) return null;
   const targetRegions = j.regionIds && j.regionIds.length > 0 ? host.regions.filter((r) => j.regionIds!.includes(r.id)) : host.regions;
   const us: number[] = [];
+  let depth = Infinity;
   for (const r of targetRegions) {
-    for (const [x, y] of [
-      [r.minXMm, r.minYMm],
-      [r.maxXMm, r.minYMm],
-      [r.maxXMm, r.maxYMm],
-      [r.minXMm, r.maxYMm],
-    ] as const) {
-      us.push(projectToSection({ x, y, z: j.elevationMm }, ctx).u);
-    }
+    const corners = [
+      { x: r.minXMm, y: r.minYMm }, { x: r.maxXMm, y: r.minYMm },
+      { x: r.maxXMm, y: r.maxYMm }, { x: r.minXMm, y: r.maxYMm },
+    ].map(p => projectToSection({ ...p, z: j.elevationMm }, ctx));
+    const near = Math.min(...corners.map(p => p.depth));
+    if (near > ctx.depthMm || corners.every(p => p.depth < 0)) continue;
+    depth = Math.min(depth, Math.max(0, near));
+    us.push(...corners.map(p => p.u));
   }
-  if (us.length === 0) return null;
+  if (us.length === 0) return [];
   const minU = Math.min(...us) - 120;
   const maxU = Math.max(...us) + 120;
   const kickerMm = Math.round(j.elevationMm - j.baseSlabTopZMm);
   return [
     {
-      depthMm: 0,
+      depthMm: depth,
       graphic: {
         form: "line",
         a: { x: minU, y: j.elevationMm },
@@ -415,7 +416,7 @@ function constructionJointSectionGraphics(el: BimElement, ctx: SectionGraphicsCo
       },
     },
     {
-      depthMm: 0,
+      depthMm: depth,
       graphic: {
         form: "text",
         at: { x: maxU + 40, y: j.elevationMm },
@@ -439,14 +440,20 @@ function penetrationSectionGraphics(el: BimElement, ctx: SectionGraphicsContext)
       ? { x: (reg.minXMm + reg.maxXMm) / 2, y: pen.centerUMm, z: pen.centerZMm }
       : { x: pen.centerUMm, y: (reg.minYMm + reg.maxYMm) / 2, z: pen.centerZMm };
   const c = projectToSection(centerWorld, ctx);
-  if (c.depth < -1000 || c.depth > ctx.depthMm + 1000) return [];
+  // Project the whole tunnel, including its width. Its centre may be well
+  // outside a shallow view even when a long opening crosses the cut plane.
+  const halfWidth = ((pen.shape === "circle" ? pen.diameterMm : pen.widthMm) ?? 0) / 2;
+  const halfDepth = pen.throughAxis === "x"
+    ? Math.abs(ctx.look.x) * (reg.maxXMm - reg.minXMm) / 2 + Math.abs(ctx.look.y) * halfWidth
+    : Math.abs(ctx.look.y) * (reg.maxYMm - reg.minYMm) / 2 + Math.abs(ctx.look.x) * halfWidth;
+  if (c.depth + halfDepth < 0 || c.depth - halfDepth > ctx.depthMm) return [];
   // Check if view looks roughly along throughAxis (showing the circular/rect opening face-on).
   const lookAlongThrough = pen.throughAxis === "x" ? Math.abs(ctx.look.x) > 0.7 : Math.abs(ctx.look.y) > 0.7;
   if (lookAlongThrough) {
     if (pen.shape === "circle" && (pen.diameterMm ?? 0) > 0) {
       return [
         {
-          depthMm: Math.max(0, c.depth),
+          depthMm: Math.max(0, c.depth - halfDepth),
           graphic: {
             form: "arc",
             center: { x: c.u, y: c.z },
@@ -461,7 +468,7 @@ function penetrationSectionGraphics(el: BimElement, ctx: SectionGraphicsContext)
     if (pen.shape === "rectangle" && (pen.widthMm ?? 0) > 0 && (pen.heightMm ?? 0) > 0) {
       return [
         {
-          depthMm: Math.max(0, c.depth),
+          depthMm: Math.max(0, c.depth - halfDepth),
           graphic: {
             form: "rect",
             center: { x: c.u, y: c.z },
@@ -920,8 +927,26 @@ export const RC_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
   },
 ];
 
-/** Emit `IfcRelAggregates` linking each concrete host structure to its hosted `rc.rebar_set` records on IFC 4.3 export. */
+/** Map reinforcement and dependent features to their own concrete host. */
 export const RC_IFC_RELATIONS: readonly IfcRelationRow[] = [
+  {
+    id: "rc.hosted_features",
+    label: "Construction joints and penetrations belong to their concrete host",
+    kinds: [RC_KIND.constructionJoint, RC_KIND.penetration],
+    relations(el) {
+      const joint = decodeConstructionJoint(el);
+      const feature = joint ?? decodePenetration(el);
+      if (!feature) return { objects: [], relations: [] };
+      return {
+        objects: [],
+        relations: [{
+          entity: joint ? "IfcRelAdheresToElement" : "IfcRelVoidsElement",
+          relating: feature.hostId,
+          related: [el.id],
+        }],
+      };
+    },
+  },
   {
     id: "rc.rebar_aggregates_host",
     label: "Concrete host aggregates its reinforcing bar sets",

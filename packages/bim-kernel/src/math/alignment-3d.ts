@@ -326,15 +326,15 @@ export function evaluateVertical(segments: readonly VerticalAlignmentSegment[] |
         }
         return { elevationMm: elev, gradient: grad };
       }
-      // Circular vertical arc approximated with exact chord/radius relation: R = L / (atan(g1) - atan(g0))
-      const a0 = Math.atan(g0);
-      const a1 = Math.atan(g1);
-      const da = a1 - a0;
-      const R = L / (Math.sin(a1) - Math.sin(a0) || da);
-      const sinA = Math.max(-0.999999, Math.min(0.999999, Math.sin(a0) + u / R));
-      const a = Math.asin(sinA);
-      const elev = seg.startHeightMm + R * (Math.cos(a0) - Math.cos(a));
-      return { elevationMm: elev, gradient: Math.tan(a) };
+      // A circular chord slopes at the mean endpoint angle. This avoids
+      // subtracting nearly equal cosines on shallow changes in grade.
+      const a0 = Math.atan(g0), a1 = Math.atan(g1);
+      const sinA = Math.sin(a0) + (u / L) * (Math.sin(a1) - Math.sin(a0));
+      const a = u === L ? a1 : Math.asin(Math.max(-1, Math.min(1, sinA)));
+      const rise = u * Math.tan((a0 + a) / 2);
+      const gradient = Math.tan(a);
+      const extra = distanceAlongMm - seg.startDistMm - u;
+      return { elevationMm: seg.startHeightMm + rise + gradient * extra, gradient };
     }
   }
   return { elevationMm: 0, gradient: 0 };

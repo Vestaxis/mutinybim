@@ -103,3 +103,39 @@ it("keeps internal horizontal, vertical and cant changes between coarse samples"
   expect(Math.max(...frames.map(f => f.cantRad))).toBeCloseTo(Math.asin(120 / 1500), 10);
   expect(alignmentSampleDistances(spec, 10_000, { startDistMm: 70_200, endDistMm: 70_400 })).toEqual([70_200, 70_250, 70_300, 70_350, 70_400]);
 });
+
+describe("alignment limits and frame orientation", () => {
+  const base = { startPoint: { x: 0, y: 0 }, startDirectionRad: 0, lengthMm: 100000 };
+  it.each(["parabolic_arc", "circular_arc"] as const)("extends %s on its endpoint tangents", kind => {
+    const curve = [{ kind, startDistMm: 0, startHeightMm: 500, horizontalLengthMm: 100000, startGradient: 0.1, endGradient: -0.1 }];
+    for (const [d, gradient] of [[-1000, 0.1], [101000, -0.1]] as const) {
+      expect(evaluateVertical(curve, d).elevationMm).toBeCloseTo(400, 8);
+      expect(evaluateVertical(curve, d).gradient).toBeCloseTo(gradient, 10);
+    }
+    expect(evaluateVertical(curve, 50000).gradient).toBeCloseTo(0, 10);
+  });
+
+  it("resolves a shallow circular grade change without losing the rise to cancellation", () => {
+    const curve = [{ kind: "circular_arc", startDistMm: 0, startHeightMm: 0, horizontalLengthMm: 100000, startGradient: 0.01, endGradient: 0.01000000001 }] as const;
+    expect(evaluateVertical(curve, 100000).elevationMm).toBeCloseTo(1000, 5);
+  });
+
+  it.each(["clothoid", "cubic_spiral", "sine_spiral", "cosine_spiral", "bloss_curve"] as const)("integrates mirrored %s transitions to equal and opposite angles", kind => {
+    for (const direction of [-1, 1]) {
+      const segment = { ...base, kind, startRadiusMm: 0, endRadiusMm: direction * 500000 };
+      const spec = { horizontal: [segment] };
+      const last = evaluateHorizontalSegment(segment, base.lengthMm);
+      expect(last.directionRad).toBeCloseTo(direction * 0.1, 10);
+      expect(evaluateAlignmentFrame(spec, -1000).origin.x).toBe(-1000);
+      expect(evaluateAlignmentFrame(spec, 101000).origin.y).toBeCloseTo(last.y + 1000 * Math.sin(last.directionRad), 7);
+    }
+  });
+
+  it("applies offsets before skew without rotating the placement", () => {
+    const spec = { horizontal: [{ ...base, kind: "circular_arc", startRadiusMm: Infinity }] } as const;
+    const frame = evaluateAlignmentFrame(spec, 5000, { lateralOffsetMm: 150, verticalOffsetMm: 20, longitudinalOffsetMm: 10, skewDeg: 90 });
+    expect(frame.origin).toEqual({ x: 5010, y: 150, z: 20 });
+    expect(frame.tangent.y).toBeCloseTo(1);
+    expect(frame.lateral.x).toBeCloseTo(-1);
+  });
+});

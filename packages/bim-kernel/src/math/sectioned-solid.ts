@@ -1,3 +1,4 @@
+import { areaRingsProblem } from "../placement/area-holes";
 import type { Vec2 } from "../types";
 import { evaluateAlignmentFrame, type Alignment3dSpec, type CantReferenceMode, type Vec3Mm } from "./alignment-3d";
 
@@ -80,38 +81,52 @@ function orientLoop(loop: readonly Vec2[], ccw: boolean): Vec2[] {
   return cleaned;
 }
 
-/** Resamples a closed 2D polygon to exactly `targetCount` points spaced uniformly by perimeter fraction. */
-function resampleLoop(loop: readonly Vec2[], targetCount: number): Vec2[] {
-  if (loop.length === targetCount) return loop.map((p) => ({ x: p.x, y: p.y }));
-  if (loop.length < 3 || targetCount < 3) return loop.map((p) => ({ x: p.x, y: p.y }));
-  const segLens: number[] = [];
-  let total = 0;
-  for (let i = 0; i < loop.length; i++) {
-    const a = loop[i]!;
-    const b = loop[(i + 1) % loop.length]!;
-    const d = Math.hypot(b.x - a.x, b.y - a.y);
-    segLens.push(d);
-    total += d;
-  }
-  if (total < 1e-9) return Array.from({ length: targetCount }, () => ({ ...loop[0]! }));
-
-  const out: Vec2[] = [];
-  for (let k = 0; k < targetCount; k++) {
-    const targetDist = (total * k) / targetCount;
-    let acc = 0;
-    for (let i = 0; i < loop.length; i++) {
-      const len = segLens[i]!;
-      if (targetDist <= acc + len + 1e-9 || i === loop.length - 1) {
-        const t = len > 1e-9 ? Math.max(0, Math.min(1, (targetDist - acc) / len)) : 0;
-        const a = loop[i]!;
-        const b = loop[(i + 1) % loop.length]!;
-        out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t });
-        break;
-      }
-      acc += len;
+/** Split edges without cutting off corners. A cyclic change in the start of
+ * a loop must not introduce a twist between otherwise identical stations. */
+function correspondingRings(loops: Vec2[][]): Vec2[][] {
+  const count = loops.reduce((n, loop) => Math.max(n, loop.length), 0);
+  let start: Vec2 | undefined;
+  return loops.map((loop) => {
+    let first = 0;
+    if (start) {
+      const distance = (p: Vec2) => Math.hypot(p.x - start!.x, p.y - start!.y);
+      for (let i = 1; i < loop.length; i++) if (distance(loop[i]!) < distance(loop[first]!)) first = i;
     }
-  }
-  return out;
+    start = loop[first]!;
+    const ordered = loop.slice(first).concat(loop.slice(0, first));
+    if (loop.length === count) return ordered;
+    const lengths = ordered.map((p, i) => {
+      const q = ordered[(i + 1) % ordered.length]!;
+      return Math.hypot(p.x - q.x, p.y - q.y);
+    });
+    const extra = count - loop.length;
+    const perimeter = lengths.reduce((a, b) => a + b, 0);
+    let distance = 0, used = 0;
+    return ordered.flatMap((p, i) => {
+      distance += lengths[i]!;
+      const end = Math.round(extra * distance / perimeter);
+      const n = 1 + end - used;
+      used = end;
+      const q = ordered[(i + 1) % ordered.length]!;
+      return Array.from({ length: n }, (_, j) => ({ x: p.x + (q.x - p.x) * j / n, y: p.y + (q.y - p.y) * j / n }));
+    });
+  });
+}
+
+type SectionProfile = Pick<SectionedStation, "outer" | "holes">;
+
+/** Establish one correspondence before interpolating or lofting. A disappearing
+ * void needs an explicit transition, never silently fill it with material. */
+export function correspondingSectionProfiles(profiles: readonly SectionProfile[]): { outer: Vec2[]; holes: Vec2[][] }[] | null {
+  const cells = profiles[0]?.holes?.length ?? 0;
+  if (profiles.some(p => (p.holes?.length ?? 0) !== cells || areaRingsProblem(p.outer, p.holes))) return null;
+  const normalize = (loop: readonly Vec2[], ccw: boolean) => {
+    const ring = orientLoop(loop, ccw);
+    return ring.filter((p, i) => cross(ring[(i + ring.length - 1) % ring.length]!, p, ring[(i + 1) % ring.length]!) !== 0);
+  };
+  const outer = correspondingRings(profiles.map(p => normalize(p.outer, true)));
+  const holes = Array.from({ length: cells }, (_, c) => correspondingRings(profiles.map(p => normalize(p.holes![c]!, false))));
+  return outer.map((ring, i) => ({ outer: ring, holes: holes.map(cell => cell[i]!) }));
 }
 
 /**
@@ -345,21 +360,10 @@ export function tessellateSectionedSolid(
   const capEnds = options.capEnds ?? true;
   const shift = options.originShiftMm;
 
-  const orientedOuters = stations.map((s) => orientLoop(s.outer, true));
-  if (orientedOuters.some((l) => l.length < 3)) return null;
-
-  const outerRingCount = Math.max(...orientedOuters.map((l) => l.length));
-  const outerRings = orientedOuters.map((l) => resampleLoop(l, outerRingCount));
-
-  // Normalize inner hole loops when all stations share the same cell count.
-  const minHoleCount = Math.min(...stations.map((s) => s.holes?.length ?? 0));
-  const holeRingsByCell: Vec2[][][] = [];
-  for (let c = 0; c < minHoleCount; c++) {
-    const cellLoops = stations.map((s) => orientLoop(s.holes?.[c] ?? [], false));
-    if (cellLoops.some((l) => l.length < 3)) continue;
-    const count = Math.max(...cellLoops.map((l) => l.length));
-    holeRingsByCell.push(cellLoops.map((l) => resampleLoop(l, count)));
-  }
+  const profiles = correspondingSectionProfiles(stations);
+  if (!profiles) return null;
+  const outerRings = profiles.map(p => p.outer);
+  const holeRingsByCell = profiles[0]!.holes.map((_, c) => profiles.map(p => p.holes[c]!));
 
   const positionsMm: number[] = [];
   const indices: number[] = [];
@@ -389,8 +393,10 @@ export function tessellateSectionedSolid(
   }
 
   // Emit inner hollow-cell tunnel walls (already CW, so outward normal points into the void).
+  const holesIdx: number[][][] = [];
   for (const cellRings of holeRingsByCell) {
     const cellIdx: number[][] = [];
+    holesIdx.push(cellIdx);
     for (let s = 0; s < stations.length; s++) {
       const frame = stations[s]!.frame;
       const ring = cellRings[s]!;
@@ -407,31 +413,21 @@ export function tessellateSectionedSolid(
     }
   }
 
-  // Emit holed start and end caps.
+  // Cap the actual skin vertices so every boundary edge is used exactly twice.
   if (capEnds) {
-    const emitCap = (stationIdx: number, reverseWinding: boolean) => {
-      const frame = stations[stationIdx]!.frame;
-      const outer = orientedOuters[stationIdx]!;
-      const holes = holeRingsByCell.map((cell) => cell[stationIdx]!);
-      const merged = bridgeHolesIntoPolygon(outer, holes);
-      const tris = earClip2d(merged);
-      if (tris.length < 3) return;
-      const base = positionsMm.length / 3;
-      for (const pt of merged) pushPt(toWorld(frame, pt, shift));
-      for (let i = 0; i < tris.length; i += 3) {
-        const a = base + tris[i]!;
-        const b = base + tris[i + 1]!;
-        const c = base + tris[i + 2]!;
-        if (reverseWinding) indices.push(a, c, b);
-        else indices.push(a, b, c);
-      }
-    };
-    emitCap(0, true);
-    emitCap(stations.length - 1, false);
+    for (const s of [0, stations.length - 1]) {
+      const indexed = (loop: Vec2[], ids: number[]) => loop.map((p, i) => ({ ...p, id: ids[i]! }));
+      const tris = triangulateProfileLoops(indexed(outerRings[s]!, outerIdx[s]!),
+        holeRingsByCell.map((cell, c) => indexed(cell[s]!, holesIdx[c]![s]!)));
+      if (!tris) return null;
+      if (s === 0) tris.reverse();
+      for (const id of tris) indices.push(id);
+    }
   }
 
-  if (indices.length < 3) return null;
-  const volumeM3 = computeTriangleMeshVolumeM3(positionsMm, indices);
+  if (indices.length < 3 || !positionsMm.every(Number.isFinite)) return null;
+  const volumeM3 = capEnds ? closedTriangleMeshVolumeM3(positionsMm, indices) : computeTriangleMeshVolumeM3(positionsMm, indices);
+  if (volumeM3 === undefined) return null;
   return { positionsMm, indices, volumeM3 };
 }
 
@@ -451,6 +447,8 @@ export function sweepSectionAlongAlignment(
 ): SectionedSolidMesh | null {
   if (profileStations.length < 2) return null;
   const sorted = [...profileStations].sort((a, b) => a.distanceAlongMm - b.distanceAlongMm);
+  const profiles = correspondingSectionProfiles(sorted);
+  if (!profiles) return null;
   const stepMm = Math.max(250, options.stepMm ?? 2500);
   const cantMode = options.cantMode ?? "follow";
 
@@ -459,25 +457,12 @@ export function sweepSectionAlongAlignment(
     const a = sorted[i]!;
     const b = sorted[i + 1]!;
     const span = b.distanceAlongMm - a.distanceAlongMm;
-    if (span <= 1e-6) continue;
-    const outerA = orientLoop(a.outer, true);
-    const outerB = orientLoop(b.outer, true);
-    const nOuter = Math.max(outerA.length, outerB.length);
-    const rOuterA = resampleLoop(outerA, nOuter);
-    const rOuterB = resampleLoop(outerB, nOuter);
-
-    const nHoles = Math.min(a.holes?.length ?? 0, b.holes?.length ?? 0);
-    const rHolesA: Vec2[][] = [];
-    const rHolesB: Vec2[][] = [];
-    for (let h = 0; h < nHoles; h++) {
-      const ha = orientLoop(a.holes![h]!, false);
-      const hb = orientLoop(b.holes![h]!, false);
-      const nh = Math.max(ha.length, hb.length);
-      rHolesA.push(resampleLoop(ha, nh));
-      rHolesB.push(resampleLoop(hb, nh));
-    }
-
+    if (!Number.isFinite(span) || span <= 1e-6 || !Number.isFinite(stepMm)) return null;
+    const { outer: rOuterA, holes: rHolesA } = profiles[i]!;
+    const { outer: rOuterB, holes: rHolesB } = profiles[i + 1]!;
+    const nHoles = rHolesA.length;
     const subSteps = Math.max(1, Math.ceil(span / stepMm));
+    if (stations.length + subSteps > 100_000) return null;
     const startK = i === 0 ? 0 : 1;
     for (let k = startK; k <= subSteps; k++) {
       const t = k / subSteps;

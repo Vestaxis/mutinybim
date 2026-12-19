@@ -24,6 +24,8 @@ import {
   resolveGeometry,
   runLabel,
   sampleSweptDiskCenterline,
+  validSweptDiskRadii,
+  type SweptDiskPath,
   sizeHeight,
   sizeWidth,
   sweepWitnessPrisms,
@@ -276,6 +278,23 @@ function tiltedZAt(z: number, tilt: { readonly at: { readonly x: number; readonl
   return tilt ? z + tilt.rise.x * (q.x - tilt.at.x) + tilt.rise.y * (q.y - tilt.at.y) : z;
 }
 
+/** Match the drawing's whole-set radius check, then use the same clipping
+ * as straight round tracks on each sampled span of a hosted sweep. */
+function diskPieces(paths: readonly SweptDiskPath[], out: Convex[], wall?: WallBody): void {
+  if (paths.some(p => !validSweptDiskRadii(p.radiusMm, p.innerRadiusMm))) return;
+  for (const path of paths) {
+    const pts = sampleSweptDiskCenterline(path, 2);
+    const size: RunSize = { shape: "round", diameter: path.radiusMm * 2 };
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1]!, b = pts[i]!;
+      const along = sub3(b, a);
+      if (len3(along) < 1e-6) continue;
+      if (wall) runOutsideWall(a, b, size, wall, out);
+      else out.push(loftConvex(ring(a, along, size), ring(b, along, size)));
+    }
+  }
+}
+
 function classSolidConvexes(parts: readonly ClassSolidPart[]): Convex[] {
   const out: Convex[] = [];
   for (const part of parts) {
@@ -298,17 +317,7 @@ function classSolidConvexes(parts: readonly ClassSolidPart[]): Convex[] {
         }
       }
     } else if (s.form === "swept_disk") {
-      for (const path of s.paths) {
-        if (!(path.radiusMm > 0)) continue;
-        const pts = sampleSweptDiskCenterline(path, 2);
-        const size: RunSize = { shape: "round", diameter: path.radiusMm * 2 };
-        for (let i = 0; i + 1 < pts.length; i++) {
-          const a = pts[i]!;
-          const b = pts[i + 1]!;
-          const along = sub3(b, a);
-          if (len3(along) >= 1e-6) out.push(loftConvex(ring(a, along, size), ring(b, along, size)));
-        }
-      }
+      diskPieces(s.paths, out);
     } else if (s.form === "mesh" && s.convex) {
       // A mesh is tested by the convex pieces its add-on gives (a double tee's flange and each stem), never by its hull,
       // which would fill the troughs between the stems. A mesh with none gives no piece here: the record keeps its own box.
@@ -514,6 +523,8 @@ function classSolidConvexesOutsideWall(parts: readonly ClassSolidPart[], w: Wall
       prismOutsideWall(s.outline, s.z0, s.z1, w, out);
     } else if (s.form === "run") {
       runOutsideWall(s.a, s.b, s.size, w, out);
+    } else if (s.form === "swept_disk") {
+      diskPieces(s.paths, out, w);
     } else if (s.form === "prisms") {
       for (const b of s.blocks) {
         if (b.outline.length < 3) continue;
