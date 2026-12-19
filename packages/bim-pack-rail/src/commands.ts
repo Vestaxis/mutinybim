@@ -430,6 +430,12 @@ function execCreateOleWireSpan(model: ModelState, command: PackCommand): Execute
   const d = parsed.data;
   if (d.endDistanceMm <= d.startDistanceMm) refuse("invalid_value", "endDistanceMm must exceed startDistanceMm.");
   if (d.minContactHeightMm > d.maxContactHeightMm) refuse("invalid_value", "Minimum contact height exceeds maximum.");
+  // The maximum sag occurs at midspan even when no dropper is sampled there.
+  // Require clearance between the two wire surfaces, not just their axes.
+  const radiiMm = (d.contactWireDiameterMm + d.catenaryWireDiameterMm) / 2;
+  if (d.systemHeightMm - d.catenarySagMm <= radiiMm) {
+    refuse("invalid_value", "Catenary sag must leave clearance above the contact wire at midspan.");
+  }
 
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);

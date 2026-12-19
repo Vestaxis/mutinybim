@@ -621,6 +621,19 @@ describe("Rail geometry, quantities and placement", () => {
     });
   });
 
+  it.each([9000, 10000])("rejects touching or crossed wires even between droppers at spacing %i", dropperSpacingMm => {
+    withPackSet(packs, () => {
+      const span = { ...wireCommand, endDistanceMm: 50000, mastSpacingMm: 50000, systemHeightMm: 600, dropperSpacingMm };
+      // Default wire radii are 7 and 6 mm. Check touching, zero and inverted droppers.
+      for (const catenarySagMm of [587, 600, 800]) {
+        expect(() => exec(line(), { ...span, catenarySagMm })).toThrow(/clearance above the contact wire/);
+      }
+      const clear = exec(line(), { ...span, catenarySagMm: 586 });
+      expect(buildRailSummary(importWires(file(clear)).elements).oleWireSpanCount).toBe(1);
+      expect(() => exec(line(), { ...span, catenarySagMm: 586, contactWireDiameterMm: 18 })).toThrow(/clearance/);
+    });
+  });
+
   it("keeps a wire linked when its stated contact settings are incomplete or inconsistent", () => {
     withPackSet(packs, () => {
       expect(() => exec(line(), { ...wireCommand, minContactHeightMm: 6200 })).toThrow(/Minimum contact height/);
