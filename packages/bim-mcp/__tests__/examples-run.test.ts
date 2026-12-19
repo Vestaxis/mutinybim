@@ -898,6 +898,19 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(label).toBe("Ducts through wall openings: 2 penetration(s), 1 hard clash(es)");
   }, 120_000);
 
+  it("window-trim-on-wall-face: wall-face trim is in the building and clear of its wall; a kit too wide for its window still clashes", async () => {
+    const { report, label } = await run("window-trim-on-wall-face");
+    const parts = report?.find((r) => r.label === "Parts")?.value as { surround: string; kit: string; tooWide: string; bench: string };
+    const found = report?.find((r) => r.label === "Findings")?.value as { rule: string; elements: string[]; message: string }[];
+    const of = (id: string) => found.filter((f) => f.elements.includes(id)).map((f) => f.rule);
+    expect(of(parts.surround)).toEqual([]);
+    expect(of(parts.kit)).toEqual([]);
+    expect(of(parts.tooWide)).toEqual(["clash-hard"]);
+    expect(found.find((f) => f.rule === "clash-hard")?.message).toMatch(/^IK-2 passes .* into wall .*: window W-2 is too small for it/);
+    expect(of(parts.bench)).toEqual(["outside-building"]);
+    expect(label).toBe("Window trim on a facade's outside face: 2 finding(s)");
+  }, 120_000);
+
   it("pipe-iso-in-context fits its 3D view to the branch and leaves the other pipes out (#1279)", async () => {
     const { model, report } = await run("pipe-iso-in-context");
     const { view, fitted, leftOut } = report?.[0]?.value as { view: string; fitted: string[]; leftOut: string[] };

@@ -1007,6 +1007,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["exhaust fan", "roof curb", "curb", "shaft", "shaft opening", "slab opening", "slab hole", "hole", "host", "onSlab", "floating-equipment", "placement", "has nothing under it", "roof hatch"],
   },
   {
+    name: "window-trim-on-wall-face",
+    title: "Window trim on a facade's outside face",
+    builds: "A stone surround standing proud of a facade's outside face round a window, and an install kit (sill pan, sealant joint, frame anchors) seated in its rough opening, both mounted with `equipment.place` and `onWall`. The coordination check finds neither outside the building nor a clash: a part on a wall face is held up by that wall, and a window cuts its opening through the wall for a part mounted on it. A kit 100 mm too wide for its window is still a hard clash that says the window is too small, and a bench in mid-air outside is still outside the building.",
+    topics: ["window trim", "opening accessory", "opening_accessory", "window surround", "stone surround", "facade trim", "sill pan", "window install", "frame anchors", "sealant joint", "rough opening", "wall face", "onWall", "outside-building", "clash-hard", "LOD 400", "placement"],
+  },
+  {
     name: "open-face-check",
     title: "Check an opening against folded sheet faces",
     builds: "Tests a 20 mm box in the empty corner of two supplied faces, touching one face, and crossing it. Reports triangle indices and points without adding model elements.",
