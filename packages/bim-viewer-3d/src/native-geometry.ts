@@ -1951,6 +1951,8 @@ interface ModelSolidsSnapshot {
 
 let lastModelSolids: ModelSolidsSnapshot | null = null;
 
+// A room or space can change which side of a wall faces outside. Like slab
+// edits, those edits invalidate the footprint index and dependent walls.
 const LOCAL_ONLY_KINDS = new Set<string>([
   "duct_segment",
   "elbow",
@@ -1968,8 +1970,6 @@ const LOCAL_ONLY_KINDS = new Set<string>([
   "dimension",
   "viewport",
   "drawing_item",
-  "room",
-  "space",
   "zone",
   "grid",
   "view",
@@ -2102,7 +2102,8 @@ function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: Re
         if (id in elements) dirtyIds.add(id);
       }
 
-      const nextById = new Map(snap.byId);
+      // A new elements container with identical records needs no Map copy.
+      const nextById = dirtyIds.size || removedIds.length ? new Map(snap.byId) : snap.byId;
       for (const id of removedIds) nextById.delete(id);
       for (const id of dirtyIds) {
         const el = elements[id];
