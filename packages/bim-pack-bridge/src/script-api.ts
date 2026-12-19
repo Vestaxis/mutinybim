@@ -21,7 +21,7 @@ export const bridgeKit = {
     readonly stationEquations?: readonly StationEquation[];
     readonly meta?: BridgeAssetMetadata;
   }): Command {
-    return { type: BRIDGE_COMMAND.createAlignment, ...input } as unknown as Command;
+    return { ...input, type: BRIDGE_COMMAND.createAlignment } as unknown as Command;
   },
 
   createDeckSegment(input: {
@@ -36,7 +36,7 @@ export const bridgeKit = {
     readonly groundReferenceElevationMm?: number;
     readonly meta?: BridgeAssetMetadata;
   }): Command {
-    return { type: BRIDGE_COMMAND.createDeckSegment, ...input } as unknown as Command;
+    return { ...input, type: BRIDGE_COMMAND.createDeckSegment } as unknown as Command;
   },
 
   createCompositeGirder(input: {
@@ -60,7 +60,7 @@ export const bridgeKit = {
     readonly maxSoffitDeviationMm?: number;
     readonly meta?: BridgeAssetMetadata;
   }): Command {
-    return { type: BRIDGE_COMMAND.createCompositeGirder, ...input } as unknown as Command;
+    return { ...input, type: BRIDGE_COMMAND.createCompositeGirder } as unknown as Command;
   },
 
   placeSubstructure(input: {
@@ -75,7 +75,7 @@ export const bridgeKit = {
     readonly concreteGrade?: string;
     readonly meta?: BridgeAssetMetadata;
   }): Command {
-    return { type: BRIDGE_COMMAND.placeSubstructure, ...input } as unknown as Command;
+    return { ...input, type: BRIDGE_COMMAND.placeSubstructure } as unknown as Command;
   },
 
   placePile(input: {
@@ -97,7 +97,7 @@ export const bridgeKit = {
     readonly concreteGrade?: string;
     readonly meta?: BridgeAssetMetadata;
   }): Command {
-    return { type: BRIDGE_COMMAND.placePile, ...input } as unknown as Command;
+    return { ...input, type: BRIDGE_COMMAND.placePile } as unknown as Command;
   },
 
   updatePileAsBuilt(input: {
@@ -106,7 +106,7 @@ export const bridgeKit = {
     readonly cutOffElevationMm?: number;
     readonly asBuiltEccentricityMm?: number;
   }): Command {
-    return { type: BRIDGE_COMMAND.updatePileAsBuilt, ...input } as unknown as Command;
+    return { ...input, type: BRIDGE_COMMAND.updatePileAsBuilt } as unknown as Command;
   },
 
   placeBearing(input: {
@@ -127,7 +127,7 @@ export const bridgeKit = {
     readonly pierId?: string;
     readonly meta?: BridgeAssetMetadata;
   }): Command {
-    return { type: BRIDGE_COMMAND.placeBearing, ...input } as unknown as Command;
+    return { ...input, type: BRIDGE_COMMAND.placeBearing } as unknown as Command;
   },
 
   updateBearing(input: {
@@ -136,7 +136,7 @@ export const bridgeKit = {
     readonly presetOffsetMm?: number;
     readonly dof?: BridgeBearingDof;
   }): Command {
-    return { type: BRIDGE_COMMAND.updateBearing, ...input } as unknown as Command;
+    return { ...input, type: BRIDGE_COMMAND.updateBearing } as unknown as Command;
   },
 
   placeTendon(input: {
@@ -153,6 +153,6 @@ export const bridgeKit = {
     readonly hostId?: string;
     readonly meta?: BridgeAssetMetadata;
   }): Command {
-    return { type: BRIDGE_COMMAND.placeTendon, ...input } as unknown as Command;
+    return { ...input, type: BRIDGE_COMMAND.placeTendon } as unknown as Command;
   },
 };

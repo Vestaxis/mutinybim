@@ -952,7 +952,9 @@ function makeAccessoryImportRule(classId: string, category: BridgeAccessorySpec[
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
       const mesh = mergeImportMeshes(product.geometry.meshes);
-      if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
+      if (!mesh || !isMeshOnlyBody(product)) {
+        return { ok: false, reason: "the accessory mesh does not describe the complete body" };
+      }
       const inferredCategory: BridgeAccessorySpec["category"] =
         product.entity === "IfcMechanicalFastener"
           ? "fastener"

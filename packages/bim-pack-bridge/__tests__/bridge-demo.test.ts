@@ -2,7 +2,7 @@
 import { importIfc, readStep } from "@permitzip/bim-ifc";
 import { BRIDGE_DEMO_SCENARIOS, bridgeDemoText, runBridgeDemo } from "../examples/viaduct-demo";
 import { PackSet, withPackSet } from "@permitzip/bim-pack";
-import { BRIDGE_LINT, BRIDGE_PACK, buildBridgeSummary } from "../src";
+import { bridgeKit, bridgeShowcaseCommands, BRIDGE_COMMAND, BRIDGE_LINT, BRIDGE_PACK, buildBridgeSummary } from "../src";
 
 describe("curved viaduct CLI demo", () => {
   const report = runBridgeDemo();
@@ -67,4 +67,17 @@ describe("curved viaduct CLI demo", () => {
     const text = bridgeDemoText(report);
     expect(text).toContain(`${report.steps.length} of ${report.steps.length} viaduct defects were each caught by their exact bridge check.`);
   });
+});
+
+it("dispatches every bridge helper through its own registered command even on reused inputs", () => {
+  const commands = [...bridgeShowcaseCommands({ levelId: "L1", includeCheckScenarios: false }), ...BRIDGE_DEMO_SCENARIOS.flatMap(s => s.change)];
+  for (const [key, build] of Object.entries(bridgeKit)) {
+    const type = BRIDGE_COMMAND[key as keyof typeof BRIDGE_COMMAND];
+    const raw = commands.find(c => c.type === type);
+    expect(raw).toBeDefined();
+    const reused = { ...raw, type: "stale.type" };
+    expect(build(reused as never)).toEqual(raw);
+    expect(reused.type).toBe("stale.type");
+  }
+  expect(Object.keys(bridgeKit).sort()).toEqual(Object.keys(BRIDGE_COMMAND).sort());
 });
