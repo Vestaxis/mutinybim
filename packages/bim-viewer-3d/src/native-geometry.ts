@@ -221,21 +221,8 @@ const PART_GROUP: Readonly<Record<PartCategory, RenderGroup>> = {
  */
 export function partSolids(part: PartInstance, type: PartTypeElement, levelElevationMm: number): Solid[] {
   const group = PART_GROUP[type.definition.category];
-  // Check Schema-1/Schema-2 feature material names so scripted parts inherit real materials automatically.
-  let featureMaterialId: string | undefined;
-  const defModel = type.definition.model;
-  if (defModel && "features" in defModel && Array.isArray(defModel.features)) {
-    for (const f of defModel.features) {
-      if (f && typeof f === "object" && "material" in f && typeof f.material === "string") {
-        const resolved = materialOf(f.material);
-        if (resolved) {
-          featureMaterialId = resolved.id;
-          break;
-        }
-      }
-    }
-  }
-  const base = { elementId: part.id, version: part.version, group, ...(featureMaterialId ? { materialId: featureMaterialId } : {}) };
+  // Keep unnamed pieces unpainted so elementSolids can apply the type's finish.
+  const base = { elementId: part.id, version: part.version, group };
   // Until the geometry engine has loaded, a modeled part draws as its features' bounding boxes (below); the session says so and redraws once it is ready.
   const out =
     type.definition.model && partGeometryReady()
@@ -1951,6 +1938,8 @@ interface ModelSolidsSnapshot {
 
 let lastModelSolids: ModelSolidsSnapshot | null = null;
 
+// A room or space can change which side of a wall faces outside. Like slab
+// edits, those edits invalidate the footprint index and dependent walls.
 const LOCAL_ONLY_KINDS = new Set<string>([
   "duct_segment",
   "elbow",
@@ -1968,8 +1957,6 @@ const LOCAL_ONLY_KINDS = new Set<string>([
   "dimension",
   "viewport",
   "drawing_item",
-  "room",
-  "space",
   "zone",
   "grid",
   "view",
@@ -2102,7 +2089,8 @@ function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: Re
         if (id in elements) dirtyIds.add(id);
       }
 
-      const nextById = new Map(snap.byId);
+      // A new elements container with identical records needs no Map copy.
+      const nextById = dirtyIds.size || removedIds.length ? new Map(snap.byId) : snap.byId;
       for (const id of removedIds) nextById.delete(id);
       for (const id of dirtyIds) {
         const el = elements[id];

@@ -1,6 +1,7 @@
 import { performance } from "node:perf_hooks";
 import * as THREE from "three";
 import {
+  asElementId,
   BUILTIN_LIBRARY_VERSION,
   DEFAULT_SETTINGS,
   MATERIAL_EXTERIOR_ID_KEY,
@@ -195,30 +196,64 @@ describe("Realistic rendering & Game Walk performance / GPU safety gates", () =>
     }
   });
 
+  it.each(["room", "space"] as const)("refreshes both wall finishes when a %s moves across it or is removed", kind => {
+    withPackSet(PackSet.create([PERF_MATERIAL_PACK]), () => {
+      const base = buildMultiFaceCampusModel(1, 1);
+      const { "room-0": room, ...other } = base.elements;
+      if (room?.kind !== "room") throw new Error("expected campus room");
+      const surface = (shift: number) => {
+        const outline = room.outline.map(p => ({ ...p, y: p.y + shift }));
+        const footprint: BimElement = kind === "room" ? { ...room, outline } : {
+          id: room.id, kind: "space", version: 1, authoredRev: {}, number: "1", name: "Test",
+          levelId: asElementId("L1"), bounds: { kind: "outline", outline }, origin: { kind: "drawn" },
+        };
+        return { ...base, elements: { ...other, [room.id]: footprint } };
+      };
+      const faces = (m: ModelState) => modelSolids(m).filter(s => s.group === "wall")
+        .sort((a, b) => a.center[2] - b.center[2]).map(s => s.materialId);
+      const initial = faces(surface(0));
+      expect(initial).toEqual(["perf.plaster", "perf.cedar"]);
+      expect(faces(surface(-9000))).toEqual(["perf.cedar", "perf.plaster"]);
+      expect(faces({ ...base, elements: other })).toEqual(initial);
+    });
+  });
+
   it("extracts multi-face walls in O(N + W) linear time (no O(W * N) room/space scan blowup)", () => {
     withPackSet(PackSet.create([PERF_MATERIAL_PACK]), () => {
-      const small = buildMultiFaceCampusModel(600, 200);
-      const large = buildMultiFaceCampusModel(2400, 400);
-
-      // Warm up JIT
-      modelSolids(small);
-      modelSolids(large);
-
-      const measureMedian = (m: ModelState): { solids: ReturnType<typeof modelSolids>; ms: number } => {
+      // A shallow elements copy reuses all solids in the incremental cache.
+      // Warm each size, then build fresh records outside the timed interval.
+      const sampler = (walls: number, rooms: number, repeats: number) => {
+        let solids = modelSolids(buildMultiFaceCampusModel(walls, rooms));
         const samples: number[] = [];
-        let last = modelSolids(m);
-        for (let i = 0; i < 3; i++) {
-          const fresh: ModelState = { ...m, elements: { ...m.elements } };
-          const t0 = performance.now();
-          last = modelSolids(fresh);
-          samples.push(performance.now() - t0);
-        }
-        samples.sort((a, b) => a - b);
-        return { solids: last, ms: samples[1]! };
+        return {
+          measure() {
+            let elapsed = 0;
+            for (let i = 0; i < repeats; i++) {
+              const fresh = buildMultiFaceCampusModel(walls, rooms);
+              const t0 = performance.now();
+              const next = modelSolids(fresh);
+              elapsed += performance.now() - t0;
+              expect(next[0]).not.toBe(solids[0]);
+              solids = next;
+            }
+            samples.push(elapsed / repeats);
+          },
+          median() {
+            samples.sort((a, b) => a - b);
+            return { solids, ms: samples[Math.floor(samples.length / 2)]! };
+          },
+        };
       };
 
-      const smallRes = measureMedian(small);
-      const largeRes = measureMedian(large);
+      // Interleave equal wall counts to limit the effect of runner load.
+      const small = sampler(600, 200, 4);
+      const large = sampler(2400, 400, 1);
+      for (let i = 0; i < 5; i++) {
+        small.measure();
+        large.measure();
+      }
+      const smallRes = small.median();
+      const largeRes = large.median();
 
       // Each multi-face wall emits 2 split solids (exterior + interior)
       expect(smallRes.solids.filter((s) => s.group === "wall").length).toBe(1200);
