@@ -166,6 +166,10 @@ export interface ShapeReading {
   facesWhy?: string;
 }
 
+function emptyShape(): ShapeReading {
+  return { extrusions: [], sweptDisks: [], points: [], unread: null };
+}
+
 export function numberList(token: StepToken | undefined, dimensions: 2 | 3): token is { readonly kind: "list"; readonly items: readonly Extract<StepToken, { kind: "number" }>[] } {
   return token?.kind === "list" && token.items.length === dimensions && token.items.every((v) => v.kind === "number" && Number.isFinite(v.value));
 }
@@ -585,7 +589,7 @@ export class GeometryReader {
 
   /** Read a product's (or a type's) representation items under `frame`. */
   readShape(representation: StepToken | undefined, frame: Frame, opts: ReadShapeOptions = {}): ShapeReading {
-    const out: ShapeReading = { extrusions: [], sweptDisks: [], points: [], unread: null };
+    const out = emptyShape();
     const shape = this.entity(representation);
     if (!shape) return out;
     const reps = shape.args[2]?.kind === "list" ? shape.args[2].items : [];
@@ -676,6 +680,18 @@ export class GeometryReader {
       }
     }
     if (out.incompleteDisks) out.sweptDisks.length = 0;
+  }
+
+  /** One item of a body read on its own, as `readRepresentation` reads each (a piece of several, `pieceEvidence`). */
+  readItem(item: StepToken, frame: Frame): ShapeReading {
+    const out = emptyShape();
+    try {
+      this.item(item, frame, out, 0, {});
+    } catch {
+      this.incompleteBody(out, UNREADABLE_ITEM);
+    }
+    if (out.incompleteDisks) out.sweptDisks.length = 0;
+    return out;
   }
 
   /** Representations to read: the Body ones (else Box, else every one). */
@@ -846,7 +862,7 @@ export class GeometryReader {
       }
       case "IFCBOOLEANCLIPPINGRESULT":
       case "IFCBOOLEANRESULT": {
-        const first: ShapeReading = { extrusions: [], sweptDisks: [], points: [], unread: null };
+        const first = emptyShape();
         this.item(e.args[1] ?? { kind: "null" }, frame, first, depth + 1, opts, uniformDiskMap);
         // Revit often writes a cut whose plane lies on the wall's face: it removes nothing, so the wall reads as uncut.
         const cuts = !this.removesNothing(e, frame, first);
