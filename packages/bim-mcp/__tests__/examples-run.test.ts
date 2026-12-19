@@ -227,6 +227,23 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(read.model).toEqual(model);
   }, 120_000);
 
+  it("footing-clash previews strict Showcase trials separately from existing clashes", async () => {
+    const model = freshShowcase("strict-footing");
+    const strict = { ...model, settings: { ...model.settings, strictProvenance: true } };
+    const result = await runScriptThroughCoreTools(strict, KIT_EXAMPLE_SOURCES["footing-clash"]!, {
+      repoRoot: REPO_ROOT, apply: false,
+    });
+    expect(result.preview).toMatchObject({ status: "previewed", self_clashes: { total: 1 } });
+    expect(result.preview?.report).toContainEqual({
+      label: "S-101 F2B | trial pipe clashes", value: [expect.arrayContaining(["ftg-2b", "test-inside-s1"])],
+    });
+    expect(result.preview?.report).toContainEqual({
+      label: "S-101 F2B | existing clashes", value: expect.arrayContaining([expect.arrayContaining(["ftg-2b", "san-ks1-s3"])]),
+    });
+    expect(result.applied).toBeNull();
+    expect(result.model).toEqual(strict);
+  }, 120_000);
+
   it("concrete-foundation-design reads F2B in canonical units even when schedules show metric values", async () => {
     const model = freshShowcase("metric-footing");
     const metric = { ...model, settings: { ...model.settings, unitSystem: "metric" as const } };
@@ -1451,18 +1468,30 @@ export default defineScript({ kind: "layout", reads: { levels: true }, parameter
     expect(r.report?.find((x) => x.label === "clashes")?.value).toEqual([]);
   }, 120_000);
 
-  it("hvac-zone-map: the ducted split goes to the zone of its diffusers, the VPAK to its own room, and the roof takes a roof type", async () => {
+  it("hvac-zone-map: the ducted split is one air loop with a terminal per room, the PTAC and the VPAK follow their stated heating, and the roof takes a roof type", async () => {
     const r = await run("hvac-zone-map");
-    const rows = r.report?.find((x) => x.label === "HVAC units by zone")?.value as { unit: string; zones: string[]; by: string; unmapped?: string }[];
-    const spaceOf = (number: string) => ofKind(r.model, "space").find((sp) => field<string>(sp, "number") === number)?.id ?? "";
-    expect(rows).toEqual([
-      expect.objectContaining({ unit: "AHU-1", zones: [expect.stringMatching(new RegExp(`_${spaceOf("101")}$`))], by: "served" }),
-      expect.objectContaining({ unit: "VPAK-1", zones: [expect.stringMatching(new RegExp(`_${spaceOf("102")}$`))], by: "location" }),
-    ]);
-    expect(rows.some((row) => row.unmapped)).toBe(false);
-    // AHU-1 hangs on the bedroom side: its zone comes from what it serves, not where it is.
+    type Row = { unit: string; object: string; zones: string[]; controlZone?: string; controlZoneBasis?: string; heating?: string; capacity?: string; airflow?: string; efficiency?: string; terminals?: string[] };
+    const rows = r.report?.find((x) => x.label === "HVAC units in the energy model")?.value as Row[];
+    const zoneOf = (number: string) => expect.stringMatching(new RegExp(`_${ofKind(r.model, "space").find((sp) => field<string>(sp, "number") === number)?.id ?? "none"}$`));
+    const byUnit = Object.fromEntries(rows.map((row) => [row.unit, row]));
+    expect(Object.keys(byUnit).sort()).toEqual(["AHU-1", "PTAC-1", "VPAK-1"]);
+    // AHU-1: one unitary system for Living and Bedroom, controlled from the larger room, hard-sized from its ratings.
+    expect(byUnit["AHU-1"]).toMatchObject({
+      object: "AirLoopHVAC:UnitarySystem",
+      zones: [zoneOf("101"), zoneOf("102")],
+      controlZone: zoneOf("101"),
+      controlZoneBasis: "largest_floor_area",
+      heating: "heat_pump",
+      capacity: "product_data",
+      airflow: "product_data",
+      efficiency: "product_data",
+    });
+    expect(byUnit["AHU-1"]?.terminals).toEqual([expect.stringMatching(/: 600 cfm, the supply diffusers/), expect.stringMatching(/: 200 cfm, the supply diffusers/)]);
+    expect(byUnit["PTAC-1"]).toMatchObject({ object: "ZoneHVAC:PackagedTerminalAirConditioner", zones: [zoneOf("103")], heating: "electric_resistance", capacity: "product_data" });
+    expect(byUnit["VPAK-1"]).toMatchObject({ object: "ZoneHVAC:PackagedTerminalHeatPump", zones: [zoneOf("104")], heating: "heat_pump", capacity: "product_data" });
+    // AHU-1 hangs on the bedroom side: its zones come from what it serves, not where it is.
     const ahu = ofKind(r.model, "part").find((p) => field<string>(p, "mark") === "AHU-1");
-    expect(field<{ x: number }>(ahu, "position")!.x).toBeGreaterThan((1800 + 16) * 304.8);
+    expect(field<{ x: number }>(ahu, "position")!.x).toBeGreaterThan((1800 + 18) * 304.8);
     const roofType = r.model.elements["example.roof.white-membrane"];
     expect(field<string[]>(roofType, "forKinds")).toEqual(["architecture.roof"]);
     expect(field<string>(ofKind(r.model, "architecture.roof")[0], "typeId")).toBe("example.roof.white-membrane");

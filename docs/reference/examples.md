@@ -1072,6 +1072,35 @@ export default defineScript({
 });
 ```
 
+## Read IFC revisions on Main
+
+Reports every hosted IFC revision for a read-only clash report, sheet proof or sheet PDF on an open direct proposal. Refresh on Main after any replacement or placement change.
+
+Run it: `npm run example -- branch-ifc-revisions`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/branch-ifc-revisions.ts`](../../packages/bim-script/examples/branch-ifc-revisions.ts).
+
+```ts
+import { defineScript } from "@permitzip/bim-script";
+
+// Run on Main. Use the complete reported array as reads.linkedRevisions
+// in a separate report on an open direct proposal. Never use model_reference IDs.
+// On that copy, use reads.all and the full pin array, then call
+// documents.renderSheet(ctx, "M-101") or
+// documents.exportModel(ctx, { format: "pdf", scope: { sheet: "M-101" } }).
+export default defineScript({
+  kind: "report",
+  reads: { linked: true },
+  parameters: {},
+  run(ctx) {
+    const linked = ctx.model.linkedModels().filter(m => m.source === "host");
+    if (!linked.length || linked.some(m => !m.revision || !/^[a-f0-9]{64}$/.test(m.revision))) {
+      ctx.report("IFC", "No complete hosted revision set. Branch linked checks are unverified.");
+      return;
+    }
+    ctx.report("linkedRevisions", linked.map(m => m.revision));
+  },
+});
+```
+
 ## Linked wall receptacle
 
 Locks a duplex to the nearest linked finish face on the first level and reports its IFC GlobalId and station.
@@ -1988,6 +2017,51 @@ export default defineScript({
     ctx.report("Deck railings", { fence: railing(fence), guard: railing(guard), deckNetSf: Math.round(units.in_(area.netArea, "ft2") * 100) / 100 });
     ctx.note({ publicNote: "A closed railing round a deck and round a light well in it." });
     ctx.label("Closed railings: round a deck and round its light well");
+  },
+});
+```
+
+## Check a pipe through a footing
+
+Preview one water pipe through S-101 pad F2B and one below it. Only the first pipe should clash. Discard the trial pipes.
+
+Run it: `npm run example -- footing-clash --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/footing-clash.ts`](../../packages/bim-script/examples/footing-clash.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** Check a pipe through a footing. Preview on Showcase S-101 only, then discard the trial pipes. */
+import { checks, defineScript, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout", reads: { all: true }, parameters: {},
+  run(ctx) {
+    // At S-101 grid 2/B, F2B is 6 ft square from 8 to 28 in below Level 1.
+    const pad = ctx.model.find("ftg-2b");
+    if (pad?.kind !== "component") {
+      ctx.report("Open Showcase", "Use S-101 footing F2B to try this check.");
+      return;
+    }
+    ctx.note({ publicNote: "Compare two trial pipes against footing F2B on S-101." });
+    // Stay one foot off the grid line to clear the existing kitchen drain.
+    const trials = new Set<string>();
+    const { ft } = units;
+    for (const [id, inches] of [["test-inside", -18], ["test-below", -36]] as const) {
+      const trial = routes.along(ctx, {
+        id, level: "L1", domain: "pipe", size: routes.pipe(units.in(2), "copper"), height: units.in(inches),
+        system: { id: "test-water", kind: "domestic_cold_water", name: "Trial water" },
+        points: [{ x: ft(14), y: ft(14) }, { x: ft(22), y: ft(14) }],
+      });
+      trials.add(trial.segment(1));
+    }
+    const report = checks.clashReport(ctx, { types: ["hard"], scope: "all", ids: [pad.id], involving: true, includeLinked: false });
+    const hits = report.findings?.map(f => f.elementIds) ?? [];
+    const isTrial = (ids: readonly string[]) => ids.some(id => trials.has(id));
+    ctx.report("S-101 F2B | trial pipe clashes", hits.filter(isTrial));
+    ctx.report("S-101 F2B | existing clashes", hits.filter(ids => !isTrial(ids)));
+    if (report.warning || report.turned_off?.length || report.not_checked?.length) {
+      ctx.report("Check limitations", { warning: report.warning, disabled: report.turned_off, skipped: report.not_checked });
+    }
+    ctx.label("Discard this preview after checking the trial pipes against F2B");
   },
 });
 ```
@@ -6702,6 +6776,61 @@ export default defineScript({
 });
 ```
 
+## Review a hosted model pull request
+
+List visible requests, inspect checks and discussion, or preview a comment, reply, finding or request for human review. The host records the assistant alongside the account holder after confirmation.
+
+Run it: `npm run example -- model-pull-requests`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/model-pull-requests.ts`](../../packages/bim-script/examples/model-pull-requests.ts).
+
+```ts
+/**
+ * Inspect model pull requests on a hosted model. The first run lists visible
+ * requests. Replace true in reads with one returned id (in quotes) to open
+ * its discussion with the discussion step. Choose one optional publication step after reading it.
+ * A person confirms the exact post in MutinyBIM. No step approves a review,
+ * changes the reviewers, edits the model or merges a branch.
+ */
+import { pullRequests, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { pullRequests: true },
+  parameters: {
+    step: {
+      type: "choice", label: "Step", default: "inspect",
+      choices: [
+        { value: "inspect", label: "List requests" },
+        { value: "discussion", label: "Open one discussion" },
+        { value: "comment", label: "Comment" },
+        { value: "reply", label: "Reply to an open thread" },
+        { value: "finding", label: "Record a finding on the reviewed revision" },
+        { value: "request", label: "Ask for a human review" },
+      ],
+    },
+    text: { type: "text", label: "Message", default: "", maxLength: 400 },
+    thread: { type: "text", label: "Thread id for a reply", default: "", maxLength: 64 },
+  },
+  run(ctx, { step, text, thread }) {
+    if (step === "inspect") {
+      const rows = pullRequests.list(ctx);
+      ctx.report("Model pull requests", rows === null ? "This host has no model review service." :
+        rows.map(p => ({ id: p.id, number: p.number, title: p.title, status: p.status, version: p.version, blockers: p.blockers })));
+      return;
+    }
+    const pull = pullRequests.get(ctx);
+    if (step === "discussion") {
+      ctx.report("Review", pull ? { title: pull.title, version: pull.version, checks: pull.checks, threads: pull.threads.slice(-5) } : "No model review service.");
+      return;
+    }
+    if (!pull?.canComment || !text.trim()) throw new Error("Open a writable review and supply a message.");
+    if (step === "comment") pullRequests.comment(ctx, { body: text });
+    if (step === "reply") pullRequests.reply(ctx, { threadId: thread, body: text });
+    if (step === "finding") pullRequests.finding(ctx, { body: text, anchor: { kind: "revision", id: String(pull.branchHead), revision: pull.branchHead } });
+    if (step === "request") pullRequests.requestReview(ctx, { body: text });
+  },
+});
+```
+
 ## Automated checks on a merge proposal
 
 Reports the branches proposed into Main (each branch's `proposal` on branches.list) with the automated checks the host ran when it was proposed (clashes around the changed elements, validation issues naming them, Print Proof on the sheets it changed): counts by severity and the top findings. Step "propose" proposes the current branch. Checks inform the review and never block the merge.
@@ -11276,7 +11405,7 @@ Run it: `npm run example -- thermal-design-day-receipt`, or paste it to an assis
  *
  * Run: npm run example -- thermal-design-day-receipt
  */
-import { building, defineScript, mechanical, units } from "@permitzip/bim-script";
+import { building, defineScript, mechanical, thermal, units } from "@permitzip/bim-script";
 
 const ft = units.ft;
 const xy = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
@@ -11309,39 +11438,53 @@ export default defineScript({
       throw new Error("Synthetic solver basis did not retain the authored zone, source or unit.");
     }
     ctx.report("EnergyPlus design-day basis (no dispatch)", review);
+    // Preview a zero-infiltration sensitivity before passing the same option to thermal.runEnergyPlus.
+    const sealed = thermal.compileEpJson(ctx, { infiltrationAch: 0 });
+    if (!sealed.summary.valid || sealed.epJson?.["ZoneInfiltration:DesignFlowRate"]) {
+      throw new Error("The zero ACH trial did not compile as a sealed envelope.");
+    }
+    ctx.report("Zero ACH trial", { digest: sealed.summary.digest, zones: sealed.summary.counts.zones });
   },
 });
 ```
 
-## HVAC zones in epJSON
+## HVAC systems in epJSON
 
-One apartment, two HVAC options side by side: a ducted split air handler ducted to its living-room diffusers from a closet on the bedroom side, and a VPAK in the bedroom, under a roof drawn with its own roof type. Compiles epJSON with hvacMode auto and checks each unit is in the zone it serves and none is unmapped.
+One apartment with a ducted split heat pump air handler serving two rooms, a PTAC with electric heat and a heat-pump VPAK, each type carrying its ratings (PartBuilder.hvacRatings). Compiles epJSON with hvacMode auto and checks the split is one AirLoopHVAC with one UnitarySystem and a terminal per room, the PTAC is a PackagedTerminalAirConditioner and the VPAK a PackagedTerminalHeatPump, and reports each unit's control zone and what is hard-sized from product data or autosized.
 
 Run it: `npm run example -- hvac-zone-map`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/hvac-zone-map.ts`](../../packages/bim-script/examples/hvac-zone-map.ts).
 
 ```ts
 // SPDX-License-Identifier: Apache-2.0
 /**
- * HVAC zones in the energy model: one apartment, two HVAC options in rooms
- * side by side, checked in the epJSON the energy export compiles.
+ * HVAC in the energy model: one apartment, three kinds of unit, each compiled
+ * into the EnergyPlus object a mechanical engineer would pick for it.
  *
- * - Living (101) is served by AHU-1, a ducted split air handler. It hangs in
- *   a closet on the bedroom side of the partition; its supply duct runs over
- *   the partition to two ceiling diffusers in the living room.
- * - Bedroom (102) has VPAK-1, a vertical packaged unit in a closet in the
- *   room it conditions.
+ * - AHU-1, a ducted split heat pump air handler, hangs in a closet on the
+ *   bedroom side. Its supply duct runs over the partitions to two diffusers in
+ *   Living (101) and one in Bedroom (102). It becomes ONE `AirLoopHVAC` with
+ *   one `AirLoopHVAC:UnitarySystem` (supply fan, DX cooling coil, DX heat pump
+ *   heating coil, electric supplemental heat) and a constant-volume terminal in
+ *   each room: one unit, sized once.
+ * - PTAC-1 in Studio (103) has electric resistance heat:
+ *   `ZoneHVAC:PackagedTerminalAirConditioner` with an electric heating coil.
+ * - VPAK-1 in Office (104) is a heat pump: `ZoneHVAC:PackagedTerminalHeatPump`.
  *
- * `thermal.compileEpJson(ctx, { hvacMode: "auto" })` puts each unit in the
- * zone it serves: AHU-1 in 101 by its diffusers, not 102 where it hangs;
- * VPAK-1 in 102, the room it sits in, because nothing else links it. Its
- * `summary.hvacTopology.equipment` lists every unit with its zones and how
- * they were found; a unit it can't map is listed with why (`unmapped`), and
- * named in `warnings`, never left out.
+ * `part.hvacRatings({ heating, coolingBtuh, airflowCfm, seer2, ... })` puts
+ * each unit's product data on its type. The export hard-sizes what the ratings
+ * state and autosizes the rest; each row of `summary.hvacTopology.equipment`
+ * says which, with the unit's system object, zones and control zone. A unit
+ * with no stated heating is left out and reported (`unmapped: heating type
+ * unknown`), never guessed.
+ *
+ * AHU-1's control zone: no thermostat or design loads here, so the zone with
+ * the largest floor area (Living). The row says so.
  *
  * The roof takes a type of its own: `create_element_type` with
  * `forKinds: ["architecture.roof"]`, then `building.roof(..., { typeId })`.
  *
- * Sizes, airflows and the roof's R-value are placeholders for a layout.
+ * The ratings are illustrative, not a selection: use the submitted
+ * equipment's AHRI certificate.
  *
  * Run it: `npm run example -- hvac-zone-map`.
  */
@@ -11351,21 +11494,23 @@ const ft = units.ft;
 const inch = units.in;
 // An isolated area, away from the building and other Showcase demos.
 const at = (x: number, y: number) => ({ x: ft(1800 + x), y: ft(1400 + y) });
-const outline = [at(0, 0), at(32, 0), at(32, 20), at(0, 20)];
+const outline = [at(0, 0), at(48, 0), at(48, 20), at(0, 20)];
 
 export default defineScript({
   kind: "layout",
-  notes: { publicNote: "Compile one apartment's two HVAC options to epJSON and check each unit lands in the zone it serves." },
+  notes: { publicNote: "Compile one apartment's ducted split, PTAC and VPAK to epJSON: one air loop for the split, the right packaged terminal object for each unit." },
   reads: { levels: true, kinds: ["wall", "space", "zone", "part", "part_type", "mep_system", "run_segment", "run_fitting", "service_link", "element_type", "architecture.roof"] },
   parameters: {},
   run(ctx) {
     const level = building.level(ctx, { name: "Apartment level", elevation: ft(0) });
 
-    // 1. The apartment: 32 ft x 20 ft, a partition at 16 ft that stops at the 8 ft ceiling, a typed roof over both rooms.
+    // 1. The apartment: 48 ft x 20 ft, partitions at 18, 32 and 40 ft that stop at the 8 ft ceiling, a typed roof over every room.
     building.walls(ctx, { level, points: outline, closed: true, thickness: inch(6), height: ft(10) });
-    building.wall(ctx, { level, from: at(16, 0), to: at(16, 20), thickness: inch(4.5), height: ft(8) });
+    for (const x of [18, 32, 40]) building.wall(ctx, { level, from: at(x, 0), to: at(x, 20), thickness: inch(4.5), height: ft(8) });
     const living = building.spaceInWalls(ctx, { level, inside: at(8, 10), number: "101", name: "Living" });
-    const bedroom = building.spaceInWalls(ctx, { level, inside: at(24, 10), number: "102", name: "Bedroom" });
+    const bedroom = building.spaceInWalls(ctx, { level, inside: at(25, 10), number: "102", name: "Bedroom" });
+    const studio = building.spaceInWalls(ctx, { level, inside: at(36, 10), number: "103", name: "Studio" });
+    const office = building.spaceInWalls(ctx, { level, inside: at(44, 10), number: "104", name: "Office" });
     ctx.edit({
       type: "create_element_type",
       typeId: "example.roof.white-membrane",
@@ -11376,37 +11521,77 @@ export default defineScript({
     });
     building.roof(ctx, { level, points: outline, form: "flat", typeId: "example.roof.white-membrane", baseOffset: ft(10) });
 
-    // 2. The two units: a ducted split air handler and a vertical packaged unit.
-    const ahu = parts.part("Air handler, ducted split", { type: "2 ton", category: "mechanical_equipment" });
+    // 2. The units and their AHRI ratings (net capacities).
+    const ahu = parts.part("Air handler, ducted split heat pump", { type: "2 ton", category: "mechanical_equipment" });
     ahu.box({ length: inch(24), width: inch(22), height: inch(48) });
     ahu.connector("top", { id: "sa", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "round", diameter: inch(10), flowDirection: "out" });
-    const vpak = parts.part("Vertical packaged unit", { type: "VPAK 1.5 ton", category: "mechanical_equipment" });
+    ahu.hvacRatings({ heating: "heat_pump", coolingBtuh: 24_000, heatingBtuh: 23_600, supplementalHeatKw: 5, airflowCfm: 800, seer2: 15.2, eer2: 11.7, hspf2: 7.8 });
+    const ptac = parts.part("Packaged terminal air conditioner", { type: "12,000 Btu/h, 3.5 kW electric heat", category: "mechanical_equipment" });
+    ptac.box({ length: inch(42), width: inch(14), height: inch(16) });
+    ptac.hvacRatings({ heating: "electric_resistance", coolingBtuh: 11_800, heatingBtuh: 11_900, airflowCfm: 350, eer: 11.4 });
+    const vpak = parts.part("Vertical packaged heat pump", { type: "VPAK 1.5 ton", category: "mechanical_equipment" });
     vpak.box({ length: inch(24), width: inch(24), height: inch(60) });
-    ctx.edit({ type: "save_part_types", label: "Ducted split and VPAK", types: [{ typeId: "example.ducted-split-2t", definition: ahu.build() }, { typeId: "example.vpak-1-5t", definition: vpak.build() }] });
+    vpak.hvacRatings({ heating: "heat_pump", coolingBtuh: 18_000, heatingBtuh: 16_400, supplementalHeatKw: 5, airflowCfm: 600, eer: 11, cop47: 3.3 });
+    ctx.edit({
+      type: "save_part_types",
+      label: "Ducted split, PTAC and VPAK",
+      types: [
+        { typeId: "example.ducted-split-hp-2t", definition: ahu.build() },
+        { typeId: "example.ptac-12k-elec", definition: ptac.build() },
+        { typeId: "example.vpak-hp-1-5t", definition: vpak.build() },
+      ],
+    });
 
-    // AHU-1 hangs in a closet on the bedroom side; VPAK-1 stands in the bedroom closet.
-    const ahu1 = equipment.place(ctx, { level, type: "example.ducted-split-2t", at: at(24, 2), mark: "AHU-1" });
-    equipment.place(ctx, { level, type: "example.vpak-1-5t", at: at(28, 3), mark: "VPAK-1" });
+    // AHU-1 hangs in a closet on the bedroom side; PTAC-1 sits under the studio window; VPAK-1 stands in the office closet.
+    const ahu1 = equipment.place(ctx, { level, type: "example.ducted-split-hp-2t", at: at(24, 2), mark: "AHU-1" });
+    const ptac1 = equipment.place(ctx, { level, type: "example.ptac-12k-elec", at: at(36, 1), mark: "PTAC-1" });
+    const vpak1 = equipment.place(ctx, { level, type: "example.vpak-hp-1-5t", at: at(44, 3), mark: "VPAK-1" });
 
-    // 3. AHU-1's supply runs over the partition at 9'-6" to two ceiling diffusers in the living room.
-    const diffusers = [5, 12].map((x, i) =>
-      equipment.place(ctx, { level, type: "builtin:supply-diffuser-10@1", at: at(x, 10), height: ft(8), mark: `SD-${i + 1}`, values: { airflow: 200, room: "Living" } }),
-    );
+    // 3. AHU-1's supply runs over the partitions at 9'-6" to two diffusers in the living room and one in the bedroom.
+    const outlets = [
+      { x: 5, cfm: 300, room: "Living" },
+      { x: 12, cfm: 300, room: "Living" },
+      { x: 20, cfm: 200, room: "Bedroom" },
+    ];
+    const diffusers = outlets.map((d, i) => equipment.place(ctx, { level, type: "builtin:supply-diffuser-10@1", at: at(d.x, 10), height: ft(8), mark: `SD-${i + 1}`, values: { airflow: d.cfm, room: d.room } }));
     const run = routes.along(ctx, { id: "ahu1-sa", level, domain: "duct", size: routes.round(inch(10)), system: { id: "ahu1-supply", kind: "supply_air", name: "AHU-1 supply" }, height: ft(9.5), from: ahu1.connector("sa"), points: [at(24, 12), at(1.5, 12)] });
     mechanical.connectDiffusers(ctx, { from: diffusers, into: run.segment(3) });
 
-    // 4. Compile and check: each unit is in the zone it serves, and nothing is left out.
-    const compiled = thermal.compileEpJson(ctx, { hvacMode: "auto", includeEpJson: false });
-    const units_ = compiled.summary.hvacTopology?.equipment ?? [];
-    const zoneOf = (space: string) => compiled.summary.zoneNames.find((z) => z.endsWith(`_${space}`));
-    const byMark = new Map(units_.map((u) => [u.equipmentMark, u]));
-    const ahuZones = byMark.get("AHU-1")?.zoneNames ?? [];
-    const vpakZones = byMark.get("VPAK-1")?.zoneNames ?? [];
-    if (ahuZones.join() !== zoneOf(living) || vpakZones.join() !== zoneOf(bedroom) || units_.some((u) => u.unmapped)) {
-      throw new Error(`Units in the wrong zone: ${JSON.stringify(units_)}`);
-    }
-    ctx.report("HVAC units by zone", units_.map((u) => ({ unit: u.equipmentMark, kind: u.kind, zones: u.zoneNames, by: u.mappedBy, unmapped: u.unmapped })));
-    ctx.label("AHU-1 in 101 Living by its diffusers; VPAK-1 in 102 Bedroom; roof typed");
+    // 4. Compile and check the object graph: this apartment's three units (a model can hold others).
+    const compiled = thermal.compileEpJson(ctx, { hvacMode: "auto" });
+    const mine = [ahu1.id, ptac1.id, vpak1.id];
+    const rows = (compiled.summary.hvacTopology?.equipment ?? []).filter((u) => mine.includes(u.equipmentId));
+    const zoneOf = (space: string) => compiled.summary.zoneNames.find((z) => z.endsWith(`_${space}`)) ?? space;
+    const byMark = new Map(rows.map((u) => [u.equipmentMark, u]));
+    const loop = byMark.get("AHU-1")?.airLoopName ?? "none";
+    const count = (cls: string) => Object.keys((compiled.epJson?.[cls] as object | undefined) ?? {}).filter((name) => name === loop || name.startsWith(`${loop}_`)).length;
+    const check = (ok: boolean, what: string) => {
+      if (!ok) throw new Error(`${what}: ${JSON.stringify(rows)}`);
+    };
+    const ahuRow = byMark.get("AHU-1");
+    check(ahuRow?.systemObject === "AirLoopHVAC:UnitarySystem" && [...ahuRow.zoneNames].sort().join() === [zoneOf(living), zoneOf(bedroom)].sort().join(), "AHU-1 is one unitary system serving 101 and 102");
+    check(ahuRow?.terminals?.length === 2 && count("AirLoopHVAC") === 1 && count("AirLoopHVAC:UnitarySystem") === 1, "one air loop, one unitary system, a terminal in each room");
+    check(count("Fan:OnOff") === 1 && count("AirTerminal:SingleDuct:ConstantVolume:NoReheat") === 2, "one supply fan and two terminals on the loop");
+    check(byMark.get("PTAC-1")?.systemObject === "ZoneHVAC:PackagedTerminalAirConditioner" && byMark.get("PTAC-1")?.zoneNames.join() === zoneOf(studio), "PTAC-1 is a PTAC in 103");
+    check(byMark.get("VPAK-1")?.systemObject === "ZoneHVAC:PackagedTerminalHeatPump" && byMark.get("VPAK-1")?.zoneNames.join() === zoneOf(office), "VPAK-1 is a PTHP in 104");
+    check(!rows.some((u) => u.unmapped), "every unit is in the simulation");
+
+    ctx.report(
+      "HVAC units in the energy model",
+      rows.map((u) => ({
+        unit: u.equipmentMark,
+        object: u.systemObject,
+        zones: u.zoneNames,
+        controlZone: u.controlZone,
+        controlZoneBasis: u.controlZoneBasis,
+        heating: u.heating?.type,
+        capacity: u.sizing?.coolingCapacity?.source,
+        airflow: u.sizing?.airflow.source,
+        efficiency: u.sizing?.coolingEfficiency?.source,
+        terminals: u.terminals?.map((t) => `${t.zoneName}: ${t.airflow.detail}`),
+      })),
+    );
+    ctx.label("AHU-1 one air loop for 101 and 102; PTAC-1 in 103; VPAK-1 a heat pump in 104; roof typed");
   },
 });
 ```
@@ -11986,6 +12171,36 @@ export default defineScript({
     ctx.report("Renders", { still, frames });
     ctx.note({ publicNote: "A synthetic pavilion with a path-traced still of its entry and a short approach flythrough, rendered from the saved model." });
     ctx.label("Pavilion with a rendered still and approach flythrough");
+  },
+});
+```
+
+## Print a sheet to PDF
+
+Save a native paper-size review PDF from Showcase M-101 or a saved sheet in your own model.
+
+Run it: `npm run example -- export-sheet-pdf`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/export-sheet-pdf.ts`](../../packages/bim-script/examples/export-sheet-pdf.ts).
+
+```ts
+/**
+ * Print a single vector PDF from the saved Showcase M-101 plan and schedules.
+ * On a different project use its first sheet. A project without sheets has
+ * nothing to export. No model changes or issue marks are made.
+ */
+import { defineScript, documents } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["sheet"] },
+  parameters: {},
+  run(ctx) {
+    const sheets = ctx.model.ofKind("sheet");
+    const sheet = sheets.find(s => s.number === "M-101") ?? sheets[0];
+    if (!sheet) {
+      ctx.report("Sheet PDF", "Save a sheet before exporting a PDF.");
+      return;
+    }
+    documents.exportModel(ctx, { format: "pdf", scope: { sheet: sheet.id } });
   },
 });
 ```
@@ -13638,6 +13853,38 @@ export default defineScript({
 });
 ```
 
+## Check straight runs through linked roofs and slabs
+
+Reads the attached IFC and lists roof and slab findings in a hard clash report. A mesh crossing identifies a face. Check linked bounds in section where face data is unavailable or inconclusive.
+
+Run it: `npm run example -- linked-run-crossings`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/linked-run-crossings.ts`](../../packages/bim-script/examples/linked-run-crossings.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Inspect the hard clashes first. A bounds warning calls for a section check.
+// A mesh crossing locates a face, without determining material depth or support.
+import { checks, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true, linked: true },
+  parameters: {},
+  run(ctx) {
+    const links = ctx.model.linkedModels().filter(m => m.source === "host" && m.elementCount > 0);
+    if (!links.length) {
+      ctx.report("Linked roof and slab crossings", "No linked geometry loaded. Attach an IFC and check its placement before running again.");
+      return;
+    }
+    const report = checks.clashReport(ctx, { scope: "all", types: ["hard"], includeLinked: true, detail: "compact", maxFindings: 100 });
+    ctx.report("Linked roof and slab crossings", {
+      links, totalHard: report.total, shownHard: report.shown,
+      warning: report.shown < report.total ? "Partial list. Narrow the check to the runs at the opening with ids and involving." : report.warning,
+      findings: report.findings?.filter(f => f.linked?.some(link => ["IFCROOF", "IFCSLAB", "IFCSLABSTANDARDCASE", "IFCSLABELEMENTEDCASE"].includes(link.ifcClass.toUpperCase()))),
+    });
+  },
+});
+```
+
 ## Check clashes near new pipes
 
 Draws a pipe across an existing one, a clear pipe 60 m away and an unrelated crossing between them. `checks.clashes({ ids })` at the default scope finds the crossing near the new pipes only.
@@ -13733,7 +13980,7 @@ const at = (x: number, y: number) => ({ x: ft(x), y: ft(y) });
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["run_segment", "run_fitting", "mep_system", "wall", "grid"] },
+  reads: { levels: true, linked: true, kinds: ["run_segment", "run_fitting", "mep_system", "wall", "grid"] },
   parameters: {},
   run(ctx) {
     const l1 = building.level(ctx, { name: "Level 1", elevation: ft(0) });
@@ -13764,7 +14011,12 @@ export default defineScript({
     });
 
     const pipes = [branch.segment(1), branch.segment(2), branch.segment(3)];
-    const iso = documents.view3d(ctx, { name: "DCW branch iso", fitElements: pipes, lookFrom: "south_east", projection: "orthographic", id: "iso-dcw-branch" });
+    // Request overhead ceiling context on the architectural link only.
+    const arch = ctx.model.linkedModels().find(link => link.source === "host" && link.id === "showcase-architecture");
+    const iso = documents.view3d(ctx, {
+      name: "DCW branch iso", fitElements: pipes, lookFrom: "south_east", projection: "orthographic", id: "iso-dcw-branch",
+      ...(arch ? { references: { [arch.id]: { visible: true, halftone: true, categories: { IFCCOVERING: { visible: true } } } } } : {}),
+    });
     documents.renderView(ctx, iso, { label: "DCW branch iso", maxPx: 1400 });
 
     ctx.report("Iso", { view: iso, fitted: pipes, leftOut: [east.segment(1), above.segment(1)] });

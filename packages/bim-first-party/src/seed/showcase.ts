@@ -3619,6 +3619,7 @@ function buildShowcase(modelId: string): ModelState {
     { type: "create_sheet", sheetId: "sheet-s101", number: "S-101", name: "FOUNDATION & LEVEL 1 COLUMN PLAN", discipline: "structure", group: "Structural", sortOrder: 351 },
     { type: "place_viewport", viewportId: "vp-struct-fnd", sheetId: "sheet-s101", viewId: "view-struct-fnd", center: { x: 275, y: 300 } },
     { type: "place_viewport", viewportId: "vp-sched-footings", sheetId: "sheet-s101", viewId: "view-sched-footings", center: { x: 670, y: 295 } },
+    // The footing-clash example previews a pipe through F2B and a second one below this same S-101 pad.
     // Live ACI 318-19 spread footing check (struct.spread_footing, #1225) on the most heavily loaded pad, F2B: its plan size,
     // thickness and load-path dead and live load come from the model; the allowable bearing pressure and the bars are the
     // block's options (assumed for the demo; on a project they come from the geotechnical report and the footing schedule).
@@ -3719,6 +3720,7 @@ function buildShowcase(modelId: string): ModelState {
       ],
     },
     // ---- Mechanical Views & Sheets (M-101 + M-201) ----
+    // The export-sheet-pdf example prints this live plan with its schedules at the original paper size.
     // Separate Rooftop Unit Schedule, Exhaust Fan Schedule (only relevant columns per equipment type!), and Type-Based Air Device Schedule!
     {
       type: "create_view",
@@ -4964,8 +4966,11 @@ function buildShowcase(modelId: string): ModelState {
     })),
     {
       type: "create_text_note", itemId: "studio-ifc-label", ownerId: "view-elec-power",
-      at: pt(-13 * FT, 26 * FT), width: 32, textSize: 1.8,
-      paragraphs: [{ runs: [{ text: "IFC WALL MOUNT", bold: true }] }],
+      at: pt(-11 * FT, 26.5 * FT), width: 30, textSize: 1.8,
+      paragraphs: [
+        { runs: [{ text: "IFC WALL MOUNT", bold: true }] },
+        { runs: [{ text: "Pin all IFC revisions." }] },
+      ],
     },
     // ---- New-feature annotations & locks showcase ----
     // Multi-line leader callouts (auto-snapped leader landing + always-draggable elbow grip)
