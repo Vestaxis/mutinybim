@@ -91,7 +91,7 @@ export interface PartMaterialMesh {
  * modeled parts (e.g. wood frame + stone top + metal hardware) keep distinct
  * PBR materials per feature in 3D viewers and glTF exports.
  *
- * When every solid feature shares zero or one material (or the model uses
+ * When every solid feature has the same finish (or the model uses
  * schema 3 moving bodies), returns a single entry using the cached `partMesh`.
  */
 export function partMaterialMeshes(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>> = {}, detail: DetailLevel = "fine"): PartMaterialMesh[] {
@@ -109,9 +109,10 @@ export function partMaterialMeshes(def: PartTypeDefinition, values: Readonly<Rec
       if (!("operation" in f) || f.operation === "join") distinctMats.add(mat);
     }
   }
-  const namedMats = [...distinctMats].filter((m): m is string => m !== undefined);
-  if (isPartModel3(model) || namedMats.length <= 1) {
-    const singleMat = namedMats[0];
+  // An unpainted solid uses the type finish. It must not inherit a named
+  // finish from a different feature (especially an emissive lens).
+  if (isPartModel3(model) || distinctMats.size <= 1) {
+    const singleMat = distinctMats.values().next().value;
     return [{ ...(singleMat ? { material: singleMat } : {}), mesh: partMesh(def, values, detail) }];
   }
 
@@ -394,13 +395,30 @@ export function partClashPrisms(
   const hit = recent(clashPieces, key);
   if (hit !== undefined) return hit;
   let result: readonly HollowPrism[] | null = null;
-  if (model.features.every((f) => f.kind === "extrude" || f.kind === "mirror" || f.kind === "pattern")) {
+  if (model.features.every((f) => f.kind === "extrude" || f.kind === "loft" || f.kind === "mirror" || f.kind === "pattern")) {
     const bodies = isPartModel3(model)
       ? posedBodies(def, model, values, detail).filter((body) => body.program.steps.length > 0)
       : [{ program: programOf(def, model, values, detail), transform: IDENTITY_MOVE }];
     result = assemblyPrisms(bodies);
   }
   return remember(clashPieces, key, result);
+}
+
+/**
+ * Before a mesh provider loads, a single translated loft can be drawn from
+ * exactly the rings validated for collision. Other bodies need their Boolean
+ * operations resolved. Keep the bounds fallback for incomplete sketches.
+ */
+export function singleLoftPrism(def: PartTypeDefinition, values: Readonly<Record<string, ParamValue>>): HollowPrism | null {
+  const features = def.model?.features;
+  if (features?.length !== 1 || features[0]?.kind !== "loft") return null;
+  try {
+    const rings = partClashPrisms(def, values);
+    return rings?.length === 1 ? rings[0]! : null;
+  } catch (error) {
+    if (error instanceof PartModelError) return null;
+    throw error;
+  }
 }
 
 function assemblyPrisms(bodies: readonly { program: SolidProgram; transform: Mat4Tuple }[]): HollowPrism[] | null {
@@ -411,10 +429,10 @@ function assemblyPrisms(bodies: readonly { program: SolidProgram; transform: Mat
     // Keep the existing proof for a single tunnel or through-cut. A
     // Boolean operation on a union requires the general provider.
     if (bodies.length === 1 && (steps.length === 1 || steps[1]?.operation === "cut")) {
-      return extrusionPrisms(first, steps.slice(1), transform);
+      return featurePrisms(first, steps.slice(1), transform);
     }
     for (const step of steps) {
-      const pieces = extrusionPrisms(step, [], transform);
+      const pieces = featurePrisms(step, [], transform);
       if (!pieces) return null;
       for (const piece of pieces) material.push(piece);
     }
@@ -422,8 +440,52 @@ function assemblyPrisms(bodies: readonly { program: SolidProgram; transform: Mat
   return material.length ? material : null;
 }
 
-function extrusionPrisms(first: SolidStep, cuts: readonly SolidStep[], pose: Mat4Tuple): HollowPrism[] | null {
-  if (first.operation !== "join" || first.op.kind !== "extrude") return null;
+/**
+ * A convex profile translated between two parallel planes stays a prism
+ * even if its axis is oblique. Corresponding corners on the two sections
+ * move by the same vector, so perimeter matching cannot twist a face.
+ * Do not fill the box beside it in hosts without the mesh provider.
+ */
+function translatedPrism(step: SolidStep, pose: Mat4Tuple): HollowPrism[] | null {
+  if (step.op.kind !== "loft" || step.op.sections.length !== 2) return null;
+  const [a, b] = step.op.sections;
+  if (!a || !b || a.loop.length !== b.loop.length || !a.loop[0] || !b.loop[0]) return null;
+  // Sketch planes use a fixed UV frame per axis. Distinct planes give the solid depth.
+  if (a.frame.normal.some((v, i) => v !== b.frame.normal[i]) ||
+      a.frame.origin.every((v, i) => v === b.frame.origin[i])) return null;
+  // PartBuilder rounds each sketch coordinate independently to 0.001 mm.
+  // A single translation then gives one or two adjacent displacements per
+  // axis. Bound their whole spread: comparing only to the first corner can
+  // admit a taper of two steps. Retain both actual loops for projection.
+  const epsMm = 1e-7;
+  let rounded = false;
+  for (const axis of [0, 1] as const) {
+    let min = Infinity, max = -Infinity;
+    for (let i = 0; i < a.loop.length; i++) {
+      const delta = b.loop[i]![axis] - a.loop[i]![axis];
+      min = Math.min(min, delta);
+      max = Math.max(max, delta);
+    }
+    if (max - min > 0.001 + epsMm) return null;
+    if (max - min > epsMm) rounded = true;
+  }
+  for (const section of rounded ? [a, b] : [a]) {
+    if (rounded && !section.loop.every(point => point.every(v => Math.abs(v - Math.round(v * 1000) / 1000) <= epsMm))) return null;
+    const ring = section.loop.map(([x, y]) => ({ x, y }));
+    if (areaRingsProblem(ring, []) || !isConvexRing(ring) || Math.abs(signedPolygonArea(ring.slice(0, 3))) <= 1e-9) return null;
+  }
+  const cap = (section: NonNullable<typeof a>) => section.loop.map(([u, v]) => {
+    const point = inFrame(section.frame, u, v, 0);
+    const placed = step.transform ? apply(step.transform, point) : point;
+    return pose === IDENTITY_MOVE ? placed : apply(pose, placed);
+  });
+  return [[cap(a), cap(b)]];
+}
+
+function featurePrisms(first: SolidStep, cuts: readonly SolidStep[], pose: Mat4Tuple): HollowPrism[] | null {
+  if (first.operation !== "join") return null;
+  if (first.op.kind === "loft" && !cuts.length) return translatedPrism(first, pose);
+  if (first.op.kind !== "extrude") return null;
   const { frame, start, end, loops } = first.op;
   if (!(end > start) || !loops.length) return null;
   const rings = loops.map((loop) => loop.map(([x, y]) => ({ x, y })));

@@ -455,6 +455,9 @@ Contract version: **1.14.0**
 - `type GravityOutfall`
 - `type GravityOutfallRow`
 - `growAabb`
+- `HARMON_PEAKING_MAX`
+- `HARMON_PEAKING_MIN`
+- `harmonPeakingFactor`
 - `hatchPolygonPrimitives`
 - `headingNumber`
 - `headlineKindValue`

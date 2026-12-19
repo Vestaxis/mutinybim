@@ -71,6 +71,7 @@ import {
 } from "./output";
 import type { WorkNotes } from "./provenance";
 import { markScriptRefusal } from "./refusal";
+import { presentationRenderSchema, renderExportIssue } from "./render-job";
 import { ScriptReadError, calcReadIssue, scriptCalcs, sliceAsModel, sliceHoldsAll, sliceReader, type ModelSlice, type ScriptAddOn, type SliceReader } from "./slice";
 import { ScriptBuildError, bindWorking } from "./working";
 
@@ -715,8 +716,15 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       const plain = plainData(words, value);
       if (reportsCut) return;
       const entry = { label: words, value: plain };
-      const bytes = jsonBytes(entry) + 1;
-      if (reports.length >= MAX_SCRIPT_REPORTS - 1 || reportBytes + bytes > MAX_SCRIPT_REPORT_BYTES - jsonBytes(REPORTS_CUT) - 1) {
+      const bytes = jsonBytes(entry) + (reports.length ? 1 : 0);
+      if (reports.length >= MAX_SCRIPT_REPORTS || reportBytes + bytes > MAX_SCRIPT_REPORT_BYTES) {
+        // Reserve space for a notice only once a report actually overflows.
+        // Keep a complete prefix, counting commas only between entries.
+        const noticeBytes = jsonBytes(REPORTS_CUT);
+        while (reports.length && (reports.length >= MAX_SCRIPT_REPORTS || reportBytes + 1 + noticeBytes > MAX_SCRIPT_REPORT_BYTES)) {
+          const removed = reports.pop();
+          reportBytes -= jsonBytes(removed) + (reports.length ? 1 : 0);
+        }
         reports.push(REPORTS_CUT);
         reportsCut = true;
         return;
@@ -775,6 +783,11 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (cleanScope.kind === "elements" && cleanScope.ids.length === 0) {
         throw new ScriptRunError('ctx.export elements scope requires at least one non-empty id.');
       }
+      const parsed = request.render === undefined ? undefined : presentationRenderSchema.safeParse(request.render);
+      if (parsed && !parsed.success) throw new ScriptRunError(`ctx.export render: ${parsed.error.issues.map((i) => `${i.path.join(".") || "render"}: ${i.message}`).join("; ")}.`);
+      const render = parsed?.data;
+      const issue = renderExportIssue({ target, scope: cleanScope, ...(render ? { render } : {}) }, exportsList.filter((r) => r.render).length);
+      if (issue) throw new ScriptRunError(issue);
       const cleanLabel = (request.label ?? "").trim().slice(0, 160) || `Export ${target.toUpperCase()}`;
       exportsList.push({
         target,
@@ -787,6 +800,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ...(request.upAxis !== undefined ? { upAxis: request.upAxis } : {}),
         ...(request.version !== undefined ? { version: request.version } : {}),
         ...(request.mode !== undefined ? { mode: request.mode } : {}),
+        ...(render ? { render } : {}),
       });
     },
     analyze(request) {
