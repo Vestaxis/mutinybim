@@ -99,10 +99,7 @@ import { beamDimensions, elementTypeOf, elementTypeValue } from "@permitzip/bim-
 import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS, fromSI, isUnitCode, toSI, unitAllowed, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
 import { GeometryWriter, linearPoint, type Section, type Vec3 } from "./geometry";
 import {
-  extractAlignmentSpec,
-  extractLinearPlacement,
-  extractSectionedSolidSpec,
-  extractTendonOwnAttributes,
+  type AlignmentProjection,
   writeAlignmentCurveRepresentation,
   writeAlignmentSemanticDecomposition,
   writeLinearPlacement,
@@ -1590,9 +1587,10 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const row = kindRowOf(el.kind);
       const solidFace = row?.solid;
       const line = row?.shape?.polyline3d;
-      const alignSpec = extractAlignmentSpec(el);
-      const secSpec = extractSectionedSolidSpec(el);
-      const lpSpec = extractLinearPlacement(el);
+      const projection = projections.get(el.id);
+      const alignSpec = projection?.alignment;
+      const secSpec = projection?.section && projection.section.profileStations.length >= 2 ? projection.section : null;
+      const lpSpec = projection?.placement;
       const sectionAxis = secSpec ? exportedAlignments.get(secSpec.alignmentId) : undefined;
       // The horizontal section writer cannot express the rolled frame. Preserve the full swept mesh.
       const secAlign = sectionAxis?.spec.cant?.length ? undefined : sectionAxis;
@@ -1680,22 +1678,38 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       // A record's own name (a grading surface's "Existing Grade") after its mark and label.
       const name = mark ?? stringField(el, "label") ?? stringField(el, "name") ?? stringField(el, "typeName") ?? stringField(el, "sectionName");
       const extra: Record<string, number | StepValue> = {};
-      if (cls.entity === "IfcReinforcingBar" && el.kind !== "load_point" && "values" in el && el.values) {
-        const vals = el.values as Readonly<Record<string, unknown>>;
-        const dia = typeof vals.nominal_diameter_mm === "number" ? vals.nominal_diameter_mm : typeof vals["rc.diameter_mm"] === "number" ? vals["rc.diameter_mm"] : undefined;
-        const barLen = typeof vals.bar_length_mm === "number" ? vals.bar_length_mm : typeof vals["rc.cut_length_mm"] === "number" ? vals["rc.cut_length_mm"] : undefined;
-        const grade = typeof vals.steel_grade === "string" ? vals.steel_grade : typeof vals["rc.steel_grade"] === "string" ? vals["rc.steel_grade"] : undefined;
-        const surface = typeof vals.bar_surface === "string" ? vals.bar_surface : typeof vals["rc.bar_surface"] === "string" ? vals["rc.bar_surface"] : undefined;
-        if (dia !== undefined && dia > 0) {
+      if (cls.entity === "IfcReinforcingBar") {
+        // A kind may deliberately withhold a value, e.g. lengths vary within one set.
+        // Never fill it back in from a stored average or a different add-on's fields.
+        const values = el.kind !== "load_point" && "values" in el ? el.values : undefined;
+        const attrs = row?.ifcAttributes ? row.ifcAttributes(el, cls.entity) : {
+          NominalDiameter: values?.nominal_diameter_mm,
+          BarLength: values?.bar_length_mm,
+          SteelGrade: values?.steel_grade,
+          BarSurface: values?.bar_surface,
+        };
+        const dia = attrs?.NominalDiameter;
+        const barLen = attrs?.BarLength;
+        const grade = attrs?.SteelGrade;
+        const surface = attrs?.BarSurface;
+        if (typeof dia === "number" && Number.isFinite(dia) && dia > 0) {
           extra.NominalDiameter = dia;
           // IfcAreaMeasure uses the project's area unit, independent of its length unit.
           extra.CrossSectionArea = measureOf((Math.PI * dia * dia) / 4, "mm2").value;
         }
-        if (barLen !== undefined && barLen > 0) extra.BarLength = barLen;
-        if (grade) extra.SteelGrade = str(grade);
-        if (surface && (surface === "PLAIN" || surface === "TEXTURED")) extra.BarSurface = en(surface);
+        if (typeof barLen === "number" && Number.isFinite(barLen) && barLen > 0) extra.BarLength = barLen;
+        if (typeof grade === "string" && grade.trim()) extra.SteelGrade = str255(grade.trim());
+        if (surface === "PLAIN" || surface === "TEXTURED") extra.BarSurface = en(surface);
       } else if (cls.entity === "IfcTendon") {
-        Object.assign(extra, extractTendonOwnAttributes(el));
+        // Net steel area is a stated property, independent of the duct or tendon envelope.
+        const attrs = row?.ifcAttributes?.(el, cls.entity);
+        const grade = attrs?.SteelGrade;
+        if (typeof grade === "string" && grade.trim()) extra.SteelGrade = str255(grade.trim());
+        for (const key of ["NominalDiameter", "CrossSectionArea", "TensionForce", "MinCurvatureRadius"] as const) {
+          const value = attrs?.[key];
+          if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) continue;
+          extra[key] = key === "CrossSectionArea" ? measureOf(value, "mm2").value : value;
+        }
       }
       product = writeElement(el, cls, name, mark, placement, body, extra);
       if (alignSpec && alignDirectrixRef) {
@@ -1761,9 +1775,21 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   };
   const exportedAlignments = new Map<string, ExportedAlignmentInfo>();
   const productKinds = new Map<string, boolean>();
-  const orderedElements = elements.some((e) => extractAlignmentSpec(e) !== null)
-    ? [...elements.filter((e) => extractAlignmentSpec(e) !== null), ...elements.filter((e) => extractAlignmentSpec(e) === null)]
-    : elements;
+  // Read the owning kind once. Axes must precede the products referencing them.
+  const projections = new Map<string, AlignmentProjection>();
+  const axes: BimElement[] = [];
+  for (const el of elements) {
+    const project = kindRowOf(el.kind)?.ifcAlignment;
+    if (!project) continue;
+    try {
+      const projection = project(el);
+      if (projection) projections.set(el.id, projection);
+      if (projection?.alignment) axes.push(el);
+    } catch {
+      warn(`${el.id}: its alignment could not be read. Check the native geometry in the exported model.`);
+    }
+  }
+  const orderedElements = axes.length ? [...axes, ...elements.filter(el => !projections.get(el.id)?.alignment)] : elements;
   for (const el of orderedElements) {
     if (STRUCTURE_KINDS.has(el.kind)) continue;
     if (el.kind === "grid") {
