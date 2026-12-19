@@ -46,8 +46,9 @@ it("gives each sweep a closed 3D body that projects out of the faces, with conve
     // The cornice reaches 10 in. past the south face (y = -4 in.) and hangs 12 in. below its 10 ft top.
     const cornice = elementSolid(model.elements[MEDITERRANEAN_IDS.cornice]!, { elements: model.elements, floorMm: 0 });
     if (cornice?.form !== "mesh") throw new Error("no cornice body");
-    const ys = cornice.positionsMm.filter((_, i) => i % 3 === 1);
-    const zs = cornice.positionsMm.filter((_, i) => i % 3 === 2);
+    const positions = Array.from(cornice.positionsMm);
+    const ys = positions.filter((_, i) => i % 3 === 1);
+    const zs = positions.filter((_, i) => i % 3 === 2);
     const southFace = -440_000 - (4 * 25.4);
     expect(Math.min(...ys)).toBeCloseTo(southFace - 10 * 25.4, 0);
     expect(Math.max(...zs)).toBeCloseTo(120 * 25.4, 0);
