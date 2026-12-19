@@ -7,6 +7,7 @@ import {
   isMeshOnlyBody,
   isSolidSweptDisk,
   mergeImportMeshes,
+  singlePrismMesh,
   MESH_GEOMETRY,
   sampleAlignment3d,
   solidCylinder,
@@ -886,13 +887,13 @@ function makeMeshDeckImportRule(
       : {}),
     convert(product: ImportProduct, ctx: ImportRuleContext) {
       const box = boundsCenterAndSize(product);
-      const mesh = mergeImportMeshes(product.geometry.meshes, "record");
-      if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
-      const reason = missingBodyReason(product, mesh);
-      if (reason) return { ok: false, reason };
+      const sourceMesh = mergeImportMeshes(product.geometry.meshes, "record");
+      if (!sourceMesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
+      const mesh = sourceMesh ?? singlePrismMesh(product);
+      if (!mesh) return { ok: false, reason: product.geometry.unread ?? "no complete deck mesh or perpendicular extrusion" };
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
-      const volumeM3 = bridgeConcreteVolumeM3(product, mesh);
+      const volumeM3 = bridgeConcreteVolumeM3(product, sourceMesh);
       const rec: BridgeDeckSegmentRecord = {
         id: asElementId(ctx.idFor(product.sourceId)),
         kind: BRIDGE_KIND.deckSegment,

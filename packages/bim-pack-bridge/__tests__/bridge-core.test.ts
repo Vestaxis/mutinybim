@@ -55,6 +55,35 @@ DATA;
 #8=IFCLOCALPLACEMENT($,#4);
 #9=IFCRELAGGREGATES('0000000000000000000009',$,$,$,#1,(#7));`;
 
+  it("keeps concave extruded decks intact and refuses unreadable profiles instead of exporting a box", () => {
+    withPackSet(packSet, () => {
+      const file = `${bridgeHeader}
+#20=IFCCARTESIANPOINTLIST2D(((0.,0.),(3.,0.),(3.,0.2),(0.2,0.2),(0.2,1.),(0.,1.),(0.,0.)),$);
+#21=IFCINDEXEDPOLYCURVE(#20,$,.F.);
+#22=IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,#21);
+#23=IFCDIRECTION((0.,0.,1.));
+#24=IFCEXTRUDEDAREASOLID(#22,#4,#23,5.);
+#25=IFCSHAPEREPRESENTATION(#2,'Body','SweptSolid',(#24));
+#26=IFCPRODUCTDEFINITIONSHAPE($,$,(#25));
+#27=IFCPAVEMENT('0000000000000000000027',$,'L profile',$,$,#8,#26,$,.NOTDEFINED.);
+#28=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000028',$,$,$,(#27),#7);
+ENDSEC;
+END-ISO-10303-21;`;
+      const read = (text: string) => importIfc(text, { model: makeBaseModel(), sourceId: "p", sourceKey: "p", referenceId: "r", label: "Deck", disciplines: ["structural", "civil"] });
+      const result = read(file);
+      const { model } = withUpgradePolicy(() => true, () => landImport(makeBaseModel(), result.records));
+      const deck = Object.values(model.elements).map(decodeBridgeDeckSegment).find(Boolean);
+      expect(deck?.bridgeDeck.mesh?.indices).toHaveLength(60);
+      const back = exportIfc({ model, project: { id: "p", name: "L profile" }, facility: { kind: "bridge" }, timeStamp: "2026-12-11T09:00:00Z" });
+      const after = read(back.text).records.map(decodeBridgeDeckSegment).find(Boolean);
+      expect(after?.bridgeDeck.mesh?.indices).toHaveLength(60);
+      expect(after?.bridgeDeck.volumeM3).toBeCloseTo(3.8, 6);
+      for (const bad of [file.replace("(#24)", "(#24,#24)"), file.replace("#22,#4,#23", "#99,#4,#23")]) {
+        expect(read(bad).report).toMatchObject({ converted: 0, stayLinked: 1 });
+      }
+    });
+  });
+
   it.each([
     ["IFCDISCRETEACCESSORY", "accessory"], ["IFCMECHANICALFASTENER", "fastener"], ["IFCSIGN", "sign"],
     ["IFCRAILING", "parapet"], ["IFCGEOTECHNICALSTRATUM", "solid"],
