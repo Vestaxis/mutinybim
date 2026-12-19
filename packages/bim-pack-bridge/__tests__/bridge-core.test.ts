@@ -12,6 +12,7 @@ import {
   buildBearingSchedule,
   buildBridgeSummary,
   buildPileSchedule,
+  decodeBridgeBearing,
   decodeBridgeDeckSegment,
   decodeBridgeSubstructure,
 } from "../src";
@@ -190,6 +191,47 @@ END-ISO-10303-21;`;
       expect(readVolume(text)).toBe(3.602);
       expect(readVolume(text.replace("IFCREAL(3.602)", "IFCREAL(3.603)"))).toBeUndefined();
       expect(readVolume(text.replace("IFCREAL(3.602)", "IFCREAL(3.6019)"))).toBeUndefined();
+    });
+  });
+
+  it("keeps small, round and rotated bearing sections through two IFC cycles", () => {
+    withPackSet(packSet, () => {
+      const read = (text: string) => {
+        const plan = importIfc(text, { model: makeBaseModel(), sourceId: "qc", sourceKey: "qc",
+          label: "QC", referenceId: "ref", disciplines: ["structural", "civil"] });
+        return withUpgradePolicy(() => true, () => landImport(makeBaseModel(), plan.records)).model;
+      };
+      const cycle = (model: ModelState) => read(exportIfc({ model, project: { id: "qc", name: "QC" },
+        facility: { kind: "bridge" }, timeStamp: "2026-12-19T00:00:00Z" }).text);
+      const bearing = (model: ModelState) => Object.values(model.elements).map(decodeBridgeBearing).find(Boolean)?.bridgeBearing;
+      const small = exec(makeBaseModel(), { type: BRIDGE_COMMAND.placeBearing, id: "b1", levelId: "lv-sub", mark: "B1",
+        bearingType: "elastomeric", dof: "fixed", xMm: 0, yMm: 0, seatingElevationMm: 0, widthMm: 80, lengthMm: 90, heightMm: 8 });
+      expect(bearing(cycle(cycle(small)))).toMatchObject({ widthMm: 80, lengthMm: 90, heightMm: 8 });
+      const source = (item: string) => read(`${bridgeHeader}
+#10=IFCCARTESIANPOINT((0.,0.,0.12));
+#11=IFCPOLYLINE((#10,#6));
+#12=IFCSWEPTDISKSOLID(#11,0.25,$,$,$);
+#13=IFCDIRECTION((0.6,0.8,0.));
+#14=IFCAXIS2PLACEMENT3D(#6,$,#13);
+#15=IFCDIRECTION((0.,0.,1.));
+#16=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,0.3,0.5);
+#17=IFCEXTRUDEDAREASOLID(#16,#14,#15,0.12);
+#18=IFCCIRCLEPROFILEDEF(.AREA.,$,$,0.25);
+#19=IFCEXTRUDEDAREASOLID(#18,#4,#15,0.12);
+#20=IFCDIRECTION((0.6,0.,0.8));
+#21=IFCEXTRUDEDAREASOLID(#16,#14,#20,0.12);
+#23=IFCSHAPEREPRESENTATION(#2,'Body','SolidModel',(${item}));
+#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));
+#25=IFCBEARING('0000000000000000000025',$,'Bearing',$,$,#8,#24,$,.POT.);
+#26=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000026',$,$,$,(#25),#7);
+ENDSEC;
+END-ISO-10303-21;`);
+      for (const id of ["#12", "#19"]) {
+        expect(bearing(cycle(cycle(source(id))))).toMatchObject({ seatingElevationMm: 0, heightMm: 120, radiusMm: 250 });
+      }
+      const rotated = bearing(cycle(cycle(source("#17"))));
+      expect(rotated?.outlineMm).toEqual(expect.arrayContaining([{ x: 110, y: -270 }, { x: 290, y: -30 }]));
+      expect(bearing(source("#21"))).toBeUndefined();
     });
   });
 
@@ -740,8 +782,11 @@ END-ISO-10303-21;`;
       expect(buildBearingSchedule(landed.model.elements)).toMatchObject([{ dof: "unspecified", presetOffsetMm: null, maxMovementMm: null }]);
       expect(bearing?.bridgeBearing).toMatchObject({ widthMm: 1000, lengthMm: 2000, heightMm: 3000 });
 
+      const support = Object.values(landed.model.elements).map(decodeBridgeBearing).find(Boolean)!;
+      const moved = exec(landed.model, { type: BRIDGE_COMMAND.updateBearing, id: support.id, seatingElevationMm: 125 });
+      expect(support.bridgeBearing.mesh?.positionsMm[2]).toBe(0);
       const exported = exportIfc({
-        model: landed.model,
+        model: moved,
         project: { id: "scaled-bridge", name: "Scaled Bridge" },
         facility: { kind: "bridge", predefinedType: "GIRDER" },
         timeStamp: "2026-12-16T15:00:00Z",
@@ -753,7 +798,7 @@ END-ISO-10303-21;`;
       expect(rePavement?.values[BRIDGE_PARAM.volumeM3]).toBeCloseTo(6, 6);
       expect(rePavement?.bridgeDeck.boundsMm).toEqual({ minX: 0, minY: 0, minZ: 0, maxX: 1000, maxY: 2000, maxZ: 3000 });
       const reBearing = Object.values(relanded.model.elements).find((r) => "classId" in r && r.classId === BRIDGE_CLASS.bearing) as { bridgeBearing?: { widthMm: number; lengthMm: number; heightMm: number } } | undefined;
-      expect(reBearing?.bridgeBearing).toMatchObject({ widthMm: 1000, lengthMm: 2000, heightMm: 3000 });
+      expect(reBearing?.bridgeBearing).toMatchObject({ widthMm: 1000, lengthMm: 2000, heightMm: 3000, seatingElevationMm: 125 });
     });
   });
 });

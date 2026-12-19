@@ -256,16 +256,15 @@ export class GeometryWriter {
       if (!validSweptDiskRadii(radiusMm, innerRadiusMm) || radiusMm <= EPS || pointsMm.length < 2) return null;
       if (innerRadiusMm !== undefined && Number(stepReal(innerRadiusMm)) >= Number(stepReal(radiusMm))) return null;
     }
-    const rounded = (n: number) => real(Math.round(n * 100) / 100);
     const solids: StepRef[] = [];
     for (const path of paths) {
       const arcs = sweptDiskArcs(path);
       // Span indices refer to the original stations, before polygonal cleanup.
       const bends = arcs.length ? null : sweptDiskBends(path);
       const clean = bends?.verts ?? path.pointsMm;
-      // Millimetre coordinates rounded to hundredths distort a shallow arc
-      // reconstructed from three control points. Keep its tangent positions.
-      const r = arcs.length ? real : bends?.filleted ? (v: number) => real(Math.round(v * 1e7) / 1e7) : rounded;
+      // Rounding input stations to hundredths can collapse a short straight
+      // segment or distort a shallow arc. Only trim computed fillet noise.
+      const r = bends?.filleted ? (v: number) => real(Math.round(v * 1e7) / 1e7) : real;
       if (clean.length < 2) return null;
       const closed = Boolean(path.closed) && clean.length >= 3;
 

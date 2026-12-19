@@ -181,6 +181,9 @@ export type BridgeBearingDof = "fixed" | "longitudinal_guided" | "transverse_gui
 export interface BridgeBearingSpec {
   readonly mark: string;
   readonly bearingType: BridgeBearingType;
+  /** Retain the actual section of an imported upright support. */
+  readonly outlineMm?: readonly Vec2[];
+  readonly radiusMm?: number;
   /** Absent on an imported shape with no movement data. Never assume restraint. */
   readonly dof?: BridgeBearingDof;
   readonly xMm: number;
@@ -537,18 +540,26 @@ function bearingSolidShape(rec: BridgeBearingRecord): KindSolidShape {
   if (b.mesh && b.mesh.indices.length >= 3) {
     return { form: "mesh", positionsMm: b.mesh.positionsMm, indices: b.mesh.indices, category: "structure", role: "equipment" };
   }
-  const hw = Math.max(50, b.widthMm / 2);
-  const hl = Math.max(50, b.lengthMm / 2);
+  if (b.radiusMm !== undefined) {
+    const start = { x: b.xMm, y: b.yMm, z: b.seatingElevationMm };
+    return {
+      form: "swept_disk",
+      paths: [{ radiusMm: b.radiusMm, pointsMm: [start, { ...start, z: start.z + b.heightMm }] }],
+      radialSegments: 16, category: "structure", role: "equipment",
+    };
+  }
+  const hw = b.widthMm / 2;
+  const hl = b.lengthMm / 2;
   return {
     form: "prism",
-    outline: [
+    outline: b.outlineMm ?? [
       { x: b.xMm - hw, y: b.yMm - hl },
       { x: b.xMm + hw, y: b.yMm - hl },
       { x: b.xMm + hw, y: b.yMm + hl },
       { x: b.xMm - hw, y: b.yMm + hl },
     ],
     z0: b.seatingElevationMm,
-    z1: b.seatingElevationMm + Math.max(50, b.heightMm),
+    z1: b.seatingElevationMm + b.heightMm,
     category: "structure",
     role: "equipment",
   };
@@ -864,7 +875,7 @@ function incompleteBearingReason(product: ImportProduct, mesh: BridgeStoredMesh 
   const { unread, extrusions, sweptDisks = [] } = product.geometry;
   if (unread && unread !== MESH_GEOMETRY) return unread;
   if (product.openings || !sweptDisks.every(isSolidSweptDisk) ||
-      extrusions.some(e => e.outerBound || e.holes?.length || e.topCuts?.length)) {
+      extrusions.some(e => e.outerBound || e.holes?.length || e.topCuts?.length || e.footCuts?.length)) {
     return "the support has a bore, opening or cut that would be lost";
   }
   if (sweptDisks.length + extrusions.length + Number(!!mesh) > 1) return "the support has multiple bodies";
@@ -1085,14 +1096,34 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
     label: "Bridge bearings",
     forKinds: [BRIDGE_KIND.bearing],
     convert(product: ImportProduct, ctx: ImportRuleContext) {
-      const box = product.geometry.bounds && boundsCenterAndSize(product);
-      if (!box) return { ok: false, reason: product.geometry.unread ?? "it has no readable body bounds" };
+      const { bounds, extrusions, sweptDisks } = product.geometry;
+      if (!bounds) return { ok: false, reason: product.geometry.unread ?? "it has no readable body bounds" };
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
       const mesh = mergeImportMeshes(product.geometry.meshes);
       if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
       const reason = incompleteBearingReason(product, mesh);
       if (reason) return { ok: false, reason };
+      // Swept disk bounds are conservative at both ends. Measure the actual
+      // axis for round supports and keep the footprint for rotated prisms.
+      const prism = extrusions[0];
+      const cylinder = solidCylinder(product.geometry);
+      if (cylinder) {
+        const { start, end } = cylinder;
+        if (Math.hypot(end.x - start.x, end.y - start.y) > 1e-6) {
+          return { ok: false, reason: "the bearing cylinder is not upright" };
+        }
+      } else if (!mesh && (!prism || prism.circle || sweptDisks?.length || prism.base.length < 3 ||
+          Math.hypot(prism.along.x, prism.along.y) > 1e-6 ||
+          prism.base.some(p => Math.abs(p.z - prism.base[0]!.z) > 1e-6))) {
+        return { ok: false, reason: "the bearing is not a complete upright prism or cylinder" };
+      }
+      const widthMm = cylinder?.diameter ?? bounds.max.x - bounds.min.x;
+      const lengthMm = cylinder?.diameter ?? bounds.max.y - bounds.min.y;
+      const heightMm = cylinder ? Math.abs(cylinder.end.z - cylinder.start.z) : bounds.max.z - bounds.min.z;
+      if (![widthMm, lengthMm, heightMm].every(n => Number.isFinite(n) && n > 0)) {
+        return { ok: false, reason: "the bearing has no measurable thickness or footprint" };
+      }
       const params = product.properties.MutinyBIM_Parameters;
       const pt = product.predefinedType?.toLowerCase();
       const standard = pt === "userdefined" || pt === "notdefined" ? undefined : pt;
@@ -1125,12 +1156,11 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
         ...(presetOffsetMm !== undefined ? { presetOffsetMm } : {}),
         ...(designLoadKn !== undefined ? { designLoadKn } : {}),
         ...(maxMovementMm !== undefined ? { maxMovementMm } : {}),
-        xMm: box.cx,
-        yMm: box.cy,
-        seatingElevationMm: box.minZ,
-        heightMm: box.h,
-        widthMm: box.w,
-        lengthMm: box.d,
+        xMm: cylinder?.start.x ?? (bounds.min.x + bounds.max.x) / 2,
+        yMm: cylinder?.start.y ?? (bounds.min.y + bounds.max.y) / 2,
+        seatingElevationMm: cylinder ? Math.min(cylinder.start.z, cylinder.end.z) : bounds.min.z,
+        heightMm, widthMm, lengthMm,
+        ...(cylinder ? { radiusMm: cylinder.diameter / 2 } : prism ? { outlineMm: prism.base.map(({ x, y }) => ({ x, y })) } : {}),
         ...(mesh ? { mesh } : {}),
       };
       const rec: BridgeBearingRecord = {
