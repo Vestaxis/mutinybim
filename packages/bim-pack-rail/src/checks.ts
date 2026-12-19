@@ -1,7 +1,7 @@
 import { elementsAabb, evaluateAlignmentFrame, evaluateHorizontal2d, lengthText, unitSystemOf } from "@permitzip/bim-kernel";
 import { qty, to } from "@permitzip/bim-units";
 import { cantBalance } from "./cant";
-import { alignmentSampleDistances, evaluateCant, type BimElement, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
+import { alignmentSampleDistances, evaluateCant, kindRowOf, type BimElement, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
 import {
   kinematicGaugeSection,
   decodeRailClearanceEnvelope,
@@ -56,7 +56,7 @@ function extractObstacleBox(ctx: RuleContext, el: BimElement): ObstacleBox | nul
   if (STRUCTURE_KINDS.has(el.kind)) {
     const box = elementsAabb(ctx.model, [el.id], { solidOnly: true });
     return box ? {
-      id: el.id, label: ctx.name(el.id),
+      id: el.id, label: kindRowOf(el.kind)?.tagText?.(el, ctx.model.elements, unitSystemOf(ctx.model)) ?? ctx.name(el.id),
       minX: box.min.x, minY: box.min.y, minZ: box.min.z,
       maxX: box.max.x, maxY: box.max.y, maxZ: box.max.z,
     } : null;
