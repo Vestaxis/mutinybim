@@ -62,15 +62,20 @@ function projectedLapMm(a: LapRun, b: LapRun): number {
     // in the short bar's direction. Include subtraction and product rounding.
     const error = (p: number, q: number) =>
       (Math.abs(p) + Math.abs(q) + 2 * Math.abs(p - q)) * (Number.EPSILON / 2);
-    const ebx = error(b.end.x, b.start.x), eby = error(b.end.y, b.start.y), ebz = error(b.end.z, b.start.z);
-    const crossError = (p: RunPoint, q: RunPoint) => {
+    const transverseError = (p: RunPoint, q: RunPoint) => {
       const ex = error(p.x, q.x), ey = error(p.y, q.y), ez = error(p.z, q.z);
-      const u = Math.abs(p.x - q.x), v = Math.abs(p.y - q.y), w = Math.abs(p.z - q.z);
       return Math.hypot(
-        ey * Math.abs(bz) + ez * Math.abs(by) + v * ebz + w * eby,
-        ez * Math.abs(bx) + ex * Math.abs(bz) + w * ebx + u * ebz,
-        ex * Math.abs(by) + ey * Math.abs(bx) + u * eby + v * ebx,
+        ey * Math.abs(bz) + ez * Math.abs(by),
+        ez * Math.abs(bx) + ex * Math.abs(bz),
+        ex * Math.abs(by) + ey * Math.abs(bx),
       );
+    };
+    // Only the transverse uncertainty rotates the reference axis. An error
+    // in the length of an axis-aligned bar cannot widen its cylinder.
+    const axisError = transverseError(b.start, b.end) / b.lengthMm;
+    const crossError = (p: RunPoint, q: RunPoint) => {
+      const along = (p.x - q.x) * b.unit.x + (p.y - q.y) * b.unit.y + (p.z - q.z) * b.unit.z;
+      return transverseError(p, q) + Math.abs(along) * axisError;
     };
     // Measure against the same paired endpoints used for the error bounds.
     // Subtracting the far end of a reversed bar first can lose the entire
