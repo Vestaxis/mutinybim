@@ -29,6 +29,12 @@ const circle = (sweep: number, count: number) => Array.from({ length: count + 1 
   x: 1000 * Math.cos(i * sweep / count), y: 120, z: 1000 * Math.sin(i * sweep / count),
 }));
 
+it.each([0.002, 0.004, 0.005, 1000.004])("preserves a %s mm straight hollow sweep across two STEP cycles", length => {
+  const pointsMm = [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: length }];
+  const path = { radiusMm: 8, innerRadiusMm: 4, pointsMm };
+  expect(write(write(path).read()).read()).toMatchObject(path);
+});
+
 it("keeps straight leads and adjacent circular spans compact across repeated STEP round trips", () => {
   const pointsMm = [
     { x: 1000, y: 120, z: -200 }, { x: 1000, y: 120, z: -100 },
