@@ -522,7 +522,8 @@ export const rc = {
     } as unknown as Command);
   },
 
-  /** Reads the live BS 8666 / ISO 3766 Bar Bending Schedule (`rc.bbs_schedule`). */
+  /** Reads the live BS 8666 / ISO 3766 Bar Bending Schedule (`rc.bbs_schedule`).
+   * Mixed lengths have a null set cut length. Use each row's cuts for quantities by mark, layer and length. */
   bbsSchedule(ctx: RcScriptContext, options: { readonly hostId?: string } = {}): unknown {
     return ctx.read("rc.bbs_schedule", options);
   },

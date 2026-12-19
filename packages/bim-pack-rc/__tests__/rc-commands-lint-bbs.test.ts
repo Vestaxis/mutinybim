@@ -23,6 +23,7 @@ import {
   RC_COMMAND,
   RC_LINT,
   RC_PACK,
+  RC_PARAM,
   type ConcreteRegion,
 } from "../src";
 
@@ -591,6 +592,34 @@ describe("Reinforcement edit and geometry invariants", () => {
     bindModelPacks("rc-p4-model", PACK_SET);
     return twoLevels("rc-p4-model").head as ModelState;
   }
+
+  it("replaces a common cut with actual stepped cuts without inventing a 1500 mm bar", () => {
+    const uniform = applyOk(empty(), { ...bar, count: 2 });
+    expect(buildBbsSchedule(uniform.elements).rows[0]).toMatchObject({
+      bs8666CutLengthMm: 1000, cuts: [{ label: "B1", barCount: 2, bs8666CutLengthMm: 1000 }],
+    });
+    const stepped = applyOk(uniform, { type: RC_COMMAND.updateRebarSet, id: bar.id, dimsEnd: { A: 2000 } });
+    expect(stepped.elements[bar.id]).toMatchObject({ values: { [RC_PARAM.barCount]: 2 } });
+    expect(stepped.elements[bar.id]).not.toHaveProperty(["values", RC_PARAM.cutLengthMm]);
+    expect(buildBbsSchedule(stepped.elements)).toMatchObject({
+      totalBarCount: 2, totalLengthM: 3, totalMassKg: 4.735,
+      rows: [{
+        exactMeanLengthMm: 1500, bs8666CutLengthMm: null,
+        cuts: [
+          { label: "B1a", layer: "T2", barCount: 1, bs8666CutLengthMm: 1000 },
+          { label: "B1b", layer: "T2", barCount: 1, bs8666CutLengthMm: 2000 },
+        ],
+      }],
+    });
+  });
+
+  it("rounds the schedule length once, after summing the unrounded rows", () => {
+    const short = { ...bar, dims: { A: 1000.4 } };
+    const model = applyOk(applyOk(empty(), short), { ...short, id: "other", barMark: "B2" });
+    const schedule = buildBbsSchedule(model.elements);
+    expect(schedule.totalLengthM).toBe(2.001);
+    expect(schedule.rows.map((r) => r.bs8666CutLengthMm)).toEqual([1025, 1025]);
+  });
 
   it("matches full cover sampling on a sloped prism and still detects gaps and interior excursions", () => {
     const slab = {

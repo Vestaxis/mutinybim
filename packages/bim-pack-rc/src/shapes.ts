@@ -370,8 +370,11 @@ function toWorld(origin: RunPoint, basis: { readonly u: RunPoint; readonly v: Ru
 
 function stepLetter(index: number): string {
   const letters = "abcdefghijklmnopqrstuvwxyz";
-  if (index < letters.length) return letters[index]!;
-  return `${letters[Math.floor(index / letters.length) - 1] ?? "z"}${letters[index % letters.length]!}`;
+  let suffix = "";
+  for (let n = index + 1; n > 0; n = Math.floor((n - 1) / letters.length)) {
+    suffix = letters[(n - 1) % letters.length]! + suffix;
+  }
+  return suffix;
 }
 
 /**
@@ -383,6 +386,22 @@ export function expandRebarSetBars(spec: RebarSetSpec): readonly ExpandedRebarBa
   const basis = resolveBasis(spec.frame);
   const radiusMm = spec.diameterMm / 2;
   const filletRadiusMm = spec.shapeCode === "00" ? 0 : centerlineFilletRadiusMm(spec.diameterMm, spec.bendRadiusMm);
+  function placeBar(local: ReturnType<typeof buildLocalShapeVertices>, origin: RunPoint) {
+    const source: SweptDiskPath = {
+      pointsMm: local.points,
+      radiusMm,
+      ...(filletRadiusMm > 0 ? { filletRadiusMm } : {}),
+      ...(local.closed ? { closed: true } : {}),
+    };
+    // Measure before rigid placement. World-coordinate roundoff could push a bar
+    // exactly on a 25 mm boundary into the next cutting increment.
+    const cutLengthMm = sweptDiskPathLengthMm(source);
+    return {
+      path: { ...source, pointsMm: local.points.map((p) => toWorld(origin, basis, p)) },
+      cutLengthMm,
+      massKg: computeBarMassKg(spec.diameterMm, cutLengthMm),
+    };
+  }
   const startOffset = spec.startOffsetMm ?? 0;
   const overridesByIdx = new Map<number, RebarBarOverride>();
   for (const ov of spec.barOverrides ?? []) overridesByIdx.set(ov.index, ov);
@@ -407,15 +426,7 @@ export function expandRebarSetBars(spec: RebarSetSpec): readonly ExpandedRebarBa
       y: spec.frame.originMm.y + basis.dist.y * s + dy,
       z: spec.frame.originMm.z + basis.dist.z * s + dz,
     };
-    const worldPts = local.points.map((p) => toWorld(origin, basis, p));
-    const path: SweptDiskPath = {
-      pointsMm: worldPts,
-      radiusMm,
-      ...(filletRadiusMm > 0 ? { filletRadiusMm } : {}),
-      ...(local.closed ? { closed: true } : {}),
-    };
-    const cutLengthMm = sweptDiskPathLengthMm(path);
-    const massKg = computeBarMassKg(spec.diameterMm, cutLengthMm);
+    const { path, cutLengthMm, massKg } = placeBar(local, origin);
     out.push({
       slotId: String(i),
       label: stepped ? `${spec.barMark}${stepLetter(i)}` : spec.barMark,
@@ -437,15 +448,7 @@ export function expandRebarSetBars(spec: RebarSetSpec): readonly ExpandedRebarBa
           y: spec.frame.originMm.y + (extra.offsetMm?.y ?? 0),
           z: spec.frame.originMm.z + (extra.offsetMm?.z ?? 0),
         };
-    const worldPts = local.points.map((p) => toWorld(origin, basis, p));
-    const path: SweptDiskPath = {
-      pointsMm: worldPts,
-      radiusMm,
-      ...(filletRadiusMm > 0 ? { filletRadiusMm } : {}),
-      ...(local.closed ? { closed: true } : {}),
-    };
-    const cutLengthMm = sweptDiskPathLengthMm(path);
-    const massKg = computeBarMassKg(spec.diameterMm, cutLengthMm);
+    const { path, cutLengthMm, massKg } = placeBar(local, origin);
     out.push({
       slotId: `extra:${extra.id}`,
       label: spec.barMark,
@@ -464,34 +467,59 @@ export function expandRebarSetPaths(spec: RebarSetSpec): readonly SweptDiskPath[
   return expandRebarSetBars(spec).map((b) => b.path);
 }
 
-/** Summarize total count, average/min/max cutting length, and total mass (kg) of a rebar set. */
-export function summarizeRebarSet(spec: RebarSetSpec): {
+export interface RebarCut {
+  readonly label: string;
+  readonly layer: RebarLayer;
+  readonly lengthMm: number;
+  readonly bs8666CutLengthMm: number;
+  readonly barCount: number;
+}
+
+/** One source for stored values, IFC attributes and the live bending schedule. */
+export function summarizeRebarSet(spec: RebarSetSpec, importedPaths?: readonly SweptDiskPath[]): {
   readonly barCount: number;
   readonly minCutLengthMm: number;
   readonly maxCutLengthMm: number;
   readonly meanCutLengthMm: number;
+  readonly uniformCutLengthMm: number | null;
+  readonly cuts: readonly RebarCut[];
   readonly totalLengthMm: number;
   readonly totalMassKg: number;
 } {
-  const bars = expandRebarSetBars(spec);
-  if (bars.length === 0) {
-    return { barCount: 0, minCutLengthMm: 0, maxCutLengthMm: 0, meanCutLengthMm: 0, totalLengthMm: 0, totalMassKg: 0 };
-  }
+  const cuts = new Map<string, RebarCut>();
+  let barCount = 0;
   let minLen = Infinity;
   let maxLen = 0;
   let totalLen = 0;
   let totalMass = 0;
-  for (const b of bars) {
-    if (b.cutLengthMm < minLen) minLen = b.cutLengthMm;
-    if (b.cutLengthMm > maxLen) maxLen = b.cutLengthMm;
-    totalLen += b.cutLengthMm;
-    totalMass += b.massKg;
+  function add(label: string, layer: RebarLayer, lengthMm: number, massKg: number) {
+    barCount++;
+    minLen = Math.min(minLen, lengthMm);
+    maxLen = Math.max(maxLen, lengthMm);
+    totalLen += lengthMm;
+    totalMass += massKg;
+    const key = JSON.stringify([label, layer, lengthMm]);
+    cuts.set(key, {
+      label, layer, lengthMm,
+      bs8666CutLengthMm: roundBs8666CutLengthMm(lengthMm),
+      barCount: (cuts.get(key)?.barCount ?? 0) + 1,
+    });
+  }
+  if (importedPaths?.length) {
+    for (const path of importedPaths) {
+      const length = sweptDiskPathLengthMm(path);
+      add(spec.barMark, spec.layer, length, computeBarMassKg(path.radiusMm * 2, length));
+    }
+  } else {
+    for (const bar of expandRebarSetBars(spec)) add(bar.label, bar.layer, bar.cutLengthMm, bar.massKg);
   }
   return {
-    barCount: bars.length,
-    minCutLengthMm: minLen,
+    barCount,
+    minCutLengthMm: barCount ? minLen : 0,
     maxCutLengthMm: maxLen,
-    meanCutLengthMm: totalLen / bars.length,
+    meanCutLengthMm: barCount ? totalLen / barCount : 0,
+    uniformCutLengthMm: barCount && minLen === maxLen ? minLen : null,
+    cuts: [...cuts.values()],
     totalLengthMm: totalLen,
     totalMassKg: totalMass,
   };

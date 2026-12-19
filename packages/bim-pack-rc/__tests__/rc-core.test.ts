@@ -191,6 +191,27 @@ describe("@permitzip/bim-pack-rc core model & geometry", () => {
     }
   });
 
+  it("keeps stepped labels unique beyond zz and exact cut lengths under rigid placement", () => {
+    const straight: RebarSetSpec = {
+      id: "long", levelId: "L1", barMark: "BM01", shapeCode: "00",
+      diameterMm: 16, steelGrade: "B500B", barSurface: "TEXTURED", layer: "T2",
+      coverMm: 55, dims: { A: 1000 }, count: 1, spacingMm: 125,
+      frame: { originMm: { x: 0, y: 0, z: 0 }, uAxis: { x: 1, y: 0, z: 0 }, vAxis: { x: 0, y: 0, z: 1 } },
+    };
+    const marks = expandRebarSetBars({ ...straight, count: 703, dimsEnd: { A: 2000 } }).map((b) => b.label);
+    expect(new Set(marks).size).toBe(703);
+    expect(marks.slice(-2)).toEqual(["BM01zz", "BM01aaa"]);
+    for (let deg = 0; deg < 360; deg++) {
+      const angle = deg * Math.PI / 180;
+      const frame = {
+        originMm: { x: 1e9, y: 1e9, z: 0 },
+        uAxis: { x: Math.cos(angle), y: Math.sin(angle), z: 0 }, vAxis: straight.frame.vAxis,
+      };
+      const [placed] = expandRebarSetBars({ ...straight, frame });
+      expect(placed?.cutLengthMm).toBe(1000);
+    }
+  });
+
   it("supports linearly stepped sets (a-j), per-bar moves/additions/omissions, and inverted layout", () => {
     const spec: RebarSetSpec = {
       id: "bm01",
@@ -299,6 +320,7 @@ describe("@permitzip/bim-pack-rc core model & geometry", () => {
       spacingMm: 125,
     };
 
+    const straight = { ...starterSet, shapeCode: "00" as const, dims: { A: 1000 }, count: 1 };
     const m = twoLevels("rc-core-model");
     const base = m.head as ModelState;
     const model: ModelState = {
@@ -329,10 +351,29 @@ describe("@permitzip/bim-pack-rc core model & geometry", () => {
       const rebarIds = api.GetLineIDsWithType(mid, WebIFC.IFCREINFORCINGBAR);
       expect(civilIds.size()).toBe(1);
       expect(rebarIds.size()).toBe(1);
+      const uniform = api.GetLine(mid, rebarIds.get(0));
+      expect(Number(uniform.BarLength.value)).toBeCloseTo(expandRebarSetBars(starterSet)[0]!.cutLengthMm, 2);
+      expect(Number(uniform.NominalDiameter.value)).toBe(16);
+      expect(uniform.SteelGrade.value).toBe("B500B");
+      expect(uniform.BarSurface.value).toBe("TEXTURED");
       expect(api.GetFlatMesh(mid, civilIds.get(0)).geometries.size()).toBeGreaterThan(0);
       expect(api.GetFlatMesh(mid, rebarIds.get(0)).geometries.size()).toBeGreaterThan(0);
     } finally {
       api.CloseModel(mid);
+    }
+
+    const mixed = rebarSetRecord({ ...straight, count: 2, dimsEnd: { A: 2000 } });
+    const stepped = withModelPacks("rc-core-model", () => exportIfc({
+      model: { ...model, elements: { ...model.elements, [mixed.id]: mixed } },
+      project: { id: "rc-proj", name: "RC Headwall", number: "0001" }, timeStamp: "2026-12-10T00:00:00Z",
+    }));
+    const steppedId = api.OpenModel(new TextEncoder().encode(stepped.text));
+    try {
+      const set = api.GetLine(steppedId, api.GetLineIDsWithType(steppedId, WebIFC.IFCREINFORCINGBAR).get(0));
+      expect(Number(set.NominalDiameter.value)).toBe(16);
+      expect(set.BarLength).toBeNull();
+    } finally {
+      api.CloseModel(steppedId);
     }
 
     // Re-import via MutinyBIM `importIfc` using RC_PACK's `IFC_IMPORT_RULE_POINT`!

@@ -14,7 +14,7 @@ import {
   rebarSetRecord,
   type RebarSetRecord,
 } from "./elements";
-import { RC_COMMAND } from "./ids";
+import { RC_COMMAND, RC_PARAM } from "./ids";
 import { expandRebarSetBars, REBAR_LAYERS, REBAR_SHAPE_CODES, REBAR_SURFACES, type RebarSetSpec } from "./shapes";
 
 /**
@@ -619,7 +619,10 @@ function editedRebarSet(existing: BimElement, next: RebarSetSpec, metadataOnly =
   if (!prev.importedPaths?.length) validateBars(next);
   const rebuilt = rebarSetRecord(next, prev.partition?.level, existing.version + 1, prev.importedPaths) as unknown as RebarSetRecord;
   // Keep the original partition, provenance, authored revisions and custom values.
-  return { ...prev, version: rebuilt.version, rcRebar: next, values: { ...prev.values, ...rebuilt.values } } as unknown as BimElement;
+  const values = { ...prev.values };
+  // A uniform set can become stepped. Its old common length no longer applies.
+  delete values[RC_PARAM.cutLengthMm];
+  return { ...prev, version: rebuilt.version, rcRebar: next, values: { ...values, ...rebuilt.values } } as unknown as BimElement;
 }
 
 function execUpdateRebarSet(model: ModelState, command: PackCommand): ExecuteResult {
