@@ -276,7 +276,7 @@ describe("@permitzip/bim-pack-rc core model & geometry", () => {
 
     const analytical = computeConcreteVolumeSummary(concrete, [spigot], joint);
     const meshVol = signedMeshVolumeM3(mesh);
-    // 32-gon circle area ratio is sin(2pi/32)/(2pi/32) = 0.9936 -> net volume delta < 0.2%!
+    // The 96-sided opening approximates the analytical circle.
     expect(Math.abs(meshVol - analytical.netVolumeM3) / analytical.netVolumeM3).toBeLessThan(0.005);
     expect(analytical.kickerHeightMm).toBe(200);
     expect(analytical.lowerPourVolumeM3 + analytical.upperPourVolumeM3).toBeCloseTo(analytical.netVolumeM3, 5);
@@ -288,6 +288,47 @@ describe("@permitzip/bim-pack-rc core model & geometry", () => {
     expect(afterShift.lowerPourVolumeM3).toBeLessThan(analytical.lowerPourVolumeM3);
     expect(afterShift.upperPourVolumeM3).toBeGreaterThan(analytical.upperPourVolumeM3);
     expect(afterShift.lowerPourVolumeM3 + afterShift.upperPourVolumeM3).toBeCloseTo(analytical.netVolumeM3, 5);
+  });
+
+  it("divides circular segments and rectangular openings at the actual pour elevation", () => {
+    const { concrete, joint, spigot } = syntheticHeadwall();
+    const host = { ...concrete, regions: [concrete.regions[3]!] };
+    for (const shape of ["circle", "rectangle"] as const) {
+      const hole = { ...spigot, shape, centerZMm: 1300, diameterMm: 800, widthMm: 600, heightMm: 800 };
+      for (const [dz, circular, rectangular] of [
+        [-500, 0, 0], [-400, 0, 0], [-200, 1 / 3 - Math.sqrt(3) / (4 * Math.PI), 0.25],
+        [0, 0.5, 0.5], [200, 2 / 3 + Math.sqrt(3) / (4 * Math.PI), 0.75], [400, 1, 1], [500, 1, 1],
+      ] as const) {
+        const plane = { ...joint, elevationMm: hole.centerZMm + dz };
+        const empty = computeConcreteVolumeSummary(host, [], plane);
+        const cut = computeConcreteVolumeSummary(host, [hole], plane);
+        expect(empty.lowerPourVolumeM3 - cut.lowerPourVolumeM3).toBeCloseTo(cut.voidVolumeM3 * (shape === "circle" ? circular : rectangular), 12);
+        expect(cut.lowerPourVolumeM3 + cut.upperPourVolumeM3).toBeCloseTo(cut.netVolumeM3, 12);
+      }
+    }
+  });
+
+  it("matches an exact wedge and cuts every tunnel on both axes at survey coordinates", () => {
+    const { concrete, joint, spigot } = syntheticHeadwall();
+    for (const axis of ["x", "y"] as const) for (const reverse of [false, true]) {
+      const x = 400000000, y = 4540000000;
+      const wall = { ...concrete.regions[3]!, minXMm: x, maxXMm: x + 1200, minYMm: y, maxYMm: y + 2600,
+        topSlope: { axis, startZMm: reverse ? 2500 : 2100, endZMm: reverse ? 2100 : 2500 } };
+      const host = { ...concrete, regions: [wall] };
+      const holes: RcPenetrationSpec[] = [
+        { ...spigot, centerUMm: y + 600, centerZMm: 900, diameterMm: 400 },
+        { ...spigot, id: "rect", shape: "rectangle", centerUMm: y + 1900, centerZMm: 900, widthMm: 400, heightMm: 450 },
+        { ...spigot, id: "cross", throughAxis: "y", centerUMm: x + 800, centerZMm: 1600, diameterMm: 300 },
+      ];
+      const vol = computeConcreteVolumeSummary(host, holes, { ...joint, elevationMm: 2253 });
+      expect(vol.upperPourVolumeM3).toBeCloseTo(1.2 * 2.6 * 0.247 ** 2 / 0.8, 12);
+      expect(vol.lowerPourVolumeM3 + vol.upperPourVolumeM3).toBeCloseTo(vol.netVolumeM3, 12);
+      const mesh = buildConcreteStructureMesh(host, holes);
+      assertWatertightManifold(mesh.positionsMm, mesh.indices);
+      const circleVolume = Math.PI * (0.2 ** 2 * 1.2 + 0.15 ** 2 * 2.6);
+      const angle = 2 * Math.PI / 96;
+      expect(signedMeshVolumeM3(mesh)).toBeCloseTo(vol.netVolumeM3 + circleVolume * (1 - Math.sin(angle) / angle), 7);
+    }
   });
 
   it("computes exact 3D concrete cover across abutting regions, sloped wingwalls, and circular spigots", () => {

@@ -440,6 +440,9 @@ function deckSolidShape(rec: BridgeDeckSegmentRecord, elements: Elements): KindS
       role: "architecture",
     };
   }
+  // Composite stations describe only the slab. Neither that partial
+  // profile nor the envelope can stand in for a missing assembled mesh.
+  if (spec.compositeSteel) return null;
   if (spec.alignmentId && spec.profileStations && spec.profileStations.length >= 2) {
     const alignRec = decodeBridgeAlignment(elements[spec.alignmentId]);
     if (alignRec) {
@@ -456,22 +459,6 @@ function deckSolidShape(rec: BridgeDeckSegmentRecord, elements: Elements): KindS
         };
       }
     }
-  }
-  if (spec.boundsMm) {
-    const b = spec.boundsMm;
-    return {
-      form: "prism",
-      outline: [
-        { x: b.minX, y: b.minY },
-        { x: b.maxX, y: b.minY },
-        { x: b.maxX, y: b.maxY },
-        { x: b.minX, y: b.maxY },
-      ],
-      z0: b.minZ,
-      z1: Math.max(b.minZ + 50, b.maxZ),
-      category: "structure",
-      role: "architecture",
-    };
   }
   return null;
 }
