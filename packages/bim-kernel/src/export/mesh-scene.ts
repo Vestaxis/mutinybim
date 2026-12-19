@@ -867,6 +867,7 @@ function appendElementGeometry(
   radialSegments: number,
   creaseAngleDeg: number,
   warn: (msg: string) => void,
+  explicitlySelected: boolean,
 ): AppendOutcome {
   const recordLevelId = "levelId" in el && typeof el.levelId === "string" ? el.levelId : undefined;
   // Authored walls and beams carry their floor on the line placement, not a
@@ -896,7 +897,9 @@ function appendElementGeometry(
   const kindRow = kindRowOf(el.kind);
   const kindSolidFace = kindRow?.solid;
   if (kindSolidFace) {
-    const shape = kindSolidFace(el, { elements: model.elements, floorMm, detail });
+    // A coarse overview may omit small details. An explicitly requested
+    // object must still be present, even at a lower tessellation density.
+    const shape = kindSolidFace(el, { elements: model.elements, floorMm, detail, ...(explicitlySelected ? { whole: true } : {}) });
     if (shape) appendKindSolidShape(builder, shape, radialSegments, creaseAngleDeg);
     return "handled";
   }
@@ -1186,7 +1189,7 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
   for (const el of selected) {
     const split = options.separatePartMaterials === true && (el.kind === "part" || el.kind === "part_type") && !instanceMaterial(model, el);
     const builder = new MeshBuilder(split);
-    const outcome = appendElementGeometry(builder, model, el, detail, radialSegments, creaseAngleDeg, warn);
+    const outcome = appendElementGeometry(builder, model, el, detail, radialSegments, creaseAngleDeg, warn, scope.kind === "elements");
     const built = builder.build(ref => getMaterialIndex(el, ref));
     if (!built) {
       if (outcome === "planned") {
@@ -1278,6 +1281,10 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
     }
   }
   const [ox, oy, oz] = originMm ?? [0, 0, 0];
+  // At 2^24 mm, adjacent single-precision positions can be 2 mm apart.
+  if (!options.doublePrecision && boundsMm && [...boundsMm.min, ...boundsMm.max].some(n => Math.abs(n) >= 2 ** 24)) {
+    warn("Large coordinates can lose millimetre detail in single-precision geometry. Set originShiftMm or centerAtOrigin and retain the mesh origin for placement.");
+  }
   // Keep georeferenced coordinates in doubles for writers that can encode them (OBJ, CAD).
   const Positions = options.doublePrecision ? Float64Array : Float32Array;
   const finalNodes: ExportMeshNode[] = nodes.map(node => {

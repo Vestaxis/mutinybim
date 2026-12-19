@@ -131,6 +131,9 @@ describe("floating-origin 3D mesh rebasing and KindSolidContext LOD", () => {
       expect(axis(1)).toEqual([-500.5, 500.5]);
       const fixed = GLB_EXPORT_TARGET.write({ ...input, options: { ...threshold, centerAtOrigin: false } });
       expect(fixed.meshManifest.originMm).toEqual([0, 0, 0]);
+      expect(fixed.warnings.join(" ")).toMatch(/single-precision/);
+      expect(automatic.warnings.join(" ")).not.toMatch(/single-precision/);
+      expect(obj.warnings.join(" ")).not.toMatch(/single-precision/);
       const manual = GLB_EXPORT_TARGET.write({ ...input, options: { originShiftMm: [E, N, 0] } });
       expect(manual.meshManifest.originMm).toEqual([E, N, 0]);
     });
@@ -157,6 +160,9 @@ describe("floating-origin 3D mesh rebasing and KindSolidContext LOD", () => {
 
       expect(fine.nodes.some((n) => n.id === "pt-lod")).toBe(true);
       expect(coarse.nodes.some((n) => n.id === "pt-lod")).toBe(false);
+      const named = extractExportScene(model, { kind: "elements", ids: [bar.id] }, { detail: "coarse" });
+      expect(named.nodes.map(n => n.id)).toEqual(["pt-lod"]);
+      expect(named.triangleCount).toBeGreaterThan(0);
     });
   });
 });
