@@ -33,3 +33,14 @@ describe("import mesh assembly", () => {
     expect(isMeshOnlyBody({ geometry: { ...geometry, unread: "an incomplete mesh" } })).toBe(false);
   });
 });
+
+it("keeps coordinates and rebased indices through JSON snapshots of single and composite records", () => {
+  const mesh = { positionsMm: Float64Array.from(triangle.positionsMm), indices: Uint32Array.from(triangle.indices) };
+  for (const count of [1, 2, 5]) {
+    const stored = mergeImportMeshes(Array(count).fill(mesh), "record");
+    expect(JSON.parse(JSON.stringify(stored))).toEqual({
+      positionsMm: Array(count).fill(triangle.positionsMm).flat(),
+      indices: Array.from({ length: 3 * count }, (_, i) => i),
+    });
+  }
+});

@@ -899,7 +899,7 @@ function makeMeshDeckImportRule(
       : {}),
     convert(product: ImportProduct, ctx: ImportRuleContext) {
       const box = boundsCenterAndSize(product);
-      const mesh = mergeImportMeshes(product.geometry.meshes);
+      const mesh = mergeImportMeshes(product.geometry.meshes, "record");
       if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
       const reason = missingBodyReason(product, mesh);
       if (reason) return { ok: false, reason };
@@ -951,7 +951,7 @@ function makeAccessoryImportRule(classId: string, category: BridgeAccessorySpec[
       if (!box) return { ok: false, reason: "it has no readable placement or bounds" };
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
-      const mesh = mergeImportMeshes(product.geometry.meshes);
+      const mesh = mergeImportMeshes(product.geometry.meshes, "record");
       if (!mesh || !isMeshOnlyBody(product)) {
         return { ok: false, reason: "the accessory mesh does not describe the complete body" };
       }
@@ -1102,7 +1102,7 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       if (!bounds) return { ok: false, reason: product.geometry.unread ?? "it has no readable body bounds" };
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
-      const mesh = mergeImportMeshes(product.geometry.meshes);
+      const mesh = mergeImportMeshes(product.geometry.meshes, "record");
       if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
       const reason = incompleteBearingReason(product, mesh);
       if (reason) return { ok: false, reason };
@@ -1228,7 +1228,7 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
     convert(product: ImportProduct, ctx: ImportRuleContext) {
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
-      const mesh = mergeImportMeshes(product.geometry.meshes);
+      const mesh = mergeImportMeshes(product.geometry.meshes, "record");
       if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
       if (!mesh || !isMeshOnlyBody(product)) {
         return { ok: false, reason: "it has no TIN or mesh geometry" };
@@ -1260,7 +1260,7 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
     canFallback: (product, _reason, source) => belongsToBridge(product, source),
     convert(product: ImportProduct, ctx: ImportRuleContext) {
       const box = boundsCenterAndSize(product);
-      const mesh = mergeImportMeshes(product.geometry.meshes);
+      const mesh = mergeImportMeshes(product.geometry.meshes, "record");
       if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
       const reason = missingBodyReason(product, mesh);
       if (reason) return { ok: false, reason };

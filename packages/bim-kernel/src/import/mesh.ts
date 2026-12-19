@@ -9,8 +9,10 @@ export function isMeshOnlyBody({ geometry, openings }: Pick<ImportProduct, "geom
 
 /** Combine triangle buffers in world mm. Validate each index in its original
  * buffer before rebasing, so a missing vertex cannot point into the next item.
- * A concatenation does not prove closure, volume or complete source coverage. */
-export function mergeImportMeshes(meshes: readonly ImportMesh[] | undefined): ImportMesh | undefined {
+ * A concatenation does not prove closure, volume or complete source coverage.
+ * Use record storage before adding the mesh to a model. Typed arrays turn
+ * into objects without a length when a snapshot crosses a JSON boundary. */
+export function mergeImportMeshes(meshes: readonly ImportMesh[] | undefined, storage: "buffer" | "record" = "buffer"): ImportMesh | undefined {
   if (!meshes?.length) return undefined;
   let coordinates = 0;
   let indices = 0;
@@ -29,14 +31,17 @@ export function mergeImportMeshes(meshes: readonly ImportMesh[] | undefined): Im
   }
   if (meshes.length === 1) {
     const { positionsMm, indices } = meshes[0]!;
-    return { positionsMm, indices };
+    return storage === "record"
+      ? { positionsMm: Array.from(positionsMm), indices: Array.from(indices) }
+      : { positionsMm, indices };
   }
-  const positionsMm = new Float64Array(coordinates);
-  const triangles = new Uint32Array(indices);
+  const positionsMm = storage === "record" ? new Array<number>(coordinates) : new Float64Array(coordinates);
+  const triangles = storage === "record" ? new Array<number>(indices) : new Uint32Array(indices);
   let position = 0;
   let next = 0;
   for (const mesh of meshes) {
-    positionsMm.set(mesh.positionsMm, position);
+    if (positionsMm instanceof Float64Array) positionsMm.set(mesh.positionsMm, position);
+    else for (let i = 0; i < mesh.positionsMm.length; i++) positionsMm[position + i] = mesh.positionsMm[i]!;
     const offset = position / 3;
     for (let i = 0; i < mesh.indices.length; i++) triangles[next++] = mesh.indices[i]! + offset;
     position += mesh.positionsMm.length;
