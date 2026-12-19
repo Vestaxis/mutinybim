@@ -1,5 +1,5 @@
 import { FIRST_PARTY_PACK_IDS, type FirstPartyPackId } from "@permitzip/bim-kernel/packs";
-import { KIT_RECIPES, type KitRecipe } from "./reference-entries";
+import { KIT_RECIPES, type AuthoredRecipeName, type KitRecipe } from "./reference-entries";
 
 export const RECIPE_STAGES = ["setup", "model", "check", "document", "exchange"] as const;
 export type RecipeStage = typeof RECIPE_STAGES[number];
@@ -41,9 +41,11 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Open ends and connector dispositions": { stage: "check" },
   "Imports": { stage: "exchange" },
   "PDF reference measurements and quantity handoff": { stage: "exchange", access: "app_and_script" },
+  "No sheet values typed into generators": { stage: "check" },
   "IFC export": { stage: "exchange" },
   "IFC import (app step)": { stage: "exchange", access: "app" },
   "Calculations": { stage: "check" },
+  "Schematic development pro forma from the model": { stage: "check" },
   "Concrete footings and columns (ACI 318-19)": { stage: "check", packs: ["struct"] },
   "Prestressed precast member check": { stage: "check", packs: ["struct"] },
   "Receptacles by code spacing": { stage: "model", packs: ["electrical"] },
@@ -51,6 +53,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Stack DFU schedule": { stage: "document", packs: ["plumbing_gas"] },
   "Read a schedule's numbers": { stage: "document" },
   "Piece-mark schedule with summed quantities": { stage: "document", packs: ["struct"] },
+  "Footing concrete volume": { stage: "document", packs: ["struct"] },
   "Rebalance a panel": { stage: "model", packs: ["electrical"] },
   "Room circuit templates": { stage: "model", packs: ["electrical"] },
   "Tag and dimension a plan": { stage: "document" },
@@ -58,6 +61,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Transformer secondary grounding on a live one-line": { stage: "document", packs: ["electrical"] },
   "One-line diagram": { stage: "document", packs: ["electrical"] },
   "Size ducts from airflow": { stage: "check", packs: ["mechanical"] },
+  "Winter heating duty": { stage: "check", packs: ["mechanical"] },
   "Clash check": { stage: "check" },
   "Levels from a linked model": { stage: "setup" },
   "Catalogues": { stage: "setup" },
@@ -72,15 +76,21 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Schedule column and formula syntax (documents.schedule)": { stage: "document" },
   "Write and verify a local requirement rule": { stage: "check" },
   "Provenance, locked decisions and detail staleness": { stage: "check" },
+  "Verify a saved edit": { stage: "check" },
   "Export 3D/DWG": { stage: "exchange" },
   "CAD link": { stage: "exchange" },
   "Hosted model branching": { stage: "setup" },
   "Photorealistic rendering, PBR materials & walkthroughs": { stage: "document" },
+  "Pool, fountain or pond (water as a material)": { stage: "model", packs: ["civil", "architecture"] },
   "Precast concrete framing and its concrete volume": { stage: "model", packs: ["struct"] },
   "Beam concrete volume": { stage: "document", packs: ["struct"] },
-};
+  "A part on its side": { stage: "model" },
+  "A railing of many pieces": { stage: "model" },
+  "Line-of-sight study": { stage: "check" },
+  "Path of travel past furniture": { stage: "check" },
+} satisfies Record<AuthoredRecipeName, RecipePlanning>;
 
-/** Leave unclassified recipes available through exact topic search. Coverage is enforced by a catalogue test. */
+/** Typechecking requires an entry for every title. The catalogue test also checks uniqueness. */
 export function recipesForStage(stage: RecipeStage): readonly { readonly recipe: KitRecipe; readonly planning: RecipePlanning }[] {
   return KIT_RECIPES.flatMap((recipe) => {
     const planning = Object.hasOwn(CLASSIFICATIONS, recipe.name) ? CLASSIFICATIONS[recipe.name] : undefined;

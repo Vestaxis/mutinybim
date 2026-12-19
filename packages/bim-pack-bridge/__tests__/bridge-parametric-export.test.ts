@@ -286,7 +286,7 @@ it("rejects inverted pile ends and keeps the as-built rake in schedules and IFC"
     const file = exportIfc({ model: built, project: { id: "pile", name: "Pile" }, facility: { kind: "bridge" }, timeStamp: "2026-12-11T10:00:00Z" });
     const imported = importIfc(file.text, { model: base, sourceId: "p", label: "pile", referenceId: "r", sourceKey: "p", disciplines: ["structural", "civil"] });
     const spec = imported.records.map(decodeBridgePile).find(Boolean)!.bridgePile;
-    expect(spec).toMatchObject({ cutOffElevationMm: 5000, designToeElevationMm: 1000, toeOffsetMm: { x: 3000, y: 0 } });
+    expect(spec).toMatchObject({ cutOffElevationMm: 5000, designToeElevationMm: 0, actualToeElevationMm: 1000, toeOffsetMm: { x: 3000, y: 0 } });
   });
 });
 

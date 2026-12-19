@@ -7,7 +7,7 @@ import { lengthText, unitSystemOf } from "../display-units";
 import { roundVec } from "../geometry";
 import { REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
 import type { TrackedReader } from "../model";
-import { OPENING_SILL_KEY, hostLineOf, openingSillMm, openingWallFit } from "../hosting/rows";
+import { OPENING_SILL_KEY, hostLineOf, openingCutOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingWallFit } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
 import { SURFACE_BIND_TARGETS, type GeometricPlacement, type LinePlacement, type PointPlacement, type SurfaceBinding } from "../placement/geometric";
 import { surfaceFaceRow } from "../surfaces/faces";
@@ -17,12 +17,14 @@ import { areaHolesProblem } from "../placement/area-holes";
 import { activeClassRegistry } from "../registry";
 import { builtinRegistry } from "../registry/builtin";
 import { kindRowOf } from "../kinds/rows";
+import type { KindCreateInput } from "../registry/kind-row-faces";
 import { currentSchemaVersion } from "../schema-version/registry";
 import { elementsOfKind } from "../store";
 import { MARK_MAX_LENGTH, asElementId, type BimElement, type Beam, type Column, type Component, type ElementId, type ElementTypeElement, type GridLine, type Level, type Opening, type ParamValue, type Partition, type Slab, type Vec2, type Wall } from "../types";
 import { ELEMENTS_CREATE_FEATURE } from "./create-feature";
 import { ELEMENT_TYPES_FEATURE, isCoreElement, peerReads, type CoreElement } from "./feature";
 import { elementTypeSize, starterElementType, starterTypeRecord } from "./starter-types";
+import { componentHeightRefusal, keepsOwnHeight, roundedComponentHeightMm } from "./component-box";
 import { WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
 import { upgradeToElementCore } from "./upgrade";
 
@@ -376,6 +378,21 @@ function gridLabelFor(d: Draft, given: string | undefined, start: Vec2, end: Vec
 
 const sameVec = (a: Vec2, b: Vec2): boolean => a.x === b.x && a.y === b.y;
 
+/** A kind must receive the same usable plan geometry on creation and relocation. Check the coordinates it will store. */
+export function checkedKindPlacement(p: DrawPlacement, id: ElementId): KindCreateInput["placement"] {
+  if (p.kind === "point") return { kind: "point", position: roundVec(p.position), rotationDeg: p.rotationDeg ?? 0 };
+  if (p.kind === "line") {
+    const start = roundVec(p.start);
+    const end = roundVec(p.end);
+    if (sameVec(start, end)) refuse("invalid_value", "The run would start and end at the same point. Give two different points", [id]);
+    return { kind: "line", start, end };
+  }
+  const outline = p.outline.map(roundVec);
+  const holes = (p.holes ?? []).map((h) => h.map(roundVec));
+  if (areaOf({ outline, holes }).planAreaMm2 <= 0) refuse("invalid_value", "The outline has no area. Give corners that enclose an area", [id]);
+  return { kind: "area", outline, holes };
+}
+
 /** Steepest slope a drawn beam or floor takes: 45°. A beam's depth and a floor's thickness are plumb, which stops describing the member past that. */
 const MAX_DRAWN_PITCH = 1;
 
@@ -417,17 +434,19 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
   if (placement.kind === "area" && placement.slope && (face || input.kind !== "slab")) refuse("invalid_value", `Only a floor takes a slope here; ${article(words(input.kind)).toLowerCase()} is drawn level, so leave the slope out`);
   if (face) {
     if (input.topLevelId !== undefined) refuse("invalid_value", `${article(words(input.kind))}'s top is set by the add-on that defines it, not a top level here; leave the top level out`);
+    if (placement.kind === "area" && placement.spanDirectionDeg !== undefined) refuse("invalid_value", "This add-on accepts only plan geometry here. Draw its outline and omit the span direction", [eid]);
     const made = face.make(
       {
         id: eid,
         levelId: level.id,
-        placement: placement.kind === "line" ? { kind: "line", start: roundVec(placement.start), end: roundVec(placement.end) } : placement.kind === "area" ? { kind: "area", outline: placement.outline.map(roundVec), holes: (placement.holes ?? []).map((h) => h.map(roundVec)) } : { kind: "point", position: roundVec(placement.position), rotationDeg: placement.rotationDeg ?? 0 },
+        placement: checkedKindPlacement(placement, eid),
         ...(type ? { typeId: type.id } : {}),
         ...(input.values ? { values: input.values } : {}),
         ...(input.size ? { size: input.size } : {}),
         ...(input.label !== undefined ? { label: input.label } : {}),
       },
       d.working,
+      (id, span) => d.reader.trackPlacementRead(asElementId(id), span),
     );
     if ("refused" in made) refuse("invalid_value", made.refused);
     if (made.kind !== input.kind) refuse("invalid_value", `The add-on that defines ${words(input.kind).toLowerCase()}s made a ${made.kind.replace(/_/g, " ")} instead; nothing was drawn`);
@@ -504,15 +523,21 @@ function draw(d: Draft, id: string, level: Level, input: Common, placement: Draw
     const position = roundVec(placement.position);
     const rotationDeg = placement.rotationDeg ?? 0;
     const p: PointPlacement = { kind: "point", levelId: level.id, position, offsetMm: input.baseOffsetMm ?? 0, rotationDeg };
+    const category = input.category ?? "furniture";
+    const ownHeightMm = keepsOwnHeight(category) ? size.heightMm : undefined;
+    const height = ownHeightMm !== undefined ? roundedComponentHeightMm(ownHeightMm) : null;
+    if (ownHeightMm !== undefined && height === null) refuse("invalid_value", componentHeightRefusal(article(words(input.kind)), ownHeightMm, unitSystemOf(d.reader.model)), [eid]);
     const component: Component = {
       ...base,
       ...core,
       kind: "component",
-      category: input.category ?? "furniture",
+      category,
       typeName: type?.name ?? input.label ?? "Component",
       position,
       size: { x: size.widthMm ?? DEFAULTS.columnSizeMm, y: size.depthMm ?? size.widthMm ?? DEFAULTS.columnSizeMm },
       rotationDeg,
+      // Furniture and casework: its own height, or its type's; none keeps the category's height. Another category's height is not read, as before.
+      ...(height !== null ? { height } : {}),
       placement: p,
     };
     el = finished(component, level);
@@ -598,20 +623,26 @@ function createHosted(d: Draft, c: CreateHosted): string {
   const height = c.size?.heightMm ?? typeSize?.heightMm ?? (openingType === "window" ? 1219 : 2134);
   // If it inherits a sill, include that type in the command's read set.
   if (type && values[OPENING_SILL_KEY] === undefined) d.reader.find(type.id);
+  const source = { kind: "opening", openingType, ...(type ? { typeId: type.id } : {}), values };
   const { sillMm: newLo, problem } = openingWallFit(
-    { kind: "opening", openingType, ...(type ? { typeId: type.id } : {}), values },
+    source,
     d.working,
     { what, heightMm: height, hostName: `${words(host.kind).toLowerCase()} ${host.id}`, hostHeightMm: host.kind === "wall" ? host.height : null, units, rejectNonLengthSill: true },
   );
   if (problem) refuse("invalid_value", problem, [host.id]);
-  const newHi = newLo + height;
+  // The hole around it, when the values give one: a length of 0 or more on each side, inside the wall.
+  const cutWhy = openingCutValuesProblem(what, values);
+  if (cutWhy) refuse("invalid_value", cutWhy, [host.id]);
+  const cut = openingCutOf(source, d.working);
+  const hole = { a: c.s - width / 2 - cut.start, b: c.s + width / 2 + cut.end, lo: newLo - cut.below, hi: newLo + height + cut.above };
+  const holeWhy = openingHoleProblem(what, hole, len, units);
+  if (holeWhy) refuse("invalid_value", holeWhy, [host.id]);
   for (const id of hostedIds(d.reader.model.elements, host.id)) {
     const other = d.reader.model.elements[id];
     if (other?.kind !== "opening") continue;
-    const otherLo = openingSillMm(other, d.reader.model.elements);
-    const otherHi = otherLo + other.height;
-    const horizOverlap = Math.abs(other.offset - c.s) < (other.width + width) / 2;
-    const vertOverlap = newLo < otherHi && otherLo < newHi;
+    const o = openingHoleSpan(other, d.reader.model.elements);
+    const horizOverlap = hole.a < o.b && o.a < hole.b;
+    const vertOverlap = hole.lo < o.hi && o.lo < hole.hi;
     if (horizOverlap && vertOverlap) refuse("invalid_value", `The ${what} would overlap ${other.mark ? `${other.openingType.replace(/_/g, " ")} ${other.mark}` : `the ${other.openingType.replace(/_/g, " ")} already there`} in this wall; move it along the wall`, [other.id]);
   }
   const eid = fresh(d, c.elementId);

@@ -32,10 +32,16 @@ function parseMeshOptions(raw: Readonly<Record<string, unknown>> | undefined): E
   const detail = typeof raw.detail === "string" && VALID_DETAILS.has(raw.detail as ExportDetail) ? (raw.detail as ExportDetail) : undefined;
   const centerAtOrigin = typeof raw.centerAtOrigin === "boolean" ? raw.centerAtOrigin : undefined;
   const creaseAngleDeg = typeof raw.creaseAngleDeg === "number" && Number.isFinite(raw.creaseAngleDeg) ? raw.creaseAngleDeg : undefined;
+  const shift = raw.originShiftMm;
+  const originShiftMm = Array.isArray(shift) && shift.length === 3 && shift.every(Number.isFinite)
+    ? [shift[0], shift[1], shift[2]] as const : undefined;
+  const threshold = raw.autoRebaseThresholdMm;
   const unit = typeof raw.unit === "string" && VALID_UNITS.has(raw.unit as ExportUnit) ? (raw.unit as ExportUnit) : undefined;
   const upAxis = raw.upAxis === "y" || raw.upAxis === "z" ? raw.upAxis : undefined;
   return {
     ...(detail !== undefined ? { detail } : {}),
+    ...(originShiftMm ? { originShiftMm } : {}),
+    ...(typeof threshold === "number" && Number.isFinite(threshold) && threshold > 0 ? { autoRebaseThresholdMm: threshold } : {}),
     ...(centerAtOrigin !== undefined ? { centerAtOrigin } : {}),
     ...(creaseAngleDeg !== undefined ? { creaseAngleDeg } : {}),
     ...(unit !== undefined ? { unit } : {}),
@@ -94,7 +100,7 @@ export const GLB_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
   scopes: ["model", "level", "elements"],
   write: (input) => {
     const opts = parseMeshOptions(input.options);
-    const scene = extractExportScene(input.model, input.scope, opts);
+    const scene = extractExportScene(input.model, input.scope, { ...opts, separatePartMaterials: true });
     const bytes = writeGlb(scene);
     return {
       bytes,
@@ -156,7 +162,7 @@ export const STL_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
 
 /** Direct helper: export `scope` from `model` as a glTF 2.0 Binary (`.glb`) buffer. */
 export function exportGlb(model: ModelState, scope: ExportScope = { kind: "model" }, options: ExportMeshOptions = {}): { readonly bytes: Uint8Array; readonly scene: ExportMeshScene } {
-  const scene = extractExportScene(model, scope, options);
+  const scene = extractExportScene(model, scope, { ...options, separatePartMaterials: true });
   return { bytes: writeGlb(scene), scene };
 }
 

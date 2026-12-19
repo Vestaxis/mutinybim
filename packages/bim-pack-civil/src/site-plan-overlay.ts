@@ -1,9 +1,15 @@
 import { z } from "zod";
+import { civilStationText } from "./stationing";
 import {
   displayContextOf,
   displayResolver,
   elementsOfKind,
+  flatSlabTopOffsetMm,
+  modelLevels,
+  resolveLevelRef,
+  viewLevelNames,
   organizationOf,
+  unitSystemOf,
   viewPhaseId,
   type Primitive,
   type Slab,
@@ -17,8 +23,10 @@ import { readFeatureLines, resolveFeatureLinePoints } from "./feature-lines";
 import { CIVIL_CLASS } from "./ids";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM, standardPlantCategory } from "./site-layout";
 import { evaluateSiteStatistics, isZoneOfCivilClass } from "./site-zoning";
-import { evaluateSweptPath } from "./swept-path";
+import { evaluateSweptPath, evaluateTerrainLine } from "./swept-path";
 import { evaluateEscPlan } from "./esc";
+import { siteAreaText, siteDistanceText, siteElevationText } from "./units-text";
+import { CIVIL_ELEVATION_REFERENCES, civilViewElevationFrame, type CivilElevationFrame, type CivilElevationReference } from "./vertical-datum";
 
 /**
  * 2D Civil Site Plan, E&SC, and Landscape Plan Graphics Overlay (`VIEW_GRAPHICS_POINT`).
@@ -46,12 +54,21 @@ export interface CivilSiteViewProps {
   readonly showParkingStriping?: boolean;
   /** Draw parcel boundary metes-and-bounds bearing/distance labels (`L1..Ln`) directly on the plan (default true on site_plan). */
   readonly showMetesAndBounds?: boolean;
-  /** Draw vehicle swept-path centerline & outer body envelope (default true on site_plan). */
+  /** Show swept paths by default on site plans. On grading plans, opt in to saved terrain checks. */
   readonly showSweptPath?: boolean;
   /** Filter E&SC overlay to a specific construction stage id. */
   readonly escStageId?: string;
   /** Draw compact on-sheet civil legend box inside top-right corner of the viewport (default true on esc & landscaping). */
   readonly showLegend?: boolean;
+  /**
+   * Which elevations grading contours, spot grades and FFE labels print: `"datum"` reads them in the
+   * site's vertical datum (`site.crs.verticalDatum`, e.g. NAVD88) through the project base point's datum
+   * elevation; `"project"` (default) prints project elevations (project zero = 0). A site with no vertical datum prints
+   * project elevations either way.
+   */
+  readonly elevations?: CivilElevationReference;
+  /** Explicitly identify a flat slab whose top is the finished floor. Omit or clear to hide FFE. */
+  readonly finishedFloorSlabId?: string | null;
 }
 
 declare module "@permitzip/bim-kernel" {
@@ -70,6 +87,8 @@ export const civilSiteViewPropsSchema = z
     showSweptPath: z.boolean().optional(),
     escStageId: z.string().max(120).optional(),
     showLegend: z.boolean().optional(),
+    elevations: z.enum(CIVIL_ELEVATION_REFERENCES).optional(),
+    finishedFloorSlabId: z.string().trim().min(1).max(256).nullable().optional(),
   })
   .strict();
 
@@ -392,16 +411,32 @@ function drawParkingBayStriping(prims: Primitive[], ctx: ViewGraphicsContext, zo
   }
 }
 
-function drawBuildingFootprintMask(prims: Primitive[], ctx: ViewGraphicsContext, titleLine: string): void {
+/** Only the explicitly identified floor may supply FFE. Its top must be
+ * flat and its level unambiguous. Use the same face as the section and 3D view. */
+function ffeText(ctx: ViewGraphicsContext, slab: Slab, frame: CivilElevationFrame): string | null {
+  const p = slab.placement;
+  if (p?.kind !== "area" || !Number.isFinite(p.offsetMm) || (p.slope && p.slope.rise !== 0)) return null;
+  const level = resolveLevelRef(modelLevels(ctx.model), p.levelId);
+  if (!level.ok) return null;
+  const topMm = level.level.elevationMm + flatSlabTopOffsetMm(slab);
+  if (!Number.isFinite(topMm)) return null;
+  const elevation = siteElevationText((topMm + frame.offsetMm) / FT_MM, unitSystemOf(ctx.model));
+  return `FFE ${elevation}${frame.datum ? ` ${frame.datum}` : ""}`;
+}
+
+/** The largest footprint can carry a general title, never an inferred finished floor. */
+function drawBuildingFootprintMask(prims: Primitive[], ctx: ViewGraphicsContext, lead: string, ffe?: { readonly frame: CivilElevationFrame; readonly separator: string; readonly slabId?: string | null }): void {
   const slabs = [...elementsOfKind(ctx.model.elements, "slab")] as Slab[];
-  // Find primary architectural ground-floor building slabs (exclude roofs and civil site slabs)
+  const display = displayResolver(ctx.model, displayContextOf(ctx.view));
+  const levels = viewLevelNames(ctx.model, ctx.view.props?.level, ctx.view.props?.levelElevationMm);
   const bldgSlabs = slabs.filter((s) => {
+    if (!display(s).visible) return false;
     const role = (s as unknown as { readonly role?: string }).role;
     if (role === "roof") return false;
     if (s.partition?.discipline === "civil") return false;
     if (s.id.startsWith("site-slab-") || (typeof s.typeId === "string" && s.typeId.startsWith("type-slab-civil"))) return false;
     const lvl = s.partition?.level ?? "";
-    if (lvl && lvl !== "L1" && !lvl.toLowerCase().includes("level 1") && !lvl.toLowerCase().includes("ground")) return false;
+    if (levels ? !levels.has(lvl) : lvl && lvl !== "L1" && !lvl.toLowerCase().includes("level 1") && !lvl.toLowerCase().includes("ground")) return false;
     return Array.isArray(s.outline) && s.outline.length >= 3;
   });
 
@@ -411,12 +446,16 @@ function drawBuildingFootprintMask(prims: Primitive[], ctx: ViewGraphicsContext,
     drawClosedPoly(prims, ctx, s.outline, { pen: "heavy", color: "#0f172a", fill: "#f8fafc", grey: 0.97 });
     const b = polyBounds(s.outline);
     const a = b.w * b.h;
-    if (a > largestArea) {
-      largestArea = a;
+    // An explicitly selected floor takes priority, even if a larger apron is also visible.
+    if (!insideWindow(ctx.toPaper({ x: b.cx, y: b.cy }), ctx.window, 4)) continue;
+    if (s.id === ffe?.slabId || a > largestArea) {
+      largestArea = s.id === ffe?.slabId ? Infinity : a;
       largestSlab = s;
     }
   }
   if (largestSlab) {
+    const ffeLabel = ffe && largestSlab.id === ffe.slabId ? ffeText(ctx, largestSlab, ffe.frame) : null;
+    const titleLine = ffeLabel && ffe ? `${lead}${ffe.separator}${ffeLabel}` : lead;
     const b = polyBounds(largestSlab.outline);
     const c = ctx.toPaper({ x: b.cx, y: b.cy });
     if (insideWindow(c, ctx.window, 4)) {
@@ -441,6 +480,35 @@ function drawBuildingFootprintMask(prims: Primitive[], ctx: ViewGraphicsContext,
       });
     }
   }
+}
+
+/**
+ * The grading plan's elevation note, bottom-left inside the viewport: which
+ * elevations the contours and spot grades print, and where project zero sits
+ * in the site's vertical datum when one is set.
+ */
+function drawElevationDatumNote(prims: Primitive[], ctx: ViewGraphicsContext, frame: CivilElevationFrame): void {
+  const units = unitSystemOf(ctx.model);
+  const lines: string[] = frame.datum
+    ? [`ELEVATIONS: ${frame.datum}`]
+    : [frame.site ? "ELEVATIONS: PROJECT" : "ELEVATIONS: PROJECT — NO VERIFIED VERTICAL TIE"];
+  if (frame.site) lines.push(`PROJECT ZERO = ${siteElevationText(frame.site.projectZeroMm / FT_MM, units)} ${frame.site.datum}`);
+  const lineH = 2.4;
+  const x = ctx.window.min.x + 4;
+  const yLast = ctx.window.max.y - 4;
+  if (ctx.window.max.x - ctx.window.min.x < 70 || ctx.window.max.y - ctx.window.min.y < lines.length * lineH + 10) return;
+  lines.forEach((text, i) => {
+    prims.push({
+      kind: "text",
+      at: { x, y: yLast - (lines.length - 1 - i) * lineH },
+      text,
+      size: i === 0 ? 1.6 : 1.4,
+      anchor: "start",
+      bold: i === 0,
+      color: "#0f172a",
+      mask: true,
+    });
+  });
 }
 
 function drawCompactLegend(
@@ -519,6 +587,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
   });
 
   const maskBuilding = hints.maskBuildingInterior ?? true;
+  const elevationFrame = civilViewElevationFrame(ctx.model.elements, hints);
   const stats = mode === "site_plan" ? evaluateSiteStatistics(ctx.model) : null;
 
   if (mode === "site_plan") {
@@ -616,7 +685,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
             prims.push({
               kind: "text",
               at: labelPos,
-              text: `${leg.course}: ${leg.bearing}  ${leg.distanceFt.toFixed(1)}'`,
+              text: `${leg.course}: ${leg.bearing}  ${siteDistanceText(leg.distanceFt, unitSystemOf(ctx.model))}`,
               size: 1.55,
               anchor: isVertical ? (ox >= 0 ? "start" : "end") : "middle",
               bold: true,
@@ -678,9 +747,12 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
 
     // 7. Clean building footprint mask hiding interior walls/rooms/MEP
     if (maskBuilding) {
-      const gfa = stats ? `${Math.round(stats.totalGfaSqFt).toLocaleString()} SF GFA` : "COMMERCIAL BUILDING";
-      drawBuildingFootprintMask(prims, ctx, `${gfa}  |  FFE 102.00'`);
+      const units = unitSystemOf(ctx.model);
+      const gfa = stats ? `${siteAreaText(stats.totalGfaSqFt, units)} GFA` : "COMMERCIAL BUILDING";
+      drawBuildingFootprintMask(prims, ctx, gfa, { frame: elevationFrame, slabId: hints.finishedFloorSlabId, separator: "  |  " });
     }
+
+    if (hints.elevations === "datum") drawElevationDatumNote(prims, ctx, elevationFrame);
 
     // 8. Compact Site Plan Legend
     if (hints.showLegend !== false) {
@@ -951,8 +1023,57 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
   }
 
   if (mode === "grading") {
+    if (hints.showSweptPath) {
+      for (const line of featureLines) {
+        if (!line.sweptPathTerrain) continue;
+        const checked = evaluateTerrainLine(ctx.model, line);
+        if (!checked) continue;
+        const { plan, terrain } = checked;
+        const start = plan.centerlineMm[0]!;
+        const first = terrain.conflicts[0];
+        const witness = first ? plan.poses.find(p => p.stationMm === first.stationMm) : plan.poses.at(-1);
+        drawClosedPoly(prims, ctx, plan.bodyEnvelopeMm, { pen: "medium" });
+        if (witness) {
+          drawClosedPoly(prims, ctx, witness.tractorCorners, { pen: "wide" });
+          const [left, right] = witness.tractorCorners;
+          const dx = (left.x - right.x) / 2;
+          const dy = (left.y - right.y) / 2;
+          for (const axle of [witness.frontAxle, witness.rearAxle]) {
+            const a = ctx.toPaper({ x: axle.x + dx, y: axle.y + dy });
+            const b = ctx.toPaper({ x: axle.x - dx, y: axle.y - dy });
+            if (insideWindow(a, ctx.window) && insideWindow(b, ctx.window)) {
+              prims.push({ kind: "line", a, b, pen: "medium" });
+            }
+          }
+          if (witness.trailerCorners) drawClosedPoly(prims, ctx, witness.trailerCorners, { pen: "wide" });
+        }
+        const label = ctx.toPaper(start);
+        const grade = terrain.limits.maxGradePct === undefined || terrain.peakGradePct === null ? "" : `  /  ${terrain.peakGradePct.toFixed(1)}% peak`;
+        const status = terrain.status === "NOT_EVALUATED" ? "NOT EVALUATED" : terrain.status;
+        const offset = plan.vehicle.widthFt * FT_MM / (2 * ctx.scale) + 9;
+        const above = { x: label.x, y: label.y - offset };
+        if (insideWindow(above, ctx.window, 6)) prims.push({
+          kind: "text", at: above, anchor: "middle", size: 3.6, bold: true, mask: true,
+          text: `${line.name}  /  TERRAIN ${status}${grade}`,
+        });
+        if (first && witness) {
+          const at = ctx.toPaper(witness.frontAxle);
+          const below = { x: at.x, y: at.y + offset + 3 };
+          if (!insideWindow(at, ctx.window) || !insideWindow(below, ctx.window, 6)) continue;
+          prims.push({ kind: "line", a: at, b: { x: at.x, y: below.y - 5 }, pen: "wide" });
+          const station = civilStationText(first.stationMm, unitSystemOf(ctx.model));
+          prims.push({
+            kind: "text", at: below, anchor: "middle", size: 3.6, bold: true, mask: true,
+            text: `${station}  /  ${first.kind.replaceAll("_", " ").toUpperCase()}`,
+          });
+        }
+      }
+    }
     if (maskBuilding) {
-      drawBuildingFootprintMask(prims, ctx, "PROPOSED BUILDING PAD — FFE 102.00'");
+      drawBuildingFootprintMask(prims, ctx, "PROPOSED BUILDING PAD", { frame: elevationFrame, slabId: hints.finishedFloorSlabId, separator: " — " });
+    }
+    if (hints.elevations === "datum" || hints.showLegend !== false) {
+      drawElevationDatumNote(prims, ctx, elevationFrame);
     }
     return;
   }
@@ -1018,6 +1139,10 @@ export const CIVIL_SITE_GRAPHICS_ROW: ViewGraphicsRow = {
   layer: "over_parts",
   order: 42,
   draw: drawCivilSiteOverlay,
+  spotElevationOffsetMm(elements, hints) {
+    const mode = (hints as CivilSiteViewProps | undefined)?.mode;
+    return mode === "grading" || mode === "site_plan" ? civilViewElevationFrame(elements, hints).offsetMm : undefined;
+  },
   hintsSchema: civilSiteViewPropsSchema,
   hintsRefusal: civilSiteViewRefusal,
 };

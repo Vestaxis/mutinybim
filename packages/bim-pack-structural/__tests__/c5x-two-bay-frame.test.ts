@@ -111,7 +111,7 @@ describe("c5x the Structural pack goes through the contract", () => {
     expect(addedBy(SPACE_USE_RATE_VALUE_POINT, (r) => r.useId)).toEqual(["office_space", "corridor", "retail_sales", "storage"]);
     expect(addedBy(NETWORK_ADAPTER_POINT, (r) => r.id)).toEqual(["struct.load_path"]);
     expect(addedBy(PARAMETER_SET_POINT, (r) => r.id)).toEqual(["struct.framing"]);
-    expect(addedBy(LINT_RULE_POINT, (r) => r.id)).toEqual(["struct.footing_unsupported", "struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported"]);
+    expect(addedBy(LINT_RULE_POINT, (r) => r.id)).toEqual(["struct.footing_unsupported", "struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported", "struct.column_head_contact"]);
     expect(addedBy(CALC_POINT, (c) => c.info.id)).toEqual(["struct.simple_beam", "struct.prestressed_member", "struct.spread_footing", "struct.wall_footing", "struct.rc_column"]);
     expect(addedBy(CALC_SHEET_POINT, (r) => r.id)).toEqual(["struct.prestressed_member", "struct.spread_footing"]);
     // The beam class is the pack's own since round 14 (first-party, so built-in in a host that installs it); the electrical adapter is still there.
@@ -164,6 +164,23 @@ describe("c5x the Structural pack goes through the contract", () => {
 
 describe("c5x two-bay frame: the load path reaches the right footings (hand check in the header)", () => {
   const model = twoBayFrame();
+
+  it("withholds all four footing reactions without a bearing column and keeps a supported zero", () => {
+    const pad = el(model, "F2A");
+    if (pad.kind !== "component" || pad.placement?.kind !== "point") throw new Error("missing F2A");
+    const position = { x: -50 * FT, y: pad.position.y };
+    const moved = { ...pad, position, placement: { ...pad.placement, position } };
+    const detached = { ...model, elements: { ...model.elements, [pad.id]: moved } };
+    const registry = packFieldRegistry(SET);
+    const reactions = (m: ModelState, id: string) => inPack(() =>
+      ["gravity_dead", "gravity_live", "gravity_equipment", "gravity_total"].map((key) =>
+        registry.field("struct.footing_pad", key)?.read?.(el(m, id), { elements: m.elements }),
+      ),
+    );
+    expect(reactions(detached, "F2A")).toEqual([null, null, null, null]);
+    expect(reactions(detached, "F1A")[2]).toBe(0);
+    expect(reactions(model, "F2A")[2]).toBeCloseTo((2000 * 2 / 3) * N_PER_LBF, 2);
+  });
 
   it("tributary areas are derived zones the kernel resolves: 375, 750, 375 ft²", () => {
     const areaFt2 = (id: string) =>

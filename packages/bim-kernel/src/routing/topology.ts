@@ -1,7 +1,7 @@
 import { loadPointAt } from "../load-points/model";
 import type { BimElement, ElementId } from "../types";
-import { linksOf } from "./geometry";
-import type { PortRef, RunFitting, RunSegment } from "./types";
+import { isPlumbRiserSegment, linksOf } from "./geometry";
+import { RUN_FACE_PORT, TAP_FITTING, type PortRef, type RunFitting, type RunSegment } from "./types";
 
 type Elements = Readonly<Record<string, BimElement>>;
 
@@ -11,6 +11,12 @@ export type OrphanedFittingReason = "zero_links" | "dead_branch_takeoff" | "fitt
 /** True for branch takeoffs hosted on a continuous trunk (every hosted fitting except inline accessories). */
 export function isBranchTakeoff(el: RunFitting): boolean {
   return el.host !== undefined && el.fittingType !== "accessory";
+}
+
+/** A face-mounted part is served at the tap itself, without a downstream segment. */
+export function isFaceConnection(elements: Elements, f: RunFitting): boolean {
+  const link = f.ports[0]?.link;
+  return !!f.host && f.fittingType === TAP_FITTING && f.ports.length === 1 && f.ports[0]?.id === RUN_FACE_PORT && !!link && elements[link.elementId]?.kind === "part";
 }
 
 /** True for an inline accessory (`accessory`) still hosted on an existing run segment. */
@@ -82,6 +88,7 @@ function analyzeFittingComponent(
       if (target.kind === "run_segment" || target.kind === "load_point") {
         hasRunOrLoadAnchor = true;
       } else if (target.kind === "part") {
+        if (cur.host && isFaceConnection(elements, cur) && !excluded?.has(cur.host.segmentId) && elements[cur.host.segmentId]?.kind === "run_segment") hasRunOrLoadAnchor = true;
         partConnectorAnchors.add(`${target.id}:${link.port}`);
       } else if (target.kind === "run_fitting" && !seen.has(target.id)) {
         seen.add(target.id);
@@ -448,23 +455,14 @@ export interface RiserCollection {
   readonly position: { readonly x: number; readonly y: number } | null;
 }
 
-const PLUMB_PLAN_TOLERANCE = 1e-6;
-
-function isPlumb(seg: RunSegment): boolean {
-  const dx = seg.end.x - seg.start.x;
-  const dy = seg.end.y - seg.start.y;
-  const dz = seg.end.z - seg.start.z;
-  return Math.abs(dz) > PLUMB_PLAN_TOLERANCE && Math.hypot(dx, dy) <= PLUMB_PLAN_TOLERANCE * Math.max(1, Math.abs(dz));
-}
-
 /** The plumb piece `seed` names or hangs on: itself, the trunk of a takeoff, or the trunk a stub leaves from. */
 function plumbSeed(elements: Elements, seed: ElementId): RunSegment | null {
   const el = elements[seed];
-  if (el?.kind === "run_segment" && isPlumb(el)) return el;
+  if (el?.kind === "run_segment" && isPlumbRiserSegment(el)) return el;
   const hostOf = (f: BimElement | undefined): RunSegment | null => {
     if (f?.kind !== "run_fitting" || !f.host) return null;
     const host = elements[f.host.segmentId];
-    return host?.kind === "run_segment" && isPlumb(host) ? host : null;
+    return host?.kind === "run_segment" && isPlumbRiserSegment(host) ? host : null;
   };
   if (el?.kind === "run_fitting") return hostOf(el);
   if (el?.kind === "run_segment") {
@@ -494,7 +492,7 @@ export function collectRiserElements(elements: Elements, seed: ElementId): Riser
   const queue: RunSegment[] = [first];
   const joinPlumb = (ref: PortRef | undefined, via?: ElementId): void => {
     const next = ref ? elements[ref.elementId] : undefined;
-    if (next?.kind !== "run_segment" || !isPlumb(next)) return;
+    if (next?.kind !== "run_segment" || !isPlumbRiserSegment(next)) return;
     if (via) inline.add(via);
     if (segments.has(next.id)) return;
     segments.set(next.id, next);

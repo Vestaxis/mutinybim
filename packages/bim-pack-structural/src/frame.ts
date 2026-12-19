@@ -3,6 +3,7 @@ import { elementPlacementOf, elementTypeValue } from "@permitzip/bim-pack/runtim
 import type { BimElement, ElementId, ModelState, Vec2 } from "@permitzip/bim-kernel/types";
 import { fromCanonical, qty, type Quantity } from "@permitzip/bim-units";
 import { memberSectionById, type MemberSection } from "./sections";
+import { withFlangeWidth } from "./sections-precast";
 
 /**
  * The structural frame as the pack reads it from a model: beams and columns
@@ -19,6 +20,8 @@ import { memberSectionById, type MemberSection } from "./sections";
 /** Parameter keys the pack reads and writes. */
 export const STRUCT_KEYS = {
   section: "struct.section",
+  /** A double tee's flange width, mm, where it isn't its section's nominal width. */
+  flangeWidth: "struct.flange_width",
   elasticModulus: "struct.elastic_modulus",
   occupancy: "struct.occupancy",
   /** The baseline Structural set's operating weight (bim-library parameter-sets.ts), stored on the part as `weight` in pounds. */
@@ -27,6 +30,11 @@ export const STRUCT_KEYS = {
 
 /** Where `struct.operating_weight` is stored on a part (the baseline set's storage name), and its stored unit. */
 export const OPERATING_WEIGHT_STORAGE = { name: "weight", unit: "lb" } as const;
+
+/** A member's section at its stored flange width (a double tee cut down or cast wider), else as catalogued. */
+function sectionAt(sec: MemberSection | null, flangeWidthMm: unknown): MemberSection | null {
+  return sec ? withFlangeWidth(sec, flangeWidthMm) : null;
+}
 
 /** Standard gravity (ISO 80000-3; the lbf definition), turning a mass into its weight. */
 export const STANDARD_GRAVITY = 9.80665;
@@ -134,11 +142,15 @@ const textValue = (el: { readonly values?: Readonly<Record<string, unknown>> }, 
   return typeof v === "string" && v.trim() ? v.trim() : null;
 };
 
-/** A text value on the element, else on its element type (`typeId`): a shared section. */
-const typedText = (elements: Elements, el: BimElement, key: string): string | null => {
-  const v = elementTypeValue(elements, el, key);
-  return typeof v === "string" && v.trim() ? v.trim() : null;
-};
+/** An explicit section wins even when unknown. Only an absent or blank value permits a legacy beam name. */
+export function sectionNameOf(elements: Elements, el: BimElement): string | null {
+  const value = elementTypeValue(elements, el, STRUCT_KEYS.section);
+  // Stored values can be any scalar, even though new section choices must be text.
+  if (value !== undefined && typeof value !== "string") return null;
+  if (typeof value === "string" && value.trim()) return value.trim();
+  if (el.kind === "beam") return el.sectionName?.trim() || null;
+  return null;
+}
 
 const nameOf = (el: BimElement & { readonly values?: Readonly<Record<string, unknown>> }, fallback: string) => textValue(el, "mark") ?? fallback;
 
@@ -222,10 +234,10 @@ function read(elements: Elements): Frame {
       unplaced.push(b.id);
       continue;
     }
-    const sectionName = typedText(elements, b, STRUCT_KEYS.section) ?? b.sectionName;
+    const sectionName = sectionNameOf(elements, b) ?? "";
     const rawE = elementTypeValue(elements, b, STRUCT_KEYS.elasticModulus);
     const elasticModulus = typeof rawE === "number" && Number.isFinite(rawE) && rawE > 0 ? qty("stress", rawE, "ksi") : null;
-    beams.push({ id: b.id, label: nameOf(b, b.id), levelId: p.levelId, start: b.start, end: b.end, startZMm: at.z0 + p.startOffsetMm, endZMm: at.z0 + p.endOffsetMm, sectionName, section: memberSectionById(sectionName), elasticModulus });
+    beams.push({ id: b.id, label: nameOf(b, b.id), levelId: p.levelId, start: b.start, end: b.end, startZMm: at.z0 + p.startOffsetMm, endZMm: at.z0 + p.endOffsetMm, sectionName, section: sectionAt(memberSectionById(sectionName), elementTypeValue(elements, b, STRUCT_KEYS.flangeWidth)), elasticModulus });
   }
 
   for (const c of elementsOfKind(elements, "column")) {
@@ -234,7 +246,7 @@ function read(elements: Elements): Frame {
       unplaced.push(c.id);
       continue;
     }
-    const sectionName = typedText(elements, c, STRUCT_KEYS.section) ?? "";
+    const sectionName = sectionNameOf(elements, c) ?? "";
     columns.push({ ...column, sectionName, section: memberSectionById(sectionName) });
   }
 

@@ -1,9 +1,12 @@
+import type { Alignment3dSpec } from "../math/alignment-3d";
+import type { AlignmentProfileStation } from "../math/sectioned-solid";
 import type { ViewCategory } from "../documents";
 import type { KernelErrorCode } from "../model";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
 import type { BimElement, ConnectorEnd, ElementId, ModelSettings, ParamValue, Vec2 } from "../types";
+import type { RunPoint } from "../routing/types";
 import type { ObjectClass } from "./types";
 import { kindRowFaceProblems, type KindPickShapeFace, type KindPlanGraphicsFace, type KindSectionGraphicsFace, type KindCreateFace, type KindSolidFace, type KindSurfaceQueryFace, type KindSymbolFace, type KindTagTextFace } from "./kind-row-faces";
 
@@ -85,6 +88,12 @@ export interface ElementKindShapeFace {
   readonly fields: readonly KindShapeField[];
   /** The points that place a record in plan (a segment's two ends, a point kind's one), for `anchorOf` when the row has no `anchor`. */
   points?(el: BimElement): readonly Vec2[];
+  /**
+   * The actual path of a line-only record in project millimetres, z above project zero.
+   * Repeat the first point to close a loop. Return null for an unresolved path.
+   * Unlike plan anchors these points define geometry, with no assumed width or volume.
+   */
+  polyline3d?(el: BimElement, elements: Readonly<Record<string, BimElement>>): readonly RunPoint[] | null;
   /** True when `record` has this kind's stored shape. Absent: every named non-optional field is present. */
   accepts?(record: object): boolean;
 }
@@ -214,6 +223,23 @@ export interface ElementKindItem {
    * keys without changing the model. Null or absent keeps the stored values.
    */
   ifcParameters?(el: BimElement): Readonly<Record<string, ParamValue>> | null;
+  /** Schema-named occurrence attributes for the resolved IFC entity. The kind translates its
+   * own parameters, the IFC writer validates supported attributes and converts units. Lengths
+   * are in mm. Return null or omit a field if no single value describes this occurrence. */
+  ifcAttributes?(el: BimElement, entity: string): Readonly<Record<string, number | string | undefined>> | null;
+  /** The axis, complete swept section or placement supplied by the owning kind.
+   * Distances and offsets are in mm. Omit a partial section (e.g. one layer
+   * of a composite body) to retain the complete native geometry instead. */
+  ifcAlignment?(el: BimElement): {
+    readonly alignment?: Alignment3dSpec;
+    readonly section?: { readonly alignmentId: string; readonly profileStations: readonly AlignmentProfileStation[] };
+    readonly placement?: {
+      readonly alignmentId: string;
+      readonly distanceAlongMm: number;
+      readonly offsetLateralMm?: number;
+      readonly offsetVerticalMm?: number;
+    };
+  } | null;
   /** Contract 1.11.0: how `create_element` draws one record (registry/kind-row-faces.ts). Absent: it isn't drawn by command. */
   readonly create?: KindCreateFace;
   /** Contract 1.11.0: the view category its records draw under (Visibility/Graphics, line looks). Absent: none. */
@@ -381,6 +407,7 @@ function faceProblems(item: ElementKindItem, endTypes: ReadonlySet<string> | und
       names.add(field.name);
     }
     if (shape.points !== undefined && typeof shape.points !== "function") out.push(`element kind ${item.kind}: shape points must be a function`);
+    if (shape.polyline3d !== undefined && typeof shape.polyline3d !== "function") out.push(`element kind ${item.kind}: shape polyline3d must be a function`);
     if (shape.accepts !== undefined && typeof shape.accepts !== "function") out.push(`element kind ${item.kind}: shape accepts must be a function`);
   }
   const ends = item.connectorEnds;

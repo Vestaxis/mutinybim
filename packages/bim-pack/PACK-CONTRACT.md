@@ -1036,6 +1036,22 @@ own words. Every name is trade-neutral.
   members; `withoutDropped` takes a dropped member off a link and a dropped link's name off the
   parts, and drops a link whose source is dropped (`linksLostWith` gives the reason for the report).
 
+- 1.14.0 (Dec 18 2026), additive. A line-only kind can supply
+  `shape.polyline3d(el, elements)` in project millimetres. Repeat the first point
+  to close a path. Return null when unresolved. IFC writes the path as a 3D
+  axis in its storey frame. A kind with a solid still uses its solid.
+- 1.14.0 (Dec 18 2026), additive: a `mesh` body (`KindSolidShape`, from a kind row or
+  `kernel.class_solids`) may carry `convex: ConvexLoft[]`, the same body as convex pieces that fill
+  it once (each the hull of two matching rings, `r0[i]` swept to `r1[i]`). Clash and clearance
+  checks test those pieces; they never hull a mesh, which would fill its hollows. A mesh without
+  them keeps the record's own box, as before. Views, sections and exports ignore the field. The
+  Structural pack's precast beams carry their catalogue section this way, so a double tee is its
+  flange and stems and what hangs between them is clear. No stored model or protocol change.
+- 1.14.0 (Dec 17 2026), additive. Computed tables receive `BlockTableModel`
+  with optional model settings. `tableUnits(model)` resolves each column's
+  unit, symbol and decimal precision using the same profile as schedules.
+  Existing renderers can still accept just elements. Without settings the
+  default remains imperial. No stored model or calculation changes.
 - 1.14.0 (Dec 17 2026), additive: `kernel.component_form` makes a detail
   component parametric. A form names a `kernel.symbol` row by `id` and gives
   its options as data (`choice`, `count`, `length` in mm, `flag`, `text`, each
@@ -1102,6 +1118,14 @@ own words. Every name is trade-neutral.
   A derived value takes precedence over the same key in `el.values` on
   export only. Returning `null` or omitting the function keeps the stored
   values. Parts and load points keep their own exporters.
+
+- 1.14.0, additive. An element kind can use `ifcAttributes(el, entity)` to map its own
+  fields to IFC occurrence attributes for the resolved entity. For `IfcReinforcingBar`,
+  the writer accepts positive `NominalDiameter` and `BarLength` in mm, `SteelGrade` as
+  text and `BarSurface` as `PLAIN` or `TEXTURED`. It writes the circular area in the
+  project's area unit. Return `null` to withhold attributes or omit individual fields
+  such as `BarLength` when bars in one occurrence differ. A kind with no callback
+  can provide `nominal_diameter_mm`, `bar_length_mm`, `steel_grade` and `bar_surface`.
 
 ## Version plan
 

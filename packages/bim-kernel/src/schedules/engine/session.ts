@@ -1,3 +1,4 @@
+import { unitSystemOf } from "../../display-units";
 import {
   BUILTIN_PROFILES,
   formatter,
@@ -5,11 +6,15 @@ import {
   PROFILE_METRIC_MM,
   PROFILE_US_FEET_INCHES,
   toSI,
+  displayUnit,
+  pinnedForProfile,
   unitAllowed,
+  UNITS,
   type AggregationRule,
   type DisplayProfile,
   type Kind,
   type Measure,
+  type Precision,
   type Quantity,
   type UnitCode,
 } from "@permitzip/bim-units";
@@ -32,7 +37,7 @@ import type { ObjectClass, Registry, RelationshipDef } from "../../registry/type
 import { elementOrder, elementsOfKind } from "../../store";
 import { connectorEndsTable } from "../../kinds/ends";
 import type { BimElement, ElementKind, ModelState } from "../../types";
-import type { ScheduleColumnDef, ScheduleDefinitionV2, ScheduleFilter, SchedulePin } from "../definition";
+import { scheduleColumnPin, type ScheduleColumnDef, type ScheduleDefinitionV2, type ScheduleFilter, type SchedulePin } from "../definition";
 import { planFieldEdit, type CellEditPlan, type ScheduleCellEdit } from "./edit";
 import { V1_SCHEDULE_PROFILE_ID } from "./v1";
 import { FieldReaders, resolveStep, type Elements, type FieldType, type PathReader } from "./fields";
@@ -259,8 +264,42 @@ class Planner {
     readonly registry: Registry,
     readonly readers: FieldReaders,
     readonly classes: readonly string[],
-    readonly calculations: ReadonlyMap<string, NamedCalculationSignature> = new Map(),
+    readonly calculations: ReadonlyMap<string, NamedCalculationSignature>,
+    readonly profile: DisplayProfile,
   ) {}
+
+  /**
+   * A column's pinned unit and precision as this profile shows them: a unit
+   * from the other system reads in its pair (`ft` is `m` on a metric model),
+   * with its decimals moved to match. `{unit}` in the heading names the unit
+   * the cells show (`LENGTH ({unit})` prints `LENGTH (FT)` or `LENGTH (M)`).
+   */
+  private display(col: ScheduleColumnDef, kind: Kind | undefined, heading: string): { readonly unit?: UnitCode; readonly precision?: Precision; readonly heading: string } {
+    const pinned = col.unit !== undefined && kind !== undefined ? pinnedForProfile(col.unit, col.precision, kind, this.profile) : undefined;
+    const unit = pinned ? pinned.unit : col.unit;
+    const precision = pinned ? pinned.precision : col.precision;
+    const symbolOf = (u: UnitCode | undefined) => (u === undefined ? "" : (UNITS[u].symbol || "").toUpperCase());
+    let text = heading;
+    // A heading saved before `{unit}` names the pinned unit itself: `LENGTH (FT)` follows it to `LENGTH (M)`.
+    if (col.unit !== undefined && unit !== undefined && unit !== col.unit) {
+      const was = symbolOf(col.unit);
+      // Restrict legacy substitutions to a terminal unit marker. Embedded
+      // abbreviations in custom descriptions and other words stay untouched.
+      const suffix = `(${was})`;
+      const trimmed = text.trimEnd();
+      if (was && (trimmed.endsWith(suffix) || (was.length > 1 && trimmed.endsWith(` ${was}`)))) {
+        const bracketed = trimmed.endsWith(suffix);
+        const prefix = trimmed.slice(0, -(bracketed ? suffix.length : was.length));
+        const next = symbolOf(unit);
+        text = prefix + (bracketed ? `(${next})` : next) + text.slice(trimmed.length);
+      }
+    }
+    if (text.includes("{unit}")) {
+      const symbol = symbolOf(kind === undefined ? undefined : (unit ?? displayUnit(kind, this.profile)));
+      text = (symbol === "" ? text.replace(/\s*\(\{unit\}\)/g, "").replace(/\{unit\}/g, "") : text.replace(/\{unit\}/g, symbol)).trim();
+    }
+    return { ...(unit === undefined ? {} : { unit }), ...(precision === undefined ? {} : { precision }), heading: text };
+  }
 
   private problem(code: ScheduleProblem["code"], message: string, columnId?: string): void {
     this.problems.push({ code, message, ...(columnId === undefined ? {} : { columnId }) });
@@ -379,10 +418,15 @@ class Planner {
       if (!this.checkUnit(col, t.kind)) return null;
       const storage = storageOf(t);
       const fallbackUnit = t.unit && (t.kind === undefined || unitAllowed(t.kind, t.unit)) ? t.unit : undefined;
-      const columnUnit = col.unit ?? fallbackUnit;
+      // Unpinned field metadata stays in storage units. The grid and paper
+      // use the same legacy heading rule to derive the display unit from it.
+      const pin = scheduleColumnPin(col, fallbackUnit);
+      const shown = this.display(pin && !col.unit ? { ...col, unit: pin } : col, t.kind, col.heading ?? t.label);
+      const columnUnit = col.unit === undefined ? fallbackUnit : shown.unit;
       const out: RowSetColumn = {
         ...base,
-        heading: col.heading ?? t.label,
+        ...(col.unit === undefined || shown.precision === undefined ? {} : { precision: shown.precision }),
+        heading: shown.heading,
         kind: col.kind,
         valueType: t.valueType,
         ...(t.kind === undefined ? {} : { quantityKind: t.kind }),
@@ -419,13 +463,15 @@ class Planner {
       const kind = t.type === "quantity" ? t.kind : undefined;
       if (!this.checkUnit(col, kind)) return null;
       const rel = col.kind === "aggregate" ? this.registry.relationship(col.relationship) : undefined;
+      const shown = this.display(col, kind, col.heading ?? (rel ? `${rel.label} ${col.kind === "aggregate" ? col.fn : ""}`.trim().toUpperCase() : col.id.toUpperCase()));
       const out: RowSetColumn = {
         ...base,
-        heading: col.heading ?? (rel ? `${rel.label} ${col.kind === "aggregate" ? col.fn : ""}`.trim().toUpperCase() : col.id.toUpperCase()),
+        ...(shown.precision === undefined ? {} : { precision: shown.precision }),
+        heading: shown.heading,
         kind: col.kind,
         valueType: t.type,
         ...(kind === undefined ? {} : { quantityKind: kind }),
-        ...(t.type === "quantity" ? { unit: col.unit ?? t.unit } : {}),
+        ...(t.type === "quantity" ? { unit: shown.unit ?? t.unit } : {}),
         writer: null,
         lockedReason: rel ? `Calculated from what it ${rel.label.toLowerCase()}` : `Calculated: ${expression}`,
         source: rel
@@ -464,7 +510,7 @@ class Planner {
         ...(t.lockedReason === undefined ? {} : { lockedReason: t.lockedReason }),
       });
     }
-    const out: RowSetColumn = { ...base, heading: col.heading ?? rel.label.toUpperCase(), kind: "expand", valueType: "text", writer: null, lockedReason: `The elements it ${rel.label.toLowerCase()}`, source: { kind: "relationship", label: rel.label, target: rel.id }, childColumns, expandLabel: rel.label };
+    const out: RowSetColumn = { ...base, heading: this.display(col, undefined, col.heading ?? rel.label.toUpperCase()).heading, kind: "expand", valueType: "text", writer: null, lockedReason: `The elements it ${rel.label.toLowerCase()}`, source: { kind: "relationship", label: rel.label, target: rel.id }, childColumns, expandLabel: rel.label };
     return { def: col, out, storage: "text", expand: { relationship: rel, paths: col.columns, columns: childColumns }, highlights: [], totalRule: null };
   }
 }
@@ -674,7 +720,7 @@ class Session implements ScheduleSession {
     this.registry = registry;
     this.elements = model.elements;
     this.revision = revision;
-    this.readers = new FieldReaders(registry, () => this.elements);
+    this.readers = new FieldReaders(registry, () => this.elements, model.settings?.unitSystem === "metric" ? "metric" : model.settings?.unitSystem === "imperial" ? "imperial" : undefined);
     this.profile = scheduleProfile(definition, model.settings?.unitSystem);
 
     const problems: ScheduleProblem[] = [];
@@ -707,7 +753,7 @@ class Session implements ScheduleSession {
 
     const pinned = pinnedCalculations(definition.pins);
     problems.push(...pinned.problems);
-    const planner = new Planner(registry, this.readers, classes, pinned.calculations);
+    const planner = new Planner(registry, this.readers, classes, pinned.calculations, this.profile);
     const plans: ColumnPlan[] = [];
     for (const c of definition.columns) {
       const p = planner.column(c);
@@ -1497,7 +1543,7 @@ const CATALOGS: Readonly<Record<string, (elements: Elements) => BimElement[]>> =
 
 /** Open a schedule: build every row once and keep what each row read, for `apply`. Throws `ScheduleDefinitionError` naming every problem. */
 export function openSchedule(model: ScheduleModel, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): ScheduleSession {
-  if (isStaticScheduleDefinition(definition)) return openStaticSchedule(definition, ctx);
+  if (isStaticScheduleDefinition(definition)) return openStaticSchedule(definition, ctx, unitSystemOf(model));
   return new Session(model, definition, ctx.viewId, ctx.revision, ctx.registry ?? builtinRegistry());
 }
 
@@ -1512,7 +1558,7 @@ export function openSchedule(model: ScheduleModel, definition: ScheduleDefinitio
  * keep their v1 reading.
  */
 export function openScheduleWithFallback(model: ScheduleModel, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): ScheduleSession {
-  if (isStaticScheduleDefinition(definition)) return openStaticSchedule(definition, ctx);
+  if (isStaticScheduleDefinition(definition)) return openStaticSchedule(definition, ctx, unitSystemOf(model));
   if (!ctx.registry && definition.display.profile !== V1_SCHEDULE_PROFILE_ID) {
     return openSchedule(model, definition, { ...ctx, registry: fieldProviderRegistry() });
   }

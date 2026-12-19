@@ -25,17 +25,31 @@ export interface PlanPoint {
   readonly y: number;
 }
 
+/** Signed area, positive counter-clockwise. Work from one corner so survey
+ * coordinates never bury a small profile in the differences of large products. */
+export function signedPolygonArea(points: readonly PlanPoint[]): number {
+  const origin = points[0];
+  if (!origin) return 0;
+  let twice = 0;
+  for (let i = 2; i < points.length; i++) {
+    const a = points[i - 1]!;
+    const b = points[i]!;
+    twice += (a.x - origin.x) * (b.y - origin.y) - (a.y - origin.y) * (b.x - origin.x);
+  }
+  return twice / 2;
+}
+
 /** Cut lines closer than this are one line (mm): no sliver pieces from corners that differ by rounding. */
 const SAME_LINE_MM = 1e-6;
 
-interface Edge {
+export interface Edge {
   /** Lower end. */
   readonly x0: number;
   readonly y0: number;
   /** Upper end. */
   readonly x1: number;
   readonly y1: number;
-  /** 0 for the outline, 1.. for a hole. */
+  /** Index of the ring, or of the footprint when sweeping several areas. */
   readonly ring: number;
   /** Its x where the current band's middle line crosses it. */
   mid: number;
@@ -48,14 +62,14 @@ interface Open {
   readonly from: number;
 }
 
-const xAt = (e: Edge, y: number): number => (y <= e.y0 ? e.x0 : y >= e.y1 ? e.x1 : e.x0 + ((e.x1 - e.x0) * (y - e.y0)) / (e.y1 - e.y0));
+export const xAt = (e: Edge, y: number): number => (y <= e.y0 ? e.x0 : y >= e.y1 ? e.x1 : e.x0 + ((e.x1 - e.x0) * (y - e.y0)) / (e.y1 - e.y0));
 
-function ringEdges(ring: readonly PlanPoint[], index: number, out: Edge[]): void {
+export function ringEdges(ring: readonly PlanPoint[], index: number, out: Edge[], minHeight = SAME_LINE_MM): void {
   for (let i = 0; i < ring.length; i++) {
     const a = ring[i] as PlanPoint;
     const b = ring[(i + 1) % ring.length] as PlanPoint;
     // A level edge bounds no band from the side; the edges that meet it do.
-    if (Math.abs(a.y - b.y) <= SAME_LINE_MM) continue;
+    if (Math.abs(a.y - b.y) <= minHeight) continue;
     out.push(a.y < b.y ? { x0: a.x, y0: a.y, x1: b.x, y1: b.y, ring: index, mid: 0 } : { x0: b.x, y0: b.y, x1: a.x, y1: a.y, ring: index, mid: 0 });
   }
 }

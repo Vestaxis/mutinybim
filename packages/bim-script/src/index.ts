@@ -1,3 +1,5 @@
+import { guardKitNamespaces } from "./kit-ctx";
+
 export * from "./define";
 export * from "./determinism";
 export { scriptRefusalOf, scriptRefusalSchema, type ScriptRefusal } from "./refusal";
@@ -13,6 +15,7 @@ export {
   sliceModel,
   sliceAsModel,
   sliceReader,
+  type LinkedPointSample,
   type LinkedElementsFilter,
   type LinkedModelElement,
   type LinkedModelSummary,
@@ -23,11 +26,15 @@ export {
   type ModelSlice,
   type ScriptAddOn,
   type SliceBranchInfo,
+  type SliceBranchProposal,
   type SliceModelOptions,
   type SliceReader,
   type ScriptUndoHistory,
 } from "./slice";
 export * from "./output";
+export * from "./render-job";
+// Automated checks on a merge proposal (the host runs them when a branch is proposed; `branches.list` carries them on the branch).
+export { mergeProposalChecks, type MergeCheckFinding, type MergeCheckKind, type MergeCheckSummary, type MergeProposalCheckOptions, type MergeProposalChecks } from "@permitzip/bim-lint";
 export * from "./context";
 export * from "./check";
 export * from "./provenance";
@@ -38,28 +45,39 @@ export * from "./kit-parts";
 export * from "./kit-acoustics";
 export * from "./kit-routes";
 export * from "./kit-building";
+export type { PathOfTravelFrom, PathOfTravelKeepOut, PathOfTravelNarrowest, PathOfTravelPlace, PathOfTravelResult, PathOfTravelRoute, PathOfTravelSpec } from "./kit-path-of-travel";
 export type { MaterialFlowZone, MaterialFlowRoute, MaterialFlowEquipment, MaterialFlowFootprints, MaterialFlowSpec, MaterialFlowReport } from "./kit-material-flow";
 export type { FloorRoomCoverage, FloorRoomCoverageAreas, FloorRoomCoverageExclusion, FloorRoomCoverageRegion, ConnectorDisposition, ConnectorDispositionStatus, ConnectorRole, OpenEnd, OpenEndDisposition, OpenEndKind } from "@permitzip/bim-kernel";
+export type { SpaceRejoinEffect, SpaceRejoinList, SpaceRejoinReference, SpaceRejoinReview, SpaceRejoinSnapshot, SpaceRejoinSpec } from "./space-rejoin-review";
 export * from "./kit-documents";
 export type { DesignOptionBrief, DesignOptionEvidence } from "@permitzip/bim-kernel";
 export * from "./kit-markups";
 export * from "./kit-drafting";
 export * from "./kit-checks";
+export * from "./landed";
 export { BUILDING_CODE_RULE_IDS, evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeRuleState, type BuildingCodeSpec } from "./kit-building-code";
 export type { OrphanRunsOptions, OrphanRunsReport, ReachableFromOptions, RunReachability } from "./kit-reachability";
 export * from "./kit-cost";
 export * from "./kit-schedule";
 export * from "./kit-electrical";
 export * from "./kit-plumbing";
+export type { ServiceAmenityKind, ServiceAmenitySpec, ServiceDemandReport, ServiceDemandRow, ServiceDemandSpec, ServiceSewerRatesSpec, ServiceUnitTypeSpec, SewerRateBasis } from "./kit-service-demand";
 export * from "./kit-mechanical";
 export * from "./kit-thermal";
 export * from "./kit-civil";
 export * from "./kit-rendering";
-export { branches, MERGE_INTO_MAIN_SCRIPT_ERROR, type OwnRevision, type BranchUndoSpec, type BranchDiscardSpec, type BranchCheckoutSpec, type BranchCloseSpec, type BranchCreateSpec, type BranchMergeIntoSpec, type BranchProposeMergeSpec, type BranchRebaseFromMainSpec, type BranchRebaseResolution, type BranchRebaseSpec } from "./kit-branches";
+export * from "./kit-sightlines";
+export * from "./kit-ifc";
+export { branches, MERGE_INTO_MAIN_SCRIPT_ERROR, type OwnRevision, type BranchUndoSpec, type BranchApprovalsSpec, type BranchDiscardSpec, type BranchCheckoutSpec, type BranchCloseSpec, type BranchCreateSpec, type BranchMergeIntoSpec, type BranchProposeMergeSpec, type BranchRebaseFromMainSpec, type BranchRebaseResolution, type BranchRebaseSpec } from "./kit-branches";
 export * from "./self-clash";
 export * from "./native-first-check";
+export * from "./sheet-values-check";
 export * from "./lint";
+export { sheetNameWarnings, sheetReadsWarnings, type SheetCheckWarning } from "./sheet-check";
+export * from "./preflight";
+export { ctxFirstKitCalls, type CtxFirstKitCall } from "./kit-ctx";
 export * from "./reference";
+export * from "./discovery";
 export * from "./recipe-catalog";
 export * from "./starters";
 export * from "./examples";
@@ -68,3 +86,6 @@ export type { HandoffSnapshot, HandoffSourcePin, HandoffSourceReceipt, HandoffVa
 
 export type { NativeSubsystemAssembly, NativeSubsystemAssemblyReceipt } from "@permitzip/bim-kernel";
 export { stairArrivalDependencies } from "./stair-reads";
+
+// Every ctx-first namespace function says so when a script leaves ctx out (kit-ctx.ts).
+guardKitNamespaces();

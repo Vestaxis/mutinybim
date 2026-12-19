@@ -1,3 +1,4 @@
+import { signedPolygonArea } from "../placement/area-pieces";
 import type { Vec2 } from "../types";
 
 /**
@@ -7,16 +8,7 @@ import type { Vec2 } from "../types";
 
 const EPS = 1e-6;
 
-/** Signed area (positive for CCW, negative for CW). */
-export function signedPolygonArea(poly: readonly Vec2[]): number {
-  let area = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i]!;
-    const b = poly[(i + 1) % poly.length]!;
-    area += a.x * b.y - b.x * a.y;
-  }
-  return area / 2;
-}
+export { signedPolygonArea };
 
 /** Axis-aligned bounding box of a polygon, or null when empty. */
 export function polygonBounds(poly: readonly Vec2[]): { readonly min: Vec2; readonly max: Vec2 } | null {
@@ -200,10 +192,12 @@ function ensureCcw(poly: readonly Vec2[]): Vec2[] {
 
 /**
  * Triangulate a simple (possibly non-convex) polygon via ear clipping.
- * Returns CCW triangles; empty if degenerate.
+ * Returns CCW triangles; empty if degenerate. Drawing outlines normally
+ * drop tiny details. A solid cap must keep the original corners to meet
+ * its side faces, even on a very thin return.
  */
-export function triangulateSimplePolygon(poly: readonly Vec2[]): Array<[Vec2, Vec2, Vec2]> {
-  const verts = ensureCcw(poly);
+export function triangulateSimplePolygon(poly: readonly Vec2[], preserveCorners = false): Array<[Vec2, Vec2, Vec2]> {
+  const verts = preserveCorners ? (signedPolygonArea(poly) < 0 ? [...poly].reverse() : poly) : ensureCcw(poly);
   if (verts.length < 3) return [];
   const idx = verts.map((_, i) => i);
   const tris: Array<[Vec2, Vec2, Vec2]> = [];
@@ -245,19 +239,21 @@ export function triangulateSimplePolygon(poly: readonly Vec2[]): Array<[Vec2, Ve
   return tris;
 }
 
-/** Sutherland–Hodgman clip of `subject` against a CCW convex polygon `clip`. */
-export function clipPolygonToConvex(subject: readonly Vec2[], clip: readonly Vec2[]): Vec2[] {
+/** Clip against a CCW convex polygon, optionally moving each edge inward by `inset` in drawing units. */
+export function clipPolygonToConvex(subject: readonly Vec2[], clip: readonly Vec2[], inset = 0): Vec2[] {
   let out = [...subject];
   for (let i = 0; i < clip.length; i++) {
     if (out.length === 0) break;
     const e0 = clip[i]!;
     const e1 = clip[(i + 1) % clip.length]!;
+    // The cross product is signed distance times edge length.
+    const offset = inset === 0 ? 0 : inset * Math.hypot(e1.x - e0.x, e1.y - e0.y);
     const next: Vec2[] = [];
     for (let j = 0; j < out.length; j++) {
       const a = out[j]!;
       const b = out[(j + 1) % out.length]!;
-      const da = cross2(e0, e1, a);
-      const db = cross2(e0, e1, b);
+      const da = cross2(e0, e1, a) - offset;
+      const db = cross2(e0, e1, b) - offset;
       if (da >= -EPS) next.push(a);
       if ((da >= -EPS) !== (db >= -EPS)) {
         // Tolerance can retain a nearby endpoint even though the entire

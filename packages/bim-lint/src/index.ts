@@ -1,5 +1,7 @@
 export * from "./types";
 export * from "./engine";
+export * from "./decision-review";
+export { assertDecisionCameraClear, decisionCameraPath } from "./decision-camera";
 export * from "./block";
 export { effectiveLintConfig, planRuleSettings, ruleSettingsEntryProblem, ruleSettingSources, rulesTurnedOff, severitySetBy, storedRuleOverrides, type RuleTurnedOff, type RuleSettingPatch, type RuleSettingsChange, type RuleSettingsPlan } from "./settings";
 export { ALL_RULES, LINT_RULE_POINT, activeLintRules, lintRuleRank, withLintRank } from "./rules";
@@ -42,3 +44,4 @@ export { aabbOfPoints, aabbOverlap } from "./geometry/convex";
 export { elementShape, elementName, convexHull2 } from "./shapes";
 export { pointInPolygon, type BodyRecord, type Surface } from "./index-state";
 export { compareSharedSiteClashes } from "./shared-site-clashes";
+export { MERGE_CHECKS_VERSION, MERGE_CHECK_KINDS, SHEET_PROOF_SEVERITY, changedSheets, mergeProposalChecks, type MergeCheckCounts, type MergeCheckFinding, type MergeCheckKind, type MergeCheckSummary, type MergeProposalCheckOptions, type MergeProposalChecks } from "./proposal-checks";

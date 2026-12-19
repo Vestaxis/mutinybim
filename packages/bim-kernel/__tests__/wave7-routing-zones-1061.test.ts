@@ -240,6 +240,194 @@ describe("wave7 routing-zone policy rules (#1061)", () => {
     unbindModelPacks("rz-findings");
   });
 
+  describe("explicit two-wall service chases", () => {
+    const pair = { wallIds: ["south", "north"] as const, maxGapMm: 150, clearanceMm: 5 };
+    const rule: RoutingZoneRule = { ...CONCEAL_PIPE_RULE, allowedZones: ["service_chase"], serviceChases: [pair] };
+    const south = wallEl("south", { x: 0, y: 0 }, { x: 5000, y: 0 }, { thickness: 100 });
+    // Opposite direction, different thickness, shorter and lower. The clear gap is 50..200.
+    const north = wallEl("north", { x: 4000, y: 275 }, { x: 1000, y: 275 }, { height: 2400 });
+    const base = [levelEl(), systemEl(SYS_DCW, "Domestic Cold Water", "domestic_cold_water", "pipe"), south];
+    const a = { x: 1025, y: 75, z: 25 };
+    const b = { x: 3975, y: 175, z: 2375 };
+    const pipe = (id: string, start = a, end = b) => ({
+      ...pipeSegmentEl(id, start, end, { values: { "geometry.outer_diameter_mm": 20 } }),
+      insulation: { kind: "wrap", thicknessMm: 10 } as const,
+    });
+
+    it("requires the full wrapped radius and reserve at both faces, common ends and vertical bounds", () => {
+      const model = makeModel("chase", [...base, north, pipe("tangent"), pipe("reverse", b, a),
+        pipe("south-face", { ...a, y: 74.99 }), pipe("north-face", a, { ...b, y: 175.01 }),
+        pipe("start", { ...a, x: 1024 }), pipe("end", a, { ...b, x: 3976 }),
+        pipe("bottom", { ...a, z: 24 }), pipe("top", a, { ...b, z: 2376 }),
+        pipe("drop", { ...a, z: 2375 }, a), pipe("drift", { ...a, z: 2375 }, { ...a, y: 74 }),
+        { ...pipe("unknown-od"), values: {}, size: { shape: "pipe", material: "copper", nominalMm: 7.123 } },
+      ]);
+      const report = evaluateRoutingZones(model, { rules: [rule] });
+      expect(report.violations.map(v => v.segmentId).sort()).toEqual(
+        ["bottom", "drift", "end", "north-face", "south-face", "start", "top", "unknown-od"]);
+      expect(evaluateRoutingZones(model, { segmentIds: ["tangent"], rules: [{ ...rule,
+        serviceChases: [{ ...pair, clearanceMm: 5.01 }] }] }).violations).toHaveLength(1);
+    });
+
+    it("checks only one named parallel pair with an explicit clear-gap limit", () => {
+      const run = pipe("horizontal", { ...a, y: 120 }, { ...b, y: 120 });
+      for (const other of [
+        { ...north, id: asElementId("other") }, { ...north, deleted: true },
+        { ...north, end: { ...north.end, y: 276 } },
+        { ...north, start: { x: 4000, y: 3000 }, end: { x: 1000, y: 3000 } },
+        { ...north, start: { x: 4000, y: 125 }, end: { x: 1000, y: 125 } },
+        { ...north, bodyProfile: [{ atMm: 0, baseMm: 0, topMm: 2400 }, { atMm: 3000, baseMm: 0, topMm: 100 }] },
+      ]) {
+        expect(evaluateRoutingZones(makeModel("invalid", [...base, other, run]), { rules: [rule] }).violations).toHaveLength(1);
+      }
+      const model = makeModel("split", [...base, { ...north, end: { ...north.end, x: 2000 } },
+        { ...north, id: asElementId("short"), start: { ...north.start, x: 1999 } }, run]);
+      const split: RoutingZoneRule = { ...rule, serviceChases: [pair, { ...pair, wallIds: ["south", "short"] }] };
+      expect(evaluateRoutingZones(model, { rules: [split] }).violations).toHaveLength(1);
+    });
+
+    it("requires both chase walls throughout the run and only prohibits embeds while they coexist", () => {
+      const run = pipe("run", { ...a, y: 125 }, { ...b, y: 125 });
+      const gone = { phaseCreated: "phase-existing", phaseDemolished: "phase-new" };
+      const check = (first: Wall, second: Wall, segment: RunSegment, extra: Wall[] = []) =>
+        evaluateRoutingZones(makeModel("phased", [base[0]!, base[1]!, first, second, segment, ...extra]), { rules: [rule] });
+      expect(check({ ...south, ...gone }, north, run).violations).toMatchObject([{ segmentId: "run" }]);
+      expect(check(south, { ...north, ...gone }, run).violations).toMatchObject([{ segmentId: "run" }]);
+      expect(check(south, north, { ...run, ...gone }).violations).toMatchObject([{ segmentId: "run" }]);
+      const block = wallEl("block", run.start, run.end, { wallType: "CMU", thickness: 80 });
+      expect(check(south, north, run, [{ ...block, ...gone }]).violations).toEqual([]);
+      expect(check(south, north, run, [{ ...block, phaseCreated: "phase-new", phaseDemolished: "phase-new" }]).violations)
+        .toMatchObject([{ code: "routing_zone_disallowed_wall", wallId: "block" }]);
+    });
+
+    it("does not treat a clear run near a prohibited wall as an embed", () => {
+      const cmu = { ...south, wallType: "CMU" };
+      // Wrapped radius 15 mm plus 5 mm reserve, within the legacy cavity tolerance of 25 mm.
+      const sample = (y: number) => ({ ...pipe("run", { ...a, y }, { ...b, y }),
+        insulation: { kind: "wrap", thicknessMm: 5 } as const });
+      const check = (y: number, r: RoutingZoneRule = rule) =>
+        evaluateRoutingZones(makeModel("near", [base[0]!, base[1]!, cmu, north, sample(y)]), { rules: [r] }).violations;
+      expect(check(70)).toEqual([]);
+      expect(check(70, { ...rule, allowedZones: ["service_chase", "wall_cavity"] })).toEqual([]);
+      expect(check(69.9)).toMatchObject([{ code: "routing_zone_violation", zoneDetected: "exposed" }]);
+      expect(check(45)).toMatchObject([{ code: "routing_zone_disallowed_wall", wallId: "south" }]);
+    });
+
+    it("accepts rotated tangency, and an embedded wall prohibition still wins", () => {
+      const rotate = <T extends { x: number; y: number }>(p: T) =>
+        ({ ...p, x: (p.x - p.y) / Math.SQRT2, y: (p.x + p.y) / Math.SQRT2 });
+      const turn = <T extends Wall | RunSegment>(e: T) => ({ ...e, start: rotate(e.start), end: rotate(e.end) });
+      const run = pipe("run", { ...a, y: 125 }, { ...b, y: 125 });
+      const shapes = [base[0]!, base[1]!, turn(south), turn(north), turn(run)];
+      expect(evaluateRoutingZones(makeModel("rotated", shapes), { rules: [rule] }).violations).toEqual([]);
+      // A 40 mm prohibited embed is shorter than the legacy minimum.
+      const block = wallEl("block", run.start, { ...run.start, x: run.start.x + 40 }, { wallType: "CMU", thickness: 80 });
+      const result = evaluateRoutingZones(makeModel("blocked", [...shapes, turn(block)]), { rules: [rule] });
+      expect(result.violations).toMatchObject([{ code: "routing_zone_disallowed_wall", wallId: "block" }]);
+    });
+
+    it("round-trips pairs and rejects ambiguous or invalid settings", () => {
+      const accepts = (serviceChases: unknown) =>
+        commandSchema.safeParse({ type: "set_routing_zone_rules", rules: [{ ...rule, serviceChases }] }).success;
+      expect(accepts([pair])).toBe(true);
+      expect(readRoutingZoneRule(rule)).toEqual(rule);
+      for (const bad of [undefined, [], [{ ...pair, wallIds: ["north", " north"] }], [{ ...pair, maxGapMm: 0 }],
+        [{ ...pair, clearanceMm: -1 }], [{ ...pair, maxGapMm: Infinity }], [{ ...pair, wallIds: ["north"] }]]) {
+        expect(accepts(bad)).toBe(false);
+      }
+    });
+  });
+
+  it("checks full wall-face clearance only on request, including wrap, explicit OD and riser drift", () => {
+    const a = { x: 500, y: 30, z: 500 };
+    const b = { ...a, x: 4_500 };
+    const wrap = { kind: "wrap", thicknessMm: 12 } as const;
+    const pipe = (id: string, start = a, end = b) =>
+      pipeSegmentEl(id, start, end, { values: { "geometry.outer_diameter_mm": 20 } });
+    const model = makeModel("rz-face-fit", [
+      levelEl(),
+      systemEl(SYS_DCW, "Domestic Cold Water", "domestic_cold_water", "pipe"),
+      wallEl("w", { x: 0, y: 0 }, { x: 5_000, y: 0 }, { thickness: 100 }),
+      pipe("bare"),
+      { ...pipe("wrap"), insulation: wrap }, // 30 + 10 + 12 > 50 mm
+      pipe("tangent", { ...a, y: 40 }, { ...b, y: 40 }),
+      pipe("short-exposure", { ...a, y: 0 }, { ...b, y: 41 }),
+      pipe("riser", a, { ...a, y: 44, z: 2_800 }),
+      pipe("oversize", { ...a, y: 0 }, { ...b, y: 0 }),
+    ]);
+    const base: RoutingZoneRule = { ...CONCEAL_PIPE_RULE, allowedZones: ["wall_cavity"] };
+    const check = (rule: RoutingZoneRule) => evaluateRoutingZones(model, { rules: [rule] }).violations.map(v => v.segmentId).sort();
+    expect(check(base)).toEqual([]);
+    const strict = { ...base, wallFaceClearanceMm: 0 };
+    expect(check(strict)).toEqual(["riser", "short-exposure", "wrap"]);
+    expect(check({ ...strict, wallFaceClearanceMm: 1 })).toEqual(["riser", "short-exposure", "tangent", "wrap"]);
+    expect(check({ ...strict, wallFaceClearanceMm: 41 })).toHaveLength(6);
+    expect(readRoutingZoneRule(strict)).toEqual(strict);
+    expect(commandSchema.safeParse({ type: "set_routing_zone_rules", rules: [{ ...strict, wallFaceClearanceMm: -1 }] }).success).toBe(false);
+  });
+
+  it("uses outside width across domains and preserves wall prohibitions for oversized runs", () => {
+    const a = { x: 500, y: 0, z: 500 };
+    const b = { ...a, x: 4_500 };
+    const model = makeModel("rz-width", [
+      levelEl(), systemEl(SYS_SA, "Supply", "supply_air", "duct"),
+      wallEl("w", { x: 0, y: 0 }, { x: 5_000, y: 0 }, { thickness: 310, wallType: "Concrete" }),
+      { ...ductSegmentEl("liner", a, b), insulation: { kind: "liner", thicknessMm: 20 } },
+      { ...ductSegmentEl("wrapped", a, b), insulation: { kind: "wrap", thicknessMm: 20 } },
+    ]);
+    const rule: RoutingZoneRule = { ...CONCEAL_PIPE_RULE, appliesTo: { domains: ["duct"] }, allowedZones: ["wall_cavity"], wallFaceClearanceMm: 5 };
+    expect(evaluateRoutingZones(model, { rules: [rule] }).violations.map(v => v.code)).toEqual(["routing_zone_disallowed_wall", "routing_zone_disallowed_wall"]);
+    expect(evaluateRoutingZones(model, { rules: [{ ...rule, disallowedWallTags: [] }] }).violations.map(v => v.segmentId)).toEqual(["wrapped"]);
+  });
+
+  it("accepts a tangent run along a rotated face but refuses a 0.001 mm overshoot", () => {
+    const point = (x: number, offset: number) => ({
+      x: x - offset / Math.SQRT2, y: x + offset / Math.SQRT2, z: 500,
+    });
+    const pipe = (id: string, offset: number) => pipeSegmentEl(id, point(715, offset), point(4_940, offset),
+      { values: { "geometry.outer_diameter_mm": 20 } });
+    const model = makeModel("rz-face-tangent", [
+      levelEl(), systemEl(SYS_DCW, "Domestic Cold Water", "domestic_cold_water", "pipe"),
+      wallEl("diagonal", { x: 0, y: 0 }, { x: 5_000, y: 5_000 }, { thickness: 100 }),
+      pipe("flush", 40), pipe("outside", 40.001),
+    ]);
+    const rule: RoutingZoneRule = { ...CONCEAL_PIPE_RULE, allowedZones: ["wall_cavity"], wallFaceClearanceMm: 0 };
+    expect(evaluateRoutingZones(model, { rules: [rule] }).violations.map(v => v.segmentId)).toEqual(["outside"]);
+  });
+
+  it("keeps strict roundoff in millimetres across wall seams and at exposed run and riser ends", () => {
+    const at = (x: number, z = 500) => ({ x, y: 0, z });
+    const model = makeModel("rz-face-seams", [
+      levelEl(), systemEl(SYS_DCW, "Domestic Cold Water", "domestic_cold_water", "pipe"),
+      wallEl("left", { x: 0, y: 0 }, { x: 5_000, y: 0 }),
+      wallEl("right", { x: 5_000.001, y: 0 }, { x: 10_000, y: 0 }),
+      pipeSegmentEl("touch", at(0), at(5_000)),
+      pipeSegmentEl("seam", at(0), at(10_000)),
+      pipeSegmentEl("end", at(10_000.001), at(6_000)),
+      pipeSegmentEl("riser", at(500, 100), at(500, 3_200.001)),
+    ]);
+    const rule: RoutingZoneRule = { ...CONCEAL_PIPE_RULE, allowedZones: ["wall_cavity"] };
+    expect(evaluateRoutingZones(model, { rules: [rule] }).violations).toEqual([]);
+    const strict = evaluateRoutingZones(model, { rules: [{ ...rule, wallFaceClearanceMm: 5 }] });
+    expect(strict.violations.map((v) => v.segmentId).sort()).toEqual(["end", "riser", "seam"]);
+  });
+
+  it("checks a short wall used for continuous coverage without treating a point contact as an embed", () => {
+    const model = makeModel("rz-short-embed", [
+      levelEl(), systemEl(SYS_DCW, "Domestic Cold Water", "domestic_cold_water", "pipe"),
+      wallEl("left", { x: 0, y: 0 }, { x: 2_000, y: 0 }),
+      wallEl("middle", { x: 2_000, y: 0 }, { x: 2_060, y: 0 }, { wallType: "Concrete" }),
+      wallEl("right", { x: 2_060, y: 0 }, { x: 5_000, y: 0 }),
+      pipeSegmentEl("crosses", { x: 500, y: 0, z: 500 }, { x: 4_500, y: 0, z: 500 }),
+      pipeSegmentEl("ends", { x: 500, y: 0, z: 900 }, { x: 2_000, y: 0, z: 900 }),
+    ]);
+    const rule: RoutingZoneRule = { ...CONCEAL_PIPE_RULE, allowedZones: ["wall_cavity"], wallFaceClearanceMm: 0 };
+    expect(evaluateRoutingZones(model, { rules: [rule] }).violations).toMatchObject([
+      { code: "routing_zone_disallowed_wall", segmentId: "crosses", wallId: "middle" },
+    ]);
+    expect(evaluateRoutingZones(model, { rules: [{ ...rule, disallowedWallTags: [] }] }).violations).toEqual([]);
+  });
+
   it("clips riser and sloping run containment to the wall height in both directions", () => {
     const low = { x: 500, y: 0, z: 500 };
     const high = { x: 500, y: 0, z: 4_500 };

@@ -50,7 +50,7 @@ describe("importIfc: a rectangular solid no class takes comes in as a box of its
     expect(type.definition.source).toMatchObject({ kind: "ifc", entity, ...(predefinedType ? { predefinedType } : {}), typeName: "Thing", boundingBoxGeometry: true });
     expect(part).toMatchObject({ mark: "T-1", levelId: "L1", offsetMm: 0, provenance: { ifcGlobalId: expect.any(String) } });
     expect(plan.report.classes.find((c) => c.classId === "gen.generic_model")).toMatchObject({ converted: 1, linked: [] });
-    expect(plan.report.notes[0]).toBe(`1 rectangular solid came in as a generic model. IFC export keeps the original classes (1 ${entity}${predefinedType ? ` ${predefinedType}` : ""})`);
+    expect(plan.report.notes[0]).toBe(`1 solid came in as a generic model. IFC export keeps the original classes (1 ${entity}${predefinedType ? ` ${predefinedType}` : ""})`);
   });
 
   it("retains each occurrence's predefined type when the file type leaves it unset", () => {
@@ -91,7 +91,7 @@ describe("importIfc: the report says what came in as boxes", () => {
     t.product("Level 1", "IFCMEMBER", "Mullion", [9000, 0, 0], box(), ".MULLION.");
     const { notes } = importIfc(t.text(), opts).report;
     expect(notes.length).toBeGreaterThan(5);
-    expect(notes[0]).toBe("4 rectangular solids came in as generic models. IFC export keeps the original classes (3 IfcPlate CURTAIN_PANEL and 1 IfcMember MULLION)");
+    expect(notes[0]).toBe("4 solids came in as generic models. IFC export keeps the original classes (3 IfcPlate CURTAIN_PANEL and 1 IfcMember MULLION)");
     expect(notes.filter((n) => n.includes("IFC export keeps"))).toHaveLength(1);
   });
 });
@@ -201,10 +201,10 @@ describe("importIfc: the box is the last resort", () => {
     expect(plan.report.classes.find((c) => c.classId === "arch.ceiling")?.linked).toHaveLength(1);
   });
 
+  // A handrail, where only guardrails are a class, now comes in as its exact box: `import-railings.test.ts`.
   it.each([
     ["a gable roof, where only flat roofs are a class", "IFCROOF", ".GABLE_ROOF."],
     ["a half-turn stair, where only straight stairs are a class", "IFCSTAIR", ".HALF_TURN_STAIR."],
-    ["a handrail, where only guardrails are a class", "IFCRAILING", ".HANDRAIL."],
   ])("%s stays linked, not a box", (_what, step, rest) => {
     const plan = one(step, rest);
     expect(ofKind(plan.records, "part")).toEqual([]);
@@ -328,7 +328,7 @@ describe("importIfc: the box is the last resort", () => {
       // The proxy has no body, only a box or a mesh in another representation: it stays linked rather than coming in
       // as that box, and the linked model, which draws it so, still draws its layer with it. Nothing is drawn twice.
       expect(ofKind(plan.records, "part")).toEqual([]);
-      expect(plan.report.classes.find((c) => c.classId === "gen.generic_model")?.linked).toEqual([{ reason: expect.stringMatching(/^its shape is (a mesh|a box only), and a generic model here is the box around it$/), count: 1 }]);
+      expect(plan.report.classes.find((c) => c.classId === "gen.generic_model")?.linked).toEqual([{ reason: expect.stringMatching(/^its shape is (a mesh|a box only), and a generic model here can only be a box, upright prism or cylinder$/), count: 1 }]);
       return;
     }
     expect(onlyBox(plan).part.mark).toBe("Layer");
@@ -402,7 +402,7 @@ function faceSet(t: IfcText, triangles: boolean, closed: string, duplicate = fal
 }
 
 describe("importIfc: the entire solid must match the saved box", () => {
-  const UNSURE = "the importer could not verify a matching rectangular solid";
+  const UNSURE = "the importer could not verify a matching box, upright prism or cylinder";
 
   it.each(["15.,$,$", "15.,$,15.", "14.,$,$", "14.,20.,$", "60.,$,$"])("leaves hollow rectangles linked (%s)", (section) => {
     const plan = shaped((t) => [t.extrude(t.add("IFCRECTANGLEHOLLOWPROFILEDEF", `.AREA.,$,$,100.,100.,${section}`), 3000)]);
@@ -425,8 +425,14 @@ describe("importIfc: the entire solid must match the saved box", () => {
     const c = panel(t.add("IFCROUNDEDRECTANGLEPROFILEDEF", ".AREA.,$,$,200.,100.,1."), 2000);
     t.type("IFCPLATETYPE", "Panel", [a, b, c], "SHEET");
     const plan = importIfc(t.text(), opts);
-    expect(onlyBox(plan).part.position).toEqual({ x: 1000, y: 0 });
-    expect(plan.report.classes.find((line) => line.classId === "gen.generic_model")?.linked).toEqual([{ reason: UNSURE, count: 2 }]);
+    // The panel with one corner cut off is exactly that five-sided prism, so it comes in as itself; it and the box each
+    // get a part type of their own shape; the rounded one, read only by its corners, stays linked.
+    const parts = ofKind(plan.records, "part");
+    const types = ofKind(plan.records, "part_type");
+    const kindAt = (x: number) => types.find((ty) => ty.id === parts.find((p) => p.position.x === x)?.typeId)?.definition.geometry.map((g) => g.kind);
+    expect(parts.map((p) => p.position)).toEqual([{ x: 100, y: 50 }, { x: 1000, y: 0 }]);
+    expect([kindAt(100), kindAt(1000)]).toEqual([["extrusion"], ["box"]]);
+    expect(plan.report.classes.find((line) => line.classId === "gen.generic_model")?.linked).toEqual([{ reason: UNSURE, count: 1 }]);
   });
 
   it("does not use gross volume when a separate opening cuts a plate", () => {
@@ -446,7 +452,6 @@ describe("importIfc: the entire solid must match the saved box", () => {
   });
 
   it.each<[string, (t: IfcText) => readonly number[]]>([
-    ["a triangular slab filling exactly half", (t) => [t.extrude(t.polygon([[0, 0], [200, 0], [0, 100]]), 100)]],
     ["a plate with a small internal void", (t) => {
       const loop = (d: number) => t.add("IFCPOLYLINE", `(#${t.pt(-d, -d)},#${t.pt(d, -d)},#${t.pt(d, d)},#${t.pt(-d, d)},#${t.pt(-d, -d)})`);
       return [t.extrude(t.add("IFCARBITRARYPROFILEDEFWITHVOIDS", `.AREA.,$,#${loop(100)},(#${loop(1)})`), 100)];
@@ -456,9 +461,6 @@ describe("importIfc: the entire solid must match the saved box", () => {
       const curve = t.add("IFCINDEXEDPOLYCURVE", `#${coords},(IFCLINEINDEX((1,2,3,4))),.F.`);
       return [t.extrude(t.add("IFCARBITRARYCLOSEDPROFILEDEF", `.AREA.,$,#${curve}`), 3000)];
     }],
-    ["a solid circle", (t) => [t.extrude(t.add("IFCCIRCLEPROFILEDEF", ".AREA.,$,$,50."), 100)]],
-    ["a skew extrusion", (t) => [t.extrude(t.rect(200, 100), 100, null, [0.001, 0, 1])]],
-    ["a tiny tilt of the solid", (t) => [t.extrude(t.rect(200, 100), 100, t.axis3([0, 0, 0], [0, 0.001, 1], [1, 0, 0]))]],
     ["a rounded outline with its bounding corners", (t) => [t.extrude(t.add("IFCROUNDEDRECTANGLEPROFILEDEF", ".AREA.,$,$,200.,100.,3."), 100)]],
     ["two overlapping solids", (t) => [t.extrude(t.rect(200, 100), 100), t.extrude(t.rect(200, 100, [1, 1]), 100)]],
     ["coincident solids under distinct ids", (t) => [t.extrude(t.rect(200, 100), 100), t.extrude(t.rect(200, 100), 100)]],
@@ -476,8 +478,6 @@ describe("importIfc: the entire solid must match the saved box", () => {
       const curve = t.add("IFCPOLYLINE", `(#${t.pt(0, 0)},#${t.pt(200, 0)},#${t.pt(200, 100)},#${t.pt(0, 100)})`);
       return [t.extrude(t.add("IFCARBITRARYCLOSEDPROFILEDEF", `.AREA.,$,#${curve}`), 3000)];
     }],
-    ["a brace leaning 45 degrees", (t) => [t.extrude(t.rect(100, 100), 6000, t.axis3([0, 0, 0], [1, 0, 1], [0, 1, 0]))]],
-    ["an L-shaped floor", (t) => [t.extrude(t.polygon([[0, 0], [10000, 0], [10000, 1000], [1000, 1000], [1000, 10000], [0, 10000]]), 20)]],
     // Material area is 203π mm², just under half of 36 x 36, even if the polygon samples miss the extrema.
     ["a tube just below half fill", (t) => [t.extrude(t.add("IFCCIRCLEHOLLOWPROFILEDEF", ".AREA.,$,$,18.,7."), 3000)]],
     ["the same tube with rotated profile axes", (t) => {
@@ -500,6 +500,36 @@ describe("importIfc: the entire solid must match the saved box", () => {
     const plan = shaped(make);
     expect(ofKind(plan.records, "part")).toEqual([]);
     expect(plan.report.classes.find((c) => c.classId === "gen.generic_model")?.linked).toEqual([{ reason: UNSURE, count: 1 }]);
+  });
+
+  // Not a box, but exactly an upright prism or cylinder: it comes in as that solid, not as the box around it.
+  it.each<[string, (t: IfcText) => readonly number[], string]>([
+    ["a triangular slab filling exactly half", (t) => [t.extrude(t.polygon([[0, 0], [200, 0], [0, 100]]), 100)], "extrusion"],
+    ["a solid circle", (t) => [t.extrude(t.add("IFCCIRCLEPROFILEDEF", ".AREA.,$,$,50."), 100)], "cylinder"],
+    ["an L-shaped floor", (t) => [t.extrude(t.polygon([[0, 0], [10000, 0], [10000, 1000], [1000, 1000], [1000, 10000], [0, 10000]]), 20)], "extrusion"],
+  ])("%s comes in as itself, not as its box", (_what, make, kind) => {
+    const { type } = onlyBox(shaped(make));
+    expect(type.definition.geometry.map((g) => g.kind)).toEqual([kind]);
+  });
+
+  it("a skew extrusion stays linked as tilted", () => {
+    const plan = shaped((t) => [t.extrude(t.rect(200, 100), 100, null, [0.001, 0, 1])]);
+    expect(ofKind(plan.records, "part")).toEqual([]);
+    expect(plan.report.classes.find((c) => c.classId === "gen.generic_model")?.linked).toEqual([
+      { reason: "it is a prism or cylinder tilted, neither plumb nor level, and a generic model here only stands upright or lies level", count: 1 },
+    ]);
+  });
+
+  // A box out of level can't be a part, which only turns about the vertical: the report says so.
+  it.each<[string, (t: IfcText) => readonly number[]]>([
+    ["a tiny tilt of the solid", (t) => [t.extrude(t.rect(200, 100), 100, t.axis3([0, 0, 0], [0, 0.001, 1], [1, 0, 0]))]],
+    ["a brace leaning 45 degrees", (t) => [t.extrude(t.rect(100, 100), 6000, t.axis3([0, 0, 0], [1, 0, 1], [0, 1, 0]))]],
+  ])("%s stays linked as a tilted box", (_what, make) => {
+    const plan = shaped(make);
+    expect(ofKind(plan.records, "part")).toEqual([]);
+    expect(plan.report.classes.find((c) => c.classId === "gen.generic_model")?.linked).toEqual([
+      { reason: "it is a box tilted out of level, and a generic model here only turns about the vertical", count: 1 },
+    ]);
   });
 
   it.each<[string, (t: IfcText) => readonly number[]]>([

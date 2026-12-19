@@ -87,6 +87,8 @@ export const scriptReadsSchema = z
     footprint: z.boolean().optional(),
     /** Linked IFC/architectural reference geometry (`ctx.model.linkedWalls`, `linkedOpenings`, `linkedSpaces`, `linkedElements`, `snapToLinkedWall`). */
     linked: z.boolean().optional(),
+    /** Vertical mesh samples at explicit world XY points in mm. The host samples before the script runs. */
+    linkedPoints: z.array(z.object({ xMm: z.number().finite(), yMm: z.number().finite() }).strict()).min(1).max(32).optional(),
     /**
      * History for `ctx.edit({ type: "undo", revision })` (#1335): a revision number reads this
      * branch's history from that revision on; `true` reads its recent history (the last 100 saves).
@@ -196,33 +198,114 @@ export function scriptSourceFindings(source: string): ScriptSourceFinding[] {
   return out.sort((a, b) => a.line - b.line);
 }
 
+/** Code for source diagnostics, preserving all offsets and newlines. Comments become
+ * whitespace. A string or regexp keeps its opening delimiter, not its contents. */
+export function scriptCodeAtSourceOffsets(source: string): string {
+  return stripCommentsAndStrings(source, true);
+}
+
+/** A diagnostic that reads annotations needs real line comments and static
+ * strings, with their source offsets. Keep expressions in template strings
+ * visible only in this mode. The runner's export scan still masks them. */
+export function scriptSourceParts(source: string): {
+  readonly code: string;
+  readonly lineComments: ReadonlyMap<number, string>;
+  readonly strings: ReadonlyMap<number, string>;
+} {
+  const parts = { lineComments: new Map<number, string>(), strings: new Map<number, string>() };
+  const code = stripCommentsAndStrings(source, true, parts);
+  return { code, ...parts };
+}
+
+/** Locate both keywords without confusing a label or a comment with code.
+ * The checker and runner use these same offsets so a comment or line break
+ * between the tokens neither breaks binding nor moves later diagnostics. */
+export function scriptDefaultExport(source: string): { readonly exportAt: number; readonly defaultAt: number; readonly definesScript: boolean } | null {
+  const code = scriptCodeAtSourceOffsets(source);
+  const match = /(?:^|;)[ \t]*export\s+default\b/m.exec(code);
+  if (!match) return null;
+  const end = match.index + match[0].length;
+  return {
+    exportAt: match.index + match[0].indexOf("export"),
+    defaultAt: end - "default".length,
+    definesScript: /^\s*defineScript\s*\(/.test(code.slice(end)),
+  };
+}
+
+/** In the export scan, skip a regexp literal where an expression can start.
+ * A slash after an ordinary operand is division. Never scan past the line. */
+function patternEnd(source: string, slash: number, previous: number): number {
+  if (previous >= 0 && !"=([{,:;!?&|~^%*<>".includes(source.charAt(previous))
+    && !/\breturn$/.test(source.slice(Math.max(0, previous - 6), previous + 1))) return slash;
+  let inClass = false;
+  for (let i = slash + 1; i < source.length; i++) {
+    const c = source[i];
+    if (c === "\n" || c === "\r") return i;
+    if (c === "\\" && source[i + 1] !== "\n" && source[i + 1] !== "\r") i++;
+    else if (c === "[") inClass = true;
+    else if (c === "]") inClass = false;
+    else if (c === "/" && !inClass) return i + 1;
+  }
+  // Leave malformed literals to syntax checking without rescanning their contents.
+  return source.length;
+}
+
 /** Source with comments and string bodies blanked, so a word inside a label never trips a rule (an import's module name is read from the raw text). Newlines stay, so lines keep their numbers. */
-function stripCommentsAndStrings(source: string): string {
+function stripCommentsAndStrings(source: string, keepOffsets = false, parts?: { lineComments: Map<number, string>; strings: Map<number, string> }): string {
+  const templates: number[] = []; // unmatched braces inside each nested template expression
   let out = "";
   let i = 0;
+  let previous = -1;
   const skip = (to: number) => {
-    for (; i < to && i < source.length; i++) if (source[i] === "\n") out += "\n";
+    for (; i < to && i < source.length; i++) if (!keepOffsets && source[i] === "\n") out += "\n";
   };
   while (i < source.length) {
+    const start = i;
     const c = source[i];
     const next = source[i + 1];
     if (c === "/" && next === "/") {
       while (i < source.length && source[i] !== "\n") i++;
+      parts?.lineComments.set(start, source.slice(start, i));
     } else if (c === "/" && next === "*") {
       const end = source.indexOf("*/", i + 2);
       skip(end < 0 ? source.length : end + 2);
-    } else if (c === '"' || c === "'" || c === "`") {
-      const quote = c;
-      out += " ";
+    } else if (c === '"' || c === "'" || c === "`" || (c === "}" && templates.at(-1) === 0)) {
+      const continuation = c === "}";
+      if (continuation) templates.pop();
+      const quote = continuation ? "`" : c;
+      if (!keepOffsets) out += " ";
       i++;
       while (i < source.length && source[i] !== quote) {
-        if (source[i] === "\n") out += "\n";
+        if (parts && quote === "`" && source[i] === "$" && source[i + 1] === "{") {
+          templates.push(0);
+          i++;
+          break;
+        }
+        if (!keepOffsets && source[i] === "\n") out += "\n";
         i += source[i] === "\\" ? 2 : 1;
       }
+      if (!continuation && source[i] === quote) parts?.strings.set(start, source.slice(start + 1, i));
       i++;
+      previous = i - 1;
     } else {
-      out += c;
-      i++;
+      if (templates.length && (c === "{" || c === "}")) {
+        const top = templates.length - 1;
+        templates[top] = templates[top]! + (c === "{" ? 1 : -1);
+      }
+      if (keepOffsets && c === "/") i = patternEnd(source, i, previous);
+      if (i === start) {
+        if (keepOffsets && !/\s/.test(c ?? "")) previous = i;
+        out += c;
+        i++;
+        continue;
+      }
+      previous = i - 1;
+    }
+    if (keepOffsets) {
+      // Comments count as whitespace. A literal is still a value: default "x"
+      // followed by a separate defineScript call must fail the shape check.
+      const blank = source.slice(start, i).replace(/[^\n]/g, " ");
+      out += (c === "/" && (next === "/" || next === "*")) || (parts && c === "}") ? blank : c + blank.slice(1);
     }
   }
   return out;

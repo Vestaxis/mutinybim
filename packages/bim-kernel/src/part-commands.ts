@@ -1,13 +1,15 @@
 import { z } from "zod";
 import { discardBranchChanges, type BranchBase } from "./discard-branch-changes";
 import { canonicalJson } from "./canonical";
+import { IFC_SET_KIND, sharedKeptSetIds } from "./import/kept-sets";
 import { unitSystemOf } from "./display-units";
 import { round, roundVec } from "./geometry";
 import { TrackedReader, requireKind } from "./model";
 import { networkOf } from "./network";
 import { TranslateWorkingCopy } from "./solver";
 import { carryJoinedEndsOfMove } from "./joins/carry";
-import { translatedFlatLine } from "./placement/line-face";
+import { hasOpeningCut, openingCutOf, openingHoleSpan } from "./hosting/rows";
+import { translatedFlatLine, translatedPlacement } from "./placement/line-face";
 import { draftElements, elementValues, elementsOfKind } from "./store";
 import type { PlannedPlacement } from "./placement/types";
 import {
@@ -36,6 +38,7 @@ import {
   type Level,
   type ModelSettings,
   type ModelState,
+  type Opening,
   type ParamValue,
   type PartInstance,
   type PartTypeElement,
@@ -44,6 +47,7 @@ import {
 import type { Changeset } from "./changeset";
 import type { MergeWrite } from "./branches/merge-types";
 import { RunPropagator, carryConnectedRuns } from "./routing/propagate";
+import { refuseShrunkPieces } from "./routing/shrunk-pieces";
 import { applyRunDelete, expandOrphanedFittings, planRunDelete, runDependents, runsReferencing } from "./routing/delete";
 import { runLabel } from "./routing/validate";
 import { organizationUsers } from "./organization/commands";
@@ -56,7 +60,7 @@ import { catalogEntryName } from "./catalog/model";
 import { adoptPartStarterConnectionType } from "./load-points/adopt-starter";
 import { isKernelElementKind } from "./registry/element-kinds";
 import { MAX_CURB_MM, PARTS_WALL_FACE_HOST_FEATURE, partHostSchema, partsHostedOn, resolveMovedWallFacePart, linkedWallFrame, wallFaceFrame } from "./spatial";
-import { peerReads } from "./elements/feature";
+import { elementCoreWritable, peerReads } from "./elements/feature";
 import { documentIndex } from "./commands/views";
 import { fieldText } from "./fields/resolver";
 import { DOCUMENT_FIELDS } from "./document-fields";
@@ -109,7 +113,7 @@ export const partCommandSchemas = [
     type: z.literal("move_elements"),
     ids: z.array(idSchema).min(1).max(500),
     delta: vec2Schema,
-    /** Vertical move of parts relative to their level. */
+    /** Vertical move relative to their level: parts change height; selected runs and fittings move up or down with them (no plan move with it), and plumb runs they meet stretch. */
     dzMm: z.number().finite().min(-100_000).max(100_000).optional(),
     /** Leave walls (any joined line) joined to what moves where they are (Revit's Disjoin); absent: their joined ends follow. */
     disjoin: z.boolean().optional(),
@@ -466,12 +470,36 @@ function placePart(model: ModelState, command: Extract<PartCommand, { type: "pla
   return finish(reader, working, touched, authored, NO_INTENTS, adopted ? { summary: [adopted] } : {});
 }
 
+/**
+ * A moved door or window whose hole reaches past it (`OPENING_CUT_KEYS`), or that moves into such a hole, may not
+ * end up over another opening's hole in its wall: each is clamped to its wall on its own, so moving several together
+ * toward a wall's end, or one into its neighbour, could stack them. Pairs where neither hole reaches past its opening
+ * are left as before.
+ */
+function refuseOverlappingHoles(working: Readonly<Record<string, BimElement>>, moved: readonly ElementId[]): void {
+  const name = (o: Opening) => `${o.openingType.replace(/_/g, " ")}${o.mark ? ` ${o.mark}` : ""}`;
+  for (const id of moved) {
+    const el = working[id];
+    if (el?.kind !== "opening") continue;
+    const hole = openingHoleSpan(el, working);
+    for (const otherId of hostedIds(working, el.hostId)) {
+      const other = working[otherId];
+      if (otherId === id || other?.kind !== "opening" || (!hasOpeningCut(el, working) && !hasOpeningCut(other, working))) continue;
+      const o = openingHoleSpan(other, working);
+      if (hole.a < o.b && o.a < hole.b && hole.lo < o.hi && o.lo < hole.hi) {
+        refuse("invalid_value", `The hole around ${name(el)} would overlap the one around ${name(other)} in this wall; move them less far, or one at a time`, [el.id, other.id]);
+      }
+    }
+  }
+}
+
 function moveElements(model: ModelState, command: Extract<PartCommand, { type: "move_elements" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const ids = uniqueIds(command.ids, "move");
   const d = roundVec(command.delta);
   const dz = round(command.dzMm ?? 0);
   const authored: AuthoredWrite[] = [];
+  const movedOpenings: ElementId[] = [];
   const p = new TranslateWorkingCopy(reader, authored);
   const runs = new RunPropagator(reader, p.working, p.touched, new Set(ids));
   // Selected run pieces move whole first, so the parts and runs pushed afterwards find them already moved.
@@ -480,8 +508,11 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
     return kind === "run_segment" || kind === "run_fitting";
   });
   if (runIds.length > 0) {
-    if (dz !== 0) refuse("unsupported_geometry", "Runs have no height of their own to change here; use Change height on the run, or move only parts up and down", runIds);
-    const d3 = { x: d.x, y: d.y, z: 0 };
+    // Up or down (#1377): the selected runs, their fittings and the parts with them move together; what they meet outside
+    // the selection follows the usual way (level runs move, plumb runs stretch, fixed parts refuse). A slope is the run's
+    // to give, so a move up or down and across at once stays refused.
+    if (dz !== 0 && (d.x !== 0 || d.y !== 0)) refuse("unsupported_geometry", "Move runs up or down, or across, not both in one move; move them across first, then change their height", runIds);
+    const d3 = { x: d.x, y: d.y, z: dz };
     for (const id of runIds) runs.moveWhole(id, d3);
     for (const id of runIds) runs.pushOutOf(id, d3);
   }
@@ -549,8 +580,13 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
         const ny = ux;
         const along = d.x * ux + d.y * uy;
         const across = d.x * nx + d.y * ny;
-        const margin = Math.min(el.width / 2 + 50, len / 2);
-        const nextOffset = round(Math.max(margin, Math.min(len - margin, el.offset + along)));
+        // Its hole can reach past it (`OPENING_CUT_KEYS`): keep that inside the wall too.
+        const cut = openingCutOf(el, p.working);
+        const left = el.width / 2 + cut.start;
+        const right = el.width / 2 + cut.end;
+        // On a short wall centre the whole hole if both 50 mm margins cannot fit.
+        const margin = Math.min(50, (len - left - right) / 2);
+        const nextOffset = round(Math.max(left + margin, Math.min(len - right - margin, el.offset + along)));
         const nextPos = roundVec({ x: host.start.x + ux * nextOffset, y: host.start.y + uy * nextOffset });
         const flipSide = Math.abs(across) > host.thickness * 1.1 && Math.abs(across) > Math.abs(along) * 1.5;
         const currentSide = el.values?.["host.side"] === -1 ? -1 : 1;
@@ -562,15 +598,23 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
           ...(flipSide ? { values: { ...(el.values ?? {}), "host.side": nextSide } } : {}),
         };
         p.set(nextOpening);
+        movedOpenings.push(id);
         // Mark the host wall touched so its opening void and plan poché re-derive cleanly.
         p.touched.add(asElementId(el.hostId));
         authored.push({ elementId: id, field: "offset", value: nextOffset });
         if (flipSide) authored.push({ elementId: id, field: "values.host.side", value: nextSide });
         break;
       }
-      case "component":
-        p.set({ ...el, position: roundVec({ x: el.position.x + d.x, y: el.position.y + d.y }) });
+      case "component": {
+        const position = roundVec({ x: el.position.x + d.x, y: el.position.y + d.y });
+        if (el.placement?.kind === "area" && (d.x !== 0 || d.y !== 0)) {
+          if (!elementCoreWritable()) refuse("invalid_value", "Moving an area component requires a server that supports element placements", [id]);
+          p.set({ ...el, position, placement: translatedPlacement(el.placement, d) });
+        } else {
+          p.set({ ...el, position });
+        }
         break;
+      }
       default:
         // An add-on's network moves its own elements and what follows them (`translate`, contract 1.10.0).
         if (translateThroughNetworks(p, id, d)) break;
@@ -578,8 +622,11 @@ function moveElements(model: ModelState, command: Extract<PartCommand, { type: "
         refuse("wrong_kind", `${label(el)} can't be moved on its own; it moves with what it is connected to or hosted on`, [id]);
     }
   }
+  refuseOverlappingHoles(p.working, movedOpenings);
   // Walls (any joined line) carry the ends joined to them, so corners and tees stay closed.
   if ((d.x !== 0 || d.y !== 0) && command.disjoin !== true) carryJoinedEndsOfMove(model, reader, p.working, p.touched, authored, new Map(ids.map((id) => [id as string, d] as const)));
+  // A plumb piece outside the selection that a move up or down shortened must stay at least its shortest straight piece.
+  if (dz !== 0 && runIds.length > 0) refuseShrunkPieces(model, p.working, p.touched, new Set<string>(ids));
   return finish(reader, p.working, p.touched, authored, fieldIntents(authored));
 }
 
@@ -750,6 +797,22 @@ function zonesNaming(model: ModelState, removed: ReadonlySet<ElementId>): Zone[]
   );
 }
 
+/**
+ * A shared imported IFC set (`ifc_set`) goes only once no element that stays names it: deleting it would take the
+ * set off every element that does, and out of their IFC export, without a word. Whatever the policy: cascading to
+ * the elements would delete walls for a property set. A set no element names any more may go.
+ */
+function refuseNamedKeptSets(model: ModelState, removed: ReadonlySet<ElementId>): void {
+  const sets = [...removed].filter((id) => String(model.elements[id]?.kind) === IFC_SET_KIND);
+  if (sets.length === 0) return;
+  const going = new Set(sets);
+  const naming = elementValues(model.elements).filter((el) => !removed.has(el.id) && sharedKeptSetIds(el).some((id) => going.has(id)));
+  if (naming.length === 0) return;
+  const names = naming.slice(0, 5).map((el) => label(el));
+  const these = sets.length === 1 ? "this set" : "these sets";
+  refuse("has_dependents", `Nothing deleted: ${plural(naming.length, "imported element")} (${names.join(", ")}${naming.length > 5 ? ", …" : ""}) still ${naming.length === 1 ? "keeps" : "keep"} ${these} from ${naming.length === 1 ? "its" : "their"} IFC file, and would lose ${sets.length === 1 ? "it" : "them"} from ${naming.length === 1 ? "its" : "their"} data and IFC export. Delete those elements first; once none keeps it, a set may go.`, [...naming.map((el) => el.id), ...sets]);
+}
+
 function deleteElements(model: ModelState, command: Extract<PartCommand, { type: "delete_elements" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const ids = uniqueIds(command.ids, "delete");
@@ -762,6 +825,7 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
       refuse("invalid_value", `${el.name} is the model's only level, and everything is drawn on a level. Add another level first, then delete this one (or rename it)`, [el.id]);
     }
   }
+  refuseNamedKeptSets(model, plan.removed);
   let runPlan = planRunDelete(reader, plan.removed);
   const servicePlan = planServiceDelete(reader, plan.removed);
   const cutsOutside = [

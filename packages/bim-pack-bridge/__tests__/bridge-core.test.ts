@@ -54,6 +54,31 @@ DATA;
 #8=IFCLOCALPLACEMENT($,#4);
 #9=IFCRELAGGREGATES('0000000000000000000009',$,$,$,#1,(#7));`;
 
+  it("round trips a driven pile's design and as-built checks independently of the measured solid", () => {
+    withPackSet(packSet, () => {
+      const model = exec(exec(makeBaseModel(), {
+        type: BRIDGE_COMMAND.placePile, id: "test-pile", levelId: "lv-sub", mark: "F1", pileType: "driven",
+        xMm: 0, yMm: 0, cutOffElevationMm: 0, designToeElevationMm: -22_000, diameterMm: 1500,
+        rockheadElevationMm: -18_000, requiredRockSocketMm: 3000, maxEccentricityMm: 95,
+      }), { type: BRIDGE_COMMAND.updatePileAsBuilt, id: "test-pile", actualToeElevationMm: -19_000, asBuiltEccentricityMm: 90 });
+      const { text } = exportIfc({
+        model, project: { id: "pile", name: "Pile" }, facility: { kind: "bridge", predefinedType: "GIRDER" }, timeStamp: "2026-12-11T09:00:00Z",
+      });
+      const read = (file: string) => importIfc(file, {
+        model: makeBaseModel(), sourceId: "rt", label: "rt", referenceId: "ref-rt", sourceKey: "rt", disciplines: ["structural", "civil"],
+      });
+      const landed = withUpgradePolicy(() => true, () => landImport(makeBaseModel(), read(text).records)).model;
+      expect(buildPileSchedule(landed.elements)).toMatchObject([{
+        mark: "F1", pileType: "driven", designToeElevationMm: -22_000, actualToeElevationMm: -19_000, lengthM: 19, eccentricityMm: 90,
+      }]);
+      const checks = runPackLint(landed, packSet).filter((f) => f.rule === BRIDGE_LINT.pileRockSocket);
+      expect(checks).toHaveLength(1);
+      expect(checks[0]?.message).toContain("rock socket");
+      expect(read(text.replace("IFCREAL(-19000.)", "IFCREAL(-19001.)")).report.stayLinked).toBe(1);
+      expect(read(text.replace("IFCREAL(-19000.)", "IFCFORCEMEASURE(-19000.)")).report.stayLinked).toBe(1);
+    });
+  });
+
   it("schedules only a single solid cylindrical pile, regardless of axis or body order", () => {
     withPackSet(packSet, () => {
       const plan = (items: string, bearing = false) => importIfc(`${bridgeHeader}
@@ -591,7 +616,7 @@ END-ISO-10303-21;`;
       const landed = withUpgradePolicy(() => true, () => landImport(makeBaseModel(), pavement.records));
       expect(landed.dropped).toEqual([]);
       expect(Object.values(landed.model.elements)).toContainEqual(expect.objectContaining({
-        classId: BRIDGE_CLASS.pavement, provenance: { source: "mixed", ifcGlobalId: "0000000000000000000003" },
+        classId: BRIDGE_CLASS.pavement, provenance: { source: "mixed", ifcReferenceId: "ref-mixed", ifcGlobalId: "0000000000000000000003" },
       }));
       const broken = plan(bridgeIfc.replace("IFCBEAM(", "IFCPAVEMENT(").replace(".BEAM.", ".NOTDEFINED.")
         .replace("Tessellation',(#21)", "Tessellation',(#404)"));
