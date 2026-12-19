@@ -22,6 +22,7 @@ const BY_WORDS: Record<NonNullable<HvacTopologyEquipmentSummary["mappedBy"]>, st
 };
 
 export interface ShowcaseHvacZones {
+  readonly infiltrationCount: number;
   readonly mapped: readonly HvacTopologyEquipmentSummary[];
   readonly unmapped: readonly HvacTopologyEquipmentSummary[];
   readonly roomOfZone: ReadonlyMap<string, string>;
@@ -36,7 +37,8 @@ export function showcaseHvacZones(model: ModelState): ShowcaseHvacZones {
     const sp = spaces.get(spaceId as ElementId);
     roomOfZone.set(zoneName, sp ? `${sp.number} ${sp.name}`.trim() || spaceId : spaceId);
   }
-  return { mapped: equipment.filter((e) => e.zoneNames.length > 0), unmapped: equipment.filter((e) => e.zoneNames.length === 0), roomOfZone };
+  const infiltrationCount = Object.keys(compiled.epJson["ZoneInfiltration:DesignFlowRate"] ?? {}).length;
+  return { infiltrationCount, mapped: equipment.filter((e) => e.zoneNames.length > 0), unmapped: equipment.filter((e) => e.zoneNames.length === 0), roomOfZone };
 }
 
 const SOURCE_WORDS: Record<HvacSizingSource, string> = {
@@ -87,7 +89,7 @@ function groupedReasons(unmapped: readonly HvacTopologyEquipmentSummary[]): stri
 
 /** The M-305 sheet and its note. Run on the finished model. */
 export function showcaseHvacZonesSheet(model: ModelState): readonly Command[] {
-  const { mapped, unmapped, roomOfZone } = showcaseHvacZones(model);
+  const { mapped, unmapped, roomOfZone, infiltrationCount } = showcaseHvacZones(model);
   const room = (z: string): string => roomOfZone.get(z) ?? z;
   const rooms = (zones: readonly string[]): string => {
     const named = zones.map(room);
@@ -125,6 +127,7 @@ export function showcaseHvacZonesSheet(model: ModelState): readonly Command[] {
         { runs: [{ bold: true, text: `NOT IN THE SIMULATION (${unmapped.length})` }] },
         ...(unmapped.length === 0 ? [{ runs: [{ text: "None." }] }] : groupedReasons(unmapped).map((text) => ({ runs: [{ text }] }))),
         { runs: [{ text: "Ratings come from each unit's part type (heating_type, cooling_capacity_btuh, supply_airflow_cfm, seer2, eer2, hspf2; PartBuilder.hvacRatings in a script). A unit whose heating is not stated is left out, never guessed. Run the hvac-zone-map example: a ducted split heat pump serving two rooms (one air loop, two terminals), a PTAC with electric heat and a heat-pump VPAK." }] },
+        { runs: [{ text: `Envelope infiltration applies in ${infiltrationCount} zones. Compare a 0 ACH run with the thermal-design-day-receipt example. Outdoor ventilation remains in both cases.` }] },
         { runs: [{ text: "Verify systems, sizing and controls with a licensed professional before relying on the model." }] },
       ],
     },

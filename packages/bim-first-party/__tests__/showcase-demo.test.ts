@@ -930,6 +930,7 @@ describe("createShowcaseDemoModel", () => {
       "A-1097",
       "A-1099",
       "A-1100",
+      "A-1101",
       "A-1102",
       "A-1110",
       "A-151",
@@ -1223,6 +1224,10 @@ describe("createShowcaseDemoModel", () => {
         // A text sheet: the energy export's HVAC systems (object, zones, terminals, control zone, sizing source), no views.
         expect(scene.primitives.length).toBeGreaterThan(10);
         expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("HVAC SYSTEMS IN THE ENERGY MODEL");
+      } else if (sh.number === "A-1101") {
+        // One small facade in elevation and plan: two windows, their surrounds and install kits, plus the note.
+        expect(scene.primitives.length).toBeGreaterThan(50);
+        expect(sceneToSvg(scene).replace(/\u00a0/g, " ")).toContain("WINDOW TRIM ON WALL FACES");
       } else if (sh.number === "A-106") {
         // Roof plan: roof, deck and framing plus Roof Mechanical R1, a sparser sheet than the floor plans.
         expect(scene.primitives.length).toBeGreaterThan(100);

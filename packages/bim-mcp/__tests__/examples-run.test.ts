@@ -227,6 +227,23 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(read.model).toEqual(model);
   }, 120_000);
 
+  it("footing-clash previews strict Showcase trials separately from existing clashes", async () => {
+    const model = freshShowcase("strict-footing");
+    const strict = { ...model, settings: { ...model.settings, strictProvenance: true } };
+    const result = await runScriptThroughCoreTools(strict, KIT_EXAMPLE_SOURCES["footing-clash"]!, {
+      repoRoot: REPO_ROOT, apply: false,
+    });
+    expect(result.preview).toMatchObject({ status: "previewed", self_clashes: { total: 1 } });
+    expect(result.preview?.report).toContainEqual({
+      label: "S-101 F2B | trial pipe clashes", value: [expect.arrayContaining(["ftg-2b", "test-inside-s1"])],
+    });
+    expect(result.preview?.report).toContainEqual({
+      label: "S-101 F2B | existing clashes", value: expect.arrayContaining([expect.arrayContaining(["ftg-2b", "san-ks1-s3"])]),
+    });
+    expect(result.applied).toBeNull();
+    expect(result.model).toEqual(strict);
+  }, 120_000);
+
   it("concrete-foundation-design reads F2B in canonical units even when schedules show metric values", async () => {
     const model = freshShowcase("metric-footing");
     const metric = { ...model, settings: { ...model.settings, unitSystem: "metric" as const } };
@@ -879,6 +896,19 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(of(ducts.tooBig)).toEqual(["clash-hard"]);
     expect(found.find((f) => f.rule === "clash-hard")?.message).toMatch(/opening OA-2 is too small for it/);
     expect(label).toBe("Ducts through wall openings: 2 penetration(s), 1 hard clash(es)");
+  }, 120_000);
+
+  it("window-trim-on-wall-face: wall-face trim is in the building and clear of its wall; a kit too wide for its window still clashes", async () => {
+    const { report, label } = await run("window-trim-on-wall-face");
+    const parts = report?.find((r) => r.label === "Parts")?.value as { surround: string; kit: string; tooWide: string; bench: string };
+    const found = report?.find((r) => r.label === "Findings")?.value as { rule: string; elements: string[]; message: string }[];
+    const of = (id: string) => found.filter((f) => f.elements.includes(id)).map((f) => f.rule);
+    expect(of(parts.surround)).toEqual([]);
+    expect(of(parts.kit)).toEqual([]);
+    expect(of(parts.tooWide)).toEqual(["clash-hard"]);
+    expect(found.find((f) => f.rule === "clash-hard")?.message).toMatch(/^IK-2 passes .* into wall .*: window W-2 is too small for it/);
+    expect(of(parts.bench)).toEqual(["outside-building"]);
+    expect(label).toBe("Window trim on a facade's outside face: 2 finding(s)");
   }, 120_000);
 
   it("pipe-iso-in-context fits its 3D view to the branch and leaves the other pipes out (#1279)", async () => {
