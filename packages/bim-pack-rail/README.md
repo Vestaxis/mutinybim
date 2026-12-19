@@ -41,6 +41,6 @@ See [`examples/README.md`](examples/README.md) for the full walkthrough.
 
 ### Imported sleepers and clearances
 
-An individual `IfcTrackElement` classified as `SLEEPER` with a complete mesh keeps its own body and identity. The rail summary reports these occurrences in `individualSleeperCount`. The `totalSleepers` field remains the sum of corridor estimates. The two counts may describe the same track.
+An individual `IfcTrackElement` classified as `SLEEPER` with a complete mesh or a single perpendicular polygonal extrusion keeps its own body and identity. The rail summary reports these occurrences in `individualSleeperCount`. The `totalSleepers` field remains the sum of corridor estimates. The two counts may describe the same track.
 
 A modeled `IfcVirtualElement` classified as `CLEARANCE` needs a positioning alignment and the gauge dimensions, station limits and sample spacing written by this pack. The importer compares the supplied mesh with a fresh sweep before enabling clearance checks. Incomplete evidence or a different triangulation can leave a clearance linked. Ordinary virtual space boundaries are excluded.

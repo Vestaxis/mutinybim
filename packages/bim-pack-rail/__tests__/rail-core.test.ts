@@ -1131,7 +1131,27 @@ END-ISO-10303-21;`;
       expect(part.geometry.bounds?.max).toEqual({ x: 2500, y: 300, z: 200 });
       expect(part.geometry.meshes?.[0]?.indices.length).toBe(12);
     }
-    for (const bad of [source.replace(".SLEEPER.", ".FROG."), source.replace(".SLEEPER.", ".NOTDEFINED."),
+    const prism = source.replace("#23=", `#27=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,2.5,0.3);
+#28=IFCDIRECTION((0.,0.,1.));
+#29=IFCEXTRUDEDAREASOLID(#27,#4,#28,0.2);
+#30=IFCAXIS2PLACEMENT3D(#31,#32,$);
+#31=IFCCARTESIANPOINT((2760784.,1241701.,425.));
+#32=IFCDIRECTION((0.,-0.6,0.8));
+#23=`).replace("'Tessellation',(#21)", "'SweptSolid',(#29)");
+    for (const body of [prism, prism.replace("#27,#4", "#27,#30")]) {
+      const model = load(body);
+      expect(buildRailSummary(model.elements)).toMatchObject({ individualSleeperCount: 1, totalSleepers: 0 });
+      const back = exportIfc({ model, project: { id: "p", name: "Ties" }, timeStamp: "2026-12-11T09:00:00Z", facility: { kind: "railway" } }).text;
+      const read = (file: string) => readIfcSource(file, { sourceId: "tie", label: "Tie", disciplines: ["civil"] }).products.find(p => p.entity === "IfcTrackElement")!.geometry;
+      const original = read(body), retained = read(back);
+      expect(retained.meshes?.[0]?.indices.length).toBe(36);
+      for (const side of ["min", "max"] as const) for (const axis of ["x", "y", "z"] as const) {
+        expect(retained.bounds![side][axis]).toBeCloseTo(original.bounds![side][axis], 3);
+      }
+    }
+    for (const bad of [prism.replace("(#29)", "(#29,#21)"), prism.replace("(#29)", "(#29,#29)"),
+      prism.replace("(0.,0.,1.)", "(0.,1.,1.)"), prism.replace("IFCRECTANGLEPROFILEDEF(.AREA.,$,$,2.5,0.3)", "IFCCIRCLEPROFILEDEF(.AREA.,$,$,0.2)"),
+      source.replace(".SLEEPER.", ".FROG."), source.replace(".SLEEPER.", ".NOTDEFINED."),
       source.replace("(#21)", "(#21,#22)"), source.replace("(#21)", "(#22,#21)")]) {
       expect(buildRailSummary(load(bad).elements)).toMatchObject({ individualSleeperCount: 0, trackCorridorCount: 0 });
     }
