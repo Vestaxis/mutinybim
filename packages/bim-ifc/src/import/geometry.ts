@@ -1517,6 +1517,11 @@ export class GeometryReader {
     return { o, x: mul(x, k), y: mul(y, k2), z: mul(z, k3) };
   }
 
+  sectionArc(a: ImportPoint, mid: ImportPoint, b: ImportPoint): ImportPoint[] | null {
+    const arc = sampleArc3Points(a, mid, b, 48);
+    return arc?.sweepRad ? arc.points : null;
+  }
+
   /**
    * A profile in its own plane: points (closed, in order), and whether it is a rectangle or a circle. `holes`: the
    * outlines cut through it, when every one was read. `outerBound`: the points are only the profile's outer bound (a
