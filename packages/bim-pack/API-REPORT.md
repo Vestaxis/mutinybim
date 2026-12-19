@@ -135,6 +135,7 @@ Contract version: **1.14.0**
 - `type Alignment3dSpec`
 - `type AlignmentFrame3d`
 - `type AlignmentProfileStation`
+- `alignmentSampleDistances`
 - `allMaterialLayerSets`
 - `allMaterials`
 - `allVisualAssets`

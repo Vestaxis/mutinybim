@@ -655,7 +655,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   /** The body of an opening element a door or window fills, in world coordinates; undefined when it can't be placed or read. */
   const openingBody = (opening: number | undefined): { readonly points: readonly ImportPoint[] } | undefined => {
     const e = opening !== undefined && opening >= 0 ? file.entities.get(opening) : undefined;
-    if (!e || geo.placementUnread(e.args[5]) !== null) return undefined;
+    if (!e || !geo.resolvedPlacement(e.args[5])) return undefined;
     const shape = geo.readShape(e.args[6], world(e.args[5]));
     // A box: one prism of four corners. An arched or shaped hole isn't one the model can cut, so it isn't passed on.
     const [solid] = shape.extrusions;

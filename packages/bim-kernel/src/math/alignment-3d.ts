@@ -473,22 +473,54 @@ export function evaluateAlignmentFrame(
   };
 }
 
-/** Samples orthonormal 3D frames along an alignment at approximately `stepMm` spacing (always including endpoints). */
+/**
+ * Physical distances in mm, independent of displayed station equations.
+ * Keep transition edges even when the sampling grid skips a short segment.
+ * Include an interior point of each short interval too: at a discontinuity
+ * the exact boundary is evaluated on the preceding segment.
+ */
+export function alignmentSampleDistances(
+  spec: Alignment3dSpec,
+  stepMm: number,
+  options: { readonly startDistMm?: number; readonly endDistMm?: number } = {},
+): number[] {
+  const total = alignment3dLengthMm(spec);
+  const start = Math.max(0, Math.min(total, options.startDistMm ?? 0));
+  const end = Math.min(total, options.endDistMm ?? total);
+  if (![start, end, stepMm].every(Number.isFinite)) throw new RangeError("Alignment distances and spacing must be finite");
+  if (end <= start) return [start];
+  const step = Math.max(1, stepMm);
+  const edges = new Set<number>([start, end]);
+  const add = (d: number) => { if (d > start && d < end) edges.add(d); };
+  let along = 0;
+  for (const segment of spec.horizontal) {
+    along += segment.lengthMm;
+    add(along);
+  }
+  for (const segments of [spec.vertical, spec.cant]) {
+    for (const segment of segments ?? []) {
+      add(segment.startDistMm);
+      add(segment.startDistMm + segment.horizontalLengthMm);
+    }
+  }
+  const boundaries = [...edges].sort((a, b) => a - b);
+  const distances = [start];
+  for (let i = 1; i < boundaries.length; i++) {
+    const a = boundaries[i - 1]!, b = boundaries[i]!;
+    const count = Math.max(boundaries.length > 2 ? 2 : 1, Math.ceil((b - a) / step));
+    for (let j = 1; j < count; j++) distances.push(a + (b - a) * (j / count));
+    distances.push(b);
+  }
+  return distances;
+}
+
+/** Sample the same stations for a frame, a drawing or a check. */
 export function sampleAlignment3d(
   spec: Alignment3dSpec,
   stepMm: number,
   options: { readonly startDistMm?: number; readonly endDistMm?: number; readonly cantMode?: CantReferenceMode } = {},
 ): AlignmentFrame3d[] {
-  const total = alignment3dLengthMm(spec);
-  const s0 = Math.max(0, options.startDistMm ?? 0);
-  const s1 = Math.min(total, options.endDistMm ?? total);
-  if (s1 <= s0 + 1e-6) return [evaluateAlignmentFrame(spec, s0, { cantMode: options.cantMode })];
-  const step = Math.max(1, stepMm);
-  const count = Math.max(1, Math.ceil((s1 - s0) / step));
-  const out: AlignmentFrame3d[] = [];
-  for (let i = 0; i <= count; i++) {
-    const d = i === count ? s1 : s0 + ((s1 - s0) * i) / count;
-    out.push(evaluateAlignmentFrame(spec, d, { cantMode: options.cantMode }));
-  }
-  return out;
+  return alignmentSampleDistances(spec, stepMm, options).map(
+    distance => evaluateAlignmentFrame(spec, distance, { cantMode: options.cantMode }),
+  );
 }
