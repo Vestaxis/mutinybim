@@ -823,6 +823,16 @@ describe("Reinforcement edit and geometry invariants", () => {
         expect(check(a, b.map(p => ({ ...p, y: p.y + 1e-8 })))).toHaveLength(1);
       }
     }
+    // A 900 mm receiver starts 4350 mm along a 5 m bar, leaving 650 mm of lap.
+    const longBar = [pt(1.1, 1.1), pt(3001.1, 4001.1)];
+    const shortBar = [pt(2491.1, 3571.1), pt(3031.1, 4291.1)];
+    for (const a of [longBar, [...longBar].reverse()]) {
+      for (const b of [shortBar, [...shortBar].reverse()]) {
+        expect(check(a, b)).toHaveLength(0);
+        expect(check(b, a)).toHaveLength(0);
+        expect(check(a, b.map(p => ({ ...p, y: p.y + 1e-8 })))).toHaveLength(1);
+      }
+    }
     // A large common offset along the bar must not relax a transverse limit.
     expect(check([pt(1e8), pt(1e8 + 1000)], [pt(1e8, 150.00000001), pt(1e8 + 1000, 150.00000001)])).toHaveLength(1);
     const cases = [
