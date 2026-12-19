@@ -37,7 +37,6 @@ const cross3 = (a: ImportPoint, b: ImportPoint): ImportPoint => ({
   y: a.z * b.x - a.x * b.z,
   z: a.x * b.y - a.y * b.x,
 });
-const dot3 = (a: ImportPoint, b: ImportPoint): number => a.x * b.x + a.y * b.y + a.z * b.z;
 const norm3 = (a: ImportPoint, fallback: ImportPoint): ImportPoint => {
   const l = Math.hypot(a.x, a.y, a.z);
   return l > 1e-12 ? { x: a.x / l, y: a.y / l, z: a.z / l } : fallback;
