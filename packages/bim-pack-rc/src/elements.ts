@@ -2,7 +2,6 @@ import { lengthText, asElementId, type ElementId, type KindSolidShape, type RunP
 import {
   completeSolidSweeps,
   sampleSweptDiskCenterline,
-  sweptDiskPathLengthMm,
   type BimElement,
   type ClassSolidPart,
   type ClassSolidsRow,
@@ -29,7 +28,6 @@ import {
 } from "./concrete";
 import { RC_CLASS, RC_KIND, RC_PARAM } from "./ids";
 import {
-  computeBarMassKg,
   expandRebarSetBars,
   expandRebarSetPaths,
   REBAR_LAYERS,
@@ -268,20 +266,7 @@ export function rebarSetRecord(
   version = 1,
   importedPaths?: readonly SweptDiskPath[],
 ): BimElement {
-  let barCount: number;
-  let cutLengthMm: number;
-  let totalMassKg: number;
-  if (importedPaths && importedPaths.length > 0) {
-    barCount = importedPaths.length;
-    const totalLen = importedPaths.reduce((sum, p) => sum + sweptDiskPathLengthMm(p), 0);
-    cutLengthMm = Math.round(totalLen / barCount);
-    totalMassKg = importedPaths.reduce((sum, p) => sum + computeBarMassKg(p.radiusMm * 2, sweptDiskPathLengthMm(p)), 0);
-  } else {
-    const s = summarizeRebarSet(spec);
-    barCount = s.barCount;
-    cutLengthMm = Math.round(s.meanCutLengthMm);
-    totalMassKg = s.totalMassKg;
-  }
+  const { barCount, totalMassKg, uniformCutLengthMm } = summarizeRebarSet(spec, importedPaths);
   return {
     id: asElementId(spec.id),
     kind: RC_KIND.rebarSet,
@@ -297,7 +282,7 @@ export function rebarSetRecord(
       [RC_PARAM.diameterMm]: spec.diameterMm,
       [RC_PARAM.steelGrade]: spec.steelGrade,
       [RC_PARAM.barSurface]: spec.barSurface,
-      [RC_PARAM.cutLengthMm]: cutLengthMm,
+      ...(uniformCutLengthMm !== null ? { [RC_PARAM.cutLengthMm]: uniformCutLengthMm } : {}),
       [RC_PARAM.barCount]: barCount,
       [RC_PARAM.spacingMm]: spec.spacingMm,
       [RC_PARAM.layer]: spec.layer,
@@ -775,6 +760,18 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
     ifcPredefinedType: (el) => {
       const dec = decodeRebarSet(el);
       return { entity: "IfcReinforcingBar", predefinedType: dec?.spec.shapeCode === "51" ? "LIGATURE" : "MAIN" };
+    },
+    ifcAttributes: (el, entity) => {
+      if (entity !== "IfcReinforcingBar") return null;
+      const dec = decodeRebarSet(el);
+      if (!dec) return null;
+      const { uniformCutLengthMm } = summarizeRebarSet(dec.spec, dec.importedPaths);
+      return {
+        NominalDiameter: dec.spec.diameterMm,
+        ...(uniformCutLengthMm !== null ? { BarLength: uniformCutLengthMm } : {}),
+        SteelGrade: dec.spec.steelGrade,
+        BarSurface: dec.spec.barSurface,
+      };
     },
     shape: {
       fields: [

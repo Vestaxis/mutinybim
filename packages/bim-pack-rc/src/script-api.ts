@@ -1,3 +1,5 @@
+import type { ConcreteRegionRole } from "./concrete";
+import type { RebarLayer, RebarShapeCode, RebarSurface } from "./shapes";
 import type { Command } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 
@@ -36,10 +38,10 @@ function resolveLevelId(ctx: RcScriptContext, nameOrId: string): string {
 function lengthMm(value: Measure | number, what: string): number {
   if (typeof value === "number") {
     if (!Number.isFinite(value)) throw new Error(`${what} must be a finite number.`);
-    return Math.round(value * 1000) / 1000;
+    return value;
   }
   if (value.kind !== "length") throw new Error(`${what} must be a length measure, got ${value.kind}.`);
-  return Math.round(measureIn(value, "mm") * 1000) / 1000;
+  return measureIn(value, "mm");
 }
 
 function slugId(prefix: string, name: string): string {
@@ -50,21 +52,9 @@ function slugId(prefix: string, name: string): string {
   return `${prefix}-${slug || "item"}`;
 }
 
-export type RcConcreteRole =
-  | "apron_slab"
-  | "cutoff_toe"
-  | "back_wall"
-  | "wingwall"
-  | "haunch"
-  | "footing"
-  | "pier"
-  | "abutment"
-  | "culvert_wall"
-  | "culvert_roof"
-  | "generic";
-
-export type RcRebarShapeCode = "00" | "11" | "12" | "13" | "21" | "25" | "26" | "31" | "32" | "33" | "51" | "63" | "99";
-export type RcRebarLayer = "T1" | "T2" | "B1" | "B2" | "NF1" | "NF2" | "NF3" | "FF1" | "FF2" | "FF3" | "SF" | "EF" | "LINK" | "OTHER";
+export type RcConcreteRole = ConcreteRegionRole;
+export type RcRebarShapeCode = RebarShapeCode;
+export type RcRebarLayer = RebarLayer;
 
 export interface RcVec3Input {
   readonly x: Measure | number;
@@ -166,28 +156,30 @@ export interface RcRebarDimsInput {
   readonly C?: Measure | number;
   readonly D?: Measure | number;
   readonly E?: Measure | number;
-  readonly R?: Measure | number;
+  readonly angleDeg?: number;
+  readonly points?: readonly RcVec3Input[];
+  readonly closed?: boolean;
 }
 
 export interface RcRebarFrameInput {
   readonly origin: RcVec3Input;
   readonly uAxis: RcDir3Input;
   readonly vAxis: RcDir3Input;
-  readonly distributionAxis: RcDir3Input;
+  readonly distributionAxis?: RcDir3Input;
 }
 
 export interface RcRebarSetSpec {
   readonly id?: string;
   readonly level?: string;
-  readonly hostId: string;
+  readonly hostId?: string;
   readonly barMark: string;
   readonly markRange?: string;
   readonly shapeCode: RcRebarShapeCode;
   readonly diameter: Measure | number;
   readonly steelGrade?: string;
-  readonly barSurface?: "PLAIN" | "TEXTURED";
+  readonly barSurface?: RebarSurface;
   readonly layer: RcRebarLayer;
-  readonly cover?: Measure | number;
+  readonly cover: Measure | number;
   readonly bendRadius?: Measure | number;
   readonly dims: RcRebarDimsInput;
   readonly dimsEnd?: RcRebarDimsInput;
@@ -219,10 +211,10 @@ export interface RcUpdateRebarSetPatch {
 }
 
 export interface RcExtendRebarSetPatch {
-  readonly count?: number;
+  readonly count: number;
   readonly spacing?: Measure | number;
-  readonly originShift?: RcVec3Input;
-  readonly dims?: RcRebarDimsInput;
+  readonly startOffset?: Measure | number;
+  readonly markRange?: string;
   readonly dimsEnd?: RcRebarDimsInput;
   readonly note?: string;
 }
@@ -230,13 +222,12 @@ export interface RcExtendRebarSetPatch {
 export interface RcMoveRebarBarEntry {
   readonly index: number;
   readonly delta: RcVec3Input;
-  readonly dimsOverride?: RcRebarDimsInput;
   readonly layerOverride?: RcRebarLayer;
 }
 
 export interface RcAddRebarBarEntry {
-  readonly id?: string;
-  readonly offsetAlongDist?: Measure | number;
+  readonly id: string;
+  readonly offset?: RcVec3Input;
   readonly absoluteOrigin?: RcVec3Input;
   readonly layer?: RcRebarLayer;
   readonly dimsOverride?: RcRebarDimsInput;
@@ -251,7 +242,6 @@ export interface RcAddRebarBarsSpec {
 export interface RcInvertRebarLayoutSpec {
   readonly inverted?: boolean;
   readonly originShift?: RcVec3Input;
-  readonly dims?: RcRebarDimsInput;
   readonly note?: string;
 }
 
@@ -263,15 +253,19 @@ function mapVec3(v: RcVec3Input, label: string): { x: number; y: number; z: numb
   };
 }
 
-function mapDims(dims: RcRebarDimsInput, label: string): Record<string, number> {
+function mapDims(dims: RcRebarDimsInput, label: string) {
   const out: Record<string, number> = {};
   if (dims.A !== undefined) out.A = lengthMm(dims.A, `${label}.A`);
   if (dims.B !== undefined) out.B = lengthMm(dims.B, `${label}.B`);
   if (dims.C !== undefined) out.C = lengthMm(dims.C, `${label}.C`);
   if (dims.D !== undefined) out.D = lengthMm(dims.D, `${label}.D`);
   if (dims.E !== undefined) out.E = lengthMm(dims.E, `${label}.E`);
-  if (dims.R !== undefined) out.R = lengthMm(dims.R, `${label}.R`);
-  return out;
+  return {
+    ...out,
+    ...(dims.angleDeg !== undefined ? { angleDeg: dims.angleDeg } : {}),
+    ...(dims.points !== undefined ? { pointsMm: dims.points.map((p, i) => mapVec3(p, `${label}.points[${i}]`)) } : {}),
+    ...(dims.closed !== undefined ? { closed: dims.closed } : {}),
+  };
 }
 
 function mapFrame(frame: RcRebarFrameInput, label: string) {
@@ -321,7 +315,7 @@ export const rc = {
       ...(spec.translucent !== undefined ? { translucent: spec.translucent } : {}),
       ...(spec.note !== undefined ? { note: spec.note } : {}),
       regions: spec.regions.map(mapRegion),
-    } as unknown as Command);
+    });
     return id;
   },
 
@@ -336,7 +330,7 @@ export const rc = {
       ...(patch.translucent !== undefined ? { translucent: patch.translucent } : {}),
       ...(patch.note !== undefined ? { note: patch.note } : {}),
       ...(patch.regions !== undefined ? { regions: patch.regions.map(mapRegion) } : {}),
-    } as unknown as Command);
+    });
   },
 
   /** Places a construction joint / kicker pour break (`rc.place_construction_joint`). */
@@ -352,9 +346,9 @@ export const rc = {
       label,
       elevationMm: lengthMm(spec.elevation, "elevation"),
       baseSlabTopZMm: spec.baseSlabTopZ !== undefined ? lengthMm(spec.baseSlabTopZ, "baseSlabTopZ") : 0,
-      ...(spec.regionIds !== undefined ? { regionIds: spec.regionIds } : {}),
+      ...(spec.regionIds !== undefined ? { regionIds: [...spec.regionIds] } : {}),
       ...(spec.note !== undefined ? { note: spec.note } : {}),
-    } as unknown as Command);
+    });
     return id;
   },
 
@@ -367,7 +361,7 @@ export const rc = {
       ...(spec.elevation !== undefined ? { elevationMm: lengthMm(spec.elevation, "elevation") } : {}),
       ...(spec.kickerHeight !== undefined ? { kickerHeightMm: lengthMm(spec.kickerHeight, "kickerHeight") } : {}),
       ...(spec.note !== undefined ? { note: spec.note } : {}),
-    } as unknown as Command);
+    });
   },
 
   /** Places a circular or rectangular through-wall penetration/spigot (`rc.place_penetration`). */
@@ -389,7 +383,7 @@ export const rc = {
       ...(spec.width !== undefined ? { widthMm: lengthMm(spec.width, "width") } : {}),
       ...(spec.height !== undefined ? { heightMm: lengthMm(spec.height, "height") } : {}),
       ...(spec.note !== undefined ? { note: spec.note } : {}),
-    } as unknown as Command);
+    });
     return id;
   },
 
@@ -405,7 +399,7 @@ export const rc = {
       ...(patch.width !== undefined ? { widthMm: lengthMm(patch.width, "width") } : {}),
       ...(patch.height !== undefined ? { heightMm: lengthMm(patch.height, "height") } : {}),
       ...(patch.note !== undefined ? { note: patch.note } : {}),
-    } as unknown as Command);
+    });
   },
 
   /** Places a BS 8666 / ISO 3766 3D rebar set (`rc.place_rebar_set`). */
@@ -424,20 +418,17 @@ export const rc = {
       ...(spec.steelGrade !== undefined ? { steelGrade: spec.steelGrade } : {}),
       ...(spec.barSurface !== undefined ? { barSurface: spec.barSurface } : {}),
       layer: spec.layer,
-      ...(spec.cover !== undefined ? { coverMm: lengthMm(spec.cover, "cover") } : {}),
+      coverMm: lengthMm(spec.cover, "cover"),
       ...(spec.bendRadius !== undefined ? { bendRadiusMm: lengthMm(spec.bendRadius, "bendRadius") } : {}),
-      dims: mapDims(spec.dims, "dims"),
+      dims: mapDims({ ...spec.dims, ...(spec.customLocalPoints ? { points: spec.customLocalPoints } : {}) }, "dims"),
       ...(spec.dimsEnd !== undefined ? { dimsEnd: mapDims(spec.dimsEnd, "dimsEnd") } : {}),
-      ...(spec.customLocalPoints !== undefined
-        ? { customLocalPointsMm: spec.customLocalPoints.map((p, i) => mapVec3(p, `customLocalPoints[${i}]`)) }
-        : {}),
       frame: mapFrame(spec.frame, "frame"),
       count: spec.count,
       spacingMm: lengthMm(spec.spacing, "spacing"),
       ...(spec.inverted !== undefined ? { inverted: spec.inverted } : {}),
       ...(spec.lapWithMark !== undefined ? { lapWithMark: spec.lapWithMark } : {}),
       ...(spec.note !== undefined ? { note: spec.note } : {}),
-    } as unknown as Command);
+    });
     return id;
   },
 
@@ -461,7 +452,7 @@ export const rc = {
       ...(patch.inverted !== undefined ? { inverted: patch.inverted } : {}),
       ...(patch.lapWithMark !== undefined ? { lapWithMark: patch.lapWithMark } : {}),
       ...(patch.note !== undefined ? { note: patch.note } : {}),
-    } as unknown as Command);
+    });
   },
 
   /** Extends a rebar set's bar count, spacing, or stepped end dimensions (`rc.extend_rebar_set`). */
@@ -469,13 +460,13 @@ export const rc = {
     ctx.edit({
       type: "rc.extend_rebar_set",
       id,
-      ...(patch.count !== undefined ? { count: patch.count } : {}),
+      count: patch.count,
       ...(patch.spacing !== undefined ? { spacingMm: lengthMm(patch.spacing, "spacing") } : {}),
-      ...(patch.originShift !== undefined ? { originShiftMm: mapVec3(patch.originShift, "originShift") } : {}),
-      ...(patch.dims !== undefined ? { dims: mapDims(patch.dims, "dims") } : {}),
+      ...(patch.startOffset !== undefined ? { startOffsetMm: lengthMm(patch.startOffset, "startOffset") } : {}),
+      ...(patch.markRange !== undefined ? { markRange: patch.markRange } : {}),
       ...(patch.dimsEnd !== undefined ? { dimsEnd: mapDims(patch.dimsEnd, "dimsEnd") } : {}),
       ...(patch.note !== undefined ? { note: patch.note } : {}),
-    } as unknown as Command);
+    });
   },
 
   /** Moves specific indexed bars within a rebar set (`rc.move_rebar_bars`). */
@@ -486,11 +477,10 @@ export const rc = {
       moves: moves.map((m, i) => ({
         index: m.index,
         deltaMm: mapVec3(m.delta, `moves[${i}].delta`),
-        ...(m.dimsOverride !== undefined ? { dimsOverride: mapDims(m.dimsOverride, `moves[${i}].dimsOverride`) } : {}),
-        ...(m.layerOverride !== undefined ? { layerOverride: m.layerOverride } : {}),
+        ...(m.layerOverride !== undefined ? { layer: m.layerOverride } : {}),
       })),
       ...(note !== undefined ? { note } : {}),
-    } as unknown as Command);
+    });
   },
 
   /** Adds individual bars (e.g. `1No. BM12` in `T2` lapping with `BM04`) to a rebar set (`rc.add_rebar_bars`). */
@@ -499,15 +489,15 @@ export const rc = {
       type: "rc.add_rebar_bars",
       id,
       bars: spec.bars.map((b, i) => ({
-        ...(b.id !== undefined ? { id: b.id } : {}),
-        ...(b.offsetAlongDist !== undefined ? { offsetAlongDistMm: lengthMm(b.offsetAlongDist, `bars[${i}].offsetAlongDist`) } : {}),
+        id: b.id,
+        ...(b.offset !== undefined ? { offsetMm: mapVec3(b.offset, `bars[${i}].offset`) } : {}),
         ...(b.absoluteOrigin !== undefined ? { absoluteOriginMm: mapVec3(b.absoluteOrigin, `bars[${i}].absoluteOrigin`) } : {}),
         ...(b.layer !== undefined ? { layer: b.layer } : {}),
         ...(b.dimsOverride !== undefined ? { dimsOverride: mapDims(b.dimsOverride, `bars[${i}].dimsOverride`) } : {}),
       })),
       ...(spec.lapWithMark !== undefined ? { lapWithMark: spec.lapWithMark } : {}),
       ...(spec.note !== undefined ? { note: spec.note } : {}),
-    } as unknown as Command);
+    });
   },
 
   /** Inverts a rebar layout (e.g. NCR-2 inverted spigot/inlet detail) (`rc.invert_rebar_layout`). */
@@ -517,12 +507,12 @@ export const rc = {
       id,
       ...(spec.inverted !== undefined ? { inverted: spec.inverted } : {}),
       ...(spec.originShift !== undefined ? { originShiftMm: mapVec3(spec.originShift, "originShift") } : {}),
-      ...(spec.dims !== undefined ? { dims: mapDims(spec.dims, "dims") } : {}),
       ...(spec.note !== undefined ? { note: spec.note } : {}),
-    } as unknown as Command);
+    });
   },
 
-  /** Reads the live BS 8666 / ISO 3766 Bar Bending Schedule (`rc.bbs_schedule`). */
+  /** Reads the live BS 8666 / ISO 3766 Bar Bending Schedule (`rc.bbs_schedule`).
+   * Mixed lengths have a null set cut length. Use each row's cuts for quantities by mark, layer and length. */
   bbsSchedule(ctx: RcScriptContext, options: { readonly hostId?: string } = {}): unknown {
     return ctx.read("rc.bbs_schedule", options);
   },
