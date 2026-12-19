@@ -676,8 +676,14 @@ function execUpdateBearing(model: ModelState, command: PackCommand): ExecuteResu
   const id = asElementId(d.id);
   const existing = decodeBridgeBearing(working[id]);
   if (!existing) refuse("invalid_value", `Bridge bearing "${d.id}" was not found.`, [id]);
+  // Imported mesh vertices are in world coordinates. Move them with the seat.
+  const { mesh, seatingElevationMm } = existing.bridgeBearing;
+  const dz = (d.seatingElevationMm ?? seatingElevationMm) - seatingElevationMm;
   const nextSpec = {
     ...existing.bridgeBearing,
+    ...(mesh && dz !== 0 ? { mesh: {
+      ...mesh, positionsMm: Array.from(mesh.positionsMm, (v, i) => i % 3 === 2 ? v + dz : v),
+    } } : {}),
     ...(d.seatingElevationMm !== undefined ? { seatingElevationMm: d.seatingElevationMm } : {}),
     ...(d.presetOffsetMm !== undefined ? { presetOffsetMm: d.presetOffsetMm } : {}),
     ...(d.dof !== undefined ? { dof: d.dof } : {}),
