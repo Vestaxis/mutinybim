@@ -210,6 +210,10 @@ export function computeBarMassKg(diameterMm: number, lengthMm: number): number {
 /** BS 8666 schedule cutting length rounded up to the nearest 25 mm increment. */
 export function roundBs8666CutLengthMm(exactLengthMm: number): number {
   if (!(exactLengthMm > 0)) return 0;
+  // A trigonometric projection of an exact increment can land a few ULPs
+  // above it. A real positive excess (even sub-micron) still rounds up.
+  const nearest = Math.round(exactLengthMm / 25) * 25;
+  if (Math.abs(exactLengthMm - nearest) <= 4 * Number.EPSILON * exactLengthMm) return nearest;
   return Math.ceil(exactLengthMm / 25) * 25;
 }
 
@@ -241,13 +245,13 @@ export function buildLocalShapeVertices(
     }
     case "12": {
       // L-bar with return bob C along -u.
-      return { points: [pt(0, 0), pt(A, 0), pt(A, B), pt(Math.max(0, A - C), B)], closed: false };
+      return { points: [pt(0, 0), pt(A, 0), pt(A, B), pt(A - C, B)], closed: false };
     }
     case "13": {
       // Straight bar A with 180° hairpin hook of width B (approx 2*rInt + d) and return leg C (default 5d).
       const hookW = B > 0 ? B : minMandrelRadiusMm(diameterMm) * 2 + diameterMm;
       const hookRet = C > 0 ? C : Math.max(5 * diameterMm, 75);
-      return { points: [pt(0, 0), pt(A, 0), pt(A, hookW), pt(Math.max(0, A - hookRet), hookW)], closed: false };
+      return { points: [pt(0, 0), pt(A, 0), pt(A, hookW), pt(A - hookRet, hookW)], closed: false };
     }
     case "21": {
       // U-bar: leg A along +v (or -v -> 0), web B along +u, return leg C along +v.
@@ -274,14 +278,16 @@ export function buildLocalShapeVertices(
       const ret1 = D > 0 ? D : Math.max(5 * diameterMm, 100);
       const ret2 = E > 0 ? E : ret1;
       return {
-        points: [pt(ret1, A), pt(0, A), pt(0, 0), pt(B, 0), pt(B, legC), pt(Math.max(0, B - ret2), legC)],
+        points: [pt(ret1, A), pt(0, A), pt(0, 0), pt(B, 0), pt(B, legC), pt(B - ret2, legC)],
         closed: false,
       };
     }
     case "51": {
       // Closed rectangular link / stirrup: width A along +u, height B along +v, plus anchoring hook legs C, D.
-      const hook = Math.max(C > 0 ? C : 10 * diameterMm, 75);
-      const hook2 = Math.max(D > 0 ? D : hook, 75);
+      // Defaults only fill missing lengths. Never clip an authored leg to
+      // the link envelope or silently lengthen it to a design assumption.
+      const hook = C > 0 ? C : Math.max(10 * diameterMm, 75);
+      const hook2 = D > 0 ? D : Math.min(B * 0.6, hook);
       // Slight w-offset on overlapping hook tail to avoid zero-distance self-intersection.
       const wOff = diameterMm * 1.1;
       return {
@@ -292,7 +298,7 @@ export function buildLocalShapeVertices(
           pt(A, B, 0),
           pt(A, 0, 0),
           pt(0, 0, wOff),
-          pt(0, Math.min(B * 0.6, hook2), wOff),
+          pt(0, hook2, wOff),
         ],
         closed: false,
       };

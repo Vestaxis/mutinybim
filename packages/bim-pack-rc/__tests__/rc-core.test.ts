@@ -19,6 +19,7 @@ import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import {
   buildBbsSchedule,
   buildConcreteStructureMesh,
+  buildLocalShapeVertices,
   computeBarMassKg,
   computeConcreteVolumeSummary,
   concretePointCover,
@@ -189,6 +190,25 @@ describe("@permitzip/bim-pack-rc core model & geometry", () => {
         expect(b.massKg).toBeCloseTo(computeBarMassKg(16, b.cutLengthMm), 6);
       }
     }
+  });
+
+  it("preserves authored returns beyond the starting axis and both link hook lengths", () => {
+    for (const code of ["12", "13", "31", "32", "33", "51"] as const) {
+      const dims = { A: 500, B: 400, C: 750, D: 300, E: 620 };
+      const { points } = buildLocalShapeVertices(code, dims, 16);
+      const a = points.at(-2)!, b = points.at(-1)!;
+      const returning = code === "51" ? dims.D : code === "12" || code === "13" ? dims.C : dims.E;
+      expect(Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z)).toBe(returning);
+      if (code === "51") expect(points[0]!.x - points[1]!.x).toBe(dims.C);
+    }
+  });
+
+  it("rounds true excess length up without rounding an exact diagonal up", () => {
+    for (let angleDeg = 1; angleDeg < 180; angleDeg++) {
+      const { points } = buildLocalShapeVertices("63", { A: 1000, angleDeg }, 16);
+      expect(roundBs8666CutLengthMm(Math.hypot(points[1]!.x, points[1]!.y))).toBe(1000);
+    }
+    expect(roundBs8666CutLengthMm(1000.0000001)).toBe(1025);
   });
 
   it("keeps stepped labels unique beyond zz and exact cut lengths under rigid placement", () => {
