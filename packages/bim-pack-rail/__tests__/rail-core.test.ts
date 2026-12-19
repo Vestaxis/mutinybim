@@ -1120,7 +1120,7 @@ END-ISO-10303-21;`;
     };
     let text = source;
     for (let n = 0; n < 3; n++) {
-      const model = load(text);
+      const model = JSON.parse(JSON.stringify(load(text))) as ModelState;
       expect(buildRailSummary(model.elements)).toMatchObject({
         individualSleeperCount: 1, totalSleepers: 0, trackCorridorCount: 0, totalTrackKm: 0, totalRailSteelTonnes: 0,
       });

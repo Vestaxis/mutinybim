@@ -787,7 +787,7 @@ function makeTrackImportRule(classId: string, label: string): ImportRuleDef {
         return { ok: false, reason: "the track mesh does not describe the complete body" };
       }
       const box = boundsCenterAndSize(product);
-      const mesh = mergeImportMeshes(product.geometry.meshes);
+      const mesh = mergeImportMeshes(product.geometry.meshes, "record");
       if (!box && !mesh) return { ok: false, reason: "it has no readable track geometry or placement" };
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
@@ -860,7 +860,7 @@ function makeSignalingImportRule(fallback: SignalingAssetCategory): ImportRuleDe
       if (!box) return { ok: false, reason: "it has no readable placement or bounds" };
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
-      const mesh = mergeImportMeshes(product.geometry.meshes);
+      const mesh = mergeImportMeshes(product.geometry.meshes, "record");
       if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
       // The IFC entity and predefined type select this rule first. An explicit
       // subtype may narrow that class, never turn a building product into rail.
@@ -997,7 +997,7 @@ export const RAIL_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
         return { ok: false, reason: "clearance gauge or station limits are incomplete or invalid" };
       }
       const spec = { ...params.data, alignmentId: ctx.idFor(basis) };
-      const mesh = mergeImportMeshes(product.geometry.meshes);
+      const mesh = mergeImportMeshes(product.geometry.meshes, "record");
       const expected = buildClearanceMesh(spec, alignment);
       if (!mesh || !expected || !matchesClearance(mesh, expected)) {
         return { ok: false, reason: "the clearance shape disagrees with its alignment or gauge" };
@@ -1031,7 +1031,7 @@ export const RAIL_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       if (!box) return { ok: false, reason: "it has no readable turnout placement or bounds" };
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
-      const mesh = mergeImportMeshes(product.geometry.meshes);
+      const mesh = mergeImportMeshes(product.geometry.meshes, "record");
       if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
       const rec: RailTurnoutRecord = {
         id: asElementId(ctx.idFor(product.sourceId)),
@@ -1066,7 +1066,7 @@ export const RAIL_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       if (!box) return { ok: false, reason: "it has no readable OLE placement or bounds" };
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
-      const mesh = mergeImportMeshes(product.geometry.meshes);
+      const mesh = mergeImportMeshes(product.geometry.meshes, "record");
       if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
       const rec: RailOleStructureRecord = {
         id: asElementId(ctx.idFor(product.sourceId)),
