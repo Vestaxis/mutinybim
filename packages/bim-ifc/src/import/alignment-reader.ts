@@ -498,34 +498,50 @@ export function resolveAxis2PlacementLinear(
   cache: AlignmentCurveCache,
 ): Frame | null {
   if (entity.type !== "IFCAXIS2PLACEMENTLINEAR") return null;
-  const loc = refEnt(file, entity.args[0]);
+  return resolveLinearStation(file, entity, scale, cache)?.frame ?? null;
+}
+
+/** A length in a SELECT must identify its measure. Fixed length attributes may be bare numbers. */
+export function lengthValue(t: StepToken | undefined): number | null {
+  if (!t) return null;
+  if (t.kind === "number") return Number.isFinite(t.value) ? t.value : null;
+  if (t.kind !== "typed" || !isLengthMeasure(t) || t.value.kind !== "number") return null;
+  const n = t.value.value;
+  if (t.type === "IFCPOSITIVELENGTHMEASURE" && n <= 0) return null;
+  if (t.type === "IFCNONNEGATIVELENGTHMEASURE" && n < 0) return null;
+  return Number.isFinite(n) ? n : null;
+}
+
+/** Retain offsets in the moving curve basis so intermediate deck sections can interpolate them. */
+export function resolveLinearStation(file: StepFile, entity: ReadEntity, scale: number, cache: AlignmentCurveCache) {
+  const axis = entity.type === "IFCAXIS2PLACEMENTLINEAR" ? entity : null;
+  const loc = axis ? refEnt(file, axis.args[0]) : entity;
   if (!loc || loc.type !== "IFCPOINTBYDISTANCEEXPRESSION" || loc.args.length !== 5) return null;
-
-  // A parameter on an arbitrary curve is not a length, and a missing station is not station zero.
-  const distance = numVal(loc.args[0]);
-  if (!isLengthMeasure(loc.args[0]) || distance === null || !Number.isFinite(distance)) return null;
-  if (loc.args.slice(1, 4).some(t => t.kind !== "null" && !Number.isFinite(numVal(t)))) return null;
+  const distance = lengthValue(loc.args[0]);
+  if (!isLengthMeasure(loc.args[0]) || distance === null) return null;
+  const offsets = loc.args.slice(1, 4).map(t => t.kind === "null" ? 0 : lengthValue(t));
+  const [lat, vert, along] = offsets;
+  if (lat == null || vert == null || along == null) return null;
+  const offset = { x: along * scale, y: lat * scale, z: vert * scale };
   const distMm = distance * scale;
-  const offLat = (numVal(loc.args[1]) ?? 0) * scale;
-  const offVert = (numVal(loc.args[2]) ?? 0) * scale;
-  const offLong = (numVal(loc.args[3]) ?? 0) * scale;
-
-  if (![distMm, offLat, offVert, offLong].every(Number.isFinite)) return null;
   const curve = getEvaluatedCurve(file, loc.args[4], scale, cache);
-  if (!curve) return null;
+  if (!curve || !Number.isFinite(distMm) || !finitePoint(offset)) return null;
+  const base = curveFrameAtDistance(curve, distMm, offset);
+  const local = axis ? axes(file, axis, IDENTITY.o) : IDENTITY;
+  if (!base || !local) return null;
+  return { distMm, offset, curve, frame: compose(base, local) };
+}
 
+export function curveFrameAtDistance(curve: EvaluatedCurve, distMm: number, offset: ImportPoint): Frame | null {
   const { p, t, up: curveUp } = evaluateCurveAtDistance(curve, distMm);
   // Build right-handed curve frame: x = tangent, z = curveUp orthogonalized, y = z × x (left of travel).
   const xCurve = norm3(t, { x: 1, y: 0, z: 0 });
   const yCurve = norm3(cross3(curveUp, xCurve), { x: -xCurve.y, y: xCurve.x, z: 0 });
   const zCurve = norm3(cross3(xCurve, yCurve), { x: 0, y: 0, z: 1 });
 
-  const origin = add3(p, add3(mul3(xCurve, offLong), add3(mul3(yCurve, offLat), mul3(zCurve, offVert))));
-
+  const origin = add3(p, add3(mul3(xCurve, offset.x), add3(mul3(yCurve, offset.y), mul3(zCurve, offset.z))));
   if (!finitePoint(origin) || dot3(yCurve, yCurve) < 1e-12) return null;
-  // Axis and RefDirection describe a local basis in the curve frame.
-  const local = axes(file, entity, IDENTITY.o);
-  return local ? compose({ o: origin, x: xCurve, y: yCurve, z: zCurve }, local) : null;
+  return { o: origin, x: xCurve, y: yCurve, z: zCurve };
 }
 
 function enumVal(t: StepToken | undefined): string | null {

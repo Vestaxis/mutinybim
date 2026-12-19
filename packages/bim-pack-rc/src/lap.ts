@@ -57,13 +57,19 @@ function projectedLapMm(a: LapRun, b: LapRun): number {
   // endpoints round independently. Only consider drift below the lap tolerance.
   const cap = 1e-6 * b.lengthMm;
   if (speed2 <= cap * cap) {
-    const error = (p: number, q: number) => (Math.abs(p) + Math.abs(q)) * (Number.EPSILON / 2);
+    // Both factors in each cross product are differences of rounded coordinates.
+    // With unequal lengths, a large axial offset magnifies even a tiny error
+    // in the short bar's direction. Include subtraction and product rounding.
+    const error = (p: number, q: number) =>
+      (Math.abs(p) + Math.abs(q) + 2 * Math.abs(p - q)) * (Number.EPSILON / 2);
+    const ebx = error(b.end.x, b.start.x), eby = error(b.end.y, b.start.y), ebz = error(b.end.z, b.start.z);
     const crossError = (p: RunPoint, q: RunPoint) => {
       const ex = error(p.x, q.x), ey = error(p.y, q.y), ez = error(p.z, q.z);
+      const u = Math.abs(p.x - q.x), v = Math.abs(p.y - q.y), w = Math.abs(p.z - q.z);
       return Math.hypot(
-        ey * Math.abs(bz) + ez * Math.abs(by),
-        ez * Math.abs(bx) + ex * Math.abs(bz),
-        ex * Math.abs(by) + ey * Math.abs(bx),
+        ey * Math.abs(bz) + ez * Math.abs(by) + v * ebz + w * eby,
+        ez * Math.abs(bx) + ex * Math.abs(bz) + w * ebx + u * ebz,
+        ex * Math.abs(by) + ey * Math.abs(bx) + u * eby + v * ebx,
       );
     };
     // Measure against the same paired endpoints used for the error bounds.

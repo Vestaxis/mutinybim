@@ -57,6 +57,41 @@ ENDSEC;
 END-ISO-10303-21;`;
 
 describe("IFC 4.3 sectioned & directrix-swept solid import", () => {
+  function deckGeometry(text: string) {
+    return readIfcSource(text, { sourceId: "deck", label: "Deck", disciplines: ["structural", "civil"] })
+      .products.find(p => p.entity === "IfcSlab")!.geometry;
+  }
+
+  it.each(["(#43,#45)", "(#42,#44)"])("keeps all section offsets through the interior of a span with positions %s", positions => {
+    const text = SECTIONED_AND_SWEPT_SOLID_IFC.replace("(#43,#45)", positions)
+      .replace("0.,0.,0.,#36", "2.,1.,0.5,#36")
+      .replace("0.,0.,0.,#36", "4.,3.,0.5,#36");
+    const pts = deckGeometry(text).meshes![0]!.positionsMm;
+    const stations = new Set<number>();
+    for (let i = 0; i < pts.length; i += 3) {
+      const x = pts[i]!;
+      const f = (x - 500) / 40000;
+      stations.add(x);
+      expect(Math.abs(pts[i + 1]! - (2000 + 2000 * f))).toBeCloseTo(3000, 5);
+      expect(Math.abs(pts[i + 2]! - (11000 + 2000 * f))).toBeCloseTo(1000 + 500 * f, 5);
+    }
+    expect(stations).toContain(20500);
+    expect(stations.size).toBeGreaterThan(2);
+  });
+
+  it.each([
+    ["(#40,#41)", "(#40,#41,#40)"],
+    ["(#43,#45)", "(#43,#45,#999)"],
+    ["0.,0.,0.,#36", "IFCPLANEANGLEMEASURE(2.),0.,0.,#36"],
+    ["0.,0.,0.,#36", "0.,0.,0.,#26"],
+    ["(#43,#45)", "(#43,#40)"],
+  ])("withholds the whole deck on inconsistent sections %s to %s", (source, replacement) => {
+    const g = deckGeometry(SECTIONED_AND_SWEPT_SOLID_IFC.replace(source, replacement));
+    expect(g.meshes?.length ?? 0).toBe(0);
+    expect(g.bounds).toBeNull();
+    expect(g.unread).toMatch(/sectioned/i);
+  });
+
   it("reads inline IfcSectionedSolidHorizontal and IfcFixedReferenceSweptAreaSolid into world-mm meshes", () => {
     const src = readIfcSource(SECTIONED_AND_SWEPT_SOLID_IFC, {
       sourceId: "ssh-inline",

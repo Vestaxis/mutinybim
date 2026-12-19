@@ -1,6 +1,6 @@
 import { tessellateSectionedSolid, type ImportMesh, type ImportPoint, type SectionedStation, type Vec2 } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
-import { evaluateCurveAtDistance, getEvaluatedCurve, resolveAxis2PlacementLinear, type AlignmentCurveCache } from "./alignment-reader";
+import { curveFrameAtDistance, evaluateCurveAtDistance, getEvaluatedCurve, lengthValue, resolveLinearStation, type AlignmentCurveCache } from "./alignment-reader";
 import { apply, compose, rotate, type Frame } from "./frame";
 
 /**
@@ -206,11 +206,12 @@ export function readSectionedSolidHorizontal(
   const sectionsTok = entity.args[1];
   const positionsTok = entity.args[2];
   if (sectionsTok?.kind !== "list" || positionsTok?.kind !== "list") return null;
-  const count = Math.min(sectionsTok.items.length, positionsTok.items.length);
-  if (count < 2) return null;
+  const count = sectionsTok.items.length;
+  if (count < 2 || count !== positionsTok.items.length) return null;
 
   const directrix = getEvaluatedCurve(host.file, entity.args[0], host.scale, host.curveCache);
-  const parsed: Array<{ readonly distMm: number | null; readonly frame: Frame; readonly profile: ReadProfile2d }> = [];
+  if (!directrix) return null;
+  const parsed: Array<{ readonly distMm: number | null; readonly offset: ImportPoint; readonly frame: Frame; readonly profile: ReadProfile2d }> = [];
 
   for (let i = 0; i < count; i++) {
     const prof = resolveProfile2d(host, sectionsTok.items[i]);
@@ -219,50 +220,29 @@ export function readSectionedSolidHorizontal(
     const posEnt = host.entity(posTok);
     let localFrame: Frame | null = null;
     let distMm: number | null = null;
-    if (posEnt?.type === "IFCAXIS2PLACEMENTLINEAR") {
-      localFrame = resolveAxis2PlacementLinear(host.file, posEnt, host.scale, host.curveCache);
-      const locEnt = host.entity(posEnt.args[0]);
-      if (locEnt?.type === "IFCPOINTBYDISTANCEEXPRESSION" || locEnt?.type === "IFCDISTANCEEXPRESSION") {
-        const d = host.num(locEnt.args[0]);
-        if (d !== null) distMm = d * host.scale;
-      }
-    } else if (posEnt?.type === "IFCPOINTBYDISTANCEEXPRESSION" || posEnt?.type === "IFCDISTANCEEXPRESSION") {
-      const d = host.num(posEnt.args[0]);
-      if (d !== null && directrix) {
-        distMm = d * host.scale;
-        const latOff = (host.num(posEnt.args[1]) ?? 0) * host.scale;
-        const vertOff = (host.num(posEnt.args[2]) ?? 0) * host.scale;
-        const sample = evaluateCurveAtDistance(directrix, distMm);
-        const xC = norm3(sample.t, { x: 1, y: 0, z: 0 });
-        const yC = norm3(cross3(sample.up, xC), { x: -xC.y, y: xC.x, z: 0 });
-        const zC = norm3(cross3(xC, yC), { x: 0, y: 0, z: 1 });
-        localFrame = {
-          o: {
-            x: sample.p.x + yC.x * latOff + zC.x * vertOff,
-            y: sample.p.y + yC.y * latOff + zC.y * vertOff,
-            z: sample.p.z + yC.z * latOff + zC.z * vertOff,
-          },
-          x: xC,
-          y: yC,
-          z: zC,
-        };
-      }
-    } else if (posEnt) {
+    let offset = { x: 0, y: 0, z: 0 };
+    if (posEnt?.type === "IFCAXIS2PLACEMENTLINEAR" || posEnt?.type === "IFCPOINTBYDISTANCEEXPRESSION") {
+      const station = resolveLinearStation(host.file, posEnt, host.scale, host.curveCache);
+      if (!station || station.curve !== directrix) return null;
+      ({ distMm, offset, frame: localFrame } = station);
+    } else if (posEnt?.type === "IFCAXIS2PLACEMENT3D") {
       localFrame = host.axis2(posTok);
-    } else if (directrix) {
-      // IFC 4.3 RC3/RC4: CrossSectionPositions may directly hold IFCLENGTHMEASURE / IFCNONNEGATIVELENGTHMEASURE distances.
-      const rawDist = host.num(posTok);
-      if (rawDist !== null) {
-        distMm = rawDist * host.scale;
-        const sample = evaluateCurveAtDistance(directrix, distMm);
-        const xC = norm3(sample.t, { x: 1, y: 0, z: 0 });
-        const yC = norm3(cross3(sample.up, xC), { x: -xC.y, y: xC.x, z: 0 });
-        const zC = norm3(cross3(xC, yC), { x: 0, y: 0, z: 1 });
-        localFrame = { o: sample.p, x: xC, y: yC, z: zC };
+    } else {
+      // Early IFC 4.3 drafts used distance expressions or bare station lengths.
+      if (posEnt && posEnt.type !== "IFCDISTANCEEXPRESSION") return null;
+      const d = lengthValue(posEnt ? posEnt.args[0] : posTok);
+      if (d === null || !Number.isFinite(d * host.scale)) return null;
+      distMm = d * host.scale;
+      if (posEnt) {
+        const axisOffset = (t: StepToken | undefined) => !t || t.kind === "null" ? 0 : lengthValue(t);
+        const lat = axisOffset(posEnt.args[1]), vert = axisOffset(posEnt.args[2]), along = axisOffset(posEnt.args[3]);
+        if (lat === null || vert === null || along === null) return null;
+        offset = { x: along * host.scale, y: lat * host.scale, z: vert * host.scale };
       }
+      localFrame = curveFrameAtDistance(directrix, distMm, offset);
     }
     if (!localFrame) return null;
-    parsed.push({ distMm, frame: compose(worldFrame, localFrame), profile: prof });
+    parsed.push({ distMm, offset, frame: compose(worldFrame, localFrame), profile: prof });
   }
 
   // Build stations, subdividing curved directrix spans between consecutive CrossSectionPositions.
@@ -272,17 +252,19 @@ export function readSectionedSolidHorizontal(
     const b = parsed[i + 1]!;
     if (i === 0) stations.push(frameToStation(a.frame, a.profile));
 
-    if (directrix && a.distMm !== null && b.distMm !== null && Math.abs(b.distMm - a.distMm) > 2500) {
+    if (a.distMm !== null && b.distMm !== null && Math.abs(b.distMm - a.distMm) > 2500) {
       const span = b.distMm - a.distMm;
       const steps = Math.min(24, Math.max(2, Math.ceil(Math.abs(span) / 5000)));
       for (let k = 1; k < steps; k++) {
         const f = k / steps;
         const d = a.distMm + span * f;
-        const sample = evaluateCurveAtDistance(directrix, d);
-        const xC = norm3(sample.t, { x: 1, y: 0, z: 0 });
-        const yC = norm3(cross3(sample.up, xC), { x: -xC.y, y: xC.x, z: 0 });
-        const zC = norm3(cross3(xC, yC), { x: 0, y: 0, z: 1 });
-        const midWorld = compose(worldFrame, { o: sample.p, x: xC, y: yC, z: zC });
+        const mid = curveFrameAtDistance(directrix, d, {
+          x: a.offset.x + (b.offset.x - a.offset.x) * f,
+          y: a.offset.y + (b.offset.y - a.offset.y) * f,
+          z: a.offset.z + (b.offset.z - a.offset.z) * f,
+        });
+        if (!mid) return null;
+        const midWorld = compose(worldFrame, mid);
         // Interpolate cross-section between a.profile and b.profile if counts match, else hold nearest.
         const midProf: ReadProfile2d =
           a.profile.points.length === b.profile.points.length
