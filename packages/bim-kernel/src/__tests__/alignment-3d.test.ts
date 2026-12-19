@@ -1,5 +1,6 @@
 import {
   alignment3dLengthMm,
+  alignmentSampleDistances,
   evaluateAlignmentFrame,
   evaluateCant,
   evaluateHorizontalSegment,
@@ -80,4 +81,25 @@ describe("3D infrastructure alignment math (clothoids, vertical curves, cant, li
     const samples = sampleAlignment3d(spec, 25_000);
     expect(samples.length).toBeGreaterThanOrEqual(7);
   });
+});
+
+it("keeps internal horizontal, vertical and cant changes between coarse samples", () => {
+  const spec: Alignment3dSpec = {
+    horizontal: [
+      { kind: "line", startPoint: { x: 0, y: 0 }, startDirectionRad: 0, lengthMm: 41_000 },
+      { kind: "line", startPoint: { x: 41_000, y: 0 }, startDirectionRad: 0, lengthMm: 59_000 },
+    ],
+    vertical: [{ kind: "constant_gradient", startDistMm: 30_000, horizontalLengthMm: 40_000, startHeightMm: 0, startGradient: 0 }],
+    cant: [
+      { kind: "linear_transition", startDistMm: 70_100, horizontalLengthMm: 200, startCantLeftMm: 0, endCantLeftMm: 120, startCantRightMm: 0 },
+      { kind: "linear_transition", startDistMm: 70_300, horizontalLengthMm: 200, startCantLeftMm: 120, endCantLeftMm: 0, startCantRightMm: 0 },
+    ],
+  };
+  const distances = alignmentSampleDistances(spec, 10_000);
+  expect(distances).toEqual([...new Set(distances)].sort((a, b) => a - b));
+  expect(distances).toEqual(expect.arrayContaining([0, 30_000, 41_000, 70_000, 70_100, 70_300, 70_500, 100_000]));
+  const frames = sampleAlignment3d(spec, 10_000);
+  expect(frames.map(f => f.distanceAlongMm)).toEqual(distances);
+  expect(Math.max(...frames.map(f => f.cantRad))).toBeCloseTo(Math.asin(120 / 1500), 10);
+  expect(alignmentSampleDistances(spec, 10_000, { startDistMm: 70_200, endDistMm: 70_400 })).toEqual([70_200, 70_250, 70_300, 70_350, 70_400]);
 });
