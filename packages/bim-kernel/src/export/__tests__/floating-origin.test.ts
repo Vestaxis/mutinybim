@@ -2,7 +2,7 @@ import { asElementId, asRevision, DEFAULT_SETTINGS, type BimElement, type Level,
 import { contribute, definePack, PackSet, withPackSet } from "../../packs";
 import { ELEMENT_KIND_POINT } from "../../registry/element-kind-point";
 import { extractExportScene } from "../mesh-scene";
-import { GLB_EXPORT_TARGET } from "../mesh-targets";
+import { GLB_EXPORT_TARGET, OBJ_EXPORT_TARGET } from "../mesh-targets";
 
 interface TestPrismRecord {
   readonly id: ReturnType<typeof asElementId>;
@@ -118,6 +118,10 @@ describe("floating-origin 3D mesh rebasing and KindSolidContext LOD", () => {
       expect(heightMm).toBeCloseTo(8000.0, 2);
       const input = { model, project: { id: "survey", name: "Survey" }, scope: { kind: "model" } as const, timeStamp: "2026-12-19T00:00:00Z" };
       const threshold = { autoRebaseThresholdMm: 1_000_000 };
+      const obj = OBJ_EXPORT_TARGET.write({ ...input, options: { centerAtOrigin: false, upAxis: "z", unit: "mm" } });
+      const vertices = new TextDecoder().decode(obj.bytes).split("\n").filter(l => l.startsWith("v ")).map(l => l.slice(2).split(" ").map(Number));
+      expect([...new Set(vertices.map(v => v[0]))].sort()).toEqual([E - 1000.25, E + 1000.25]);
+      expect([...new Set(vertices.map(v => v[1]))].sort()).toEqual([N - 500.5, N + 500.5]);
       const automatic = GLB_EXPORT_TARGET.write({ ...input, options: threshold });
       expect(automatic.meshManifest.originMm).toEqual([E, N, 50_000]);
       const pos = automatic.scene.nodes[0]!.positions;

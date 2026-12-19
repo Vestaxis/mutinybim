@@ -1,4 +1,5 @@
-import { tessellateSectionedSolid, type ImportMesh, type ImportPoint, type SectionedStation, type Vec2 } from "@permitzip/bim-kernel";
+import { indexedRun } from "./indexed-path";
+import { correspondingSectionProfiles, tessellateSectionedSolid, type ImportMesh, type ImportPoint, type SectionedStation, type Vec2 } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { curveFrameAtDistance, evaluateCurveAtDistance, getEvaluatedCurve, lengthValue, resolveLinearStation, type AlignmentCurveCache } from "./alignment-reader";
 import { apply, compose, rotate, type Frame } from "./frame";
@@ -27,6 +28,7 @@ export interface SectionedSolidReaderHost {
   num(t: StepToken | undefined): number | null;
   direction(t: StepToken | undefined, fallback: ImportPoint): ImportPoint;
   axis2(t: StepToken | undefined): Frame;
+  sectionArc(a: ImportPoint, mid: ImportPoint, b: ImportPoint): ImportPoint[] | null;
   profile(t: StepToken | undefined): ReadProfile2d | null;
 }
 
@@ -52,55 +54,52 @@ function pair2d(host: SectionedSolidReaderHost, t: StepToken | undefined, type: 
   return length > 0 && Number.isFinite(length) ? { x: x / length, y: y / length } : null;
 }
 
-/** Evaluates a 2D `IfcIndexedPolyCurve` (supporting `IfcLineIndex` and 3-point `IfcArcIndex` fillets). */
-function readIndexedPolyCurve2d(host: SectionedSolidReaderHost, curve: ReadEntity): Vec2[] | null {
-  const ptList = host.entity(curve.args[0]);
-  const coordItems = ptList?.args[0]?.kind === "list" ? ptList.args[0].items : null;
-  if (!coordItems || coordItems.length < 2) return null;
-  const rawPts: Vec2[] = [];
-  for (const item of coordItems) {
-    if (item.kind !== "list" || item.items.length < 2) continue;
-    rawPts.push({
-      x: (host.num(item.items[0]) ?? 0) * host.scale,
-      y: (host.num(item.items[1]) ?? 0) * host.scale,
-    });
-  }
-  if (rawPts.length < 3) return null;
-  const segsTok = curve.args[1];
-  if (segsTok?.kind !== "list" || segsTok.items.length === 0) return rawPts;
-
-  const out: Vec2[] = [];
-  const pushUnique = (pt: Vec2) => {
-    const prev = out[out.length - 1];
-    if (prev && Math.hypot(prev.x - pt.x, prev.y - pt.y) < 1e-4) return;
-    out.push(pt);
-  };
-
-  for (const seg of segsTok.items) {
-    if (seg.kind !== "typed" || seg.value.kind !== "list") continue;
-    const tag = seg.type.toUpperCase();
-    const idxs = seg.value.items.map((x) => (host.num(x) ?? 0) - 1);
-    if (tag === "IFCLINEINDEX") {
-      for (const idx of idxs) {
-        const pt = rawPts[idx];
-        if (pt) pushUnique(pt);
+/** Require a continuous, closed section boundary. Dropping one malformed
+ * index or hole would change both the skin and the concrete takeoff. */
+function sectionLoop(host: SectionedSolidReaderHost, ref: StepToken | undefined): Vec2[] | null {
+  const curve = host.entity(ref);
+  if (!curve) return null;
+  const points: Vec2[] = [];
+  if (curve.type === "IFCPOLYLINE" && curve.args[0]?.kind === "list") {
+    for (const token of curve.args[0].items) {
+      const p = pair2d(host, token, "IFCCARTESIANPOINT");
+      if (!p) return null;
+      points.push({ x: p.x * host.scale, y: p.y * host.scale });
+    }
+  } else if (curve.type === "IFCINDEXEDPOLYCURVE") {
+    const list = host.entity(curve.args[0]);
+    if (list?.type !== "IFCCARTESIANPOINTLIST2D" || list.args[0]?.kind !== "list") return null;
+    const raw: ImportPoint[] = [];
+    for (const item of list.args[0].items) {
+      if (item.kind !== "list" || item.items.length !== 2) return null;
+      const x = host.num(item.items[0]), y = host.num(item.items[1]);
+      if (x === null || y === null) return null;
+      raw.push({ x: x * host.scale, y: y * host.scale, z: 0 });
+    }
+    const segments = curve.args[1];
+    if (segments?.kind === "null") {
+      for (const pt of raw) points.push(pt);
+    } else if (segments?.kind === "list") {
+      let last: number | undefined;
+      for (const seg of segments.items) {
+        const run = indexedRun(seg, raw.length);
+        if (!run) return null;
+        if (last !== undefined && last !== run[0]) {
+          // Some RC3 rail exports duplicate the shared endpoint. Never bridge a gap.
+          const prev = raw[last - 1]!, next = raw[run[0]! - 1]!;
+          if (!host.file.schemas.includes("IFC4X3_RC3") || prev.x !== next.x || prev.y !== next.y) return null;
+        }
+        last = run[run.length - 1];
+        const pts = run.map(i => raw[i - 1]!);
+        const part = seg.kind === "typed" && seg.type === "IFCARCINDEX" ? host.sectionArc(pts[0]!, pts[1]!, pts[2]!) : pts;
+        if (!part) return null;
+        for (let i = points.length ? 1 : 0; i < part.length; i++) points.push(part[i]!);
       }
-    } else if (tag === "IFCARCINDEX" && idxs.length >= 3) {
-      const p0 = rawPts[idxs[0]!];
-      const p1 = rawPts[idxs[1]!];
-      const p2 = rawPts[idxs[2]!];
-      if (!p0 || !p1 || !p2) continue;
-      pushUnique(p0);
-      pushUnique(p1);
-      pushUnique(p2);
     }
   }
-  if (out.length >= 3) {
-    const first = out[0]!;
-    const last = out[out.length - 1]!;
-    if (Math.hypot(first.x - last.x, first.y - last.y) < 1e-4) out.pop();
-  }
-  return out.length >= 3 ? out : null;
+  if (points.length < 4) return null;
+  const last = points.pop()!;
+  return last.x === points[0]!.x && last.y === points[0]!.y ? points : null;
 }
 
 /** Resolves a 2D profile including `IfcDerivedProfileDef` and `IfcIndexedPolyCurve` (with arcs). */
@@ -136,24 +135,18 @@ function resolveProfile2d(host: SectionedSolidReaderHost, t: StepToken | undefin
       ...(parent.holes ? { holes: parent.holes.map((h) => h.map(xform)) } : {}),
     };
   }
-  const base = host.profile(t);
-  if (base && base.points.length >= 3) return base;
-  if (e.type === "IFCARBITRARYCLOSEDPROFILEDEF" || e.type === "IFCARBITRARYPROFILEDEFWITHVOIDS") {
-    const outerCurve = host.entity(e.args[2]);
-    const outerPts = outerCurve?.type === "IFCINDEXEDPOLYCURVE" ? readIndexedPolyCurve2d(host, outerCurve) : null;
-    if (!outerPts) return base;
-    if (e.type !== "IFCARBITRARYPROFILEDEFWITHVOIDS") return { points: outerPts };
-    const holes: Vec2[][] = [];
-    if (e.args[3]?.kind === "list") {
-      for (const hTok of e.args[3].items) {
-        const hEnt = host.entity(hTok);
-        const hPts = hEnt?.type === "IFCINDEXEDPOLYCURVE" ? readIndexedPolyCurve2d(host, hEnt) : null;
-        if (hPts) holes.push(hPts);
-      }
-    }
-    return { points: outerPts, ...(holes.length > 0 ? { holes } : {}) };
+  if (e.type !== "IFCARBITRARYCLOSEDPROFILEDEF" && e.type !== "IFCARBITRARYPROFILEDEFWITHVOIDS") return host.profile(t);
+  const points = sectionLoop(host, e.args[2]);
+  if (!points) return null;
+  if (e.type !== "IFCARBITRARYPROFILEDEFWITHVOIDS") return { points };
+  const holes: Vec2[][] = [];
+  if (e.args[3]?.kind !== "list" || !e.args[3].items.length) return null;
+  for (const ref of e.args[3].items) {
+    const hole = sectionLoop(host, ref);
+    if (!hole) return null;
+    holes.push(hole);
   }
-  return base;
+  return { points, holes };
 }
 
 function frameToStation(worldFrame: Frame, profile: ReadProfile2d): SectionedStation {
@@ -251,11 +244,14 @@ export function readSectionedSolidHorizontal(
     parsed.push({ distMm, offset, frame: compose(worldFrame, localFrame), profile: prof });
   }
 
+  const profiles = correspondingSectionProfiles(parsed.map(p => ({ outer: p.profile.points, holes: p.profile.holes })));
+  if (!profiles) return null;
   // Build stations, subdividing curved directrix spans between consecutive CrossSectionPositions.
   const stations: SectionedStation[] = [];
   for (let i = 0; i < parsed.length - 1; i++) {
     const a = parsed[i]!;
     const b = parsed[i + 1]!;
+    if (a.distMm !== null && b.distMm !== null && a.distMm >= b.distMm) return null;
     if (i === 0) stations.push(frameToStation(a.frame, a.profile));
 
     if (a.distMm !== null && b.distMm !== null && Math.abs(b.distMm - a.distMm) > 2500) {
@@ -271,29 +267,15 @@ export function readSectionedSolidHorizontal(
         });
         if (!mid) return null;
         const midWorld = compose(worldFrame, mid);
-        // Interpolate cross-section between a.profile and b.profile if counts match, else hold nearest.
-        const midProf: ReadProfile2d =
-          a.profile.points.length === b.profile.points.length
-            ? {
-                points: a.profile.points.map((pt, idx) => ({
-                  x: pt.x + (b.profile.points[idx]!.x - pt.x) * f,
-                  y: pt.y + (b.profile.points[idx]!.y - pt.y) * f,
-                })),
-                ...(a.profile.holes && b.profile.holes && a.profile.holes.length === b.profile.holes.length
-                  ? {
-                      holes: a.profile.holes.map((ha, hIdx) => {
-                        const hb = b.profile.holes![hIdx]!;
-                        return ha.length === hb.length
-                          ? ha.map((pt, idx) => ({
-                              x: pt.x + (hb[idx]!.x - pt.x) * f,
-                              y: pt.y + (hb[idx]!.y - pt.y) * f,
-                            }))
-                          : ha;
-                      }),
-                    }
-                  : {}),
-              }
-            : a.profile;
+        const left = profiles[i]!, right = profiles[i + 1]!;
+        const blend = (u: Vec2[], v: Vec2[]) => u.map((p, j) => ({
+          x: p.x + (v[j]!.x - p.x) * f,
+          y: p.y + (v[j]!.y - p.y) * f,
+        }));
+        const midProf = {
+          points: blend(left.outer, right.outer),
+          holes: left.holes.map((h, j) => blend(h, right.holes[j]!)),
+        };
         stations.push(frameToStation(midWorld, midProf));
       }
     }
@@ -325,15 +307,20 @@ export function readDirectrixSweptAreaSolid(
   const directrix = getEvaluatedCurve(host.file, entity.args[2], host.scale, host.curveCache);
   if (!directrix || directrix.totalLengthMm <= 1e-6) return null;
 
-  const rawStart = host.num(entity.args[3]);
-  const rawEnd = host.num(entity.args[4]);
-  const s0 = rawStart !== null ? Math.max(0, rawStart * host.scale) : 0;
-  const s1 = rawEnd !== null ? Math.min(directrix.totalLengthMm, rawEnd * host.scale) : directrix.totalLengthMm;
-  if (s1 <= s0 + 1e-6) return null;
+  const parameter = (t: StepToken | undefined, fallback: number) => {
+    if (t?.kind === "null") return fallback;
+    const value = lengthValue(t);
+    return value === null ? NaN : value * host.scale;
+  };
+  const s0 = parameter(entity.args[3], 0);
+  const s1 = parameter(entity.args[4], directrix.totalLengthMm);
+  if (!(s0 >= 0 && s1 > s0 + 1e-6 && s1 <= directrix.totalLengthMm + 1e-6)) return null;
 
-  const fixedRefLocal = host.direction(entity.args[5], { x: 0, y: 0, z: 1 });
-  const fixedRefWorld = norm3(rotate(posFrame, fixedRefLocal), { x: 0, y: 0, z: 1 });
-  const useDirectrixUp = entity.type === "IFCDIRECTRIXDERIVEDREFERENCESWEPTAREASOLID";
+  const ref = host.entity(entity.args[5]);
+  if (ref?.type !== "IFCDIRECTION" || ref.args[0]?.kind !== "list" || ref.args[0].items.length !== 3) return null;
+  const [x, y, z] = ref.args[0].items.map(t => host.num(t));
+  if (x == null || y == null || z == null || !Math.hypot(x, y, z)) return null;
+  const refDir = rotate(posFrame, { x, y, z });
 
   const span = s1 - s0;
   const steps = Math.min(48, Math.max(2, Math.ceil(span / 2500)));
@@ -343,15 +330,12 @@ export function readDirectrixSweptAreaSolid(
     const sample = evaluateCurveAtDistance(directrix, d);
     const origin = apply(posFrame, sample.p);
     const normal = norm3(rotate(posFrame, sample.t), { x: 1, y: 0, z: 0 });
-    const refDir = useDirectrixUp ? norm3(rotate(posFrame, sample.up), fixedRefWorld) : fixedRefWorld;
-    // Orthogonalize vAxis from refDir against normal; uAxis = vAxis × normal (or lateral).
-    const vRaw = {
-      x: refDir.x - normal.x * dot3(refDir, normal),
-      y: refDir.y - normal.y * dot3(refDir, normal),
-      z: refDir.z - normal.z * dot3(refDir, normal),
-    };
+    // IfcFixedReferenceSweptAreaSolid projects FixedReference onto the
+    // normal plane to define profile X. Profile Y completes the right-handed frame.
+    const vRaw = cross3(normal, refDir);
+    if (!(Math.hypot(vRaw.x, vRaw.y, vRaw.z) > 1e-12 * Math.hypot(x, y, z))) return null;
     const vAxis = norm3(vRaw, { x: 0, y: 0, z: 1 });
-    const uAxis = norm3(cross3(vAxis, normal), { x: -normal.y, y: normal.x, z: 0 });
+    const uAxis = cross3(vAxis, normal);
     stations.push({
       frame: { origin, uAxis, vAxis, normal },
       outer: prof.points,
