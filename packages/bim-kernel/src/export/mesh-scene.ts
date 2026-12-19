@@ -114,7 +114,7 @@ export interface ExportMeshNode {
   /** Contiguous, disjoint ranges when surfaces of one element have different finishes. */
   readonly materialGroups?: readonly ExportMaterialGroup[];
   /** Vertex positions in millimetres (Z-up, right-handed), length = vertexCount * 3. */
-  readonly positions: Float32Array;
+  readonly positions: Float32Array | Float64Array;
   /** Unit vertex normals matching `positions`, length = vertexCount * 3. */
   readonly normals: Float32Array;
   /** Triangle vertex indices (counter-clockwise outward winding), length = triangleCount * 3. */
@@ -1112,11 +1112,11 @@ function selectElementsForScope(model: ModelState, scope: ExportScope, warn: (ms
  * Extract a deterministic, high-detail 3D mesh scene for `scope` in `model`.
  * Every position is in millimetres (right-handed Z-up) with outward normals.
  */
-export function extractExportScene(model: ModelState, scope: ExportScope, options: ExportMeshOptions & { readonly separatePartMaterials?: boolean } = {}): CollectedExportMeshScene {
+export function extractExportScene(model: ModelState, scope: ExportScope, options: ExportMeshOptions & { readonly separatePartMaterials?: boolean; readonly doublePrecision?: boolean } = {}): CollectedExportMeshScene {
   return withModelPacks(model.modelId, () => extractExportSceneInScope(model, scope, options));
 }
 
-function extractExportSceneInScope(model: ModelState, scope: ExportScope, options: ExportMeshOptions & { readonly separatePartMaterials?: boolean } = {}): CollectedExportMeshScene {
+function extractExportSceneInScope(model: ModelState, scope: ExportScope, options: ExportMeshOptions & { readonly separatePartMaterials?: boolean; readonly doublePrecision?: boolean } = {}): CollectedExportMeshScene {
   const detail: ExportDetail = options.detail === "coarse" || options.detail === "medium" ? options.detail : "fine";
   const radialSegments = radialSegmentsFor(detail);
   const creaseAngleDeg = typeof options.creaseAngleDeg === "number" && Number.isFinite(options.creaseAngleDeg) ? options.creaseAngleDeg : 38;
@@ -1278,10 +1278,12 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
     }
   }
   const [ox, oy, oz] = originMm ?? [0, 0, 0];
+  // Keep georeferenced coordinates in doubles for writers that can encode them (OBJ, CAD).
+  const Positions = options.doublePrecision ? Float64Array : Float32Array;
   const finalNodes: ExportMeshNode[] = nodes.map(node => {
     const src = node.positions;
-    if (!rebased) return { ...node, positions: Float32Array.from(src) };
-    const positions = new Float32Array(src.length);
+    if (!rebased) return { ...node, positions: new Positions(src) };
+    const positions = new Positions(src.length);
     for (let i = 0; i < src.length; i += 3) {
       positions[i] = src[i]! - ox;
       positions[i + 1] = src[i + 1]! - oy;

@@ -122,7 +122,7 @@ export const OBJ_EXPORT_TARGET: ExportTargetDef<MeshTargetOutput> = {
   scopes: ["model", "level", "elements"],
   write: (input) => {
     const opts = parseMeshOptions(input.options);
-    const scene = extractExportScene(input.model, input.scope, opts);
+    const scene = extractExportScene(input.model, input.scope, { ...opts, doublePrecision: true });
     const coordinates = { unit: opts.unit ?? OBJ_COORDINATES.unit, upAxis: opts.upAxis ?? OBJ_COORDINATES.upAxis };
     const bytes = writeObj(scene, coordinates);
     return {
@@ -172,7 +172,7 @@ export function exportObj(
   scope: ExportScope = { kind: "model" },
   options: ExportMeshOptions & { readonly unit?: ExportUnit; readonly upAxis?: "y" | "z" } = {},
 ): { readonly bytes: Uint8Array; readonly scene: ExportMeshScene } {
-  const scene = extractExportScene(model, scope, options);
+  const scene = extractExportScene(model, scope, { ...options, doublePrecision: true });
   return {
     bytes: writeObj(scene, {
       ...(options.unit !== undefined ? { unit: options.unit } : {}),
