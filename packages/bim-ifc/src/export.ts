@@ -1763,11 +1763,14 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     // Nothing below can throw: an element that fails above is in no list, so leaving it out leaves no trace of it.
     const typical = typicalOfGroup(els, el.groupId);
     const groupName = ifcOrganizationProperties(model, el)?.group.name;
-    if (typical) {
+    // A dependent feature inherits its spatial context from its host
+    // (IfcFeatureElement.NotContained), including in a typical group.
+    const hostedFeature = cls.entity === "IfcSurfaceFeature" || cls.entity === "IfcVoidingFeature";
+    if (typical && !hostedFeature) {
       const t = typicalMembers.get(typical.groupId) ?? { levelId, items: [] };
       t.items.push(product.ref);
       typicalMembers.set(typical.groupId, t);
-    } else containIn(levelId, planned ? spaceHint : hostSpace, product.ref);
+    } else if (!hostedFeature) containIn(levelId, planned ? spaceHint : hostSpace, product.ref);
     if (groupName) push(groupMembers, groupName, product.ref);
     if (materialName) push(materialMembers, materialName, product.ref);
     // The covering shares the same IFC material table as the product it covers.
@@ -1881,6 +1884,9 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         }
         if (r.entity === "IfcRelVoidsElement" || r.entity === "IfcRelFillsElement") {
           for (const x of related) g.add(r.entity.toUpperCase(), [relationRef(r.entity, relating, x), $, $, $, relating.ref, x.ref]);
+        } else if (r.entity === "IfcRelAdheresToElement") {
+          g.add("IFCRELADHERESTOELEMENT", [str(guids.rel(r.entity, [relating.guid, ...related.map(x => x.guid)])),
+            $, $, $, relating.ref, list(related.map(x => x.ref))]);
         } else if (r.entity === "IfcRelAggregates") {
           aggregate(relating.ref, relating.guid, related.map((x) => x.ref));
         } else if (r.entity === "IfcRelSpaceBoundary") {

@@ -920,8 +920,26 @@ export const RC_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
   },
 ];
 
-/** Emit `IfcRelAggregates` linking each concrete host structure to its hosted `rc.rebar_set` records on IFC 4.3 export. */
+/** Map reinforcement and dependent features to their own concrete host. */
 export const RC_IFC_RELATIONS: readonly IfcRelationRow[] = [
+  {
+    id: "rc.hosted_features",
+    label: "Construction joints and penetrations belong to their concrete host",
+    kinds: [RC_KIND.constructionJoint, RC_KIND.penetration],
+    relations(el) {
+      const joint = decodeConstructionJoint(el);
+      const feature = joint ?? decodePenetration(el);
+      if (!feature) return { objects: [], relations: [] };
+      return {
+        objects: [],
+        relations: [{
+          entity: joint ? "IfcRelAdheresToElement" : "IfcRelVoidsElement",
+          relating: feature.hostId,
+          related: [el.id],
+        }],
+      };
+    },
+  },
   {
     id: "rc.rebar_aggregates_host",
     label: "Concrete host aggregates its reinforcing bar sets",
