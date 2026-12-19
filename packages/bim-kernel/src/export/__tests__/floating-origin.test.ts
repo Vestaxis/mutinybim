@@ -2,6 +2,7 @@ import { asElementId, asRevision, DEFAULT_SETTINGS, type BimElement, type Level,
 import { contribute, definePack, PackSet, withPackSet } from "../../packs";
 import { ELEMENT_KIND_POINT } from "../../registry/element-kind-point";
 import { extractExportScene } from "../mesh-scene";
+import { GLB_EXPORT_TARGET } from "../mesh-targets";
 
 interface TestPrismRecord {
   readonly id: ReturnType<typeof asElementId>;
@@ -115,6 +116,18 @@ describe("floating-origin 3D mesh rebasing and KindSolidContext LOD", () => {
       expect(widthMm).toBeCloseTo(2000.5, 2);
       expect(depthMm).toBeCloseTo(1001.0, 2);
       expect(heightMm).toBeCloseTo(8000.0, 2);
+      const input = { model, project: { id: "survey", name: "Survey" }, scope: { kind: "model" } as const, timeStamp: "2026-12-19T00:00:00Z" };
+      const threshold = { autoRebaseThresholdMm: 1_000_000 };
+      const automatic = GLB_EXPORT_TARGET.write({ ...input, options: threshold });
+      expect(automatic.meshManifest.originMm).toEqual([E, N, 50_000]);
+      const pos = automatic.scene.nodes[0]!.positions;
+      const axis = (n: number) => [...new Set(pos.filter((_, i) => i % 3 === n))].sort((a, b) => a - b);
+      expect(axis(0)).toEqual([-1000.25, 1000.25]);
+      expect(axis(1)).toEqual([-500.5, 500.5]);
+      const fixed = GLB_EXPORT_TARGET.write({ ...input, options: { ...threshold, centerAtOrigin: false } });
+      expect(fixed.meshManifest.originMm).toEqual([0, 0, 0]);
+      const manual = GLB_EXPORT_TARGET.write({ ...input, options: { originShiftMm: [E, N, 0] } });
+      expect(manual.meshManifest.originMm).toEqual([E, N, 0]);
     });
   });
 

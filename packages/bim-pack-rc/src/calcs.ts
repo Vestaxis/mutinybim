@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { defineCalc, sweptDiskPathLengthMm, type PackReadDef } from "@permitzip/bim-pack/runtime";
+import { defineCalc, type PackReadDef } from "@permitzip/bim-pack/runtime";
 import { unitSystemOf, type BimElement } from "@permitzip/bim-kernel";
 import type { Citation } from "@permitzip/bim-calc";
 import { computeConcreteVolumeSummary } from "./concrete";
 import { constructionJointsForHost, decodeConcreteStructure, penetrationsForHost, rebarSetsInModel } from "./elements";
 import { RC_CALC, RC_READ } from "./ids";
 import { DEFAULT_LAP_MULTIPLIER, lapText, meetsLapLength, requiredLapMm } from "./lap";
-import { computeBarMassKg, expandRebarSetBars, roundBs8666CutLengthMm, type RebarShapeCode } from "./shapes";
+import { summarizeRebarSet, type RebarCut, type RebarShapeCode } from "./shapes";
 
 /**
  * Deterministic RC engineering calculations (`CALC_POINT`) and model reads (`PACK_READ_POINT`):
@@ -27,7 +27,9 @@ export interface BbsScheduleRow {
   readonly barCount: number;
   readonly spacingMm: number;
   readonly exactMeanLengthMm: number;
-  readonly bs8666CutLengthMm: number;
+  /** Only for a uniform set. Use cuts for stepped or individually edited bars. */
+  readonly bs8666CutLengthMm: number | null;
+  readonly cuts: readonly RebarCut[];
   readonly totalLengthM: number;
   readonly totalMassKg: number;
   readonly inverted: boolean;
@@ -49,28 +51,9 @@ export function buildBbsSchedule(elements: Readonly<Record<string, BimElement>>,
   let totalMassKg = 0;
 
   for (const rec of sets) {
-    let barCount = 0;
-    let totalLenMm = 0;
-    let massKg = 0;
-    if (rec.importedPaths && rec.importedPaths.length > 0) {
-      barCount = rec.importedPaths.length;
-      for (const p of rec.importedPaths) {
-        const l = sweptDiskPathLengthMm(p);
-        totalLenMm += l;
-        massKg += computeBarMassKg(p.radiusMm * 2, l);
-      }
-    } else {
-      const bars = expandRebarSetBars(rec.spec);
-      barCount = bars.length;
-      for (const b of bars) {
-        totalLenMm += b.cutLengthMm;
-        massKg += b.massKg;
-      }
-    }
-    const exactMean = barCount > 0 ? totalLenMm / barCount : 0;
-    const bsCut = roundBs8666CutLengthMm(exactMean);
-    const lenM = Math.round((totalLenMm / 1000) * 1000) / 1000;
-    const massRounded = Math.round(massKg * 1000) / 1000;
+    const {
+      barCount, totalLengthMm, totalMassKg: massKg, meanCutLengthMm, cuts, uniformCutLengthMm,
+    } = summarizeRebarSet(rec.spec, rec.importedPaths);
     rows.push({
       elementId: rec.id,
       barMark: rec.spec.barMark,
@@ -81,14 +64,15 @@ export function buildBbsSchedule(elements: Readonly<Record<string, BimElement>>,
       layer: rec.spec.layer,
       barCount,
       spacingMm: rec.spec.spacingMm,
-      exactMeanLengthMm: Math.round(exactMean * 10) / 10,
-      bs8666CutLengthMm: bsCut,
-      totalLengthM: lenM,
-      totalMassKg: massRounded,
+      exactMeanLengthMm: Math.round(meanCutLengthMm * 10) / 10,
+      bs8666CutLengthMm: uniformCutLengthMm === null ? null : cuts[0]!.bs8666CutLengthMm,
+      cuts,
+      totalLengthM: Math.round(totalLengthMm) / 1000,
+      totalMassKg: Math.round(massKg * 1000) / 1000,
       inverted: Boolean(rec.spec.inverted),
     });
     totalBarCount += barCount;
-    totalLengthM += lenM;
+    totalLengthM += totalLengthMm / 1000;
     totalMassKg += massKg;
   }
 

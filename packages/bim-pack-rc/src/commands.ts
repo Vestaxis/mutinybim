@@ -14,7 +14,7 @@ import {
   rebarSetRecord,
   type RebarSetRecord,
 } from "./elements";
-import { RC_COMMAND } from "./ids";
+import { RC_COMMAND, RC_PARAM } from "./ids";
 import { expandRebarSetBars, REBAR_LAYERS, REBAR_SHAPE_CODES, REBAR_SURFACES, type RebarSetSpec } from "./shapes";
 
 /**
@@ -619,7 +619,10 @@ function editedRebarSet(existing: BimElement, next: RebarSetSpec, metadataOnly =
   if (!prev.importedPaths?.length) validateBars(next);
   const rebuilt = rebarSetRecord(next, prev.partition?.level, existing.version + 1, prev.importedPaths) as unknown as RebarSetRecord;
   // Keep the original partition, provenance, authored revisions and custom values.
-  return { ...prev, version: rebuilt.version, rcRebar: next, values: { ...prev.values, ...rebuilt.values } } as unknown as BimElement;
+  const values = { ...prev.values };
+  // A uniform set can become stepped. Its old common length no longer applies.
+  delete values[RC_PARAM.cutLengthMm];
+  return { ...prev, version: rebuilt.version, rcRebar: next, values: { ...values, ...rebuilt.values } } as unknown as BimElement;
 }
 
 function execUpdateRebarSet(model: ModelState, command: PackCommand): ExecuteResult {
@@ -793,7 +796,7 @@ function execInvertRebarLayout(model: ModelState, command: PackCommand): Execute
   });
 }
 
-export const RC_COMMANDS: readonly PackCommandDef[] = [
+export const RC_COMMANDS = [
   { type: RC_COMMAND.createConcreteStructure, schema: createConcreteStructureSchema, execute: (m, c) => guard(() => execCreateConcrete(m, c)) },
   { type: RC_COMMAND.updateConcreteStructure, schema: updateConcreteStructureSchema, execute: (m, c) => guard(() => execUpdateConcrete(m, c)) },
   { type: RC_COMMAND.placeConstructionJoint, schema: placeConstructionJointSchema, execute: (m, c) => guard(() => execPlaceJoint(m, c)) },
@@ -806,4 +809,12 @@ export const RC_COMMANDS: readonly PackCommandDef[] = [
   { type: RC_COMMAND.moveRebarBars, schema: moveRebarBarsSchema, execute: (m, c) => guard(() => execMoveRebarBars(m, c)) },
   { type: RC_COMMAND.addRebarBars, schema: addRebarBarsSchema, execute: (m, c) => guard(() => execAddRebarBars(m, c)) },
   { type: RC_COMMAND.invertRebarLayout, schema: invertRebarLayoutSchema, execute: (m, c) => guard(() => execInvertRebarLayout(m, c)) },
-];
+] as const satisfies readonly PackCommandDef[];
+
+// Use the same schemas for authored commands and runtime validation. Defaults
+// may be omitted by a caller and are filled only by the registered schema.
+export type RcCommand = z.input<(typeof RC_COMMANDS)[number]["schema"]>;
+type RcCommandByType = { [C in RcCommand as C["type"]]: C };
+declare module "@permitzip/bim-kernel/commands" {
+  interface PackCommandTypes extends RcCommandByType {}
+}
