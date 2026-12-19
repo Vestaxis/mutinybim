@@ -340,9 +340,14 @@ export function decodeBridgeGeotechStratum(el: BimElement | undefined): BridgeGe
   return r && r.kind === BRIDGE_KIND.geotechStratum && r.bridgeStratum ? (r as BridgeGeotechStratumRecord) : null;
 }
 
+/** Imported net area takes precedence over the nominal strand calculation.
+ * Neither the duct diameter nor the path's outer sweep is a steel diameter. */
+function tendonSteelAreaMm2(spec: BridgeTendonSpec): number {
+  return spec.steelAreaMm2 ?? Math.PI * (spec.nominalDiameterMm / 2) ** 2 * (spec.strandCount ?? 1);
+}
+
 export function computeTendonSteelMassKg(spec: BridgeTendonSpec): number {
-  const radiusMm = Math.max(1, spec.nominalDiameterMm / 2);
-  const areaMm2 = spec.steelAreaMm2 ?? Math.PI * radiusMm * radiusMm * Math.max(1, spec.strandCount ?? 1);
+  const areaMm2 = tendonSteelAreaMm2(spec);
   let totalLenMm = 0;
   for (const path of spec.paths) totalLenMm += sweptDiskPathLengthMm(path);
   return Math.round(totalLenMm * areaMm2 * STEEL_DENSITY_KG_PER_MM3 * 100) / 100;
@@ -624,6 +629,10 @@ export const BRIDGE_ELEMENT_KINDS: readonly ElementKindItem[] = [
     label: "Bridge alignment",
     viewCategory: "structure",
     nature: "physical",
+    ifcAlignment: (el) => {
+      const rec = decodeBridgeAlignment(el);
+      return rec ? { alignment: rec.alignmentSpec } : null;
+    },
     anchor: (el) => {
       const r = decodeBridgeAlignment(el);
       const first = r?.alignmentSpec.horizontal[0]?.startPoint;
@@ -646,6 +655,12 @@ export const BRIDGE_ELEMENT_KINDS: readonly ElementKindItem[] = [
     label: "Bridge deck segment",
     viewCategory: "structure",
     nature: "physical",
+    ifcAlignment: (el) => {
+      const deck = decodeBridgeDeckSegment(el)?.bridgeDeck;
+      // A composite profile describes only the slab. Keep its assembled mesh.
+      if (deck?.compositeSteel || !deck?.alignmentId || !deck.profileStations || deck.profileStations.length < 2) return null;
+      return { section: { alignmentId: deck.alignmentId, profileStations: deck.profileStations } };
+    },
     anchor: (el) => {
       const r = decodeBridgeDeckSegment(el);
       const b = r?.bridgeDeck.boundsMm;
@@ -711,6 +726,17 @@ export const BRIDGE_ELEMENT_KINDS: readonly ElementKindItem[] = [
     label: "Prestressing tendon",
     viewCategory: "structure",
     nature: "physical",
+    ifcAttributes: (el, entity) => {
+      const t = decodeBridgeTendon(el)?.bridgeTendon;
+      if (!t || entity !== "IfcTendon") return null;
+      return {
+        NominalDiameter: t.nominalDiameterMm,
+        SteelGrade: t.steelGrade,
+        CrossSectionArea: tendonSteelAreaMm2(t),
+        ...(t.jackingForceKn !== undefined ? { TensionForce: t.jackingForceKn * 1000 } : {}),
+        MinCurvatureRadius: t.minBendRadiusMm,
+      };
+    },
     anchor: (el) => {
       const r = decodeBridgeTendon(el);
       const p = r?.bridgeTendon.paths[0]?.pointsMm[0];
