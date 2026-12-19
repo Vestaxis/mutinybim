@@ -1,4 +1,4 @@
-import { pipeRow, runOuterSize, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { pipeRow, runOuterSize, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isOpeningAccessory, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { growAabb, measurePair, pointsInBand, sharedCentre, type Convex, type P3, type PairMeasure } from "../../geometry/convex";
 import { linkedFaceCrossing } from "../../geometry/linked-faces";
 import { intersectsSlabVoid, measureSlabPair } from "../../geometry/slab-overlap";
@@ -6,6 +6,7 @@ import type { BodyRecord } from "../../index-state";
 import { boreEntries, convexHull2, isHollowBody, partApproximation, levelElevation } from "../../shapes";
 import { clip, feet } from "../format";
 import type { RuleContext, RuleDef } from "../registry";
+import { bearsOnThisWall } from "./footprint";
 
 /**
  * Clashes between solids: ours against ours, ours against linked models.
@@ -29,6 +30,18 @@ import type { RuleContext, RuleDef } from "../registry";
  *   seated in such an opening (a unit's wall plenum, a sleeve) meets no wall.
  *   A crossing outside such an opening stays clash-hard; one that clips its
  *   rim says the opening is too small or off-centre.
+ *
+ * A part mounted on a face of its wall meets that wall by design: no soft
+ * clash with it, only a hard one when its body passes into the wall. So
+ * does a part placed free outside the footprint whose body bears on a
+ * wall's outside face (an eave bracket row, a pergola's ledger), as the
+ * placement rules read it (`bearsOnThisWall`). A
+ * window or door cuts the same void through the wall as an opening nothing
+ * fills, so an accessory seated in a window's or door's rough opening (a sill
+ * pan, the frame's anchors: the opening's own install) meets no wall either.
+ * Anything else there, a run or a part that only stands in the opening (a
+ * sleeve across a doorway), goes through the glass or the leaf: still a
+ * clash with the wall.
  */
 
 const MM_PER_IN = 25.4;
@@ -127,11 +140,17 @@ interface WallFootprint {
 type OpeningMatch = { readonly fit: OpenVoid } | { readonly missed: MissedOpening } | null;
 
 /** Test the same projected footprint for a part or a swept run. Only a cut
- * present throughout the shared lifetime can clear the clash. */
-function matchOpening(model: ModelState, el: BimElement, wall: Extract<BimElement, { kind: "wall" }>, base: number, len: number, body: WallFootprint, voids = hostVoidsOf(model.elements, wall.id)): OpeningMatch {
+ * present throughout the shared lifetime can clear the clash. A
+ * filled opening also needs the accessory mounted at that opening. */
+function matchOpening(model: ModelState, el: BimElement, wall: Extract<BimElement, { kind: "wall" }>, base: number, len: number, body: WallFootprint, voids = hostVoidsOf(model.elements, wall.id), accessoryStationMm?: number): OpeningMatch {
   let missed: MissedOpening | null = null;
   for (const v of voids) {
-    if (v.role !== "open" || v.profile.length < 3) continue;
+    if (v.profile.length < 3) continue;
+    if (v.role !== "open") {
+      if (accessoryStationMm === undefined) continue;
+      const { x0, x1 } = voidBox(v);
+      if (accessoryStationMm < x0 - OPENING_FIT_MM || accessoryStationMm > x1 + OPENING_FIT_MM) continue;
+    }
     const cut = model.elements[v.elementId];
     if (!cut || !phaseCoversOverlap(organizationOf(model), cut, el, wall)) continue;
     const up = body.z - voidBase(wall, base, len, v.profile);
@@ -163,23 +182,43 @@ function matchOpening(model: ModelState, el: BimElement, wall: Extract<BimElemen
   return missed ? { missed } : null;
 }
 
+/** A part mounted on a face of this wall (`equipment.place` with `onWall`). */
+function wallMountStation(el: BimElement, wall: BimElement): number | undefined {
+  return wall.kind === "wall" && el.kind === "part" && el.host?.kind === "wall_face" && el.host.elementId === wall.id
+    ? el.host.stationMm : undefined;
+}
+
 /**
  * A part's body inside a wall opening that nothing fills: a packaged unit's
  * wall plenum in a louver opening, a hollow sleeve in a core-drilled bore,
- * a wall cap's sleeve. Its solid clipped to both wall faces, projected
- * on the wall face, must fit one open profile
- * (give or take `OPENING_FIT_MM`); the opening runs through the whole wall,
- * so such a part never meets the wall's material. Half-plane tests are
- * conservative for concave profiles and never treat a window or door as an
- * unfilled hole. Otherwise, the open void its projection overlaps, if any,
- * and whether that opening is too small for it or off its centre.
+ * a wall cap's sleeve. For an accessory mounted on this wall, a window's
+ * or door's rough opening too: a sill pan and the frame's anchors are the
+ * opening's install, and the window or door cuts the same void. Its solid
+ * clipped to both wall faces, projected on the wall face, must fit one
+ * void's profile (give or take `OPENING_FIT_MM`); the void runs through the
+ * whole wall, so such a part never meets the wall's material. Half-plane
+ * tests are conservative for concave profiles. Any other part is never
+ * cleared by a window or door: it hits the glass or the leaf. Otherwise,
+ * the void its projection overlaps, if any, and whether that opening is too
+ * small for it or off its centre.
  */
 export function partInOpening(model: ModelState, pieces: readonly Convex[], wall: Extract<BimElement, { kind: "wall" }>, base: number, part: BimElement): OpeningMatch {
   const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y;
   const len = Math.hypot(dx, dy);
   if (!len) return null;
   const voids = hostVoidsOf(model.elements, wall.id);
-  if (!voids.some((v) => v.role === "open")) return null;
+  // Wall mounting alone does not authorize a penetration through glass
+  // or a door leaf. Only the opening's own accessories can share the cut.
+  if (voids.length === 0) return null;
+  let accessoryStationMm: number | undefined;
+  const station = wallMountStation(part, wall);
+  if (part.kind === "part" && station !== undefined) {
+    const type = model.elements[part.typeId];
+    if (type?.kind === "part_type" && isOpeningAccessory(type.definition) && hostState(model, part).status === "seated") {
+      accessoryStationMm = station;
+    }
+  }
+  if (accessoryStationMm === undefined && !voids.some((v) => v.role === "open")) return null;
   // Clip skewed pieces as well as ignoring flush flanges. A free end
   // outside the wall can extend beyond the jamb without touching it.
   const across = (p: P3) => ((p.x - wall.start.x) * -dy + (p.y - wall.start.y) * dx) / len;
@@ -201,7 +240,7 @@ export function partInOpening(model: ModelState, pieces: readonly Convex[], wall
       for (const p of hull) far = Math.max(far, x * (p.x - along) + y * (p.y - z));
       return far;
     },
-  }, voids);
+  }, voids, accessoryStationMm);
 }
 
 /** Only after SAT proves a clear gap: a run threading the bore does not need
@@ -315,6 +354,11 @@ export function pairsOf(ctx: RuleContext, el: BimElement): PairResult[] {
       ? partInOpening(ctx.model, body.pieces(), obstacle, other.box.min.z, el)
       : matchRun(ctx.model, el, obstacle, other.box.min.z);
     if (inOpening && "fit" in inOpening) continue;
+    // Mounted on a face of this wall: it meets the wall by design, so touching it or standing into it within the tolerance is no clash.
+    if (obstacle && wallMountStation(el, obstacle) !== undefined && !(measure.kind === "overlap" && measure.depthMm > ctx.config.tolerance_in * MM_PER_IN)) continue;
+    // Placed free outside the footprint and bearing on this wall's outside face (an eave bracket row, a pergola's ledger): the same,
+    // unless it stands in one of the wall's openings and misses it (that is the opening's clash).
+    if (isPart && !inOpening && bearsOnThisWall(ctx, el, other, measure)) continue;
     if (measure.kind === "gap") {
       if (shell && obstacle?.kind === "slab" && intersectsSlabVoid(body.pieces(), other.pieces(), obstacle, other.box)) continue;
       if (shell && threadsShell(ctx.model, obstacle, body.pieces())) continue;
@@ -589,7 +633,7 @@ export const coordinationRules: readonly RuleDef[] = [
   },
   {
     id: "clash-hard",
-    version: 1,
+    version: 2,
     pack: "coordination",
     pairsOnly: true,
     severity: "error",
@@ -643,7 +687,7 @@ export const coordinationRules: readonly RuleDef[] = [
   },
   {
     id: "clash-soft",
-    version: 1,
+    version: 3,
     pack: "coordination",
     pairsOnly: true,
     severity: "warning",

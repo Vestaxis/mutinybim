@@ -209,7 +209,7 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]);
   }, 120_000);
 
-  it("opening-effective-sill reads the five existing Showcase openings without duplicating either wall", async () => {
+  it("opening-effective-sill reads the six existing Showcase openings without duplicating either wall", async () => {
     const model = freshShowcase();
     const read = await runScriptThroughCoreTools(model, KIT_EXAMPLE_SOURCES["opening-effective-sill"]!, {
       repoRoot: REPO_ROOT, apply: false, acceptReports: true,
@@ -220,6 +220,7 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(read.preview).toMatchObject({ status: "reported", report: [
       { label: "W-SILL-A", value: { bottom: 900 } },
       { label: "W-SILL-B", value: { bottom: 1100 } },
+      { label: "W-SILL-C", value: { bottom: 1500, top: 2500 } },
       { label: "D-HOLE-A", value: { width: 930, from: 1035, to: 1965, top: 2100 } },
       { label: "D-HOLE-B", value: { width: 930, from: 3227.5, to: 4272.5, top: 2190 } },
       { label: "D-HOLE-C", value: { width: 930, from: 5515, to: 6645, top: 2100 } },
@@ -318,6 +319,28 @@ describe("examples: every showcase script runs through the core tools", () => {
       fence: { corners: 4, closed: true, lengthFt: 92 }, guard: { corners: 4, closed: true, lengthFt: 32 }, deckNetSf: 444,
     } }]);
     expect(ofKind(result.model, "architecture.railing")).toHaveLength(2);
+  }, 120_000);
+
+  it("curved-balcony-railing runs one guard along a 49-point curve and one rail round a 40-corner basin, each sent as plan geometry", async () => {
+    const result = await run("curved-balcony-railing");
+    expect(result.report).toMatchObject([{ label: "Curved railings", value: {
+      guard: { points: 49, closed: false, lengthFt: 31.41 }, rail: { points: 40, closed: true, lengthFt: 18.83 },
+    } }]);
+    const railings = ofKind(result.model, "architecture.railing");
+    expect(railings).toHaveLength(2);
+    // Neither path travels as text in a value (which holds at most 400 characters).
+    for (const r of railings) expect(field<Record<string, unknown>>(r, "values")?.["architecture.railing_path"]).toBeUndefined();
+  }, 120_000);
+
+  it("column-cap-torus sweeps a 96-corner torus and a 128-corner astragal round a pier, each section sent whole as one long value", async () => {
+    const result = await run("column-cap-torus");
+    expect(result.report).toMatchObject([{ label: "Pier mouldings", value: {
+      torus: { corners: 96, sectionIn: [6, 6], lengthFt: 5.33 }, astragal: { corners: 128, sectionIn: [3, 3], lengthFt: 5.33 },
+    } }]);
+    const sweeps = ofKind(result.model, "architecture.sweep");
+    expect(sweeps.map((s) => field<unknown[]>(s, "sectionOutline")?.length).sort()).toEqual([128, 96]);
+    // Neither section is kept as text: as text each is longer than the 400 characters an undeclared value holds.
+    for (const s of sweeps) expect(field<Record<string, unknown>>(s, "values")?.["architecture.sweep_section"]).toBeUndefined();
   }, 120_000);
 
   it("indirect-waste-review distinguishes listed, missing and supplied outlet diameters", async () => {
@@ -896,6 +919,31 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(of(ducts.tooBig)).toEqual(["clash-hard"]);
     expect(found.find((f) => f.rule === "clash-hard")?.message).toMatch(/opening OA-2 is too small for it/);
     expect(label).toBe("Ducts through wall openings: 2 penetration(s), 1 hard clash(es)");
+  }, 120_000);
+
+  it("window-trim-on-wall-face: wall-face trim is in the building and clear of its wall; a kit too wide for its window still clashes", async () => {
+    const { report, label } = await run("window-trim-on-wall-face");
+    const parts = report?.find((r) => r.label === "Parts")?.value as { surround: string; kit: string; tooWide: string; bench: string };
+    const found = report?.find((r) => r.label === "Findings")?.value as { rule: string; elements: string[]; message: string }[];
+    const of = (id: string) => found.filter((f) => f.elements.includes(id)).map((f) => f.rule);
+    expect(of(parts.surround)).toEqual([]);
+    expect(of(parts.kit)).toEqual([]);
+    expect(of(parts.tooWide)).toEqual(["clash-hard"]);
+    expect(found.find((f) => f.rule === "clash-hard")?.message).toMatch(/^IK-2 passes .* into wall .*: window W-2 is too small for it/);
+    expect(of(parts.bench)).toEqual(["outside-building"]);
+    expect(label).toBe("Window trim on a facade's outside face: 2 finding(s)");
+  }, 120_000);
+
+  it("facade-bracket-placement: a free bracket row bearing on a turned facade's outside face is in the building; 300 mm off, it is not", async () => {
+    const { report, label } = await run("facade-bracket-placement");
+    const parts = report?.find((r) => r.label === "Parts")?.value as { onFace: string; offWall: string; bench: string };
+    const found = report?.find((r) => r.label === "Findings")?.value as { rule: string; elements: string[]; message: string }[];
+    const of = (id: string) => found.filter((f) => f.elements.includes(id)).map((f) => f.rule);
+    expect(of(parts.onFace)).toEqual([]);
+    expect(of(parts.offWall)).toEqual(["outside-building"]);
+    expect(found.find((f) => f.elements.includes(parts.offWall))?.message).toMatch(/^EB-2 is outside the modeled footprint/);
+    expect(of(parts.bench)).toEqual(["outside-building"]);
+    expect(label).toBe("Eave bracket row on a facade's outside face: 2 finding(s)");
   }, 120_000);
 
   it("pipe-iso-in-context fits its 3D view to the branch and leaves the other pipes out (#1279)", async () => {
