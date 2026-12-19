@@ -28,8 +28,10 @@ function emitPoint(
   yMm: number,
   zMm: number,
   message: string,
+  subject?: string,
 ): void {
   ctx.emit({
+    ...(subject ? { subject } : {}),
     rule,
     severity,
     elementIds: [el.id],
@@ -341,6 +343,8 @@ const oleStaggerHeightRule: RuleDef = {
         `Cannot verify contact height and stagger for OLE span "${w.name}". Check the wire geometry, positioning alignment and stated offsets.`);
       return;
     }
+    // The lint engine deduplicates by rule, element and subject. Reviewing
+    // one limit must never hide or acknowledge a violation of the other.
     if (Math.abs(w.staggerMm) > maxStagger) {
       emitPoint(
         ctx,
@@ -351,6 +355,7 @@ const oleStaggerHeightRule: RuleDef = {
         p0.y,
         p0.z,
         `OLE span "${w.name}" stagger ±${lengthText(w.staggerMm, units)} exceeds pantograph dewirement limit ±${lengthText(maxStagger, units, { round: "down" })}.`,
+        "stagger",
       );
     }
     if (w.contactHeightMm < minH || w.contactHeightMm > maxH) {
@@ -363,6 +368,7 @@ const oleStaggerHeightRule: RuleDef = {
         p0.y,
         p0.z,
         `OLE span "${w.name}" contact wire height ${lengthText(w.contactHeightMm, units)} is outside [${lengthText(minH, units, { round: "up" })}, ${lengthText(maxH, units, { round: "down" })}].`,
+        "contact_height",
       );
     }
   },

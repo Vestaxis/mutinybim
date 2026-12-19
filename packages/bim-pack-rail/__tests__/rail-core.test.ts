@@ -592,6 +592,21 @@ describe("Rail geometry, quantities and placement", () => {
     return landed.model;
   }
 
+  it.each([3500, 7000])("keeps stagger and contact height independently actionable at %i mm", contactHeightMm => {
+    withPackSet(packs, () => {
+      let m = exec(line(), { ...wireCommand, contactHeightMm, staggerMm: 600 });
+      for (let cycle = 0; cycle <= 2; cycle++) {
+        if (cycle) m = importWires(file(m));
+        const findings = wireFindings(m);
+        expect(new Set(findings.map(f => f.id)).size).toBe(2);
+        expect(findings).toEqual(expect.arrayContaining([
+          expect.objectContaining({ severity: "error", message: expect.stringContaining("stagger") }),
+          expect.objectContaining({ severity: "error", message: expect.stringContaining("contact wire height") }),
+        ]));
+      }
+    });
+  });
+
   it.each([[5080, 0, 0], [4200, 0, 1], [5080, 420, 1], [4750, 0, 1], [5750, 0, 1], [5080, 270, 1]])(
     "preserves OLE checks through two IFC cycles at height %i and stagger %i", (contactHeightMm, staggerMm, count) => {
       withPackSet(packs, () => {
