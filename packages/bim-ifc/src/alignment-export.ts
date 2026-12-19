@@ -1,9 +1,8 @@
-import type { Alignment3dSpec, BimElement, CantAlignmentSegment, HorizontalAlignmentSegment, Vec2, VerticalAlignmentSegment } from "@permitzip/bim-kernel";
-import { measureOf } from "./units";
-import { $, bool, en, list, real, str, typed, type StepGraph, type StepRef, type StepValue } from "./step";
+import type { Alignment3dSpec, AlignmentProfileStation, ElementKindItem, CantAlignmentSegment, HorizontalAlignmentSegment, Vec2, VerticalAlignmentSegment } from "@permitzip/bim-kernel";
+import { $, bool, en, list, real, str, typed, type StepGraph, type StepRef } from "./step";
 
 /**
- * Parametric IFC 4.3 alignment, linear placement, sectioned-solid, and tendon
+ * Parametric IFC 4.3 alignment, linear placement and sectioned-solid
  * attribute writer.
  *
  * Isolated in its own module so upstream `export.ts` only requires minimal
@@ -12,7 +11,6 @@ import { $, bool, en, list, real, str, typed, type StepGraph, type StepRef, type
  *   - `IfcCompositeCurve` / `IfcGradientCurve` / `IfcSegmentedReferenceCurve`
  *   - `IfcLinearPlacement` / `IfcAxis2PlacementLinear` / `IfcPointByDistanceExpression`
  *   - `IfcSectionedSolidHorizontal` (multi-station outer + void profiles)
- *   - `IfcTendon` own prestress attributes (`SteelGrade`, `NominalDiameter`, `CrossSectionArea`, `TensionForce`, `MinCurvatureRadius`)
  */
 
 export interface ExportedAlignmentInfo {
@@ -25,20 +23,8 @@ export interface ExportedAlignmentInfo {
   readonly spec: Alignment3dSpec;
 }
 
-export interface AlignmentProfileStation {
-  readonly distanceAlongMm: number;
-  readonly lateralOffsetMm?: number;
-  readonly verticalOffsetMm?: number;
-  readonly outer: readonly Vec2[];
-  readonly holes?: readonly (readonly Vec2[])[];
-}
-
-export interface LinearPlacementSpec {
-  readonly alignmentId: string;
-  readonly distanceAlongMm: number;
-  readonly offsetLateralMm?: number;
-  readonly offsetVerticalMm?: number;
-}
+export type AlignmentProjection = NonNullable<ReturnType<NonNullable<ElementKindItem["ifcAlignment"]>>>;
+type LinearPlacementSpec = NonNullable<AlignmentProjection["placement"]>;
 
 export interface AlignmentExportContext {
   readonly g: StepGraph;
@@ -149,17 +135,6 @@ function writeVerticalSegmentCurve(g: StepGraph, seg: VerticalAlignmentSegment, 
     typed("IFCPARAMETERVALUE", real(L)),
     poly,
   ]);
-}
-
-/**
- * Extracts an `Alignment3dSpec` from any pack element that stores one (e.g. `bridge.alignment`).
- */
-export function extractAlignmentSpec(el: BimElement): Alignment3dSpec | null {
-  const raw: unknown = Reflect.get(el, "alignmentSpec");
-  if (typeof raw !== "object" || raw === null) return null;
-  const horiz: unknown = Reflect.get(raw, "horizontal");
-  if (!Array.isArray(horiz) || horiz.length === 0) return null;
-  return raw as Alignment3dSpec;
 }
 
 /**
@@ -321,18 +296,6 @@ function closedPolyline2d(g: StepGraph, pts: readonly Vec2[]): StepRef {
   return g.add("IFCPOLYLINE", [list(refs)]);
 }
 
-/** Only use stations that describe the entire member. A track's bed profile omits both rails. */
-export function extractSectionedSolidSpec(
-  el: BimElement,
-): { readonly alignmentId: string; readonly profileStations: readonly AlignmentProfileStation[] } | null {
-  const obj: unknown = Reflect.get(el, "bridgeDeck");
-  if (typeof obj !== "object" || obj === null) return null;
-  const alignmentId: unknown = Reflect.get(obj, "alignmentId");
-  const stations: unknown = Reflect.get(obj, "profileStations");
-  if (typeof alignmentId !== "string" || !alignmentId || !Array.isArray(stations) || stations.length < 2) return null;
-  return { alignmentId, profileStations: stations as readonly AlignmentProfileStation[] };
-}
-
 /**
  * Writes an IFC 4.3 `IfcSectionedSolidHorizontal` body representation along an exported alignment directrix.
  */
@@ -377,35 +340,6 @@ export function writeSectionedSolidHorizontalBody(
 }
 
 /**
- * Extracts linear placement coordinates (`alignmentId`, `distanceAlongMm`, optional lateral/vertical offsets)
- * from any element that stores `linearPlacement` (e.g., OLE masts, signals, balises, referents, bearings).
- */
-export function extractLinearPlacement(el: BimElement): LinearPlacementSpec | null {
-  const direct: unknown = Reflect.get(el, "linearPlacement");
-  const candidate =
-    typeof direct === "object" && direct !== null
-      ? direct
-      : (["railOle", "railSignal", "bridgeBearing", "bridgeAccessory"]
-          .map((k) => {
-            const sub: unknown = Reflect.get(el, k);
-            return typeof sub === "object" && sub !== null ? Reflect.get(sub, "linearPlacement") : undefined;
-          })
-          .find((v) => typeof v === "object" && v !== null) ?? null);
-  if (typeof candidate !== "object" || candidate === null) return null;
-  const alignmentId: unknown = Reflect.get(candidate, "alignmentId");
-  const distanceAlongMm: unknown = Reflect.get(candidate, "distanceAlongMm");
-  if (typeof alignmentId !== "string" || typeof distanceAlongMm !== "number" || !Number.isFinite(distanceAlongMm)) return null;
-  const lat: unknown = Reflect.get(candidate, "offsetLateralMm");
-  const vert: unknown = Reflect.get(candidate, "offsetVerticalMm");
-  return {
-    alignmentId,
-    distanceAlongMm,
-    ...(typeof lat === "number" && Number.isFinite(lat) ? { offsetLateralMm: lat } : {}),
-    ...(typeof vert === "number" && Number.isFinite(vert) ? { offsetVerticalMm: vert } : {}),
-  };
-}
-
-/**
  * Emits `IfcLinearPlacement(PlacementRelTo, RelativePlacement, CartesianPosition)` referencing
  * an exported alignment directrix curve.
  */
@@ -425,35 +359,4 @@ export function writeLinearPlacement(
   ]);
   const axis = g.add("IFCAXIS2PLACEMENTLINEAR", [pde, $, $]);
   return g.add("IFCLINEARPLACEMENT", [placementRelTo ?? $, axis, cartesian]);
-}
-
-/**
- * Extracts `IfcTendon` own attributes (`SteelGrade`, `NominalDiameter`, `CrossSectionArea`,
- * `TensionForce`, `MinCurvatureRadius`) from a tendon record.
- */
-export function extractTendonOwnAttributes(el: BimElement): Record<string, number | StepValue> {
-  const extra: Record<string, number | StepValue> = {};
-  const spec: unknown = Reflect.get(el, "bridgeTendon");
-  if (typeof spec !== "object" || spec === null) return extra;
-  const dia: unknown = Reflect.get(spec, "nominalDiameterMm");
-  const strands: unknown = Reflect.get(spec, "strandCount");
-  const grade: unknown = Reflect.get(spec, "steelGrade");
-  const forceKn: unknown = Reflect.get(spec, "jackingForceKn");
-  const minR: unknown = Reflect.get(spec, "minBendRadiusMm");
-
-  if (typeof grade === "string" && grade.trim()) extra.SteelGrade = str(grade.trim());
-  if (typeof dia === "number" && Number.isFinite(dia) && dia > 0) {
-    extra.NominalDiameter = dia;
-    const area: unknown = Reflect.get(spec, "steelAreaMm2");
-    if (typeof area === "number" && area > 0) extra.CrossSectionArea = measureOf(area, "mm2").value;
-    else if (typeof strands === "number" && strands > 0) extra.CrossSectionArea = measureOf((Math.PI * dia * dia * strands) / 4, "mm2").value;
-  }
-  if (typeof forceKn === "number" && Number.isFinite(forceKn) && forceKn > 0) {
-    // IFC Force measure in Newtons (kN -> N).
-    extra.TensionForce = Math.round(forceKn * 1000);
-  }
-  if (typeof minR === "number" && Number.isFinite(minR) && minR > 0) {
-    extra.MinCurvatureRadius = minR;
-  }
-  return extra;
 }

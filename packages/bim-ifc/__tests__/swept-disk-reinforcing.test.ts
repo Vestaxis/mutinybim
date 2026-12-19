@@ -125,6 +125,16 @@ const TEST_REBAR_PACK = definePack({ id: "zzrb", name: "ZZ swept disk IFC test",
       label: "Test bar set",
       classId: "zzrb.bar_set",
       anchor: () => ({ x: 700, y: 262.5 }),
+      ifcAttributes(el, entity) {
+        if (entity !== "IfcReinforcingBar" || !("values" in el)) return null;
+        const values = el.values as Readonly<Record<string, string | number>>;
+        return {
+          NominalDiameter: values["zzrb.diameter_mm"],
+          BarLength: values["zzrb.cut_length_mm"],
+          SteelGrade: values["zzrb.steel_grade"],
+          BarSurface: values["zzrb.bar_surface"],
+        };
+      },
       solid: () => ({
         form: "swept_disk",
         paths: TEST_PATHS,
@@ -176,10 +186,10 @@ describe("IFC 4.3 IfcSweptDiskSolid(Polygonal) and reinforcing round-trip", () =
       classId: "zzrb.bar_set",
       values: {
         mark: "BM01",
-        "rc.diameter_mm": 16,
-        "rc.cut_length_mm": 1886,
-        "rc.steel_grade": "B500B",
-        "rc.bar_surface": "TEXTURED",
+        "zzrb.diameter_mm": 16,
+        "zzrb.cut_length_mm": 1886,
+        "zzrb.steel_grade": "B500B",
+        "zzrb.bar_surface": "TEXTURED",
       },
     } as unknown as BimElement;
     const model: ModelState = {
@@ -229,6 +239,23 @@ describe("IFC 4.3 IfcSweptDiskSolid(Polygonal) and reinforcing round-trip", () =
     expect(bar!.properties.IfcReinforcingBar?.BarLength).toBeCloseTo(1886, 2);
     expect(bar!.properties.IfcReinforcingBar?.SteelGrade).toBe("B500B");
     expect(bar!.properties.IfcReinforcingBar?.BarSurface).toBe("TEXTURED");
+  });
+
+  it("omits a length withheld by the kind and rejects unsupported surface names", () => {
+    const id = "ifc-sd-model";
+    bindModelPacks(id, PackSet.create([TEST_REBAR_PACK]));
+    const base = twoLevels(id).head;
+    const bar = {
+      id: "mixed", kind: "zzrb.bar_set", version: 1, levelId: "L1", classId: "zzrb.bar_set",
+      values: { "zzrb.diameter_mm": 16, "zzrb.bar_surface": "UNLISTED", bar_length_mm: 1234 },
+    } as unknown as BimElement;
+    const model = { ...base, elements: { ...base.elements, mixed: bar } };
+    const file = withModelPacks(id, () => exportIfc({ model, project: { id, name: "Mixed lengths" }, timeStamp: "2026-12-10T00:00:00Z" }));
+    const source = readIfcSource(file.text, { sourceId: id, label: "Mixed lengths", disciplines: ["structure"] });
+    const attrs = source.products.find(p => p.entity === "IfcReinforcingBar")?.properties.IfcReinforcingBar;
+    expect(attrs?.NominalDiameter).toBe(16);
+    expect(attrs?.BarLength).toBeUndefined();
+    expect(attrs?.BarSurface).toBeUndefined();
   });
 
   it("reads inline metre-scaled IfcSweptDiskSolidPolygonal with corner fillets and collinear points", () => {
