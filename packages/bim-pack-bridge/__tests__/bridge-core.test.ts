@@ -456,6 +456,19 @@ END-ISO-10303-21;`);
         meta: { assetId: "BRG-01-PT-001", uniclassCode: "Pr_20_85_64", requireAssetData: true },
       });
 
+      const restored = JSON.parse(JSON.stringify(model)) as ModelState;
+      const alignment = restored.elements["al-main"]!;
+      const axis = BRIDGE_ELEMENT_KINDS.find(row => row.kind === String(alignment.kind))!;
+      const plan = axis.planGraphics!(alignment, { elements: restored.elements, levelId: "lv-deck", scale: 50, detail: "fine", lookingUp: false, drawing: "view", connectedTo: () => null });
+      expect(plan).toMatchObject([{ form: "polyline", closed: false, points: expect.arrayContaining([{ x: 0, y: 0 }]) }]);
+      const el = restored.elements["deck-span-1"]!;
+      const deck = decodeBridgeDeckSegment(el)!.bridgeDeck;
+      const row = BRIDGE_ELEMENT_KINDS.find(r => r.kind === String(el.kind))!;
+      const uncached = Object.assign({}, el, { bridgeDeck: { ...deck, mesh: undefined } });
+      const ctx = { elements: restored.elements, floorMm: 0, whole: true };
+      expect(row.solid!(uncached, ctx)).toEqual(row.solid!(el, ctx));
+      expect(row.solid!(uncached, { ...ctx, elements: {} })).toBeNull();
+
       // Zero lint findings on valid curved viaduct span!
       const cleanFindings = runPackLint(model, packSet);
       expect(cleanFindings).toHaveLength(0);
@@ -655,6 +668,11 @@ END-ISO-10303-21;`);
       expect(comp?.bridgeDeck.compositeSteel?.steelGrade).toBe("S355ML");
       expect(comp?.bridgeDeck.compositeSteel?.doubleCompositeBottomSlabMm).toBe(300);
       expect(comp?.bridgeDeck.compositeSteel?.steelMassKg).toBeGreaterThan(20_000);
+
+      const el = model.elements["comp-span-1"]!;
+      const row = BRIDGE_ELEMENT_KINDS.find(r => r.kind === String(el.kind))!;
+      const slabOnly = Object.assign({}, el, { bridgeDeck: { ...comp!.bridgeDeck, mesh: undefined } });
+      expect(row.solid!(slabOnly, { elements: model.elements, floorMm: 0, whole: true })).toBeNull();
 
       const findings = runPackLint(model, packSet);
       expect(findings.some((f) => f.rule === BRIDGE_LINT.precamberSoffit)).toBe(true);
