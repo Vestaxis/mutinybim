@@ -661,6 +661,7 @@ export const BRIDGE_ELEMENT_KINDS: readonly ElementKindItem[] = [
       if (deck?.compositeSteel || !deck?.alignmentId || !deck.profileStations || deck.profileStations.length < 2) return null;
       return { section: { alignmentId: deck.alignmentId, profileStations: deck.profileStations } };
     },
+    tagText: (el) => decodeBridgeDeckSegment(el)?.bridgeDeck.name ?? null,
     anchor: (el) => {
       const r = decodeBridgeDeckSegment(el);
       const b = r?.bridgeDeck.boundsMm;
@@ -676,6 +677,7 @@ export const BRIDGE_ELEMENT_KINDS: readonly ElementKindItem[] = [
     label: "Bridge substructure",
     viewCategory: "structure",
     nature: "physical",
+    tagText: (el) => decodeBridgeSubstructure(el)?.bridgeSubstructure.name ?? null,
     anchor: (el) => {
       const r = decodeBridgeSubstructure(el);
       const pts = r?.bridgeSubstructure.baseOutlineMm;
