@@ -1627,20 +1627,28 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       // A record's own name (a grading surface's "Existing Grade") after its mark and label.
       const name = mark ?? stringField(el, "label") ?? stringField(el, "name") ?? stringField(el, "typeName") ?? stringField(el, "sectionName");
       const extra: Record<string, number | StepValue> = {};
-      if (cls.entity === "IfcReinforcingBar" && el.kind !== "load_point" && "values" in el && el.values) {
-        const vals = el.values as Readonly<Record<string, unknown>>;
-        const dia = typeof vals.nominal_diameter_mm === "number" ? vals.nominal_diameter_mm : typeof vals["rc.diameter_mm"] === "number" ? vals["rc.diameter_mm"] : undefined;
-        const barLen = typeof vals.bar_length_mm === "number" ? vals.bar_length_mm : typeof vals["rc.cut_length_mm"] === "number" ? vals["rc.cut_length_mm"] : undefined;
-        const grade = typeof vals.steel_grade === "string" ? vals.steel_grade : typeof vals["rc.steel_grade"] === "string" ? vals["rc.steel_grade"] : undefined;
-        const surface = typeof vals.bar_surface === "string" ? vals.bar_surface : typeof vals["rc.bar_surface"] === "string" ? vals["rc.bar_surface"] : undefined;
-        if (dia !== undefined && dia > 0) {
+      if (cls.entity === "IfcReinforcingBar") {
+        // A kind may deliberately withhold a value, e.g. lengths vary within one set.
+        // Never fill it back in from a stored average or a different add-on's fields.
+        const values = el.kind !== "load_point" && "values" in el ? el.values : undefined;
+        const attrs = row?.ifcAttributes ? row.ifcAttributes(el, cls.entity) : {
+          NominalDiameter: values?.nominal_diameter_mm,
+          BarLength: values?.bar_length_mm,
+          SteelGrade: values?.steel_grade,
+          BarSurface: values?.bar_surface,
+        };
+        const dia = attrs?.NominalDiameter;
+        const barLen = attrs?.BarLength;
+        const grade = attrs?.SteelGrade;
+        const surface = attrs?.BarSurface;
+        if (typeof dia === "number" && Number.isFinite(dia) && dia > 0) {
           extra.NominalDiameter = dia;
           // IfcAreaMeasure uses the project's area unit, independent of its length unit.
           extra.CrossSectionArea = measureOf((Math.PI * dia * dia) / 4, "mm2").value;
         }
-        if (barLen !== undefined && barLen > 0) extra.BarLength = barLen;
-        if (grade) extra.SteelGrade = str(grade);
-        if (surface && (surface === "PLAIN" || surface === "TEXTURED")) extra.BarSurface = en(surface);
+        if (typeof barLen === "number" && Number.isFinite(barLen) && barLen > 0) extra.BarLength = barLen;
+        if (typeof grade === "string" && grade.trim()) extra.SteelGrade = str255(grade.trim());
+        if (surface === "PLAIN" || surface === "TEXTURED") extra.BarSurface = en(surface);
       }
       product = writeElement(el, cls, name, mark, placement, body, extra);
     }
