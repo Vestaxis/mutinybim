@@ -481,6 +481,23 @@ describe("Phase 4: RC commands, 6 lint rules, greenline edits, fuzzing & BBS", (
     expect(findings({ bendRadiusMm: 32, dims: { B: 100 }, dimsEnd: { B: 100 } })).toEqual([]);
   });
 
+  it("guards every cut when editing a region or another penetration", () => {
+    const m = buildCleanHeadwallModel("rc-p4-model");
+    const place = { type: RC_COMMAND.placePenetration, id: "duct", levelId: "L1", hostId: "hw-1", regionId: "back_wall", name: "Duct",
+      shape: "rectangle", throughAxis: "x", centerUMm: 1400, centerZMm: 1900, widthMm: 500, heightMm: 300 };
+    expect(applyFail(m, place)).toMatch(/touch or intersect/);
+    expect(applyFail(m, { ...place, shape: "circle", diameterMm: 400 })).toMatch(/touch or intersect/);
+    expect(applyFail(m, { ...place, throughAxis: "y", centerUMm: 225, widthMm: 200 })).toMatch(/touch or intersect/);
+    const valid = applyOk(m, { ...place, centerZMm: 1901 });
+    expect(applyFail(valid, { ...place, id: "duct2", centerZMm: 2000 })).toMatch(/touch or intersect/);
+    expect(applyFail(valid, { type: RC_COMMAND.updatePenetration, id: "hw-spigot", diameterMm: 810 })).toMatch(/touch or intersect/);
+    const edit = { type: RC_COMMAND.updateConcreteStructure, id: "hw-1" };
+    const regions = baseHeadwallRegions();
+    expect(applyFail(valid, { ...edit, regions: regions.filter(r => r.id !== "back_wall") })).toMatch(/does not exist/);
+    expect(applyFail(valid, { ...edit, regions: [...regions, regions[0]!] })).toMatch(/unique/);
+    expect(applyFail(valid, { ...edit, regions: regions.map(r => r.id === "back_wall" ? { ...r, topZMm: 2000 } : r) })).toMatch(/exceeds/);
+  });
+
   it("refuses invalid commands cleanly with zero state mutation", () => {
     const m = buildCleanHeadwallModel("rc-p4-model");
     const snap = canonicalJson(m);
