@@ -80,6 +80,37 @@ DATA;
     });
   });
 
+  it.each(["#10,#11", "#11,#10"])("measures a translated inclined pile along its axis, in order %s", order => {
+    withPackSet(packSet, () => {
+      for (const [x, y] of [[3, 4], [-3, 4], [-3, -4], [3, -4]] as const) {
+        let text = `${bridgeHeader}
+#10=IFCCARTESIANPOINT((400000.,-300000.,0.));
+#11=IFCCARTESIANPOINT((${400000 + x}.,${-300000 + y}.,-12.));
+#12=IFCPOLYLINE((${order}));
+#13=IFCSWEPTDISKSOLID(#12,0.2,$,$,$);
+#23=IFCSHAPEREPRESENTATION(#2,'Body','AdvancedSweptSolid',(#13));
+#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));
+#25=IFCPILE('0000000000000000000025',$,'Pile',$,$,#8,#24,$,.BORED.,$);
+#26=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000026',$,$,$,(#25),#7);
+ENDSEC;
+END-ISO-10303-21;`;
+        for (let cycle = 0; cycle <= 2; cycle++) {
+          const result = importIfc(text, { model: makeBaseModel(), sourceId: "p", label: "pile",
+            referenceId: "r", sourceKey: "p", disciplines: ["structure", "civil"] });
+          const { model } = withUpgradePolicy(() => true, () => landImport(makeBaseModel(), result.records));
+          expect(buildBridgeSummary(model.elements)).toMatchObject({
+            pileCount: 1, totalPileLengthM: 13, pileConcreteM3: 1.634,
+          });
+          expect(Object.values(model.elements)).toContainEqual(expect.objectContaining({
+            bridgePile: expect.objectContaining({ toeOffsetMm: { x: x * 1000, y: y * 1000 } }),
+          }));
+          if (cycle < 2) text = exportIfc({ model, project: { id: "p", name: "pile" },
+            facility: { kind: "bridge" }, timeStamp: "2026-12-11T09:00:00Z" }).text;
+        }
+      }
+    });
+  });
+
   it("schedules only a single solid cylindrical pile, regardless of axis or body order", () => {
     withPackSet(packSet, () => {
       const plan = (items: string, bearing = false) => importIfc(`${bridgeHeader}
