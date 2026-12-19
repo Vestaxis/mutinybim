@@ -24,6 +24,8 @@ import {
   RC_LINT,
   RC_PACK,
   RC_PARAM,
+  rc,
+  type RcScriptContext,
   type ConcreteRegion,
 } from "../src";
 
@@ -592,6 +594,43 @@ describe("Reinforcement edit and geometry invariants", () => {
     bindModelPacks("rc-p4-model", PACK_SET);
     return twoLevels("rc-p4-model").head as ModelState;
   }
+
+  it("runs the typed script helper through the registered commands and preserves the lap input", () => {
+    let model = empty();
+    const calc = jest.fn();
+    const ctx: RcScriptContext = {
+      model: { levels: () => [{ id: "L1", name: "Level 1" }] },
+      edit: (command) => { model = applyOk(model, command); },
+      read: () => buildBbsSchedule(model.elements),
+      calc,
+    };
+    const common = {
+      diameter: 16, cover: 55, count: 1, spacing: 150, layer: "TRIMMER",
+      frame: { origin: pt(0), uAxis: pt(1), vAxis: pt(0, 0, 1) },
+    } as const;
+    const id = rc.rebarSet(ctx, {
+      ...common, barMark: "S1", shapeCode: "00", dims: { A: 1000 },
+    });
+    rc.extendRebarSet(ctx, id, { count: 2, startOffset: 100, dimsEnd: { A: 2000 } });
+    rc.moveRebarBars(ctx, id, [{ index: 1, delta: pt(5), layerOverride: "CORNER" }]);
+    rc.addRebarBars(ctx, id, { bars: [{ id: "third", offset: pt(0, 300), dimsOverride: { A: 1500 } }] });
+    rc.invertRebarLayout(ctx, id, { originShift: pt(0, 0, 50) });
+    expect(rc.bbsSchedule(ctx)).toMatchObject({
+      totalBarCount: 3, totalLengthM: 4.5,
+      rows: [{ inverted: true, cuts: [
+        { layer: "TRIMMER", lengthMm: 1000 }, { layer: "CORNER", lengthMm: 2000 },
+        { layer: "TRIMMER", lengthMm: 1500 },
+      ] }],
+    });
+    rc.rebarSet(ctx, {
+      ...common, barMark: "S2", shapeCode: "99", dims: {}, customLocalPoints: [pt(0), pt(600, 800)],
+    });
+    expect(rc.bbsSchedule(ctx)).toMatchObject({ totalLengthM: 5.5 });
+    rc.lapLengthCheck(ctx, { diameter: 16, providedLap: 639.9999 });
+    expect(calc).toHaveBeenCalledWith({
+      calc: RC_CALC.lapLengthCheck, inputs: { diameterMm: 16, providedLapMm: 639.9999 },
+    });
+  });
 
   it("replaces a common cut with actual stepped cuts without inventing a 1500 mm bar", () => {
     const uniform = applyOk(empty(), { ...bar, count: 2 });

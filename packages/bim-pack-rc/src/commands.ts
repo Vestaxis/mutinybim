@@ -796,7 +796,7 @@ function execInvertRebarLayout(model: ModelState, command: PackCommand): Execute
   });
 }
 
-export const RC_COMMANDS: readonly PackCommandDef[] = [
+export const RC_COMMANDS = [
   { type: RC_COMMAND.createConcreteStructure, schema: createConcreteStructureSchema, execute: (m, c) => guard(() => execCreateConcrete(m, c)) },
   { type: RC_COMMAND.updateConcreteStructure, schema: updateConcreteStructureSchema, execute: (m, c) => guard(() => execUpdateConcrete(m, c)) },
   { type: RC_COMMAND.placeConstructionJoint, schema: placeConstructionJointSchema, execute: (m, c) => guard(() => execPlaceJoint(m, c)) },
@@ -809,4 +809,12 @@ export const RC_COMMANDS: readonly PackCommandDef[] = [
   { type: RC_COMMAND.moveRebarBars, schema: moveRebarBarsSchema, execute: (m, c) => guard(() => execMoveRebarBars(m, c)) },
   { type: RC_COMMAND.addRebarBars, schema: addRebarBarsSchema, execute: (m, c) => guard(() => execAddRebarBars(m, c)) },
   { type: RC_COMMAND.invertRebarLayout, schema: invertRebarLayoutSchema, execute: (m, c) => guard(() => execInvertRebarLayout(m, c)) },
-];
+] as const satisfies readonly PackCommandDef[];
+
+// Use the same schemas for authored commands and runtime validation. Defaults
+// may be omitted by a caller and are filled only by the registered schema.
+export type RcCommand = z.input<(typeof RC_COMMANDS)[number]["schema"]>;
+type RcCommandByType = { [C in RcCommand as C["type"]]: C };
+declare module "@permitzip/bim-kernel/commands" {
+  interface PackCommandTypes extends RcCommandByType {}
+}
