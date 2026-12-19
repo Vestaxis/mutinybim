@@ -484,6 +484,19 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   };
   const world = (placement: StepToken | undefined): Frame => compose(host, geo.placement(placement));
 
+  // Positioning is independent of containment and STEP order. A conflicting
+  // or dangling reference cannot establish a unique track-relative frame.
+  const positioning = new Map<number, string | null>();
+  for (const rel of all("IFCRELPOSITIONS")) {
+    const link = rel.args[4], products = rel.args[5];
+    const axis = link?.kind === "ref" ? file.entities.get(link.id) : undefined;
+    const id = axis?.type === "IFCALIGNMENT" && products?.kind === "list" ? globalIdOf(axis) : null;
+    for (const child of refs(products)) {
+      const prior = positioning.get(child);
+      positioning.set(child, prior === undefined || prior === id ? id : null);
+    }
+  }
+
   // Storeys (plus IFC 4.3 facility/bridge parts), and what each spatial element sits in.
   const parent = new Map<number, number>();
   // A tolerant parent is useful for placing records. An explanation of membership
@@ -1700,6 +1713,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
         unread: shape.unread ?? (shape.topCut ? TOP_CUTS : shape.footCut ? FOOT_CUTS : shape.holed ? OUTLINE_WITH_HOLES : null),
       },
       ...(semanticAlignment ? { alignment: semanticAlignment } : {}),
+      ...(positioning.get(e.id) ? { positioningAlignmentId: positioning.get(e.id)! } : {}),
       placement: !unresolved ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points, shape.sweptDisks, shape.meshes) } : null,
       ...(lineFace ? { lineFace } : {}),
       ...(entity === "IfcColumn" && typeof topStorey === "string" && topStorey ? { topStoreyId: topStorey } : {}),

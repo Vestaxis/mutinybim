@@ -1717,6 +1717,11 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         }
       }
       product = writeElement(el, cls, name, mark, placement, body, extra);
+      const axis = projection?.positionedBy ? exportedAlignments.get(projection.positionedBy) : undefined;
+      if (axis && axis.elementId !== el.id) {
+        g.add("IFCRELPOSITIONS", [str(guids.rel("IfcRelPositions", [axis.productGuid, product.guid])),
+          $, $, $, axis.productRef, list([product.ref])]);
+      }
       if (alignSpec && alignDirectrixRef) {
         const info: ExportedAlignmentInfo = {
           elementId: el.id,

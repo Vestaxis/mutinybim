@@ -1,5 +1,6 @@
 import { elementsAabb, evaluateAlignmentFrame, evaluateHorizontal2d, lengthText, unitSystemOf } from "@permitzip/bim-kernel";
 import { qty, to } from "@permitzip/bim-units";
+import { wireMatchesAlignment } from "./wire-geometry";
 import { cantBalance } from "./cant";
 import { alignmentSampleDistances, evaluateCant, kindRowOf, type BimElement, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
 import {
@@ -312,7 +313,7 @@ const cantDeficiencyRule: RuleDef = {
 
 const oleStaggerHeightRule: RuleDef = {
   id: RAIL_LINT.oleStaggerHeight,
-  version: 2,
+  version: 3,
   pack: RAIL_PACK_ID,
   severity: "error",
   title: "OLE contact wire height and stagger envelope",
@@ -332,6 +333,14 @@ const oleStaggerHeightRule: RuleDef = {
     const maxStagger = w.maxStaggerMm ?? 300;
     const minH = w.minContactHeightMm ?? 4700;
     const maxH = w.maxContactHeightMm ?? 5800;
+    // Keep an explicit violation visible even if the source cannot be verified.
+    // In-range claims require an independent match to the positioning axis.
+    if (Math.abs(w.staggerMm) <= maxStagger && w.contactHeightMm >= minH && w.contactHeightMm <= maxH &&
+        !wireMatchesAlignment(w, findAlignmentSpec(ctx.model.elements, w.alignmentId))) {
+      emitPoint(ctx, el, RAIL_LINT.oleStaggerHeight, "warning", p0.x, p0.y, p0.z,
+        `Cannot verify contact height and stagger for OLE span "${w.name}". Check the wire geometry, positioning alignment and stated offsets.`);
+      return;
+    }
     if (Math.abs(w.staggerMm) > maxStagger) {
       emitPoint(
         ctx,

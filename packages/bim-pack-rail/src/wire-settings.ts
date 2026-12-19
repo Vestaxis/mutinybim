@@ -13,12 +13,24 @@ export const wireSettings = z.object({
   mastSpacingMm: z.number().finite().min(15_000).max(80_000),
 });
 
-type WireSettings = z.infer<typeof wireSettings>;
+// Earlier files have a complete set of stated limits but no station information.
+// Keep those quantities readable without claiming the geometry was checked.
+const stations = z.object({
+  startDistanceMm: z.number().finite().nonnegative(),
+  endDistanceMm: z.number().finite().positive(),
+  dropperSpacingMm: z.number().finite().min(3000).max(15000),
+  catenarySagMm: z.number().finite().min(0).max(800),
+});
+type WireSettings = z.infer<typeof wireSettings> & z.infer<typeof stations>;
+const stationKeys = Object.keys(stations.shape) as (keyof z.infer<typeof stations>)[];
 const keys = Object.keys(wireSettings.shape) as (keyof WireSettings)[];
 
 export function wireParameters(wire: Partial<WireSettings>): Record<string, number> | null {
   const values: Record<string, number> = {};
-  for (const key of keys) {
+  // For external bodies we may only have a plan length estimate. Never
+  // promote it to a measured station interval on the next export.
+  const hasStations = stationKeys.every(key => wire[key] !== undefined);
+  for (const key of hasStations ? [...keys, ...stationKeys] : keys) {
     const value = wire[key];
     if (value !== undefined) values[RAIL_PARAM[key]] = value;
   }
@@ -30,5 +42,7 @@ export function readWireSettings(properties: Readonly<Record<string, unknown>> |
   if (!properties || !keys.some(key => RAIL_PARAM[key] in properties)) return {};
   const result = wireSettings.safeParse(Object.fromEntries(keys.map(key => [key, properties[RAIL_PARAM[key]]])));
   if (!result.success || result.data.minContactHeightMm > result.data.maxContactHeightMm) return null;
-  return result.data;
+  const placement = stations.safeParse(Object.fromEntries(stationKeys.map(key => [key, properties[RAIL_PARAM[key]]])));
+  return placement.success && placement.data.endDistanceMm > placement.data.startDistanceMm
+    ? { ...result.data, ...placement.data } : result.data;
 }

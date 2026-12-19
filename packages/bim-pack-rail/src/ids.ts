@@ -81,6 +81,8 @@ export const RAIL_PARAM = {
   minContactHeightMm: "rail.min_contact_height_mm",
   maxContactHeightMm: "rail.max_contact_height_mm",
   mastSpacingMm: "rail.mast_spacing_mm",
+  dropperSpacingMm: "rail.dropper_spacing_mm",
+  catenarySagMm: "rail.catenary_sag_mm",
   signalingCategory: "rail.signaling_category",
   assetId: "rail.asset_id",
   uniclassCode: "rail.uniclass_code",

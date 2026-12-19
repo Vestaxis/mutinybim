@@ -610,12 +610,101 @@ describe("Rail geometry, quantities and placement", () => {
     },
   );
 
+  it.each([
+    [4200, 0, "contact_height_mm", 4200, 5080],
+    [6100, 0, "contact_height_mm", 6100, 5080],
+    [5080, 420, "stagger_mm", 420, 200],
+    [5080, 0, "system_height_mm", 1250, 1450],
+    [5080, 0, "catenary_sag_mm", 250, 450],
+    [5080, 0, "end_distance_mm", 100000, 90000],
+    [5080, 0, "end_distance_mm", 100000, 100001],
+    [5080, 0, "dropper_spacing_mm", 9000, 3000],
+  ] as const)("checks the geometry when a span at %i mm with stagger %i has stale %s", (contactHeightMm, staggerMm, key, from, to) => {
+    withPackSet(packs, () => {
+      const input = file(exec(line(), { ...wireCommand, contactHeightMm, staggerMm }));
+      const property = `'rail.${key}',$,IFCREAL(${from}.)`;
+      expect(input).toContain(property);
+      const changed = input.replace(property, `'rail.${key}',$,IFCREAL(${to}.)`);
+      const model = importWires(changed);
+      for (const m of [model, importWires(file(model))]) {
+        expect(wireFindings(m)).toMatchObject([{ severity: "warning", message: expect.stringMatching(/cannot verify/i) }]);
+        const wire = Object.values(m.elements).find(r => "railWire" in r) as unknown as RailOleWireRecord;
+        expect(wire.railWire.paths[0]!.pointsMm[0]!.z).toBeCloseTo(contactHeightMm, 6);
+      }
+    });
+  });
+
+  it("does not infer an axis from proximity, a dangling link or contradictory positioning", () => {
+    withPackSet(packs, () => {
+      const other = exec(line(), { type: BRIDGE_COMMAND.createAlignment, id: "parallel", levelId: "lv-rail", name: "Parallel",
+        horizontal: [{ kind: "line", startPoint: { x: 0, y: 2000 }, startDirectionRad: 0, lengthMm: 100000 }] });
+      const input = file(exec(other, wireCommand));
+      const link = input.match(/#\d+=IFCRELPOSITIONS\([^;]+,(#\d+),\((#\d+)\)\);/)!;
+      const second = [...input.matchAll(/(#\d+)=IFCALIGNMENT\(/g)].find(m => m[1] !== link[1])![1]!;
+      const wrong = link[0].replace(`,${link[1]},`, `,${second},`);
+      const extra = `#999999=IFCRELPOSITIONS('0000000000000000000029',$,$,$,${second},(${link[2]}));`;
+      expect(wireFindings(importWires(input))).toHaveLength(0);
+      for (const replacement of ["", wrong, wrong.replace(`,${second},`, ",#999998,"), link[0] + extra, extra + link[0]]) {
+        const m = importWires(input.replace(link[0], replacement));
+        expect(wireFindings(m)).toMatchObject([{ severity: "warning" }]);
+      }
+      for (const key of ["start_distance_mm", "end_distance_mm", "dropper_spacing_mm", "catenary_sag_mm"]) {
+        const legacy = importWires(input.replace("rail." + key, "legacy." + key));
+        expect(wireFindings(legacy)).toMatchObject([{ severity: "warning" }]);
+        expect(file(legacy)).not.toContain("'rail.start_distance_mm'");
+      }
+    });
+  });
+
+  it.each([[-90, -0.02, -1], [90, 0.02, 1], [0, 0, 0]])(
+    "verifies off-origin track frames at cant %i, grade %f and curve sign %i", (cant, grade, sign) => {
+      withPackSet(packs, () => {
+        const axis = exec(makeBaseModel(), {
+          type: BRIDGE_COMMAND.createAlignment, id: "align", levelId: "lv-rail", name: "Survey",
+          horizontal: [{ kind: sign ? "circular_arc" : "line", startPoint: { x: 4e8, y: -4e8 }, startDirectionRad: 0.725,
+            lengthMm: 100000, ...(sign ? { startRadiusMm: sign * 1e6, endRadiusMm: sign * 1e6 } : {}) }],
+          vertical: [{ kind: "constant_gradient", startDistMm: 0, horizontalLengthMm: 100000, startHeightMm: 2345, startGradient: grade }],
+          cant: [{ kind: "constant_cant", startDistMm: 0, horizontalLengthMm: 100000,
+            startCantLeftMm: cant, endCantLeftMm: cant, startCantRightMm: 0, endCantRightMm: 0 }],
+        });
+        let m = exec(axis, { ...wireCommand, startDistanceMm: sign ? 1250 : 0, staggerMm: sign ? 200 : 0 });
+        for (let i = 0; i < 2; i++) {
+          m = importWires(file(m));
+          expect(wireFindings(m)).toEqual([]);
+          const rec = Object.values(m.elements).find(r => "railWire" in r) as unknown as RailOleWireRecord;
+          expect(rec.railWire.startDistanceMm).toBe(sign ? 1250 : 0);
+          expect(m.elements[asElementId(rec.railWire.alignmentId!)]).toBeDefined();
+        }
+      });
+    });
+
+  it("checks both full runs in either order and direction, including interior changes", () => {
+    withPackSet(packs, () => {
+      const original = exec(line(), wireCommand);
+      const rec = original.elements[asElementId("wire")] as unknown as RailOleWireRecord;
+      const [first, second, ...droppers] = rec.railWire.paths;
+      const checkPaths = (paths: typeof rec.railWire.paths) => wireFindings({ ...original, elements: {
+        ...original.elements, [rec.id]: { ...rec, railWire: { ...rec.railWire, paths } },
+      } } as unknown as ModelState);
+      const reversed = { ...first!, pointsMm: [...first!.pointsMm].reverse() };
+      expect(checkPaths([second!, ...droppers, reversed])).toEqual([]);
+      const middle = first!.pointsMm.map((p, i) => i === 1 ? { ...p, z: p.z - 200 } : p);
+      for (const path of [{ ...first!, pointsMm: middle }, { ...first!, closed: true }, { ...first!, filletRadiusMm: 100 },
+        { ...first!, arcs: [{ start: 0, end: 2, sweepRad: 0.1 }] },
+        { ...first!, radiusMm: 1300 }, { ...first!, radiusMm: 2 }, { ...first!, pointsMm: [] }]) {
+        expect(checkPaths([path, second!, ...droppers])).toMatchObject([{ severity: "warning" }]);
+      }
+      expect(checkPaths([first!, second!])).toMatchObject([{ severity: "warning" }]);
+    });
+  });
+
   it("reports an unverified external contact wire without claiming a nominal height or checking a messenger", () => {
     withPackSet(packs, () => {
       const model = importWires(mixedWiresIfc("IFCRAILWAY"));
       expect(buildRailSummary(model.elements).totalOleWireLengthM).toBe(20);
       expect(wireFindings(model)).toMatchObject([{ severity: "warning", message: expect.stringMatching(/cannot verify/i) }]);
       const wire = Object.values(model.elements).find(r => "railWire" in r) as unknown as RailOleWireRecord;
+      expect(file(model)).not.toContain("'rail.end_distance_mm'");
       expect(wire.railWire.contactHeightMm).toBeUndefined();
       expect(wire.railWire.staggerMm).toBeUndefined();
     });

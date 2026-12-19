@@ -611,6 +611,10 @@ export const RAIL_ELEMENT_KINDS: readonly ElementKindItem[] = [
       return r ? oleWireSolidShape(r) : null;
     },
     tagText: (el) => decodeRailOleWire(el)?.railWire.name ?? null,
+    ifcAlignment: (el) => {
+      const positionedBy = decodeRailOleWire(el)?.railWire.alignmentId;
+      return positionedBy ? { positionedBy } : null;
+    },
     ifcParameters: (el) => {
       const wire = decodeRailOleWire(el)?.railWire;
       return wire ? wireParameters(wire) : null;
@@ -822,6 +826,8 @@ function makeOleWireImportRule(classId: string, label: string): ImportRuleDef {
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
       const settings = readWireSettings(product.properties.MutinyBIM_Parameters);
       if (!settings) return { ok: false, reason: "its contact wire settings are incomplete or inconsistent" };
+      const basis = product.positioningAlignmentId;
+      const alignmentId = basis && ctx.product?.(basis)?.alignment ? ctx.idFor(basis) : undefined;
       const runs = importedWireRuns(paths);
       // Without alignment stations, estimate the span in plan. Sag adds wire, not station length.
       const spanMm = runs.reduce((max, path) => {
@@ -844,6 +850,7 @@ function makeOleWireImportRule(classId: string, label: string): ImportRuleDef {
           startDistanceMm: 0,
           endDistanceMm: spanMm,
           ...settings,
+          ...(alignmentId ? { alignmentId } : {}),
           wireLengthM: lenM,
           paths,
         },

@@ -232,6 +232,8 @@ export interface ElementKindItem {
    * of a composite body) to retain the complete native geometry instead. */
   ifcAlignment?(el: BimElement): {
     readonly alignment?: Alignment3dSpec;
+    /** Positioning dependency only. The product keeps its own placement and full geometry. */
+    readonly positionedBy?: string;
     readonly section?: { readonly alignmentId: string; readonly profileStations: readonly AlignmentProfileStation[] };
     readonly placement?: {
       readonly alignmentId: string;

@@ -321,6 +321,8 @@ export interface ImportProduct {
   readonly geometry: ImportGeometry;
   /** Semantic 3D alignment definition read from IFC 4.3 `IfcAlignment` (horizontal, vertical, cant). */
   readonly alignment?: Alignment3dSpec;
+  /** Source GlobalId of the unique positioning alignment, when stated by IfcRelPositions. */
+  readonly positioningAlignmentId?: string;
   /** Its own placement. Absent if not supplied. Null if unreadable, so even its world bounds can't be trusted. */
   readonly placement?: ImportPlacement | null;
   /**

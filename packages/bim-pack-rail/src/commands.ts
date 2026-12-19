@@ -13,7 +13,6 @@ import {
   type ModelState,
   type PackCommand,
   type Vec2,
-  type Vec3Mm,
 } from "@permitzip/bim-kernel";
 import {
   alignment3dLengthMm,
@@ -22,12 +21,12 @@ import {
   type SweptDiskPath,
 } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
+import { sampleWireSpan } from "./wire-geometry";
 import { wireSettings } from "./wire-settings";
 import {
   buildKinematicGaugePolygon,
   decodeRailSignalingAsset,
   findAlignmentSpec,
-  DROPPER_RADIUS_MM,
   oleWireLengthM,
   signalingCategorySchema,
   signalingClass,
@@ -443,48 +442,7 @@ function execCreateOleWireSpan(model: ModelState, command: PackCommand): Execute
   requireLevel(working, d.levelId);
   const alignment = requireAlignment(working, d.alignmentId, d.endDistanceMm);
 
-  const spanMm = d.endDistanceMm - d.startDistanceMm;
-  const mastCount = Math.max(1, Math.ceil(spanMm / d.mastSpacingMm));
-  const actualSpanMm = spanMm / mastCount;
-
-  const contactPts: Vec3Mm[] = [];
-  const catenaryPts: Vec3Mm[] = [];
-  const dropperPaths: SweptDiskPath[] = [];
-
-  for (let m = 0; m < mastCount; m++) {
-    const s0 = d.startDistanceMm + m * actualSpanMm;
-    const stag0 = (m % 2 === 0 ? 1 : -1) * d.staggerMm;
-    const stag1 = -stag0;
-    const subSteps = Math.max(2, Math.round(actualSpanMm / d.dropperSpacingMm));
-
-    for (let k = 0; k <= subSteps; k++) {
-      if (m > 0 && k === 0) continue;
-      const u = k / subSteps;
-      const s = s0 + u * actualSpanMm;
-      const lat = stag0 + (stag1 - stag0) * u;
-      // Parabolic catenary sag: 4 * sag * u * (1 - u)
-      const sag = 4 * d.catenarySagMm * u * (1 - u);
-      const cwFrame = evaluateAlignmentFrame(alignment, s, {
-        lateralOffsetMm: lat,
-        verticalOffsetMm: d.contactHeightMm,
-        cantMode: "follow",
-      });
-      const catFrame = evaluateAlignmentFrame(alignment, s, {
-        lateralOffsetMm: lat,
-        verticalOffsetMm: d.contactHeightMm + d.systemHeightMm - sag,
-        cantMode: "follow",
-      });
-      contactPts.push(cwFrame.origin);
-      catenaryPts.push(catFrame.origin);
-      if (k > 0 && k < subSteps) {
-        dropperPaths.push({
-          radiusMm: DROPPER_RADIUS_MM,
-          pointsMm: [cwFrame.origin, catFrame.origin],
-        });
-      }
-    }
-  }
-
+  const { contactPts, catenaryPts, dropperPaths } = sampleWireSpan(alignment, d)!;
   const paths: SweptDiskPath[] = [
     { radiusMm: d.contactWireDiameterMm / 2, pointsMm: contactPts },
     { radiusMm: d.catenaryWireDiameterMm / 2, pointsMm: catenaryPts },
