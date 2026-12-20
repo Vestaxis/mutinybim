@@ -1,5 +1,6 @@
 import { asRoof, encodeRailingPath, INSULATION_THICKNESS, TRIM_PROFILE_SHAPES, trimProfileSection, type TrimProfileShape, RAFTER_INSULATION_KIND, RAILING_PATH_KEY, RAILING_PATH_MAX_POINTS, railingPathClosed, railingPathForDrawing, railingPlacementEnd, SWEEP_SECTION_MAX_LENGTH } from "@permitzip/bim-pack-architecture";
 import { componentBaseMm, PARAM_TEXT_DEFAULT_MAX, SWEEP_PATH_MAX_POINTS, SWEEP_SECTION_MAX_CORNERS, signedPolygonArea, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop } from "@permitzip/bim-kernel";
+import { storeyWallFacePartCopy } from "./storey-wall-face-part-copy";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   BOUNDING_ELEMENT_POINT,
@@ -166,6 +167,8 @@ export type { SpaceDeleteEffect, SpaceDeleteIdList, SpaceDeletePreview, SpaceDel
 import { previewSpaceRejoin, type SpaceRejoinReview, type SpaceRejoinSnapshot, type SpaceRejoinSpec } from "./space-rejoin-review";
 import { hasSliceFeature, mayBeScriptContext, onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
 import { partTypeRef } from "./part-type-ref";
+import { prepareHostedFinish, type HostedFinishSpec, type HostedFinishResult } from "./hosted-finish";
+export type { HostedFinishReceipt, HostedFinishResult, HostedFinishSpec } from "./hosted-finish";
 import { placeValueRefusal } from "./place-values";
 
 export type { WallAlternativeBase, WallAlternativeCheck, WallAlternativeDraft, WallAlternativeEvidence, WallAlternativeRow, WallAlternativesResult, WallAlternativesSpec } from "./wall-alternatives";
@@ -1297,6 +1300,8 @@ function assemblyThermal(
 }
 
 export const building = {
+  /** Review or stage one type-default mounted part on a different native storey wall. */
+  storeyWallFacePartCopy,
   /** Read the exact native delete outcome and known direct relationships without deleting anything. */
   previewSpaceDelete(ctx: ScriptContext, spaceId: string, expected?: SpaceRejoinSnapshot): SpaceDeletePreview {
     return previewSpaceDelete(ctx, spaceId, expected);
@@ -3055,6 +3060,16 @@ export const building = {
       ...(changes.note !== undefined ? { note: changes.note } : {}),
     };
     ctx.edit(command);
+  },
+  /** Review or propose one nonstructural rectangular ceiling finish in an exact saved native space under a named slab. */
+  reviewHostedFinish(ctx: ScriptContext, spec: HostedFinishSpec): HostedFinishResult {
+    const planned = onCompleteWorking(ctx, "building.reviewHostedFinish", (model) => {
+      const saved = onUneditedInput(ctx, "building.reviewHostedFinish", (input) => input === model);
+      if (!saved) return { result: { status: "withheld" as const, reason: "Review a saved space and slab in a separate run before proposing a finish." }, command: undefined };
+      return prepareHostedFinish(model, spec);
+    });
+    if (planned.command) ctx.edit(planned.command);
+    return planned.result;
   },
   /** A ceiling at a height above its level, flat or sloped; returns its id. Pass `grid` for a real-scale configurable ACT tile grid (`2x4`, `2x2`, or custom pitch/origin/rotation). */
   ceiling(ctx: ScriptContext, spec: CeilingSpec): string {
