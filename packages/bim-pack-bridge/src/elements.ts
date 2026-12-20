@@ -464,38 +464,31 @@ function deckSolidShape(rec: BridgeDeckSegmentRecord, elements: Elements): KindS
   return null;
 }
 
+/** Shared by command validation, concrete measurement and the rendered taper. */
+export function substructureLoft(s: BridgeSubstructureSpec) {
+  const section = (z: number, outer: readonly Vec2[]) => ({
+    frame: { origin: { x: 0, y: 0, z }, uAxis: { x: 1, y: 0, z: 0 }, vAxis: { x: 0, y: 1, z: 0 }, normal: { x: 0, y: 0, z: 1 } },
+    outer,
+  });
+  const base = s.baseOutlineMm;
+  if (!base || !(s.topZMm > s.baseZMm)) return null;
+  return tessellateSectionedSolid([section(s.baseZMm, base), section(s.topZMm, s.topOutlineMm ?? base)]);
+}
+
 function substructureSolidShape(rec: BridgeSubstructureRecord): KindSolidShape | null {
   const s = rec.bridgeSubstructure;
   if (s.mesh && s.mesh.indices.length >= 3) {
     return { form: "mesh", positionsMm: s.mesh.positionsMm, indices: s.mesh.indices, category: "structure", role: "architecture" };
   }
-  if (s.baseOutlineMm && s.baseOutlineMm.length >= 3) {
-    const topZ = Math.max(s.baseZMm + 50, s.topZMm);
-    if (s.topOutlineMm && s.topOutlineMm.length >= 3) {
-      const loft = tessellateSectionedSolid([
-        {
-          frame: { origin: { x: 0, y: 0, z: s.baseZMm }, uAxis: { x: 1, y: 0, z: 0 }, vAxis: { x: 0, y: 1, z: 0 }, normal: { x: 0, y: 0, z: 1 } },
-          outer: s.baseOutlineMm,
-        },
-        {
-          frame: { origin: { x: 0, y: 0, z: topZ }, uAxis: { x: 1, y: 0, z: 0 }, vAxis: { x: 0, y: 1, z: 0 }, normal: { x: 0, y: 0, z: 1 } },
-          outer: s.topOutlineMm,
-        },
-      ]);
-      if (loft && loft.indices.length >= 3) {
-        return { form: "mesh", positionsMm: loft.positionsMm, indices: loft.indices, category: "structure", role: "architecture" };
-      }
-    }
-    return {
-      form: "prism",
-      outline: s.baseOutlineMm,
-      z0: s.baseZMm,
-      z1: topZ,
-      category: "structure",
-      role: "architecture",
-    };
+  if (s.topOutlineMm) {
+    const loft = substructureLoft(s);
+    return loft ? { form: "mesh", positionsMm: loft.positionsMm, indices: loft.indices, category: "structure", role: "architecture" } : null;
   }
-  return null;
+  if (!s.baseOutlineMm || s.baseOutlineMm.length < 3 || !(s.topZMm > s.baseZMm)) return null;
+  return {
+    form: "prism", outline: s.baseOutlineMm, z0: s.baseZMm, z1: s.topZMm,
+    category: "structure", role: "architecture",
+  };
 }
 
 function pileSolidShape(rec: BridgePileRecord): KindSolidShape {
@@ -833,12 +826,11 @@ function bridgeConcreteVolumeM3(product: ImportProduct, mesh: BridgeStoredMesh |
   if (typeof authored !== "number" || !Number.isFinite(authored) || authored <= 0) return calculated;
   if (mesh) return calculated !== undefined && authored <= calculated ? authored : calculated;
 
-  // Straight, prismatic abutments are exported as extrusions, not meshes.
-  const prism = extrusions[0];
-  if (extrusions.length !== 1 || !prism || prism.outerBound || prism.circle || prism.topCuts?.length || prism.holes?.length) return undefined;
-  if (prism.base.length < 3 || prism.base.some((pt) => pt.z !== prism.base[0]!.z)) return undefined;
+  // Both import rules require singlePrismMesh before reaching this
+  // non-mesh case. It already rejects cut, mixed and non-planar bodies.
+  const prism = extrusions[0]!;
+  if (prism.base.some(pt => pt.z !== prism.base[0]!.z)) return undefined;
   const gross = polygonAreaAndCentroid(prism.base).areaMm2 * Math.abs(prism.along.z) / 1e9;
-  if (!Number.isFinite(gross)) return undefined;
   // placeSubstructure publishes the prism volume to 0.001 m³. Only accept
   // an upward rounding when the subtotal exactly matches that published value.
   const roundedPier = product.entity === "IfcColumn" && product.predefinedType === "PIERSTEM" &&
@@ -854,7 +846,7 @@ function importedElement(record: object, product: ImportProduct, ctx: ImportRule
 function missingBodyReason(product: ImportProduct, mesh: BridgeStoredMesh | undefined): string | null {
   const { bounds, unread, extrusions, sweptDisks } = product.geometry;
   if (mesh || extrusions.length || sweptDisks?.length) return null;
-  return unread ?? (bounds ? null : "it has no readable geometry or bounds");
+  return unread ?? (bounds ? "bounds alone do not describe the body" : "it has no readable geometry or bounds");
 }
 
 // A bearing can retain its complete mesh, but never infer its dimensions
@@ -907,7 +899,7 @@ function makeMeshDeckImportRule(
         bridgeDeck: {
           name: product.name ?? product.entity,
           sourceIfcEntity: product.entity,
-          ...(mesh ? { mesh } : {}),
+          mesh,
           ...(box
             ? {
                 boundsMm: {
@@ -957,7 +949,7 @@ function makeAccessoryImportRule(classId: string, category: BridgeAccessorySpec[
         version: 1,
         authoredRev: {},
         levelId: level.id,
-        classId: ctx.cls.id ?? classId,
+        classId: ctx.cls.id,
         values: {},
         bridgeAccessory: {
           name: product.name ?? product.entity,
@@ -969,7 +961,7 @@ function makeAccessoryImportRule(classId: string, category: BridgeAccessorySpec[
           widthMm: box.w,
           depthMm: box.d,
           heightMm: box.h,
-          ...(mesh ? { mesh } : {}),
+          mesh,
         },
       };
       return { ok: true, records: [importedElement(rec, product, ctx, level)] };
@@ -1086,7 +1078,7 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
     label: "Bridge bearings",
     forKinds: [BRIDGE_KIND.bearing],
     convert(product: ImportProduct, ctx: ImportRuleContext) {
-      const { bounds, extrusions, sweptDisks } = product.geometry;
+      const { bounds, extrusions } = product.geometry;
       if (!bounds) return { ok: false, reason: product.geometry.unread ?? "it has no readable body bounds" };
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
@@ -1103,7 +1095,7 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
         if (Math.hypot(end.x - start.x, end.y - start.y) > 1e-6) {
           return { ok: false, reason: "the bearing cylinder is not upright" };
         }
-      } else if (!mesh && (!prism || prism.circle || sweptDisks?.length || prism.base.length < 3 ||
+      } else if (!mesh && (!prism || prism.circle || prism.base.length < 3 ||
           Math.hypot(prism.along.x, prism.along.y) > 1e-6 ||
           prism.base.some(p => Math.abs(p.z - prism.base[0]!.z) > 1e-6))) {
         return { ok: false, reason: "the bearing is not a complete upright prism or cylinder" };
@@ -1180,8 +1172,8 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       const attrs = product.properties.IfcTendon;
       const nominalDiameterMm = attrs?.NominalDiameter;
       const steelAreaMm2 = attrs?.CrossSectionArea;
-      if (typeof nominalDiameterMm !== "number" || nominalDiameterMm <= 0 ||
-          typeof steelAreaMm2 !== "number" || steelAreaMm2 <= 0) {
+      if (typeof nominalDiameterMm !== "number" || !Number.isFinite(nominalDiameterMm) || nominalDiameterMm <= 0 ||
+          typeof steelAreaMm2 !== "number" || !Number.isFinite(steelAreaMm2) || steelAreaMm2 <= 0) {
         return { ok: false, reason: "the tendon nominal diameter or steel area is unknown" };
       }
       const spec: BridgeTendonSpec = {
@@ -1233,7 +1225,7 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
           name: product.name ?? "Stratum",
           stratumKind: product.predefinedType === "WATER" ? "water" : product.predefinedType === "VOID" ? "void" : "solid",
           ...(product.geometry.bounds ? { topElevationMm: product.geometry.bounds.max.z } : {}),
-          ...(mesh ? { mesh } : {}),
+          mesh,
         },
       };
       return { ok: true, records: [importedElement(rec, product, ctx, level)] };
@@ -1247,14 +1239,23 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
     fallbackForEntities: ["IfcColumn"],
     canFallback: (product, _reason, source) => belongsToBridge(product, source),
     convert(product: ImportProduct, ctx: ImportRuleContext) {
-      const box = boundsCenterAndSize(product);
-      const mesh = mergeImportMeshes(product.geometry.meshes, "record");
-      if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
-      const reason = missingBodyReason(product, mesh);
+      const sourceMesh = mergeImportMeshes(product.geometry.meshes, "record");
+      if (!sourceMesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
+      const reason = missingBodyReason(product, sourceMesh);
       if (reason) return { ok: false, reason };
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
-      const volumeM3 = bridgeConcreteVolumeM3(product, mesh);
+      // A bounding rectangle would silently fill skews, recesses and holes.
+      const mesh = sourceMesh ?? singlePrismMesh(product);
+      if (!mesh) return { ok: false, reason: "no readable substructure mesh or complete perpendicular extrusion" };
+      let baseZMm = Infinity, topZMm = -Infinity;
+      for (let i = 2; i < mesh.positionsMm.length; i += 3) {
+        baseZMm = Math.min(baseZMm, mesh.positionsMm[i]!);
+        topZMm = Math.max(topZMm, mesh.positionsMm[i]!);
+      }
+      const prism = product.geometry.extrusions[0];
+      const upright = !sourceMesh && prism && prism.along.x === 0 && prism.along.y === 0;
+      const volumeM3 = bridgeConcreteVolumeM3(product, sourceMesh);
       const rec: BridgeSubstructureRecord = {
         id: asElementId(ctx.idFor(product.sourceId)),
         kind: BRIDGE_KIND.substructure,
@@ -1268,19 +1269,8 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
         bridgeSubstructure: {
           name: product.name ?? product.entity,
           role: "pier",
-          baseZMm: box?.minZ ?? 0,
-          topZMm: box?.maxZ ?? 1000,
-          ...(box
-            ? {
-                baseOutlineMm: [
-                  { x: box.minX, y: box.minY },
-                  { x: box.maxX, y: box.minY },
-                  { x: box.maxX, y: box.maxY },
-                  { x: box.minX, y: box.maxY },
-                ],
-              }
-            : {}),
-          ...(mesh ? { mesh } : {}),
+          baseZMm, topZMm,
+          ...(upright ? { baseOutlineMm: prism.base.map(({x, y}) => ({x, y})) } : { mesh }),
         },
       };
       return { ok: true, records: [importedElement(rec, product, ctx, level)] };

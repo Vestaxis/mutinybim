@@ -27,7 +27,7 @@ export interface MeshBatch {
 
 /** Whether a solid can join a batch as it is: a mesh with no turn or tilt to apply (prism solids are built in world axes). */
 export function batchable(s: Solid): boolean {
-  return s.shape === "mesh" && s.mesh !== undefined && s.yaw === 0 && (s.pitch ?? 0) === 0 && !s.vertical;
+  return s.shape === "mesh" && s.mesh !== undefined && s.mesh.positions.length % 3 === 0 && s.mesh.indices.length % 3 === 0 && s.yaw === 0 && (s.pitch ?? 0) === 0 && !s.vertical;
 }
 
 // Keep centres within 384 m of their anchor (Float32 spacing <= 0.031 mm).
@@ -105,12 +105,12 @@ export function batchMeshSolids(
       const dz = cz - oz;
       const p = mesh.positions;
       for (let i = 0; i < p.length; i += 3) {
-        positions[(v + i / 3) * 3] = (p[i] ?? 0) + dx;
-        positions[(v + i / 3) * 3 + 1] = (p[i + 1] ?? 0) + dy;
-        positions[(v + i / 3) * 3 + 2] = (p[i + 2] ?? 0) + dz;
+        positions[(v + i / 3) * 3] = p[i]! + dx;
+        positions[(v + i / 3) * 3 + 1] = p[i + 1]! + dy;
+        positions[(v + i / 3) * 3 + 2] = p[i + 2]! + dz;
       }
       const idx = mesh.indices;
-      for (let i = 0; i < idx.length; i++) indices[t * 3 + i] = (idx[i] ?? 0) + v;
+      for (let i = 0; i < idx.length; i++) indices[t * 3 + i] = idx[i]! + v;
       for (let k = 0; k < idx.length / 3; k++) triangleOwner[t + k] = owner;
       v += p.length / 3;
       t += idx.length / 3;

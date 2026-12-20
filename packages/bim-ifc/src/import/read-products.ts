@@ -1471,6 +1471,44 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   const unreadable: ImportSource["unreadable"][number][] = [];
   const unreadableObjects: ImportUnreadableObject[] | undefined = opts.collectObjectEvidence ? [] : undefined;
   const checkedIds = opts.collectObjectEvidence ? new Set<string>() : undefined;
+  // Only a tagged host may own unplaced parameter-only features. The converting
+  // rule must still validate their semantics against the actual host geometry.
+  type Hosted = NonNullable<ImportProduct["hostedFeatures"]>[number];
+  const hosted = new Map<number, Hosted[] | null>();
+  const owners = new Map<number, number>();
+  const ownerKeys = new Map<number, ParamValue | undefined>();
+  const attach = (host: number, id: number, entity: Hosted["entity"]) => {
+    const prior = owners.get(id);
+    owners.set(id, host);
+    if (prior !== undefined && hosted.has(prior)) hosted.set(prior, null);
+    if (!ownerKeys.has(host)) ownerKeys.set(host, properties(host, undefined).MutinyBIM_Parameters?.["mutiny.host_key"]);
+    const key = ownerKeys.get(host);
+    if (typeof key !== "string" || !key || hosted.get(host) === null) return;
+    const row = file.entities.get(id);
+    const parameters = properties(id, undefined).MutinyBIM_Parameters;
+    if (prior !== undefined || !row || row.type !== entity.toUpperCase() ||
+        row.args[5]?.kind !== "null" || row.args[6]?.kind !== "null" ||
+        parameters?.host_id !== key || placeableFill.has(id)) {
+      hosted.set(host, null);
+      return;
+    }
+    const sourceId = globalIdOf(row);
+    if (!isIfcGuid(sourceId)) {
+      hosted.set(host, null);
+      return;
+    }
+    const items = hosted.get(host) ?? [];
+    items.push({ sourceId, entity, parameters, objectType: str(row.args[4]), predefinedType: enumOf(row.args[8]) });
+    hosted.set(host, items);
+  };
+  for (const r of all("IFCRELVOIDSELEMENT")) {
+    const id = refs(r.args[5])[0];
+    if (id !== undefined && file.entities.get(id)?.type === "IFCVOIDINGFEATURE") attach(refs(r.args[4])[0] ?? -1, id, "IfcVoidingFeature");
+  }
+  for (const r of all("IFCRELADHERESTOELEMENT")) {
+    for (const id of refs(r.args[5])) attach(refs(r.args[4])[0] ?? -1, id, "IfcSurfaceFeature");
+  }
+
   const duplicateSourceIds = opts.collectObjectEvidence ? new Set<string>() : undefined;
   const shapeless = new Map<string, number>();
   const noShape = "it has no shape of its own (its parts may come in on their own)";
@@ -1483,6 +1521,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     // space boundaries must remain excluded from physical takeoffs.
     const clearance = e.type === "IFCVIRTUALELEMENT" && enumOf(e.args[8]) === "CLEARANCE";
     if ((NOT_PRODUCTS.has(e.type) && !clearance) || groupIds.has(e.id)) continue;
+    if (e.type === "IFCSURFACEFEATURE" && hosted.get(owners.get(e.id) ?? -1)) continue;
     const sourceId = globalIdOf(e);
     if (!sourceId) continue;
     const placementRef = e.args[5];
@@ -1558,7 +1597,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     let semanticAlignment: ImportProduct["alignment"];
     if (!unresolved && e.type === "IFCALIGNMENT") {
       alignmentNests ??= buildAlignmentNestsIndex(file);
-      alignmentAngleToRad ??= projectUnit("PLANEANGLEUNIT") ?? 1;
+      // Missing units already use SI. An explicitly unresolvable unit
+      // must not turn a degree value into the same number of radians.
+      alignmentAngleToRad ??= projectUnit("PLANEANGLEUNIT") ?? NaN;
       alignmentCurveCache ??= new Map();
       const parsed = readSemanticAlignment(file, e, scale, frame, alignmentAngleToRad, alignmentNests, alignmentCurveCache);
       if (parsed) {
@@ -1635,7 +1676,10 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
           return typeof diameter === "number" ? diameter * scale : diameter;
         }
         if (attr === "BarLength" || attr === "MinCurvatureRadius") return numberOf(token, scale);
-        if (attr === "TensionForce") return numberOf(token, projectUnit("FORCEUNIT") ?? 1);
+        if (attr === "TensionForce") {
+          const force = projectUnit("FORCEUNIT");
+          return force === null ? null : numberOf(token, force);
+        }
         if (attr === "CrossSectionArea") {
           // Normalize occurrence and inherited type areas to mm² alongside the mm lengths.
           const factor = projectUnit("AREAUNIT");
@@ -1728,6 +1772,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(sectionName ? { sectionName } : {}),
       ...(openings > 0 ? { openings } : {}),
       ...(featuresIn.has(e.id) ? { features: featuresIn.get(e.id) } : {}),
+      ...(hosted.has(e.id) ? { hostedFeatures: hosted.get(e.id) } : {}),
       groupIds: groupsOf.get(e.id) ?? [],
       geometry: {
         extrusions: shape.extrusions,

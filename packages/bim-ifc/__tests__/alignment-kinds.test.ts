@@ -16,14 +16,25 @@ const pack = definePack({ id: "pathsample", name: "Surveyed corridor", version: 
   contribute(ELEMENT_KIND_POINT, [
     {
       kind: "pathsample.axis", classId: "pathsample.axis", label: "Axis",
-      ifcAlignment: () => ({ alignment: { horizontal: [
+      ifcAlignment: el => {
+        if (el.id === "broken") throw new Error("Cannot resolve axis");
+        return { alignment: { horizontal: [
         { kind: "line", startPoint: { x: 0, y: 0 }, startDirectionRad: Math.PI / 2, lengthMm: 100_000 },
-      ] } }),
+      ], ...(el.id === "rolled" ? { cant: [{ kind: "constant_cant", startDistMm: 0, horizontalLengthMm: 100000, startCantLeftMm: 0, startCantRightMm: 50 }] } : {}) } };
+      },
     },
     {
       kind: "pathsample.support", classId: "pathsample.support", label: "Support",
-      ifcAlignment: () => ({ placement: { alignmentId: "z-axis", distanceAlongMm: 50_000 } }),
-      solid: () => ({ form: "prism", category: "structure", role: "architecture", outline, z0: 0, z1: 4000 }),
+      ifcAlignment: el => {
+        if (el.id === "a-pier") return { placement: { alignmentId: "z-axis", distanceAlongMm: 50_000 } };
+        if (el.id === "run") return { placement: { alignmentId: "z-axis", distanceAlongMm: 0 } };
+        return { section: { alignmentId: el.id === "deck" ? "z-axis" : "rolled",
+          profileStations: [0,50000].map(distanceAlongMm => ({ distanceAlongMm, outer: outline })) } };
+      },
+      solid: el => el.id === "run" ? { form: "swept_disk", category: "structure", role: "equipment",
+        paths: [{ pointsMm: [{ x: 0, y: 0, z: 0 }, { x: 0, y: 1000, z: 0 }], radiusMm: 15 }] }
+        : el.id === "rolled-deck" ? { form: "prisms", category: "structure", role: "architecture", blocks: [{ outline, z0:0, z1:4000 }] }
+        : ({ form: "prism", category: "structure", role: "architecture", outline, z0: 0, z1: 4000 }),
     },
     {
       kind: "pathsample.cable", classId: "pathsample.cable", label: "Cable",
@@ -36,9 +47,9 @@ const pack = definePack({ id: "pathsample", name: "Surveyed corridor", version: 
   ]),
 ]);
 
-function sample() {
+function sample(extra = false) {
   const item = (id: string, kind: string) => ({
-    id, kind, version: 1, authoredRev: {}, classId: kind, levelId: "base", mark: id,
+    id, kind, version: 1, authoredRev: {}, classId: kind, levelId: id === "rolled" ? undefined : "base", mark: id,
   } as unknown as BimElement);
   const model: ModelState = {
     modelId: "station-test", revision: asRevision(1), settings: DEFAULT_SETTINGS, connections: [],
@@ -47,6 +58,11 @@ function sample() {
       "a-pier": item("a-pier", "pathsample.support"),
       "z-axis": item("z-axis", "pathsample.axis"),
       cable: item("cable", "pathsample.cable"),
+      ...(extra ? {
+        rolled: item("rolled","pathsample.axis"), broken: item("broken","pathsample.axis"),
+        deck: item("deck","pathsample.support"), "rolled-deck": item("rolled-deck","pathsample.support"),
+        run: item("run","pathsample.support"),
+      } : {}),
     },
   };
   return withPackSet(PackSet.create([pack]), () => exportIfc({
@@ -70,4 +86,14 @@ it("round-trips the pier at station 50 m north and uses stated net area independ
   expect(pier.geometry.bounds?.min.x).toBeCloseTo(-500, 3);
   expect(pier.geometry.bounds?.max.y).toBeCloseTo(50_500, 3);
   expect(pier.geometry.bounds?.max.z).toBeCloseTo(4000, 3);
+});
+
+it("isolates an unreadable axis and uses native bodies for rolled sections", () => {
+  const { text, report } = sample(true);
+  expect(report.warnings.join(" ")).toMatch(/broken: its alignment could not be read/);
+  const step = readStep(text);
+  expect(ofType(step,"IFCSECTIONEDSOLIDHORIZONTAL")).toHaveLength(1);
+  expect(ofType(step,"IFCSEGMENTEDREFERENCECURVE")).toHaveLength(1);
+  expect(ofType(step,"IFCSWEPTDISKSOLID")).toHaveLength(2);
+  expect(ofType(step,"IFCEXTRUDEDAREASOLID")).toHaveLength(2);
 });

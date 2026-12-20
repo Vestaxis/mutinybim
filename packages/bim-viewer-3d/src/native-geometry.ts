@@ -1670,7 +1670,6 @@ function kindShapeSolids(el: BimElement, shape: KindSolidShape, group: RenderGro
   }
   if (shape.form === "swept_disk") {
     const built = tessellateSweptDisk(shape.paths, { radialSegments: shape.radialSegments ?? 8 });
-    if (built.positionsMm.length < 9 || built.indices.length < 3) return [];
     const solid = kindMeshSolid(el, built, group);
     return solid ? [solid] : [];
   }

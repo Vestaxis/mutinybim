@@ -95,3 +95,29 @@ it("exports edited stations as straight edges when the arc evidence is stale", (
   const result = write({ pointsMm, radiusMm: 8, arcs: [{ start: 0, end: 6, sweepRad: Math.PI / 2 }] });
   expect(result.segments).toEqual(["IFCLINEINDEX((1,2,3,4,5,6,7))"]);
 });
+
+it("commits no STEP entities when a later bar cannot be represented", () => {
+  const graph = new StepGraph();
+  const writer = new GeometryWriter(graph, graph.add("IFCGEOMETRICREPRESENTATIONSUBCONTEXT", []));
+  const a = { x: 0, y: 0, z: 0 }, b = { ...a, x: 400 }, c = { ...b, y: 300 };
+  const path = { radiusMm: 8, pointsMm: [a, b, c] };
+  const before = graph.size;
+  expect(writer.sweptDisks([])).toBeNull();
+  for (const broken of [
+    { ...path, pointsMm: [a, { ...b, y: NaN }, c] },
+    { ...path, pointsMm: [a, a] },
+    { ...path, innerRadiusMm: 7.999999999999999 },
+    { ...path, filletRadiusMm: 0.0011 },
+  ]) {
+    expect(writer.sweptDisks([path, broken])).toBeNull();
+    expect(graph.size).toBe(before);
+  }
+});
+
+it.each([0, 40])("closes a rectangular tie with a single return edge and %s mm fillets", filletRadiusMm => {
+  const tie = { pointsMm: [[0, 0], [600, 0], [600, 500], [0, 500]].map(([x, y]) => ({ x: x!, y: y!, z: 10 })),
+    radiusMm: 6, closed: true, filletRadiusMm };
+  const disk = write(tie).read();
+  expect(disk.closed).toBe(true);
+  expect(sweptDiskPathLengthMm(disk)).toBeCloseTo(2200 - (8 - 2 * Math.PI) * filletRadiusMm, 4);
+});

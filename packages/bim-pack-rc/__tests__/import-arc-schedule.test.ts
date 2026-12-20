@@ -1,8 +1,10 @@
 /** @jest-environment node */
 import { asElementId, asRevision, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type Level } from "@permitzip/bim-kernel";
-import { importIfc } from "@permitzip/bim-ifc";
+import { importIfc, readIfcSource } from "@permitzip/bim-ifc";
 import { PackSet, runPackLint, withPackSet } from "@permitzip/bim-pack";
-import { buildBbsSchedule, RC_COMMAND, RC_LINT, RC_PACK } from "../src";
+import type { ImportProduct, ImportRuleContext } from "@permitzip/bim-pack/runtime";
+import { concreteImport } from "../src/ifc-concrete";
+import { RC_IFC_IMPORT_RULES, decodeRebarSet, buildBbsSchedule, RC_COMMAND, RC_LINT, RC_PACK } from "../src";
 
 const packs = PackSet.create([RC_PACK]);
 const level: Level = { id: asElementId("lv"), kind: "level", version: 1, authoredRev: {}, name: "Level 1", elevationMm: 0 };
@@ -132,4 +134,32 @@ it("keeps an inconsistent diameter out of both the bar mark and the scheduled qu
     }
     expect(buildBbsSchedule(modelFor(absent).elements).rows).toMatchObject([{ diameterMm: 16, totalMassKg: 2.489 }]);
   });
+});
+
+it("checks mapped levels and keeps closed meshes and unnamed bars schedulable without native parameter sets", () => {
+  const input = readIfcSource(file, { sourceId: "rc", label: "B16", disciplines: ["structure"] }).products[0]!;
+  const convert = RC_IFC_IMPORT_RULES[0]!.convert;
+  const context = {
+    level: () => level, idFor: asElementId, partition: () => ({ level: level.name, discipline: "structure" }),
+    provenance: (p: ImportProduct) => ({ source: "rc", ifcGlobalId: p.sourceId }),
+  } as unknown as ImportRuleContext;
+  expect(convert(input, { ...context, level: () => null })).toMatchObject({ ok: false, reason: expect.stringMatching(/storey/) });
+  const disk = { radiusMm: 8, closed: true, pointsMm: [
+    { x: 0, y: 0, z: 10 }, { x: 200, y: 0, z: 10 }, { x: 200, y: 200, z: 10 }, { x: 0, y: 200, z: 10 },
+  ] };
+  const geometry = { ...input.geometry, sweptDisks: [disk] };
+  const mesh = { ...input, entity: "IfcReinforcingMesh", geometry, tag: null, name: "Mesh 1",
+    properties: { IfcReinforcingMesh: { SteelGrade: "  " }, MutinyBIM_Element: { Layer: "T2" } } };
+  const result = convert(mesh, context);
+  if (!result.ok) throw Error(result.reason);
+  expect(decodeRebarSet(result.records[0])).toMatchObject({
+    spec: { barMark: "Mesh 1", steelGrade: "B500B", dims: { closed: true }, layer: "T2" }, importedPaths: [disk],
+  });
+  const unnamed = convert({ ...mesh, properties: {}, name: null }, context);
+  if (!unnamed.ok) throw Error(unnamed.reason);
+  expect(decodeRebarSet(unnamed.records[0])!.spec.barMark).toBe(input.sourceId.slice(0, 12));
+  expect(concreteImport.convert({ ...mesh, entity: "IfcCivilElement", objectType: "CONCRETE_STRUCTURE",
+    properties: { MutinyBIM_Parameters: { "mutiny.host_key": "host" } },
+    geometry: { ...geometry, unread: "a mesh", meshes: [{ indices: [0, 1, 2], positionsMm: [0, 0, 0, 1, 0, 0, 0, 1, 0] }] },
+  }, context)).toMatchObject({ ok: false, reason: expect.stringMatching(/complete body/) });
 });

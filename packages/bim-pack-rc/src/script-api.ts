@@ -141,6 +141,7 @@ export interface RcPenetrationSpec {
 }
 
 export interface RcUpdatePenetrationPatch {
+  readonly shape?: "circle" | "rectangle";
   readonly name?: string;
   readonly centerU?: Measure | number;
   readonly centerZ?: Measure | number;
@@ -393,6 +394,7 @@ export const rc = {
       type: "rc.update_penetration",
       id,
       ...(patch.name !== undefined ? { name: patch.name } : {}),
+      ...(patch.shape !== undefined ? { shape: patch.shape } : {}),
       ...(patch.centerU !== undefined ? { centerUMm: lengthMm(patch.centerU, "centerU") } : {}),
       ...(patch.centerZ !== undefined ? { centerZMm: lengthMm(patch.centerZ, "centerZ") } : {}),
       ...(patch.diameter !== undefined ? { diameterMm: lengthMm(patch.diameter, "diameter") } : {}),

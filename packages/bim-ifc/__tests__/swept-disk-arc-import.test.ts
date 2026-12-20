@@ -4,7 +4,7 @@ import { GeometryReader, IDENTITY } from "../src/import/geometry";
 import { readStep } from "../src/read";
 
 /** A 1 m radius circle in a millimetre project. All angles in these examples are degrees. */
-function readDisk(curves: string, operator?: string) {
+function readDisk(curves: string, operator?: string, length = 1, angle = Math.PI / 180) {
   const file = readStep(`ISO-10303-21;
 HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('arcs.ifc','',(''),(''),'','','');FILE_SCHEMA(('IFC4X3_ADD2'));ENDSEC;
 DATA;
@@ -21,7 +21,7 @@ ${operator ? `#13=IFCREPRESENTATIONMAP(#2,#12);
 #17=IFCPRODUCTDEFINITIONSHAPE($,$,(#${operator ? 16 : 12}));
 ENDSEC;
 END-ISO-10303-21;`);
-  return new GeometryReader(file, 1, () => Math.PI / 180).readShape({ kind: "ref", id: 17 }, IDENTITY);
+  return new GeometryReader(file, length, () => angle).readShape({ kind: "ref", id: 17 }, IDENTITY);
 }
 
 const quarter = "#10=IFCTRIMMEDCURVE(#3,(IFCPARAMETERVALUE(0.)),(IFCPARAMETERVALUE(90.)),.T.,.PARAMETER.);";
@@ -134,4 +134,28 @@ it("measures a complete clockwise turn once through the virtual seam", () => {
   expect(disk.pointsMm).toHaveLength(24);
   expect(disk.arcs).toEqual([{ start: 0, end: 24, sweepRad: 2 * Math.PI }]);
   expect(sweptDiskPathLengthMm(disk)).toBeCloseTo(2000 * Math.PI, 6);
+});
+
+it("refuses a numerically collapsed major arc rather than inflating it into a complete circle", () => {
+  const body = readDisk("#4=IFCCARTESIANPOINTLIST2D(((0.,0.),(0.,1.E24),(1.,0.)),$);#10=IFCINDEXEDPOLYCURVE(#4,(IFCARCINDEX((1,2,3))),.F.);");
+  expect(body.sweptDisks).toHaveLength(0);
+});
+
+it.each(["IFCLINEINDEX((1,2,9,1))", "IFCLINEINDEX((1,2,3,1)),IFCLABEL('stray')"])(
+  "does not infer a solid profile from a broken indexed perimeter %s", segment => {
+    const file = readStep(`ISO-10303-21;
+HEADER;FILE_DESCRIPTION((''),'2;1');FILE_NAME('outline.ifc','',(''),(''),'','','');FILE_SCHEMA(('IFC4X3_ADD2'));ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINTLIST2D(((0.,0.),(0.,500.),(500.,0.)),$);
+#2=IFCINDEXEDPOLYCURVE(#1,(${segment}),.F.);
+ENDSEC;END-ISO-10303-21;`);
+    expect(new GeometryReader(file, 1).closedCurvePoints(file.entities.get(2)!)).toBeNull();
+  },
+);
+
+it("rejects overflow after applying project units to a finite station or angle", () => {
+  const scaled = readDisk("#4=IFCCARTESIANPOINT((1.E308,0.,0.));#10=IFCPOLYLINE((#1,#4));", undefined, 1000);
+  expect(scaled.sweptDisks).toHaveLength(0);
+  const sweep = readDisk(quarter.replace("90.", "1.E308"), undefined, 1, 100);
+  expect(sweep.sweptDisks).toHaveLength(0);
 });

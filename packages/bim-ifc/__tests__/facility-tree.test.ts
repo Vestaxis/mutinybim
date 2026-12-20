@@ -130,3 +130,43 @@ describe("IFC4X3_ADD2 facility schema boundaries", () => {
     expect(() => exportIfc({ ...opts, facility: { kind: "bridge", parts: [{ levelId: "lv-deck", predefinedType: "PYLON_HEAD" }] } })).toThrow(/PYLON_HEAD/);
   });
 });
+
+import { collectSpatialLevels, type IfcFacilityExportSpec } from "../src/facility-tree";
+import { IDENTITY } from "../src/import/frame";
+import { str255 } from "../src/labels";
+
+describe("spatial levels in mixed civil models", () => {
+  const opts = { model: makeBridgeModel(), timeStamp: "2026-12-11T09:00:00Z", project: { id: "facility", name: "Test" } };
+  it("uses explicit building labels and refuses impossible overrides including untyped input", () => {
+    const text = exportIfc({ ...opts, facility: { kind: "building", objectType: "Plant" } }).text;
+    expect(text).toContain("'Plant'");
+    expect(str255("x".repeat(256))).toEqual({str:"x".repeat(255)});
+    const invalid = [
+      {kind:"unknown"}, {kind:"building", predefinedType:"TRACK"}, {kind:"facility", predefinedType:"TRACK"},
+      {kind:"building", parts:[{levelId:"lv-sub"}]}, {kind:"building",objectType:"x".repeat(256)},
+      {kind:"railway", parts:[{levelId:"lv-sub", usageType:"SIDEWAYS"}]},
+    ];
+    for (const spec of invalid) expect(() => exportIfc({ ...opts, facility: spec as IfcFacilityExportSpec })).toThrow(/Unknown|PredefinedType|storeys|label|UsageType/);
+  });
+  it("classifies common structural level names without conflating segments and their parents", () => {
+    for (const [name,value] of [
+      ["Abutment","ABUTMENT"], ["Pier segment","PIER_SEGMENT"], ["Pier","PIER"], ["Pile cap","FOUNDATION"],
+      ["Deck segment","DECK_SEGMENT"], ["Girder","SUPERSTRUCTURE"], ["Wearing course","SURFACESTRUCTURE"], ["Other","NOTDEFINED"],
+    ] as const) {
+      const level = { ...opts.model.elements["lv-sub"]!, name };
+      const model = { ...opts.model, elements: { ...opts.model.elements, "lv-sub": level } };
+      const file = readStep(exportIfc({ ...opts, model, facility: {kind:"bridge"} }).text);
+      const part = [...file.entities.values()].find(e => e.type === "IFCBRIDGEPART" && e.args[2]?.kind === "string" && e.args[2].value === name);
+      expect(part?.args[10]).toEqual({kind:"enum",value});
+    }
+  });
+  it("resolves long names and typed labels, de-duplicates ids and keeps direct containers", () => {
+    const levels = (data: string) => {
+      const file = readStep("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4X3_ADD2'));ENDSEC;DATA;" + data + "ENDSEC;END-ISO-10303-21;");
+      return collectSpatialLevels(file, type => [...file.entities.values()].filter(e => e.type === type), () => IDENTITY, new Set([1,2,3,4,5]));
+    };
+    expect(levels("#1=IFCBUILDING('a',$,$,$,$,$,$,IFCLABEL('Depot'));#2=IFCBUILDING('a');#3=IFCBUILDING();").storeys.map(s=>s.name)).toEqual(["Depot"]);
+    const civil = levels("#1=IFCBRIDGE('a',$,$,$,$,$,$,$,$,.GIRDER.);#2=IFCROAD('b');#3=IFCBRIDGEPART('c',$,$,$,$,$,$,$,$,$,.PIER.);#4=IFCTUNNEL('d');#5=IFCSITE('e');");
+    expect(civil.storeys.map(s=>s.name)).toEqual(expect.arrayContaining(["BRIDGE (GIRDER)","BRIDGE Part (PIER)","ROAD","TUNNEL","Site"]));
+  });
+});

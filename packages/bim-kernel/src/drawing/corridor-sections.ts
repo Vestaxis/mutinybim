@@ -1,7 +1,7 @@
 import { formatter, PROFILE_METRIC_MM } from "@permitzip/bim-units";
 import { lengthText, type UnitSystem } from "../display-units";
 import type { ProfileBandRow } from "../documents";
-import { alignment3dLengthMm, evaluateAlignmentFrame, evaluateHorizontal2d, type Alignment3dSpec } from "../math/alignment-3d";
+import { alignment3dLengthMm, stationAtDistanceMm, evaluateAlignmentFrame, evaluateHorizontal2d, type Alignment3dSpec } from "../math/alignment-3d";
 
 /**
  * Deterministic corridor cross-section strips, developed (unrolled) longitudinal
@@ -116,18 +116,12 @@ function intersectTriangleWithPlane(
     z2: number,
     d2: number,
   ) => {
-    if (Math.abs(d1) <= eps && Math.abs(d2) <= eps) {
-      hits.push([x1, y1, z1], [x2, y2, z2]);
-      return;
-    }
-    if ((d1 > eps && d2 < -eps) || (d1 < -eps && d2 > eps) || Math.abs(d1) <= eps || Math.abs(d2) <= eps) {
-      const denom = d1 - d2;
-      if (Math.abs(denom) <= 1e-12) return;
-      const t = d1 / denom;
-      if (t >= -1e-6 && t <= 1 + 1e-6) {
-        const tc = Math.max(0, Math.min(1, t));
-        hits.push([x1 + (x2 - x1) * tc, y1 + (y2 - y1) * tc, z1 + (z2 - z1) * tc]);
-      }
+    // Visit each on-plane vertex once. Interior crossings always have
+    // opposite signs, so the interpolation denominator cannot vanish.
+    if (Math.abs(d1) <= eps) hits.push([x1, y1, z1]);
+    else if ((d1 > eps && d2 < -eps) || (d1 < -eps && d2 > eps)) {
+      const t = d1 / (d1 - d2);
+      hits.push([x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, z1 + (z2 - z1) * t]);
     }
   };
 
@@ -162,7 +156,6 @@ export function sliceCorridorCrossSections(
   options?: { readonly maxHalfWidthMm?: number },
 ): readonly CorridorCrossSectionStrip[] {
   const maxHalfWidthMm = options?.maxHalfWidthMm ?? 100_000;
-  const startStationMm = alignment.startStationMm ?? 0;
   const railGaugeMm = alignment.railHeadDistanceMm ?? 1500;
   const strips: CorridorCrossSectionStrip[] = [];
 
@@ -179,6 +172,7 @@ export function sliceCorridorCrossSections(
       const x = p[i]!;
       const y = p[i + 1]!;
       const z = p[i + 2]!;
+      if (![x, y, z].every(Number.isFinite)) return { m, minX, minY, minZ, maxX, maxY, maxZ, valid: false };
       if (x < minX) minX = x;
       if (x > maxX) maxX = x;
       if (y < minY) minY = y;
@@ -193,9 +187,8 @@ export function sliceCorridorCrossSections(
     const frame = evaluateAlignmentFrame(alignment, s);
     const horiz = evaluateHorizontal2d(alignment.horizontal, s);
     // Horizontal unit tangent & left-normal so vertical cross-section plane is strictly plumb.
-    const txLen = Math.hypot(frame.tangent.x, frame.tangent.y);
-    const nx = txLen > 1e-9 ? frame.tangent.x / txLen : 1;
-    const ny = txLen > 1e-9 ? frame.tangent.y / txLen : 0;
+    const nx = Math.cos(horiz.directionRad);
+    const ny = Math.sin(horiz.directionRad);
     const nz = 0;
     // Lateral +U axis points left of tangent: (-ny, nx, 0).
     const ux = -ny;
@@ -226,6 +219,7 @@ export function sliceCorridorCrossSections(
         const i0 = idx[i]! * 3;
         const i1 = idx[i + 1]! * 3;
         const i2 = idx[i + 2]! * 3;
+        if (![i0, i1, i2].every(k => Number.isInteger(k / 3) && k >= 0 && k + 2 < p.length)) continue;
         const hit = intersectTriangleWithPlane(
           p[i0]!,
           p[i0 + 1]!,
@@ -245,11 +239,20 @@ export function sliceCorridorCrossSections(
         );
         if (!hit) continue;
         const [h0, h1] = hit;
-        const u0 = (h0[0] - ox) * ux + (h0[1] - oy) * uy;
-        const v0 = h0[2];
-        const u1 = (h1[0] - ox) * ux + (h1[1] - oy) * uy;
-        const v1 = h1[2];
-        if (Math.abs(u0) > maxHalfWidthMm && Math.abs(u1) > maxHalfWidthMm) continue;
+        let u0 = (h0[0] - ox) * ux + (h0[1] - oy) * uy;
+        let v0 = h0[2];
+        let u1 = (h1[0] - ox) * ux + (h1[1] - oy) * uy;
+        let v1 = h1[2];
+        // A wide deck can cross both crop edges without an endpoint in the view.
+        if (Math.min(u0, u1) > maxHalfWidthMm || Math.max(u0, u1) < -maxHalfWidthMm) continue;
+        if (Math.abs(u0) > maxHalfWidthMm || Math.abs(u1) > maxHalfWidthMm) {
+          const slope = (v1 - v0) / (u1 - u0);
+          const clip = (u: number) => Math.min(maxHalfWidthMm, Math.max(-maxHalfWidthMm, u));
+          v0 += (clip(u0) - u0) * slope;
+          v1 += (clip(u1) - u1) * slope;
+          u0 = clip(u0);
+          u1 = clip(u1);
+        }
         segments.push({
           elementId: m.id,
           ...(m.kind ? { kind: m.kind } : {}),
@@ -273,7 +276,7 @@ export function sliceCorridorCrossSections(
 
     strips.push({
       distanceAlongMm: s,
-      chainageMm: startStationMm + s,
+      chainageMm: frame.stationMm,
       centerlineMm: { x: frame.origin.x, y: frame.origin.y, z: frame.origin.z },
       horizontalRadiusMm,
       grade: frame.gradient,
@@ -299,7 +302,6 @@ export function projectDevelopedElevation(
   const totalLen = Math.max(1, alignment3dLengthMm(alignment));
   const sampleStepMm = Math.max(500, options?.sampleStepMm ?? 2000);
   const binSizeMm = Math.max(500, options?.binSizeMm ?? 2000);
-  const startStationMm = alignment.startStationMm ?? 0;
 
   // Pre-sample centerline polyline for fast nearest-station projection.
   const samples: Array<{ readonly s: number; readonly x: number; readonly y: number; readonly tx: number; readonly ty: number }> = [];
@@ -307,8 +309,7 @@ export function projectDevelopedElevation(
   for (let i = 0; i < count; i++) {
     const s = (i / (count - 1)) * totalLen;
     const f = evaluateAlignmentFrame(alignment, s);
-    const tl = Math.hypot(f.tangent.x, f.tangent.y) || 1;
-    samples.push({ s, x: f.origin.x, y: f.origin.y, tx: f.tangent.x / tl, ty: f.tangent.y / tl });
+    samples.push({ s, x: f.origin.x, y: f.origin.y, tx: Math.cos(f.directionRad), ty: Math.sin(f.directionRad) });
   }
 
   // Spatial grid index over centerline samples so projecting large meshes is O(vertices).
@@ -356,6 +357,7 @@ export function projectDevelopedElevation(
         }
       }
     }
+    if (bestIdx < 0) return NaN;
     const sp = samples[bestIdx]!;
     const along = (x - sp.x) * sp.tx + (y - sp.y) * sp.ty;
     return Math.max(0, Math.min(totalLen, sp.s + along));
@@ -374,8 +376,13 @@ export function projectDevelopedElevation(
     for (let i = 0; i + 2 < p.length; i += 3) {
       const s = projectXYToStation(p[i]!, p[i + 1]!);
       const z = p[i + 2]!;
-      if (s < minS) minS = s;
-      if (s > maxS) maxS = s;
+      if (!Number.isFinite(s) || !Number.isFinite(z)) {
+        minS = NaN;
+        break;
+      }
+      const station = stationAtDistanceMm(alignment, s);
+      if (station < minS) minS = station;
+      if (station > maxS) maxS = station;
       if (z < minZ) minZ = z;
       if (z > maxZ) maxZ = z;
       const binIdx = Math.round(s / binSizeMm);
@@ -391,7 +398,7 @@ export function projectDevelopedElevation(
     const bins = [...binsMap.entries()]
       .sort((a, b) => a[0] - b[0])
       .map(([binIdx, b]) => ({
-        stationMm: startStationMm + binIdx * binSizeMm,
+        stationMm: stationAtDistanceMm(alignment, Math.min(totalLen, binIdx * binSizeMm)),
         minZMm: b.minZ,
         maxZMm: b.maxZ,
       }));
@@ -399,8 +406,8 @@ export function projectDevelopedElevation(
       elementId: m.id,
       ...(m.kind ? { kind: m.kind } : {}),
       ...(m.label ? { label: m.label } : {}),
-      minStationMm: startStationMm + minS,
-      maxStationMm: startStationMm + maxS,
+      minStationMm: minS,
+      maxStationMm: maxS,
       minElevationMm: minZ,
       maxElevationMm: maxZ,
       bins,
@@ -421,7 +428,6 @@ export function buildAlignmentProfileBands(
   stationsMm: readonly number[],
   units: UnitSystem = "metric",
 ): readonly ProfileBandRow[] {
-  const startStationMm = alignment.startStationMm ?? 0;
   const railGaugeMm = alignment.railHeadDistanceMm ?? 1500;
   const radiusEntries: Array<{ readonly stationMm: number; readonly text: string }> = [];
   const gradeEntries: Array<{ readonly stationMm: number; readonly text: string }> = [];
@@ -430,7 +436,7 @@ export function buildAlignmentProfileBands(
   for (const s of stationsMm) {
     const f = evaluateAlignmentFrame(alignment, s);
     const h = evaluateHorizontal2d(alignment.horizontal, s);
-    const st = startStationMm + s;
+    const st = f.stationMm;
     const absK = Math.abs(h.curvaturePerMm);
     const radiusMm = absK > 1e-11 ? 1 / h.curvaturePerMm : null;
     const radiusText = radiusMm === null ? "TAN" : `R=${units === "metric" ? radiusMetres(radiusMm / 1000) : lengthText(radiusMm, units)}`;
@@ -463,6 +469,7 @@ export function filterElementsByChainage<T extends ChainageFilterableElement>(
   const totalLen = Math.max(1, alignment3dLengthMm(alignment));
   const lo = Math.max(0, Math.min(minDistanceMm, maxDistanceMm));
   const hi = Math.min(totalLen, Math.max(minDistanceMm, maxDistanceMm));
+  if (hi < lo) return [];
   const maxLat = options?.maxLateralMm ?? 80_000;
   const step = Math.max(1000, options?.sampleStepMm ?? 5000);
 
@@ -476,8 +483,7 @@ export function filterElementsByChainage<T extends ChainageFilterableElement>(
   for (let i = 0; i < n; i++) {
     const s = lo + ((hi - lo) * i) / (n - 1);
     const f = evaluateAlignmentFrame(alignment, s);
-    const tl = Math.hypot(f.tangent.x, f.tangent.y) || 1;
-    samples.push({ s, x: f.origin.x, y: f.origin.y, tx: f.tangent.x / tl, ty: f.tangent.y / tl });
+    samples.push({ s, x: f.origin.x, y: f.origin.y, tx: Math.cos(f.directionRad), ty: Math.sin(f.directionRad) });
     if (f.origin.x < winMinX) winMinX = f.origin.x;
     if (f.origin.x > winMaxX) winMaxX = f.origin.x;
     if (f.origin.y < winMinY) winMinY = f.origin.y;

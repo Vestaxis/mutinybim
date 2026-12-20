@@ -323,10 +323,9 @@ export function buildLocalShapeVertices(
 function lerpDims(start: RebarShapeDims, end: Partial<RebarShapeDims> | undefined, t: number): RebarShapeDims {
   if (!end || t <= 0) return start;
   const lerp = (a: number | undefined, b: number | undefined): number | undefined => {
-    if (a === undefined && b === undefined) return undefined;
-    const va = a ?? b ?? 0;
-    const vb = b ?? a ?? 0;
-    return va + (vb - va) * t;
+    if (a === undefined) return b;
+    if (b === undefined) return a;
+    return a + (b - a) * t;
   };
   const A = lerp(start.A, end.A);
   const B = lerp(start.B, end.B);

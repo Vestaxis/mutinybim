@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { asElementId, canonicalJson, draftElements, finish, guard, lengthText, refuse, TrackedReader, unitSystemOf, type BimElement, type ExecuteResult, type ModelState, type PackCommand } from "@permitzip/bim-kernel";
-import { alignment3dLengthMm, sweepSectionAlongAlignment, tessellateSectionedSolid, type Alignment3dSpec, type PackCommandDef } from "@permitzip/bim-pack/runtime";
+import { alignment3dLengthMm, sweepSectionAlongAlignment, sweptDiskPathLengthMm, type Alignment3dSpec, type PackCommandDef } from "@permitzip/bim-pack/runtime";
 import {
   bearingValues,
   computePileVolumeM3,
@@ -10,6 +10,7 @@ import {
   decodeBridgePile,
   pileElevationIssue,
   pileValues,
+  substructureLoft,
   type BridgeAlignmentRecord,
   type BridgeBearingRecord,
   type BridgeDeckSegmentRecord,
@@ -267,7 +268,7 @@ function freshId(working: Readonly<Record<string, BimElement>>, raw: string) {
 
 function execCreateAlignment(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = createAlignmentSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${BRIDGE_COMMAND.createAlignment}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${BRIDGE_COMMAND.createAlignment}: ${parsed.error.issues.map(i => i.message).join(", ")}`);
   const d = parsed.data;
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
@@ -306,7 +307,7 @@ function execCreateAlignment(model: ModelState, command: PackCommand): ExecuteRe
 
 function execCreateDeckSegment(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = createDeckSegmentSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${BRIDGE_COMMAND.createDeckSegment}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${BRIDGE_COMMAND.createDeckSegment}: ${parsed.error.issues.map(i => i.message).join(", ")}`);
   const d = parsed.data;
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
@@ -355,7 +356,8 @@ function execCreateDeckSegment(model: ModelState, command: PackCommand): Execute
     bridgeDeck: {
       name: d.name,
       alignmentId: d.alignmentId,
-      profileStations: d.profileStations,
+      // Store the same station order the sweep uses, including on IFC export.
+      profileStations: [...d.profileStations].sort((a, b) => a.distanceAlongMm - b.distanceAlongMm),
       stepMm: d.stepMm,
       concreteGrade: d.concreteGrade,
       soffitElevationMm: minZ,
@@ -375,7 +377,7 @@ function execCreateDeckSegment(model: ModelState, command: PackCommand): Execute
 
 function execCreateCompositeGirder(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = createCompositeGirderSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${BRIDGE_COMMAND.createCompositeGirder}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${BRIDGE_COMMAND.createCompositeGirder}: ${parsed.error.issues.map(i => i.message).join(", ")}`);
   const d = parsed.data;
   if (d.endDistanceMm <= d.startDistanceMm) refuse("invalid_value", "endDistanceMm must be greater than startDistanceMm.");
   const reader = new TrackedReader(model);
@@ -482,36 +484,16 @@ function execCreateCompositeGirder(model: ModelState, command: PackCommand): Exe
 
 function execPlaceSubstructure(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = placeSubstructureSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${BRIDGE_COMMAND.placeSubstructure}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${BRIDGE_COMMAND.placeSubstructure}: ${parsed.error.issues.map(i => i.message).join(", ")}`);
   const d = parsed.data;
   if (d.topZMm <= d.baseZMm) refuse("invalid_value", "Substructure topZMm must be greater than baseZMm.");
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
   const id = freshId(working, d.id);
   requireLevel(working, d.levelId);
-  let volumeM3 = 0;
-  if (d.topOutlineMm && d.topOutlineMm.length >= 3) {
-    const loft = tessellateSectionedSolid([
-      {
-        frame: { origin: { x: 0, y: 0, z: d.baseZMm }, uAxis: { x: 1, y: 0, z: 0 }, vAxis: { x: 0, y: 1, z: 0 }, normal: { x: 0, y: 0, z: 1 } },
-        outer: d.baseOutlineMm,
-      },
-      {
-        frame: { origin: { x: 0, y: 0, z: d.topZMm }, uAxis: { x: 1, y: 0, z: 0 }, vAxis: { x: 0, y: 1, z: 0 }, normal: { x: 0, y: 0, z: 1 } },
-        outer: d.topOutlineMm,
-      },
-    ]);
-    if (loft) volumeM3 = Math.round(loft.volumeM3 * 1000) / 1000;
-  }
-  if (volumeM3 === 0) {
-    let area2 = 0;
-    for (let i = 0; i < d.baseOutlineMm.length; i++) {
-      const a = d.baseOutlineMm[i]!;
-      const b = d.baseOutlineMm[(i + 1) % d.baseOutlineMm.length]!;
-      area2 += a.x * b.y - b.x * a.y;
-    }
-    volumeM3 = Math.round(((Math.abs(area2) * 0.5 * (d.topZMm - d.baseZMm)) / 1e9) * 1000) / 1000;
-  }
+  const loft = substructureLoft(d);
+  if (!loft || !(loft.volumeM3 > 0)) refuse("invalid_value", "The substructure sections must form a closed solid with positive volume.");
+  const volumeM3 = Math.round(loft.volumeM3 * 1000) / 1000;
   const rec: BridgeSubstructureRecord = {
     id,
     kind: BRIDGE_KIND.substructure,
@@ -544,7 +526,7 @@ function execPlaceSubstructure(model: ModelState, command: PackCommand): Execute
 
 function execPlacePile(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = placePileSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${BRIDGE_COMMAND.placePile}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${BRIDGE_COMMAND.placePile}: ${parsed.error.issues.map(i => i.message).join(", ")}`);
   const d = parsed.data;
   const issue = pileElevationIssue(d);
   if (issue) refuse("invalid_value", issue);
@@ -592,7 +574,7 @@ function execPlacePile(model: ModelState, command: PackCommand): ExecuteResult {
 
 function execUpdatePileAsBuilt(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = updatePileAsBuiltSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${BRIDGE_COMMAND.updatePileAsBuilt}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${BRIDGE_COMMAND.updatePileAsBuilt}: ${parsed.error.issues.map(i => i.message).join(", ")}`);
   const d = parsed.data;
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
@@ -626,7 +608,7 @@ function execUpdatePileAsBuilt(model: ModelState, command: PackCommand): Execute
 
 function execPlaceBearing(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = placeBearingSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${BRIDGE_COMMAND.placeBearing}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${BRIDGE_COMMAND.placeBearing}: ${parsed.error.issues.map(i => i.message).join(", ")}`);
   const d = parsed.data;
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
@@ -669,7 +651,7 @@ function execPlaceBearing(model: ModelState, command: PackCommand): ExecuteResul
 
 function execUpdateBearing(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = updateBearingSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${BRIDGE_COMMAND.updateBearing}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${BRIDGE_COMMAND.updateBearing}: ${parsed.error.issues.map(i => i.message).join(", ")}`);
   const d = parsed.data;
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
@@ -707,7 +689,7 @@ function execUpdateBearing(model: ModelState, command: PackCommand): ExecuteResu
 
 function execPlaceTendon(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = placeTendonSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${BRIDGE_COMMAND.placeTendon}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${BRIDGE_COMMAND.placeTendon}: ${parsed.error.issues.map(i => i.message).join(", ")}`);
   const d = parsed.data;
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
@@ -725,6 +707,7 @@ function execPlaceTendon(model: ModelState, command: PackCommand): ExecuteResult
     ...(d.hostId ? { hostId: d.hostId } : {}),
     ...(d.meta ? { meta: d.meta } : {}),
   };
+  if (spec.paths.some(path => !(sweptDiskPathLengthMm(path) > 0))) refuse("invalid_value", "Every tendon path needs a positive length.");
   const massKg = computeTendonSteelMassKg(spec);
   const rec: BridgeTendonRecord = {
     id,

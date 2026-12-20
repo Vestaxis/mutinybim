@@ -282,13 +282,15 @@ function tiltedZAt(z: number, tilt: { readonly at: { readonly x: number; readonl
  * as straight round tracks on each sampled span of a hosted sweep. */
 function diskPieces(paths: readonly SweptDiskPath[], out: Convex[], wall?: WallBody): void {
   if (paths.some(p => !validSweptDiskRadii(p.radiusMm, p.innerRadiusMm))) return;
-  for (const path of paths) {
-    const pts = sampleSweptDiskCenterline(path, 2);
+  const samples = paths.map(path => sampleSweptDiskCenterline(path, 2));
+  if (samples.some(pts => pts.length < 2)) return;
+  for (const [index, path] of paths.entries()) {
+    const pts = samples[index]!;
     const size: RunSize = { shape: "round", diameter: path.radiusMm * 2 };
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1]!, b = pts[i]!;
       const along = sub3(b, a);
-      if (len3(along) < 1e-6) continue;
+      // The centreline sampler already removes coincident stations.
       if (wall) runOutsideWall(a, b, size, wall, out);
       else out.push(loftConvex(ring(a, along, size), ring(b, along, size)));
     }

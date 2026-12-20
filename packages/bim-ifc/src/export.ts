@@ -1615,21 +1615,19 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
               : null;
       let body: StepRef | null = null;
       let alignDirectrixRef: StepRef | null = null;
-      let alignFloorMm = 0;
+      // placementLevelOf only selects levels with a finite elevation.
+      const floorMm = placementLevelId ? levelElevations.get(placementLevelId)! : 0;
       if (alignSpec) {
-        alignFloorMm = placementLevelId ? levelElevations.get(placementLevelId) ?? 0 : 0;
         const writtenAlign = writeAlignmentCurveRepresentation(
           { g, context, derivedGuid: (k) => guids.derived(k), relGuid: (e, ends) => guids.rel(e, ends) },
           alignSpec,
-          alignFloorMm,
+          floorMm,
         );
         body = writtenAlign.representation;
         alignDirectrixRef = writtenAlign.directrixRef;
       } else if (secAlign && secSpec) {
         body = writeSectionedSolidHorizontalBody(g, context, secAlign.directrixRef, secSpec.profileStations);
       } else if (solidFace || line) {
-        // Even skipped storeys contribute to the placement frame.
-        const floorMm = placementLevelId ? levelElevations.get(placementLevelId) ?? 0 : 0;
         // Pack solids are in world mm. Project once into the product frame.
         const down = (q: Vec3): Vec3 => linear ? linearPoint(linear, q) : { x: q.x, y: q.y, z: q.z - floorMm };
         try {
@@ -1639,8 +1637,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
             if (path) body = geo.polyline3d(context, path.map(down));
           } else if (shape?.form === "run") body = geo.sweep(down(shape.a), down(shape.b), bodySectionOf(shape.size));
           else if (shape?.form === "mesh") {
-            const vertexCount = Math.floor(shape.positionsMm.length / 3);
-            const shifted = new Float64Array(vertexCount * 3);
+            const shifted = new Float64Array(shape.positionsMm.length);
             for (let i = 0; i < shifted.length; i += 3) {
               const local = down({ x: shape.positionsMm[i]!, y: shape.positionsMm[i + 1]!, z: shape.positionsMm[i + 2]! });
               shifted[i] = local.x;
@@ -1729,7 +1726,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
           productGuid: product.guid,
           directrixRef: alignDirectrixRef,
           frameRef: frame,
-          floorMm: alignFloorMm,
+          floorMm,
           spec: alignSpec,
         };
         exportedAlignments.set(el.id, info);
