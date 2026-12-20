@@ -4,7 +4,7 @@
  * `@permitzip/bim-pack`, `@permitzip/bim-units`, zod and the kernel's
  * published subpaths.
  */
-export { STRUCTURAL_PACK, STRUCT_PACK_ID, STRUCT_PACK_VERSION, FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE } from "./pack";
+export { STRUCTURAL_PACK, STRUCT_PACK_ID, STRUCT_PACK_VERSION, COLUMN_ON_BEAM_RULE, FOOTING_UNSUPPORTED_RULE, MEMBER_CLASH_RULE, BEARING_LENGTH_RULE, BEAM_END_UNSUPPORTED_RULE } from "./pack";
 export { MEMBER_CLASH_RULE_ID, BEARING_LENGTH_RULE_ID, BEAM_END_UNSUPPORTED_RULE_ID } from "./member-checks";
 export { COLUMN_HEAD_CONTACT, CREATE_COLUMN_HEAD_CONTACT, readColumnHeadContact, type ColumnHeadContact } from "./column-head-contact";
 export { STRUCTURAL_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
@@ -68,6 +68,6 @@ export {
   type LoadCase,
   type LoadPathResult,
 } from "./load-path";
-export { footingUnsupported, footingUnsupportedAll, FOOTING_UNSUPPORTED_RULE_ID, type StructFinding } from "./lint";
+export { footingUnsupported, footingUnsupportedAll, COLUMN_ON_BEAM_RULE_ID, FOOTING_UNSUPPORTED_RULE_ID, type StructFinding } from "./lint";
 export { STRUCTURAL_MATERIAL, STRUCTURAL_MATERIALS } from "./materials";
 export { STRUCTURAL_COMPONENT_FORMS, STRUCTURAL_DETAIL_COMPONENTS, STRUCTURAL_DETAIL_SYMBOLS, BAR_SIZES, barDiameterMm, standardHook, hookCenterline, hatchBox, type StandardHook } from "./detail-components";

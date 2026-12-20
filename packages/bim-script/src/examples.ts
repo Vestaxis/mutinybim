@@ -73,6 +73,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "change-height", title: "Lower a duct network with its riser stretching",
     builds: "Builds unit 1C's supply tree: an air handler with a riser up into a bullhead tee part, north and south trunks with a side tap each and four sidewall registers. routes.changeHeight lowers the trunks, elbows, taps, tee and registers 250 mm in one undo step while the riser, joined to the air handler that stays, shrinks at its top; building.copyToLevels copies the unit to Level 2 with linkTo and a per-target dzMm of -70 mm, so the copy sits lower and its riser stretches.",
     topics: ["change height", "changeHeight", "raise", "lower", "drop duct", "lower ductwork", "raise ductwork", "move up", "move down", "height offset", "elevation change", "dzMm", "bulkhead", "riser stretches", "plumb stretches", "move network", "duct network", "terminals", "registers", "bullhead tee", "taps", "copy to levels lower", "copyToLevels dzMm", "typical floor lower"] },
+  { name: "air-schematic-fit", title: "Fit a supply air schematic to its sheet",
+    builds: "Builds one supply system (a rooftop unit into a two-outlet fitting, a main stepping down with a round tap, a volume damper and a diffuser at each step, capped trunk ends, a 13 7/8\" wide trunk) and places its live air schematic three ways with documents.diagram({ kind: \"air_schematic\" }): as drawn, fitted with maxWidthMm (stations tighten to size over airflow, then the line wraps onto rows joined by lettered marks) with hints.title over it and hints.notes under it as a numbered block, and as sheet 2 of 2 with sheetCount / sheetIndex / sheetNumbers and CONT. ON SHEET / CONT. FROM SHEET marks. documents.printedSize reports the fitted size (the drawing plus an 8 mm margin each side) and places it. Each damper and the two-outlet fitting is one station with one mark; a capped end is a bar with no airflow and is never the critical end; a size the sheet font has no fraction for prints 13-7/8\".",
+    topics: ["air schematic", "air_schematic", "fit to sheet", "maxWidthMm", "compact", "sheetIndex", "sheetCount", "sheetNumbers", "multi-sheet", "continuation", "CONT. ON SHEET", "wrap", "diagram title", "diagram notes", "title", "notes", "printedSize", "printed size", "too wide", "wider than the sheet", "balancing damper", "volume damper", "inline part", "two-outlet fitting", "wye", "cap", "capped end", "0 CFM", "critical path", "fraction", "7/8", "vulgar fraction", "duct size label"] },
   { name: "change-level", title: "Move roof equipment to a lowered roof",
     builds: "Lowers the equipment on a roof by 4'-0\" to a new roof level with equipment.changeLevel: EF-1 goes from its cap slab onto the new roof's cap slab and still stands on it, HP-1 keeps its 2'-4\" stand and the refrigerant line set it is the source of to AH-1 indoors, and EF-2 takes the exhaust riser from a Level 1 ceiling grille with it (the riser shrinks 4'-0\" and stays joined). Each part keeps its id, type, mark, values, position and rotation, in one undo step; keep: \"elevation\" instead keeps where it is in the building.",
     topics: ["change level", "changeLevel", "set_part_level", "move to another level", "move to level", "relevel", "re-level", "different level", "roof lowered", "lower the roof", "roof level changed", "new roof level", "move roof equipment", "rooftop equipment", "exhaust fan", "heat pump", "cap slab", "rehost slab", "onSlab", "keep elevation", "keep offset", "service link kept", "line set", "riser shrinks", "level revision"] },
@@ -502,6 +505,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["group", "selection", "bulk edit", "lock", "partial"],
   },
   {
+    name: "hosted-finish",
+    title: "Review a room-hosted finish under a saved slab",
+    builds: "Creates a synthetic space, upper slab and section on G-915. A second run reviews one independent rectangular finish, with exact headroom, slab gap and no support assumption, and a reviewed digest proposes the native ceiling.",
+    topics: ["ceiling", "finish", "room", "section", "upper slab", "clearance", "approval"],
+  },
+  {
     name: "phasing",
     title: "Phasing a renovation from demolition to new work",
     builds: "A parcel and an existing building in Existing (the parcel lands there on its own as site context), Phase 1 and Phase 2 after Existing with building.createPhase, a partition demolished in Phase 1, an addition built in Phase 2, a plan per phase, and building.phaseStatus reading what each plan draws.",
@@ -661,6 +670,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Demand profile",
     builds: "One panel's load worked three ways: the code's standard method, a project profile derived from it with one line changed and the engineer's reason on that line, and a whole project profile whose formula rule reads the floor area as a fact. Then the derived profile is saved in the project as a demand_profile catalog record, read by name, and the panel schedule is printed under it. Last, the panel names the profile as its own with a reason, so its schedule and reads follow it.",
     topics: ["demand profile", "demand factors", "load calculation", "electrical.loads", "panel loads", "override", "formula", "facts", "diversity", "firm standard", "save demand profile", "demand_profile", "project profile"],
+  },
+  {
+    name: "non-nec-code",
+    title: "Recorded electrical code with no tables",
+    builds: "A panel with three receptacles on a project that records CSA C22.1 as its electrical code. ctx.calc refuses and names that code, electrical.loads and the printed panel schedule keep the connected loads and say there are no tables for it, and an NEC edition asked for by name still runs with a note that it isn't the recorded code.",
+    topics: ["code_of_record.electrical", "recorded code", "Canadian Electrical Code", "CSA C22.1", "CEC", "I.S. 10101", "BS 7671", "IEC 60364", "not the NEC", "no tables", "connected loads only", "electrical.loads", "nec_edition", "panel schedule"],
   },
   {
     name: "dual-rated-voltage",
@@ -867,6 +882,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Kitchen DWV, grease & indirect waste",
     builds: "A commercial kitchen and restroom core with segregated sanitary waste, dedicated grease waste through an inline 100 gpm grease interceptor, separate clear-water/indirect waste, named soil stack, IPC 708 cleanout spacing, under-slab DWV plan (negative viewBottom, non-negative viewDepth), live riser diagram, and fixture schedule on sheet P-101.",
     topics: ["plumbing", "dwv", "sanitary", "grease waste", "grease interceptor", "indirect waste", "cleanouts", "stack", "under-slab", "riser"],
+  },
+  {
+    name: "storey-wall-face-part-copy",
+    title: "Copy one selected wall-face part between storeys",
+    builds: "Review an exact native part and host remap without edits. Select a type-default isolated device, or set showcase=true for the E-101 dedicated circuit. A matching digest stages the exact remap for approval.",
+    topics: ["wall face", "storey", "part", "remap", "approval"],
   },
   {
     name: "thermal-design-day-receipt",
@@ -1082,6 +1103,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Precast bearing and member clashes",
     builds: "Builds a precast bay (inverted-tee girders on columns, double tees on their ledges, a topping and a drop beam) and checks structure against structure with checks.clashReport({ types: [\"structure\"] }): a tee seated 1 in. and a beam through a column are reported, the 4 in. seats, girders on columns and topping over the tees are not. Then fixes both, checks again and lists the three rules: struct.member_clash and struct.bearing_length (errors) and struct.beam_end_unsupported (a warning for an end on nothing, which may be a cantilever).",
     topics: ["structural", "precast", "double tee", "inverted tee", "ledge", "bearing length", "bearing", "seat", "corbel", "girder", "column", "member clash", "beam through column", "structure against structure", "hard clash", "unsupported beam end", "beam end on nothing", "cantilever", "ACI 318 16.2.6.2", "coordination", "struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported"],
+  },
+  {
+    name: "timber-post-and-beam-stages",
+    title: "Staged timber frame: posts on posts and posts on beams",
+    builds: "A small two-storey timber frame in four construction stages (footings, ground posts, floor beams, upper posts), then a list of what each of its five upper posts stands on: four on posts, one on a beam. struct.column_on_beam warns and names that beam, since the load path doesn't carry the post's load into it yet. Also lists the beams' seats under struct.bearing_length, a precast concrete rule that doesn't check timber.",
+    topics: ["timber", "wood frame", "timber frame", "post and beam", "post on beam", "post standing on a beam", "column on beam", "transfer beam", "what a post stands on", "no footing below", "unsupported column", "upper floor post", "two-storey", "construction stages", "4D", "schedule.addStage", "load path", "struct.column_on_beam", "struct.footing_unsupported", "struct.bearing_length", "structure", "S-508"],
   },
   {
     name: "beam-pocket-check",

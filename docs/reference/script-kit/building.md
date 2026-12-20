@@ -38,6 +38,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.pathOfTravel`](#buildingpathoftravel): Routes a person can take across one level, for a body `width` wide (36 in. for a wheelchair's route), from each `from` (a plan point, or a space by id or number, started from its most open spot) to the nearest `to` it can reach (a door by id or mark, reached in its doorway, or a plan point).
 - [`building.curtainWall`](#buildingcurtainwall): A glazed architectural storefront / curtain wall from `from` to `to` with automatic 3D/plan mullions and optional `mullionMaterial`; returns its id.
 - [`building.moveWall`](#buildingmovewall): Move a wall by a plan delta, carrying joined walls and collinear slab/ceiling/roof edges unless `disjoin: true`.
+- [`building.storeyWallFacePartCopy`](#buildingstoreywallfacepartcopy): Review one type-default native wall-face part, optionally with its dedicated single-device electrical branch, on a selected wall on another storey.
 - [`building.compareWallAlternatives`](#buildingcomparewallalternatives): Read-only comparison of selected wall centreline lengths after two proposed native edits (move_line_end, move_wall, create_elements or delete_elements).
 - [`building.moveOpening`](#buildingmoveopening): Slide a hosted door or window along its host wall by a plan delta (without moving the host wall).
 - [`building.setWallEndAttachment`](#buildingsetwallendattachment): Record the end or side face of another straight wall that this straight wall end should meet.
@@ -79,6 +80,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.groupAssignmentReview`](#buildinggroupassignmentreview): Preview assigning eligible selected elements to an existing group.
 - [`building.spaceInWalls`](#buildingspaceinwalls): A room found from the walls around a point: the kernel traces the enclosure and refuses an open room in words; returns the space's id.
 - [`building.wallGapRepairPreview`](#buildingwallgaprepairpreview): Finds one short straight wall-end extension that closes the room around the picked point, or explains why it cannot suggest one.
+- [`building.reviewHostedFinish`](#buildingreviewhostedfinish): Review a strictly interior flat rectangular cloud finish in an exact saved native space, under one uncut native rectangular slab on the next story.
 - [`building.ceiling`](#buildingceiling): A ceiling on a level at a height above it (`form`: flat ACT grid, soffit with vertical fascia skirt, cloud, sloped, or open_to_structure) with optional real-scale ACT `grid` (`preset: "2x4" | "2x2"` or custom `spacingX`/`spacingY`, `origin`, `rotationDeg`), `material`, and `holes`; returns its id. `height` is its underside; `thickness` (absent: its type's, else 20 mm) grows up from there.
 - [`building.setCeilingThickness`](#buildingsetceilingthickness): Set an existing ceiling's own thickness, up from its underside: its height (the underside a room reads) stays where it is. `null` takes its own thickness away, so it is drawn 20 mm thick as before.
 - [`building.layers`](#buildinglayers): A wall's, slab's or roof's material layers, exterior (or top) layer first: each layer's material, thickness and function, the face a wall's first layer is on (`exteriorSide`), and `fits`: the layers add up to its thickness within 10 mm, or 2 % of a thicker element (the check an IFC import makes before keeping a file's layers, and an IFC export before saying where they lie).
@@ -1598,6 +1600,32 @@ export default defineScript({
 
 </details>
 
+## building.storeyWallFacePartCopy
+
+Review one type-default native wall-face part, optionally with its dedicated single-device electrical branch, on a selected wall on another storey. Use exact source, host and new IDs, a target station and a face. Read the complete saved model. Omit the digest for review. Supply that exact digest in a follow-up to stage for normal approval. Select a source link, unused link ID and free position on the same panel for a branch. The report lists other wall parts and openings omitted. Marks and descriptions start blank.
+
+```ts
+storeyWallFacePartCopy(ctx: ScriptContext, spec: StoreyWallFacePartCopySpec): StoreyWallFacePartCopyReview
+```
+
+Topics: storey, wall, wall face, part, copy, remap, approval, copy circuit, selected system, storey copy, copy receptacle, host remap, electrical branch
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.report("Mounted part remap", building.storeyWallFacePartCopy(ctx, { sourcePartId: "review-receptacle", sourceWallId: "lower-wall", targetWallId: "upper-wall", copyId: "upper-receptacle", targetStation: units.mm(900), targetSide: -1 }));
+  },
+});
+```
+
+</details>
+
 ## building.compareWallAlternatives
 
 Read-only comparison of selected wall centreline lengths after two proposed native edits (move_line_end, move_wall, create_elements or delete_elements). Call before staging edits. Each proposal must name the exact model ID and saved input revision used to prepare it. Requires a complete input snapshot (up to 4096 records) and 1 to 16 selected wall IDs. Totals are for the selected IDs only, not the whole design. An absent ID is different from an unsupported record. A native refusal or a stale pin is not a measured outcome. No ID matching by position, no cost estimate, and neither edit is staged or applied. Include all model records in your script's existing reads; the helper makes no other reads.
@@ -3096,6 +3124,67 @@ export default defineScript({
   run(ctx) {
     const review = building.wallGapRepairPreview(ctx, { level: "L1", inside: { x: units.ft(9), y: units.ft(6) } });
     ctx.report("Wall gap repair", review);
+  },
+});
+```
+
+</details>
+
+## building.reviewHostedFinish
+
+Review a strictly interior flat rectangular cloud finish in an exact saved native space, under one uncut native rectangular slab on the next story. Include reads.all and supply the clearance assumptions and revision. A reviewed receipt digest proposes one native ceiling with ordinary approval. No fixes, load path or structural capacity are designed. Save the worked example before running it with prepare=false. After approval, the section on G-915 cuts the finish at its level plus height.
+
+```ts
+reviewHostedFinish(ctx: ScriptContext, spec: HostedFinishSpec): HostedFinishResult
+```
+
+Topics: ceiling, room-hosted finish, room ceiling, ceiling under slab, ceiling gap, section, upper slab, headroom, approval
+
+<details><summary>Example script</summary>
+
+```ts
+/** Create a saved synthetic host space and a separate upper slab, then review one finish patch. */
+import { building, defineScript, documents, units } from "@permitzip/bim-script";
+
+const point = (x: number, y: number) => ({ x: units.m(x), y: units.m(y) });
+const rect = (x: number, y: number, width: number, depth: number) => [point(x, y), point(x + width, y), point(x + width, y + depth), point(x, y + depth)];
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    prepare: { type: "boolean", label: "Create a separate synthetic room and upper slab", default: true },
+    confirm: { type: "text", label: "Paste the reviewed receipt digest only to propose the finish", default: "" },
+  },
+  run(ctx, { prepare, confirm }) {
+    ctx.label("Review a room-hosted finish below an exact existing slab");
+    if (prepare) {
+      const lower = building.level(ctx, { id: "o38-base", name: "Finish Demo Floor", elevation: units.m(36) });
+      const upper = building.level(ctx, { id: "o38-top", name: "Finish Demo Upper Floor", elevation: units.m(40) });
+      building.space(ctx, { id: "o38-space", level: lower, name: "Finish demonstration", number: "F-38",
+        outline: rect(340, 340, 8, 6), ceilingHeight: units.m(3.2) });
+      building.floor(ctx, { id: "o38-slab", level: upper, points: rect(339, 339, 10, 8), thickness: units.mm(250) });
+      ctx.edit({ type: "create_element_type", typeId: "o38-type", name: "Synthetic ceiling finish", forKinds: ["ceiling"] });
+      const crop = { from: point(338, 338), to: point(350, 348) };
+      const lowerPlan = documents.ceilingView(ctx, { id: "o38-lower-view", name: "Finish demo lower ceiling plane", level: lower, scale: 75, crop });
+      const upperPlan = documents.planView(ctx, { id: "o38-upper-view", name: "Finish demo upper slab", level: upper, scale: 75, crop });
+      const cut = documents.sectionView(ctx, { id: "o38-cut", name: "Hosted finish and overhead slab section",
+        from: point(339, 341), to: point(349, 341), depth: units.m(1), scale: 75,
+        crop: { from: point(0, 35.5), to: point(10, 40.5) } });
+      const sheet = documents.sheet(ctx, { id: "o38-sheet", number: "G-915", name: "Hosted finish and upper slab geometry" });
+      documents.place(ctx, sheet, lowerPlan, { x: units.mm(225), y: units.mm(180) });
+      documents.place(ctx, sheet, upperPlan, { x: units.mm(430), y: units.mm(180) });
+      documents.place(ctx, sheet, cut, { x: units.mm(610), y: units.mm(180) });
+      ctx.note({ publicNote: "A separate synthetic finish demonstration with no designed hangers or structural approval." });
+      return;
+    }
+    const result = building.reviewHostedFinish(ctx, {
+      expectedRevision: ctx.model.revision, id: "o38-ceiling", spaceId: "o38-space", overheadSlabId: "o38-slab", typeId: "o38-type",
+      outline: rect(342, 340.5, 3, 2), height: units.m(2.8), minimumHeightAboveDatum: units.m(2.7), minimumGapBelowSlab: units.mm(300),
+      assumption: "finish_only_support_not_designed", ...(confirm ? { confirm } : {}),
+    });
+    if (result.status === "proposed")
+      ctx.note({ publicNote: "Propose only the reviewed room-hosted finish plane. No hanger design or structural support is implied." });
+    ctx.report("Hosted finish geometry and assumptions", result);
   },
 });
 ```

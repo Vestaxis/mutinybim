@@ -2040,7 +2040,6 @@ function drawPlanConnections(
  */
 function drawCeilingOnPlan(p: Painter, c: Ceiling, pen: Pen, tone: Tone, model?: ModelState, showLabel = true): void {
   if (c.outline.length < 3) return;
-  const role = ceilingRole(c);
   const form = ceilingForm(c);
   const dash = form === "cloud" || form === "open_to_structure" ? [3, 1.5] : undefined;
   polygonIn(p, c.outline, pen, tone, dash ?? p.dash);
@@ -2099,9 +2098,7 @@ function drawCeilingOnPlan(p: Painter, c: Ceiling, pen: Pen, tone: Tone, model?:
     }
   }
   const mid = centroidOf(c.outline);
-  const height = ceilingHeightAtPoint(c, mid);
-  const words = form === "open_to_structure" ? "OPEN TO STRUCTURE" : `${role.id === "ceiling" ? "" : `${role.label.toUpperCase()} `}${ftInPlan(height)}`;
-  if (showLabel) textIn(p, mid, words, 2.5, "middle", tone, { mask: true });
+  if (showLabel) textIn(p, mid, ceilingPlanLabel(c, mid, model ? unitSystemOf(model) : "imperial"), 2.5, "middle", tone, { mask: true });
   const slope = ceilingSlope(c);
   if (!slope) return;
   const a = (slope.directionDeg * Math.PI) / 180;
@@ -2220,6 +2217,14 @@ function polyScanIntersections(poly: readonly Vec2[], axis: "x" | "y", coord: nu
   }
   hits.sort((a, b) => a - b);
   return hits;
+}
+
+/** A ceiling's words on a ceiling plan, its height in the model's units. The drawing and its pick target must agree. */
+function ceilingPlanLabel(c: Ceiling, at: Vec2, units: UnitSystem): string {
+  if (ceilingForm(c) === "open_to_structure") return "OPEN TO STRUCTURE";
+  const role = ceilingRole(c);
+  const height = ceilingHeightAtPoint(c, at);
+  return `${role.id === "ceiling" ? "" : `${role.label.toUpperCase()} `}${units === "metric" ? lengthText(height, units) : ftInPlan(height)}`;
 }
 
 function ftInPlan(mm: number): string {
@@ -2599,6 +2604,20 @@ function drawLinearDimension(p: Painter, a: Vec2, b: Vec2, offset: number, tone:
 
 // ── Sections ─────────────────────────────────────────────────────────────────
 
+/** A hosted cloud draws and picks only where the section crosses its interior, with no invented thickness. */
+export function ceilingSectionCuts(model: ModelState, view: ViewElement, el: Ceiling, look: Vec2 | null): { a: Vec2; b: Vec2 }[] {
+  const cut = view.props?.section;
+  if (view.viewType !== "section" || !cut || !look || !el.spaceId || el.form !== "cloud" ||
+      el.slope || el.holes?.length || el.outline.length !== 4) return [];
+  const host = model.elements[el.spaceId];
+  const level = model.elements[el.levelId];
+  if (host?.kind !== "space" || host.levelId !== el.levelId || level?.kind !== "level") return [];
+  const sides = el.outline.map((q) => (q.x - cut.start.x) * look.x + (q.y - cut.start.y) * look.y);
+  if (!sides.some((s) => s < -1e-6) || !sides.some((s) => s > 1e-6)) return [];
+  const y = level.elevationMm + el.heightMm;
+  return segmentSpansInOutline(el.outline, cut.start, cut.end).map(([s0, s1]) => ({ a: { x: s0, y }, b: { x: s1, y } }));
+}
+
 /**
  * A section: an orthographic view square to the cut line, kept from the cut
  * plane to the far clip depth. Frame: u = distance along the cut from its
@@ -2635,6 +2654,7 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
   const projected: ProjectedSolid[] = [];
   const tones = new Map<string, Tone>();
   const dashed = new Set<string>();
+  const finishCuts: Array<{ el: Ceiling; a: Vec2; b: Vec2; tone: Tone; dashed: boolean }> = [];
   const slabCuts: Array<{ poly: Vec2[]; tone: Tone }> = [];
   // Water bodies (a slab of water at its water line) cut as water: no poché, a water line and its symbol.
   const waterCuts: Array<{ poly: Vec2[]; tone: Tone }> = [];
@@ -2645,6 +2665,13 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
     if (hidden(model, view, el)) continue;
     const shown = shownAs(el);
     if (!shown.visible) continue;
+    if (el.kind === "ceiling") {
+      for (const { a, b } of ceilingSectionCuts(model, view, el, look)) {
+        display.note(el);
+        finishCuts.push({ el, a, b, tone: shown.halftone ? "halftone" : toneFor(model, view, el), dashed: shown.dashed });
+      }
+      continue;
+    }
     if (el.kind === "slab") {
       // A sloped floor (a ramp) cuts as a sloped band: its top is read from the one plane at each end of the cut.
       const slabFloor = ownFloor(model, el, floor);
@@ -2695,6 +2722,11 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
     for (const cs of customSections) drawCustomSectionGraphics(pa, cs.el, cs.items, cs.tone, display, occluderIndex);
   });
   for (const w of waterCuts) drawWaterSectionCut(p, w.poly, w.tone);
+  // After the water, so a finish's wide cut line is never crossed by water linework.
+  for (const { el, a, b, tone, dashed } of finishCuts) {
+    const category = elementViewCategory(model.elements, el);
+    lineIn(p, a, b, display.pen(category, "cut", "wide", el.id), tone, dashed ? PHASE_DASH : patternDash(display.lookOf(el.id, category)));
+  }
   for (const { poly, tone } of insulationCuts) poly.forEach((q, i) => lineIn(p, q, poly[(i + 1) % poly.length] ?? q, "thin", tone, INSULATION_DASH));
   drawVectorUnderlays(model, p, "foreground", matchesSectionUnderlay, sectionPt);
   // Keep the datum lines behind solids and their masked labels legible above them.
@@ -4986,11 +5018,7 @@ export function planAutoPartMarks(model: ModelState, rawView: ViewElement, frame
       pushHit(el.id, text, centroidOf(el.outline), rs?.textSizeMm ?? 2.5, "auto", false);
     } else if (el.kind === "ceiling" && ceilingView && el.outline.length >= 3) {
       const mid = centroidOf(el.outline);
-      const role = ceilingRole(el);
-      const form = ceilingForm(el);
-      const height = ceilingHeightAtPoint(el, mid);
-      const text = form === "open_to_structure" ? "OPEN TO STRUCTURE" : `${role.id === "ceiling" ? "" : `${role.label.toUpperCase()} `}${ftInPlan(height)}`;
-      pushHit(el.id, text, mid, 2.5, "mark", false);
+      pushHit(el.id, ceilingPlanLabel(el, mid, unitSystemOf(model)), mid, 2.5, "mark", false);
     }
   }
   return hits;
