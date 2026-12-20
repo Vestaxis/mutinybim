@@ -7718,6 +7718,7 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseFootingBodies());
   m = runCmds(m, showcaseFootingBodiesSheet(m));
   // G-909: a sloping bar clears the sleeper and the pipe clears the L. Check the two inner faces separately.
+  // TR-1, a transition between two rectangles of different proportions, has four flat sides.
   m = runCmds(m, showcasePartsOnSide());
   m = runCmds(m, showcasePartsOnSideSheet(m));
   // G-910: a stair railing and a balcony railing as an IFC railing of several solids comes in, each piece exact.

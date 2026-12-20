@@ -1168,10 +1168,10 @@ export default defineScript({
   },
   {
     name: "PartBuilder.transition",
-    summary: "A taper along x between two rectangular openings: width and height both change (fromHeight / toHeight), and offset moves the outlet. A loft underneath.",
+    summary: "A taper along x between two rectangular openings: width and height both change (fromHeight / toHeight), and offset moves the outlet. A loft underneath, joined corner to corner: four flat sides between the two openings, whatever their proportions and wherever the outlet sits (example `rect-duct-transition`).",
     signature: "transition(spec: { length: Length; fromWidth: Length; toWidth: Length; height?: Length; fromHeight?: Length; toHeight?: Length; offset?: [Length, Length] } & BodyOptions): PartBuilder",
     example: part(`    const b = parts.part("Transition", { type: "24x16-12x8", category: "duct_accessory" });\n    b.transition({ length: units.in(18), fromWidth: v.width, toWidth: units.in(12), fromHeight: units.in(16), toHeight: units.in(8) });\n    b.connector("back", { id: "in", label: "Inlet", domain: "duct", systemKind: "supply_air", shape: "rect", width: v.width, height: units.in(16), endType: "mechanical.slip" });\n    ctx.parts.define("acme.tr.24x16", b.build());`),
-    topics: ["transition", "reducer", "taper", "offset transition"],
+    topics: ["transition", "reducer", "taper", "offset transition", "rectangular transition", "duct transition", "flat sides", "flat faces", "creased faces", "twisted faces"],
   },
   {
     name: "PartBuilder.connector",
@@ -1260,10 +1260,10 @@ export default defineScript({
   },
   {
     name: "PartBuilder.loft",
-    summary: "A solid through two or more sections, each a profile on its own plane: square-to-round transitions, hoods, cones, wye legs.",
+    summary: "A solid through two or more sections, each a profile on its own plane: square-to-round transitions, hoods, cones, wye legs. Neighbouring sections with the same number of corners (two rectangles, two polygons, two rounds) are joined corner to corner, in order, by the pairing with the least sum of squared distances between corners, so a side between parallel edges is one flat face: a rectangle to a rectangle of other proportions has four flat sides. Sections with different numbers of corners (a rectangle to a round) are matched by distance round each outline. A section's starting corner and direction don't matter.",
     signature: "loft(sections: { profile: Profile; on?: View; at: Length }[], opts?: BodyOptions): PartBuilder",
     example: part(`    const b = parts.part("Square to round", { type: "24-16", category: "duct_accessory" });\n    b.loft([{ profile: parts.rect(v.width, v.width), at: units.in(0) }, { profile: parts.circle(units.in(16)), at: units.in(18) }]);\n    ctx.parts.define("acme.s2r.24", b.build());`),
-    topics: ["loft", "square to round", "transition", "taper", "wye", "cone", "offset loft", "sloping bar"],
+    topics: ["loft", "square to round", "transition", "taper", "wye", "cone", "offset loft", "sloping bar", "rectangle to rectangle", "flat faces", "flat sides", "creased faces", "twisted faces", "corner to corner"],
   },
   {
     name: "PartBuilder.pattern",
