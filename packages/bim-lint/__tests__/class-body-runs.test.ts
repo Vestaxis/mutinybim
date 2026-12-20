@@ -110,6 +110,28 @@ describe("a class body's run takes part in the clash check", () => {
 });
 
 describe("swept disk clashes", () => {
+  it.each([120, 121, -120, -121])("checks the outside of a 60 mm track against the wall trim tolerance at y=%i mm", y => {
+    const a = { x: 15 * FT, y, z: 8 * FT }, b = { ...a, x: 25 * FT };
+    const pieces = (shape: ClassSolidPart["shape"]) => withPackSet(PackSet.create([
+      definePack({ id: "zzrt", name: "Round track", version: "1.0.0", kernel: `^${PACK_CONTRACT_VERSION}` }, [
+        contribute(CLASS_POINT, [{ id: "zzrt.door", label: "Round track", parent: "arch.door", discipline: "architecture" }]),
+        contribute(CLASS_SOLIDS_POINT, [{ classId: "zzrt.door", label: "Track", solids: () => [{ shape }] }]),
+      ]),
+    ]), () => {
+      const m = building([[5, 2], [35, 2]], 8).head;
+      return elementShape(m.elements, m.elements.d1!, levelOf)?.pieces().length ?? 0;
+    });
+    // 100 mm half wall + 50 mm trim allowance. The axis alone is inside in all four cases.
+    const expected = Math.abs(y) + 30 > 150 ? 1 : 0;
+    const common = { category: "structure", role: "architecture" } as const;
+    expect(pieces({ ...common, form: "run", a, b, size: { shape: "round", diameter: 60 }, sizeMm: 60 })).toBe(expected);
+    const track = { pointsMm: [a, b], radiusMm: 30 };
+    expect(pieces({ ...common, form: "swept_disk", paths: [track] })).toBe(expected);
+    // A separate track in the room must not change whether the first one is trim.
+    const exposed = { ...track, pointsMm: [{ ...a, y: 300 }, { ...b, y: 300 }] };
+    expect(pieces({ ...common, form: "swept_disk", paths: [track, exposed] })).toBe(expected + 1);
+  });
+
   function tracks(invalidBore = false, missingStation = false) {
     const shape = { form: "swept_disk", category: "structure", role: "architecture", paths: [
       { pointsMm: [0, 4 * FT].map(y => ({ x: 15 * FT, y, z: 8 * FT })), radiusMm: 30 },
