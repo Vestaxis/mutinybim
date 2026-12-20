@@ -238,3 +238,67 @@ it.each([
     expect(p.geometry.unread).toBeTruthy();
   }
 });
+
+describe("hollow sections on legacy and malformed directrices", () => {
+  const data = SECTIONED_AND_SWEPT_SOLID_IFC.replace("(#40,#41)", "(#80,#80)").replace("#60,$,#36", "#80,$,#36").replace("#40=", `
+#80=IFCDERIVEDPROFILEDEF(.AREA.,$,#81,#82,$);
+#81=IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,#83,(#84));
+#82=IFCCARTESIANTRANSFORMATIONOPERATOR2D($,$,#20,2.);
+#83=IFCPOLYLINE((#90,#91,#92,#93,#90));
+#84=IFCINDEXEDPOLYCURVE(#85,$,.F.);
+#85=IFCCARTESIANPOINTLIST2D(((-1.,-1.),(1.,-1.),(1.,1.),(-1.,1.),(-1.,-1.)),$);
+#90=IFCCARTESIANPOINT((-2.,-2.));
+#91=IFCCARTESIANPOINT((2.,-2.));
+#92=IFCCARTESIANPOINT((2.,2.));
+#93=IFCCARTESIANPOINT((-2.,2.));
+#40=`);
+  const body = (text: string, entity = "IfcSlab") => readIfcSource(text, { sourceId: "hollow", label: "Hollow", disciplines: ["structural","civil"] })
+    .products.find(p => p.entity === entity)!.geometry;
+  it("transforms the inner and outer loops for both lofts and sweeps", () => {
+    for (const entity of ["IfcSlab","IfcBeam"]) {
+      const mesh = body(data,entity).meshes![0]!;
+      expect(mesh.closed).toBe(true);
+      const offsets = Array.from(mesh.positionsMm).filter((_,i) => i % 3 === 1);
+      expect(new Set(offsets.map(Math.abs))).toEqual(new Set([2000,4000]));
+    }
+    expect(body(data.replace("(#43,#45)", "(0.,40.)")).bounds?.max.x).toBe(40000);
+  });
+  it.each([
+    ["#91,#92","#91,#99"], ["#91,#92,#93","#91"], ["#85,$", "#40,$"], ["(-1.,-1.)","(-1.)"],
+    ["#80,#80","#99,#80"], ["#81,#82","#80,#82"], ["#81,#82","#99,#82"],
+    ["(#80,#80)", "$"], ["#36,(#80","#99,(#80"], ["#43,#45","#99,#45"], ["#43,#45","#40,#45"],
+    ["#43,#45","#4,#4"], ["#43,#45","IFCPARAMETERVALUE(1.),40."],
+    ["(-1.,-1.),(1.,-1.),(1.,1.),(-1.,1.),(-1.,-1.)","(-2.,-2.),(2.,-2.),(2.,2.),(-2.,2.),(-2.,-2.)"],
+  ])("rejects a damaged section %s -> %s", (source,replacement) => {
+    expect(body(data.replace(source,replacement)).meshes?.length ?? 0).toBe(0);
+  });
+  it.each([
+    ["#36,$,$,#61","#99,$,$,#61"], ["#36,$,$,#61","#36,IFCPARAMETERVALUE(1.),$,#61"],
+    ["#36,$,$,#61","#36,25.,20.,#61"], ["#36,$,$,#61","#36,-1.,40.,#61"], ["#36,$,$,#61","#36,$,41.,#61"],
+    ["0.,0.,1.","0.,0.,0."], ["0.,0.,1.","0.,$,1."],
+    ["(-1.,-1.),(1.,-1.),(1.,1.),(-1.,1.),(-1.,-1.)","(-2.,-2.),(2.,-2.),(2.,2.),(-2.,2.),(-2.,-2.)"],
+  ])("rejects a damaged sweep %s -> %s", (source,replacement) => {
+    expect(body(data.replace(source,replacement),"IfcBeam").meshes?.length ?? 0).toBe(0);
+  });
+  it("a vertical tangent cannot fabricate a horizontal station at an endpoint or between profiles", () => {
+    const vertical = data.replace("#36=IFCGRADIENTCURVE((#35),.F.,#26,$);", `
+#36=IFCPOLYLINE((#6,#94,#95,#96));
+#94=IFCCARTESIANPOINT((10.,0.,0.));
+#95=IFCCARTESIANPOINT((10.,0.,20.));
+#96=IFCCARTESIANPOINT((20.,0.,20.));`);
+    for (const stations of ["(10.,40.)", "(0.,40.)"]) expect(body(vertical.replace("(#43,#45)", stations)).meshes?.length ?? 0).toBe(0);
+  });
+});
+
+it("honors every early-draft distance expression offset and rejects unsupported measures", () => {
+  const data = SECTIONED_AND_SWEPT_SOLID_IFC.replace("(#43,#45)", "(#90,#91)").replace("#46=", `
+#90=IFCDISTANCEEXPRESSION(0.,2.,3.,1.);
+#91=IFCDISTANCEEXPRESSION(40.,$,$,$);
+#46=`);
+  const deck = (s: string) => readIfcSource(s, { sourceId: "d", label: "Deck", disciplines: ["structural","civil"] })
+    .products.find(p => p.entity === "IfcSlab")!.geometry;
+  expect(deck(data).bounds?.min.x).toBe(1000);
+  expect(deck(data).bounds?.max.y).toBe(5000);
+  expect(deck(data).bounds?.max.z).toBe(14000);
+  expect(deck(data.replace("2.,3.,1.", "2.,3.,IFCPARAMETERVALUE(1.)")).bounds).toBeNull();
+});

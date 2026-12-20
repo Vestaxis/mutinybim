@@ -39,9 +39,9 @@ const cross3 = (a: ImportPoint, b: ImportPoint): ImportPoint => ({
   y: a.z * b.x - a.x * b.z,
   z: a.x * b.y - a.y * b.x,
 });
-const norm3 = (a: ImportPoint, fallback: ImportPoint): ImportPoint => {
+const norm3 = (a: ImportPoint): ImportPoint => {
   const l = Math.hypot(a.x, a.y, a.z);
-  return l > 1e-12 ? { x: a.x / l, y: a.y / l, z: a.z / l } : fallback;
+  return { x: a.x / l, y: a.y / l, z: a.z / l };
 };
 
 function pair2d(host: SectionedSolidReaderHost, t: StepToken | undefined, type: "IFCDIRECTION" | "IFCCARTESIANPOINT"): Vec2 | null {
@@ -174,7 +174,7 @@ function frameToStation(worldFrame: Frame, profile: ReadProfile2d): SectionedSta
 
 function appendMeshPoints(mesh: ImportMesh, outPoints: ImportPoint[]): void {
   const p = mesh.positionsMm;
-  if (p.length < 3) return;
+  // tessellateSectionedSolid only returns non-empty, finite meshes.
   let minX = Infinity;
   let minY = Infinity;
   let minZ = Infinity;
@@ -334,12 +334,12 @@ export function readDirectrixSweptAreaSolid(
     const d = s0 + (span * i) / steps;
     const sample = evaluateCurveAtDistance(directrix, d);
     const origin = apply(posFrame, sample.p);
-    const normal = norm3(rotate(posFrame, sample.t), { x: 1, y: 0, z: 0 });
+    const normal = norm3(rotate(posFrame, sample.t));
     // IfcFixedReferenceSweptAreaSolid projects FixedReference onto the
     // normal plane to define profile X. Profile Y completes the right-handed frame.
     const vRaw = cross3(normal, refDir);
     if (!(Math.hypot(vRaw.x, vRaw.y, vRaw.z) > 1e-12 * Math.hypot(x, y, z))) return null;
-    const vAxis = norm3(vRaw, { x: 0, y: 0, z: 1 });
+    const vAxis = norm3(vRaw);
     const uAxis = cross3(vAxis, normal);
     stations.push({
       frame: { origin, uAxis, vAxis, normal },

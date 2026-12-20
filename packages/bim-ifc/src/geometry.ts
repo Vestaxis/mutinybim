@@ -206,20 +206,24 @@ export class GeometryWriter {
    * no normals are written, so `closed` is the third attribute.
    */
   mesh(positions: ArrayLike<number>, indices: ArrayLike<number>, closed: boolean): StepRef | null {
-    if (indices.length < 3 || positions.length < 9) return null;
-    return this.tessellated(this.faceSet(positions, indices, closed));
+    return this.meshes([{ positions, indices }], closed);
   }
 
-  /**
-   * Several triangle meshes as one Tessellation body with one
-   * `IfcTriangulatedFaceSet` each, in the order given: the rigid pieces of a
-   * part that moves stay separate items, so two that touch are never one
-   * solid marked closed. A mesh with no triangle is left out. Null when none
-   * is left.
-   */
+  /** Keep separate rigid pieces, validating the entire body before adding
+   * STEP entities. A truncated part must not leave a plausible partial solid. */
   meshes(parts: ReadonlyArray<{ readonly positions: ArrayLike<number>; readonly indices: ArrayLike<number> }>, closed: boolean): StepRef | null {
-    const sets = parts.filter((p) => p.indices.length >= 3 && p.positions.length >= 9).map((p) => this.faceSet(p.positions, p.indices, closed));
-    return sets.length > 0 ? this.tessellated(...sets) : null;
+    if (!parts.length) return null;
+    for (const { positions, indices } of parts) {
+      if (indices.length < 3 || positions.length < 9 || positions.length % 3 || indices.length % 3) return null;
+      for (let i = 0; i < positions.length; i++) {
+        if (!Number.isFinite(positions[i]! * 100)) return null;
+      }
+      for (let i = 0; i < indices.length; i++) {
+        const index = indices[i]!;
+        if (!Number.isInteger(index) || index < 0 || index >= positions.length / 3) return null;
+      }
+    }
+    return this.tessellated(...parts.map(p => this.faceSet(p.positions, p.indices, closed)));
   }
 
   /** One `IfcTriangulatedFaceSet`: corners (local mm, rounded to 0.01 mm) and zero-based triangle indices. */
@@ -227,11 +231,11 @@ export class GeometryWriter {
     const r = (n: number) => stepReal(Math.round(n * 100) / 100);
     const coordParts: string[] = [];
     for (let i = 0; i + 2 < positions.length; i += 3) {
-      coordParts.push(`(${r(positions[i] ?? 0)},${r(positions[i + 1] ?? 0)},${r(positions[i + 2] ?? 0)})`);
+      coordParts.push(`(${r(positions[i]!)},${r(positions[i + 1]!)},${r(positions[i + 2]!)})`);
     }
     const triParts: string[] = [];
     for (let t = 0; t + 2 < indices.length; t += 3) {
-      triParts.push(`(${(indices[t] ?? 0) + 1},${(indices[t + 1] ?? 0) + 1},${(indices[t + 2] ?? 0) + 1})`);
+      triParts.push(`(${(indices[t]!) + 1},${(indices[t + 1]!) + 1},${(indices[t + 2]!) + 1})`);
     }
     const pts = this.g.add("IFCCARTESIANPOINTLIST3D", [raw(`(${coordParts.join(",")})`), $]);
     return this.g.add("IFCTRIANGULATEDFACESET", [pts, $, bool(closed), raw(`(${triParts.join(",")})`), $]);
@@ -256,7 +260,9 @@ export class GeometryWriter {
       if (!validSweptDiskRadii(radiusMm, innerRadiusMm) || radiusMm <= EPS || pointsMm.length < 2) return null;
       if (innerRadiusMm !== undefined && Number(stepReal(innerRadiusMm)) >= Number(stepReal(radiusMm))) return null;
     }
-    const solids: StepRef[] = [];
+    // Build the directrices before mutating the graph. A bad later path
+    // must not leave the first bar as an orphan STEP solid.
+    const pending: Array<() => StepRef> = [];
     for (const path of paths) {
       const arcs = sweptDiskArcs(path);
       // Span indices refer to the original stations, before polygonal cleanup.
@@ -347,6 +353,7 @@ export class GeometryWriter {
           const first: Vec3 | undefined = closed && i === n - 1 ? coords[firstIdx - 1] : undefined;
           const iOut: number = first && Math.hypot(tOut.x - first.x, tOut.y - first.y, tOut.z - first.z) <= 1e-3
             ? firstIdx : addPt(tOut);
+          if (iIn === iMid || iMid === iOut || iOut === iIn) return null;
           segments.push(typed("IFCARCINDEX", list([int(iIn), int(iMid), int(iOut)])));
           prevIdx = iOut;
         }
@@ -355,13 +362,15 @@ export class GeometryWriter {
         }
       }
 
-      if (coords.length < 2 || segments.length === 0) return null;
-      const pointList = this.g.add("IFCCARTESIANPOINTLIST3D", [list(coords.map((p) => list([r(p.x), r(p.y), r(p.z)]))), $]);
-      const directrix = this.g.add("IFCINDEXEDPOLYCURVE", [pointList, list(segments), bool(false)]);
-      const inner = path.innerRadiusMm === undefined ? $ : real(path.innerRadiusMm);
-      solids.push(this.g.add("IFCSWEPTDISKSOLID", [directrix, real(path.radiusMm), inner, $, $]));
+      pending.push(() => {
+        const pointList = this.g.add("IFCCARTESIANPOINTLIST3D", [list(coords.map((p) => list([r(p.x), r(p.y), r(p.z)]))), $]);
+        const directrix = this.g.add("IFCINDEXEDPOLYCURVE", [pointList, list(segments), bool(false)]);
+        const inner = path.innerRadiusMm === undefined ? $ : real(path.innerRadiusMm);
+        return this.g.add("IFCSWEPTDISKSOLID", [directrix, real(path.radiusMm), inner, $, $]);
+      });
     }
-    if (solids.length === 0) return null;
+    if (!pending.length) return null;
+    const solids = pending.map(write => write());
     const rep = this.g.add("IFCSHAPEREPRESENTATION", [this.body, str("Body"), str("AdvancedSweptSolid"), list(solids)]);
     return this.g.add("IFCPRODUCTDEFINITIONSHAPE", [$, $, list([rep])]);
   }
@@ -604,7 +613,7 @@ export class GeometryWriter {
       const positions: number[] = [];
       for (const heights of [bottom, top]) {
         for (const [i, p] of ring.entries()) {
-          const z = heights[i] ?? 0;
+          const z = heights[i]!;
           if (linear) {
             const local = linearPoint(linear, { x: p.x, y: p.y, z });
             positions.push(local.x, local.y, local.z);

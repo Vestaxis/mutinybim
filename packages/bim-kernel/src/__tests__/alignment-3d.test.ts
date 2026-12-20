@@ -4,6 +4,7 @@ import {
   evaluateAlignmentFrame,
   evaluateCant,
   evaluateHorizontalSegment,
+  evaluateHorizontal2d,
   evaluateVertical,
   sampleAlignment3d,
   stationAtDistanceMm,
@@ -138,4 +139,18 @@ describe("alignment limits and frame orientation", () => {
     expect(frame.tangent.y).toBeCloseTo(1);
     expect(frame.lateral.x).toBeCloseTo(-1);
   });
+});
+
+it("evaluates empty alignments, a zero-length cant step and reversed sampling limits", () => {
+  expect(evaluateHorizontal2d([], 500)).toEqual({ x: 0, y: 0, directionRad: 0, curvaturePerMm: 0 });
+  const spec: Alignment3dSpec = {
+    horizontal: [{ kind: "line", startPoint: { x: 0, y: 0 }, startDirectionRad: 0, lengthMm: 1000 }],
+    cant: [{ kind: "constant_cant", startDistMm: 0, horizontalLengthMm: 0, startCantLeftMm: 20, startCantRightMm: 10 }],
+  };
+  expect(evaluateCant(spec.cant, 1500, 0).cantMm).toBe(10);
+  expect(alignmentSampleDistances(spec, 10, { startDistMm: 400, endDistMm: 200 })).toEqual([400]);
+  expect(() => alignmentSampleDistances(spec, NaN)).toThrow(RangeError);
+  expect(() => alignmentSampleDistances({ horizontal: [{ ...spec.horizontal[0]!, lengthMm: 1e15 }] }, 1)).toThrow(RangeError);
+  expect(evaluateCant(spec.cant, 1500, 1000).cantMm).toBe(10);
+  expect(evaluateVertical([{ kind: "constant_gradient", startDistMm: 0, horizontalLengthMm: 10, startHeightMm: 0, startGradient: 0.1 }], 20).elevationMm).toBeCloseTo(2);
 });

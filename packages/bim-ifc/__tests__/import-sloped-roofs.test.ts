@@ -108,22 +108,24 @@ describe("#925 a sloped roof made of its slabs comes in as a roof", () => {
     expect(plan.report.classes.reduce((s, c) => s + c.converted, 0)).toBe(3);
   });
 
-  it("keeps the primary refusal when a fallback eligibility check throws", () => {
+  it.each(["throws", "declined", "eligible"])("keeps the primary refusal when a fallback cannot convert (%s)", (gate) => {
     const text = roofFile([
       { box: [0, 12_000, 0, 4000], up: 1, eaves: 0 },
       { box: [0, 12_000, 4000, 8000], up: -1, eaves: 0 },
     ], 40, 2400, "roof");
     const expected = run(text).plan.report.classes;
     let calls = 0;
+    let conversions = 0;
     const plan = importIfc(text, {
       model: hostModel(), referenceId: "ref", sourceKey: "v1", sourceId: "ver-1", label: "Sloped roofs", disciplines: ["architecture"],
       rules: [...activePackSet().items(IFC_IMPORT_RULE_POINT), {
         id: "test.throw", label: "Faulty eligibility", fallbackForEntities: ["IfcRoof"],
-        canFallback() { calls++; throw new Error("broken gate"); },
-        convert: () => ({ ok: true, records: [] }),
+        canFallback() { calls++; if (gate === "throws") throw new Error("broken gate"); return gate === "eligible"; },
+        convert() { conversions++; return { ok: false, reason: "also unsupported" }; },
       }],
     });
     expect(calls).toBe(1);
+    expect(conversions).toBe(gate === "eligible" ? 1 : 0);
     expect(plan.report.classes).toEqual(expected);
   });
 

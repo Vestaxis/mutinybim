@@ -1,0 +1,92 @@
+import type { RunPoint } from "@permitzip/bim-kernel";
+import type { ConcreteRegion } from "./concrete";
+
+type Face = { corners: RunPoint[]; normal: RunPoint };
+const dot = (a: RunPoint, b: RunPoint) => a.x * b.x + a.y * b.y + a.z * b.z;
+const sub = (a: RunPoint, b: RunPoint) => ({ x: a.x - b.x, y: a.y - b.y, z: a.z - b.z });
+const cross = (a: RunPoint, b: RunPoint) => ({
+  x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x,
+});
+const along = (a: RunPoint, v: RunPoint, t: number) => ({ x: a.x + v.x * t, y: a.y + v.y * t, z: a.z + v.z * t });
+const tolerance = 1e-7;
+
+function facesOf(r: ConcreteRegion): Face[] {
+  const { minXMm: x0, maxXMm: x1, minYMm: y0, maxYMm: y1, baseZMm: z, topSlope: slope } = r;
+  const low = [{ x: x0, y: y0, z }, { x: x1, y: y0, z }, { x: x1, y: y1, z }, { x: x0, y: y1, z }];
+  const high = low.map(p => ({ ...p, z: slope
+    ? (slope.axis === "x" ? p.x === x0 : p.y === y0) ? slope.startZMm : slope.endZMm
+    : r.topZMm }));
+  const sides = low.map((p, i) => {
+    const j = (i + 1) % 4;
+    return [p, low[j]!, high[j]!, high[i]!];
+  });
+  return [low.slice().reverse(), high, ...sides].map(corners => {
+    const n = cross(sub(corners[1]!, corners[0]!), sub(corners[2]!, corners[0]!));
+    const len = Math.hypot(n.x, n.y, n.z);
+    return { corners, normal: { x: n.x / len, y: n.y / len, z: n.z / len } };
+  });
+}
+
+// Disjoint concrete regions can share part of a face. Split along each edge
+// of the opposing face, keeping only the convex pieces outside its footprint.
+function exposed(face: Face, neighbour: Face): Face[] {
+  const { normal, corners } = neighbour;
+  if (dot(normal, face.normal) > -1 + 1e-12 ||
+      face.corners.some(p => Math.abs(dot(normal, sub(p, corners[0]!))) > tolerance)) return [face];
+  const result: Face[] = [];
+  let remaining = face.corners;
+  for (let i = 0; i < corners.length; i++) {
+    const origin = corners[i]!;
+    const inward = cross(normal, sub(corners[(i + 1) % corners.length]!, origin));
+    const inside: RunPoint[] = [], outside: RunPoint[] = [];
+    for (let j = 0; j < remaining.length; j++) {
+      const a = remaining[j]!, b = remaining[(j + 1) % remaining.length]!;
+      const da = dot(inward, sub(a, origin)), db = dot(inward, sub(b, origin));
+      if (da >= 0) inside.push(a);
+      if (da <= 0) outside.push(a);
+      if (da * db < 0) {
+        const cut = along(a, sub(b, a), da / (da - db));
+        inside.push(cut);
+        outside.push(cut);
+      }
+    }
+    if (outside.length >= 3) result.push({ normal: face.normal, corners: outside });
+    if (inside.length < 3) break;
+    remaining = inside;
+  }
+  return result;
+}
+
+function distanceSquared(p: RunPoint, { normal, corners }: Face): number {
+  let within = true, best = Infinity;
+  for (let i = 0; i < corners.length; i++) {
+    const a = corners[i]!, edge = sub(corners[(i + 1) % corners.length]!, a);
+    const v = sub(p, a);
+    if (dot(normal, cross(edge, v)) < 0) within = false;
+    const t = Math.max(0, Math.min(1, dot(edge, v) / dot(edge, edge)));
+    const residual = sub(v, { x: edge.x * t, y: edge.y * t, z: edge.z * t });
+    best = Math.min(best, dot(residual, residual));
+  }
+  return within ? dot(normal, sub(p, corners[0]!)) ** 2 : best;
+}
+
+// Region arrays are immutable model values. A host edit replaces the array.
+// Build once per assembly, then reuse the exterior across bar samples.
+const cache = new WeakMap<readonly ConcreteRegion[], Face[]>();
+export function exteriorDistance(regions: readonly ConcreteRegion[], p: RunPoint): number {
+  let faces = cache.get(regions);
+  if (!faces) {
+    const all = regions.flatMap(facesOf);
+    faces = all.flatMap(face => {
+      let parts = [face];
+      for (const other of all) {
+        if (dot(other.normal, face.normal) < 0) parts = parts.flatMap(part => exposed(part, other));
+      }
+      return parts;
+    });
+    cache.set(regions, faces);
+  }
+  let best = Infinity;
+  for (const face of faces) best = Math.min(best, distanceSquared(p, face));
+  return Math.sqrt(best);
+}

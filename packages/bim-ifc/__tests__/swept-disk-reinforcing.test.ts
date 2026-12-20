@@ -256,6 +256,10 @@ describe("IFC 4.3 IfcSweptDiskSolid(Polygonal) and reinforcing round-trip", () =
     expect(attrs?.NominalDiameter).toBe(16);
     expect(attrs?.BarLength).toBeUndefined();
     expect(attrs?.BarSurface).toBeUndefined();
+    const bare = { id: "bare", kind: "zzrb.bar_set", version: 1, levelId: "L1", classId: "zzrb.bar_set" } as unknown as BimElement;
+    const noValues = withModelPacks(id, () => exportIfc({ model: { ...base, elements: { ...base.elements, bare } },
+      project: { id, name: "Bare bar" }, timeStamp: "2026-12-10T00:00:00Z" }));
+    expect(noValues.text).toContain("IFCREINFORCINGBAR(");
   });
 
   it("reads inline metre-scaled IfcSweptDiskSolidPolygonal with corner fillets and collinear points", () => {
@@ -720,6 +724,8 @@ it("withholds the bar set when a sibling throws, then reads the next product", (
       expect(shape.sweptDisks).toHaveLength(0);
     }
     expect(diskPair("", "#7").sweptDisks).toHaveLength(1);
+    const single = new GeometryReader(readStep("ISO-10303-21;HEADER;FILE_SCHEMA(('IFC4X3_ADD2'));ENDSEC;DATA;ENDSEC;END-ISO-10303-21;"), 1);
+    expect(single.readItem({ kind: "ref", id: 30 }, IDENTITY)).toMatchObject({ sweptDisks: [], unread: "a shape that couldn't be read" });
   } finally {
     reader.mockRestore();
   }
@@ -946,4 +952,59 @@ it("closes tangent fillets with the first index and no zero-length seam", () => 
       typed: "IFCARCINDEX", value: { list: indices.map((n) => ({ int: n })) },
     })),
   });
+});
+
+const planar = "#13=IFCCARTESIANPOINT((2000.,0.));";
+it.each([
+  ["empty trims", numericLine.replace("(IFCPARAMETERVALUE(0.))", "()")],
+  ["mistyped parameter", numericLine.replace("VALUE(0.)", "VALUE($)")],
+  ["overflowing distance", numericLine.replace("VALUE(2.)", "VALUE(1.E308)")],
+  ["mixed line dimensions", planar + pointLine.replace("(#2)", "(#13)")],
+  ["mixed circle dimensions", planar + pointCircle.replace("(#2)", "(#13)")],
+  ["missing circle radius", pointCircle.replace("#10,2000.", "#10,$")],
+  ["missing basis", pointCircle.replace("CURVE(#11", "CURVE(#404")],
+  ["unsupported ellipse", pointCircle.replace("IFCCIRCLE(#10,2000.)", "IFCELLIPSE(#10,2000.,1000.)")],
+  ["unsupported directrix", "#20=IFCDIRECTION((1.,0.,0.));"],
+  ["empty polyline", "#20=IFCPOLYLINE($);"],
+  ["coincident stations", "#20=IFCPOLYLINE((#1,#1,#1));"],
+  ["missing list", "#20=IFCINDEXEDPOLYCURVE(#404,$,.F.);"],
+  ["empty list", "#15=IFCCARTESIANPOINTLIST3D($,$);#20=IFCINDEXEDPOLYCURVE(#15,$,.F.);"],
+  ["arc with coincident ends", "#15=IFCCARTESIANPOINTLIST2D(((0.,0.),(1.,1.)),$);#20=IFCINDEXEDPOLYCURVE(#15,(IFCARCINDEX((1,2,1))),.F.);"],
+  ["unrepresentable circumcentre", "#15=IFCCARTESIANPOINTLIST2D(((0.,0.),(1.E70,1.E70),(2.E70,0.)),$);#20=IFCINDEXEDPOLYCURVE(#15,(IFCARCINDEX((1,2,3))),.F.);"],
+  ["empty composite", "#20=IFCCOMPOSITECURVE($,.F.);"],
+  ["invalid segment", joinedSegments.replace("(#11,#12)", "(#11,#404)")],
+  ["unstated transition", joinedSegments.replace(".CONTINUOUS.", "$")],
+])("rejects a damaged directrix and its complete sibling in either order for %s", (_, path) => {
+  for (const order of ["#6,#7", "#7,#6"]) {
+    const shape = diskPair(path, order);
+    expect(shape.unread).toBeTruthy();
+    expect(shape.sweptDisks).toHaveLength(0);
+  }
+});
+
+it("recovers both trim directions, closed polygonal ties and planar arcs", () => {
+  for (const sense of [true, false]) {
+    const [a, b] = sense ? [0.25, 1.5] : [1.5, 0.25];
+    const disk = diskPair(`#10=IFCPOLYLINE((#1,#2,#3));#20=IFCTRIMMEDCURVE(#10,(IFCPARAMETERVALUE(${a})),(IFCPARAMETERVALUE(${b})),.${sense ? "T" : "F"}.,.PARAMETER.);`).sweptDisks[0]!;
+    expect(sweptDiskPathLengthMm(disk)).toBeCloseTo(2000, 7);
+    expect(disk.pointsMm[0]!.x).toBe(sense ? 500 : 2000);
+  }
+  const rectangle = "#11=IFCCARTESIANPOINT((0.,1000.,0.));#20=IFCPOLYLINE((#1,#2,#3,#11,#1));";
+  const tie = diskPair(rectangle + "#30=IFCSWEPTDISKSOLIDPOLYGONAL(#20,8.,$,$,$,50.);", "#30").sweptDisks[0]!;
+  expect(tie.closed).toBe(true);
+  expect(sweptDiskPathLengthMm(tie)).toBeCloseTo(5600 + 100 * Math.PI, 7);
+  const circle = planar + "#14=IFCCARTESIANPOINT((0.,0.));" + pointCircle.replace("3D(#1,$,$)", "2D(#14,$)").replace("0.,2000.,0.", "0.,2000.").replace("(#2)", "(#13)");
+  const quadrant = diskPair(circle).sweptDisks[0]!;
+  expect(sweptDiskPathLengthMm(quadrant)).toBeCloseTo(1000 * Math.PI, 7);
+  expect(diskPair(circle + "#30=IFCSWEPTDISKSOLIDPOLYGONAL(#20,8.,$,$,$,50.);", "#7,#30").sweptDisks).toHaveLength(0);
+});
+
+it("keeps a failed representation or transform from exposing part of a set", () => {
+  const planarMap = "#20=IFCPOLYLINE((#1,#2));#30=IFCMAPPEDITEM(#31,#35);#31=IFCREPRESENTATIONMAP(#33,#32);" +
+    "#32=IFCSHAPEREPRESENTATION($,'Body','AdvancedSweptSolid',(#6));#33=IFCAXIS2PLACEMENT2D(#34,$);" +
+    "#34=IFCCARTESIANPOINT((0.,0.));#35=IFCCARTESIANTRANSFORMATIONOPERATOR2DNONUNIFORM($,$,#34,$,1.);";
+  expect(diskPair(planarMap, "#30").sweptDisks[0]?.radiusMm).toBe(8);
+  expect(diskPair(planarMap.replace("IFCREPRESENTATIONMAP", "IFCAXIS2PLACEMENT2D"), "#30,#7").sweptDisks).toHaveLength(0);
+  expect(diskPair("#20=IFCPOLYLINE((#1,#2));", "").unread).toBeTruthy();
+  expect(diskPair("#30=IFCBOOLEANRESULT(.DIFFERENCE.);", "#30").unread).toBeTruthy();
 });

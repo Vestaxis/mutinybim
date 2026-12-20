@@ -11,13 +11,13 @@
  * 6. Full IFC 4.3 export -> `web-ifc` C++ tessellation -> MutinyBIM native `rc.rebar_set` import
  */
 import * as WebIFC from "web-ifc";
-import { runPackConformance } from "@permitzip/bim-pack";
+import { runPackConformance, withPackSet } from "@permitzip/bim-pack";
 import { exportIfc, importIfc } from "@permitzip/bim-ifc";
-import { canonicalJson, executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { landImport, canonicalJson, executeCommand, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { bindModelPacks, PackSet, unbindModelPacks, withModelPacks } from "@permitzip/bim-kernel/packs";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import {
-  buildBbsSchedule,
+  buildBbsSchedule, buildStructureSummary,
   buildConcreteStructureMesh,
   buildLocalShapeVertices,
   computeBarMassKg,
@@ -497,5 +497,93 @@ describe("@permitzip/bim-pack-rc core model & geometry", () => {
       expect(edit(cmd)).toMatchObject({ ok: false, error: { message: expect.stringMatching(/imported/i) } });
     }
     expect(canonicalJson(imported)).toBe(before);
+  });
+
+  it("recovers a concrete host, opening, joint and tagged bars through two IFC cycles and permits native edits", () => {
+    const packSet = PackSet.create([RC_PACK]);
+    const { concrete, spigot, joint } = syntheticHeadwall();
+    const base = twoLevels("rc-host-cycles").head;
+    const spec: RebarSetSpec = { id: "bars", levelId: "L1", hostId: concrete.id, regionId: "back_wall", layer: "T2",
+      barMark: "C07", markRange: "a-b", note: "tie first", lapWithMark: "C08", coverMm: 45, diameterMm: 16, steelGrade: "B500A", barSurface: "PLAIN",
+      frame: { originMm: { x: 90, y: 200, z: 350 }, uAxis: { x: 0, y: 0, z: 1 }, vAxis: { x: 0, y: 1, z: 0 } },
+      count: 2, shapeCode: "11", dims: { A: 1200, B: 500 }, spacingMm: 120 };
+    const source = [concreteStructureRecord(concrete), penetrationRecord(spigot), constructionJointRecord(joint), rebarSetRecord(spec)];
+    const model = (records: readonly typeof source[number][]): ModelState => ({
+      ...base, elements: { ...base.elements, ...Object.fromEntries(records.map(r => [r.id, r])) },
+    });
+    let head = model(source);
+    const original = buildStructureSummary(head.elements, concrete.id)!;
+    const write = () => exportIfc({ model: head, project: { id: "qc", name: "QC", number: "01" }, timeStamp: "2026-12-10T00:00:00Z" }).text;
+    const read = (text: string) => importIfc(text, { model: base, referenceId: "ref", sourceKey: "qc", sourceId: "qc", label: "QC", disciplines: ["structure"] });
+    withPackSet(packSet, () => {
+      const valid = write();
+      const guid = (type: string) => valid.match(new RegExp(type + "\\('([^']+)'"))![1]!;
+      const detached = valid.replace(/#\d+=IFCRELADHERESTOELEMENT[^;]*;/, "");
+      expect(read(detached).records.some(r => String(r.kind) === "rc.construction_joint")).toBe(false);
+      for (const entity of ["IFCRELADHERESTOELEMENT", "IFCRELVOIDSELEMENT"]) {
+        const orphan = valid.replace(new RegExp("(" + entity + "[^;]*?,)#[0-9]+,"), "$1$$,");
+        expect(orphan).not.toBe(valid);
+        expect(read(orphan).records.some(r => String(r.kind) === (entity === "IFCRELVOIDSELEMENT" ? "rc.penetration" : "rc.construction_joint"))).toBe(false);
+      }
+      const jointRel = valid.match(/IFCRELADHERESTOELEMENT[^;]*;/)![0]!;
+      for (const damaged of [
+        valid.replace("CONCRETE_STRUCTURE", "OTHER_STRUCTURE"),
+        valid.replace("rc.regions_v1", "unknown"),
+        valid.replace(/('rc.regions_v1'.*?')\[/, "$1!"),
+        valid.replace("'host_id',$,IFCLABEL('hw-concrete')", "'host_id',$,IFCLABEL('other')"),
+        valid.replace("'region_id',$,IFCLABEL('back_wall')", "'region_id',$,IFCLABEL('unmapped')"),
+        valid.replace("'rc.center_u_mm',$,IFCREAL(1300.", "'rc.center_u_mm',$,IFCREAL(1301."),
+        valid.replace("'rc.kicker_height_mm',$,IFCREAL(200.", "'rc.kicker_height_mm',$,IFCREAL(100."),
+        valid.replace("CONSTRUCTION_JOINT", "SURFACE_MARK"),
+        valid.replace(".HOLE.", ".NOTDEFINED."),
+        valid.replace(guid("IFCSURFACEFEATURE"), guid("IFCVOIDINGFEATURE")),
+        valid.replace(guid("IFCSURFACEFEATURE"), "invalid"),
+        valid.replace(jointRel, jointRel + "\n#90001=" + jointRel),
+        valid.replace(/#\d+=IFCRELVOIDSELEMENT[^;]*;/, ""),
+      ]) {
+        expect(damaged).not.toBe(valid);
+        expect(read(damaged).records.filter(r => ["rc.concrete_structure", "rc.penetration", "rc.construction_joint"].includes(r.kind))).toEqual([]);
+      }
+      const wrongRegion = valid.replace("'rc.region_id',$,IFCLABEL('back_wall')", "'rc.region_id',$,IFCLABEL('unmapped')");
+      expect(read(wrongRegion).records.some(r => String(r.kind) === "rc.rebar_set")).toBe(false);
+      for (const [field, value] of [["bar_count", 3], ["diameter_mm", 20], ["spacing_mm", -1], ["nominal_cover_mm", 0]] as const) {
+        const bad = valid.replace(new RegExp("('rc\\." + field + "',\\$,IFC(?:REAL|INTEGER)\\()[-.0-9]+", "g"), (_, prefix: string) => prefix + value + ".");
+        expect(bad).not.toBe(valid);
+        expect(read(bad).records.some(r => String(r.kind) === "rc.rebar_set")).toBe(false);
+      }
+      head = model([source[0]!]);
+      expect(read(write()).records.find(r => String(r.kind) === "rc.concrete_structure")).toMatchObject({ rcSpec: { regions: concrete.regions } });
+      head = model([source[0]!, constructionJointRecord({ ...joint, regionIds: ["back_wall"], note: "pour 1" }),
+        penetrationRecord({ ...spigot, shape: "rectangle", diameterMm: undefined, widthMm: 700, heightMm: 600, note: "duct" })]);
+      const rect = read(write());
+      expect(rect.records).toEqual(expect.arrayContaining([
+        expect.objectContaining({ rcJoint: expect.objectContaining({ regionIds: ["back_wall"], note: "pour 1" }) }),
+        expect.objectContaining({ rcPenetration: expect.objectContaining({ shape: "rectangle", widthMm: 700, heightMm: 600, note: "duct" }) }),
+      ]));
+      head = model(source);
+      for (let cycle = 0; cycle < 2; cycle++) {
+        const text = write();
+        const result = read(text);
+        const host = result.records.find(r => String(r.kind) === "rc.concrete_structure");
+        expect(host).toBeDefined();
+        const hole = result.records.find(r => String(r.kind) === "rc.penetration")!;
+        const pour = result.records.find(r => String(r.kind) === "rc.construction_joint")!;
+        const bars = result.records.find(r => String(r.kind) === "rc.rebar_set")!;
+        expect(decodeRebarSet(bars)?.spec).toMatchObject({ hostId: host!.id, barMark: "C07", regionId: "back_wall",
+          layer: "T2", shapeCode: "11", steelGrade: "B500A", barSurface: "PLAIN", spacingMm: 120, coverMm: 45, markRange: "a-b", note: "tie first", lapWithMark: "C08" });
+        expect(hole).toMatchObject({ rcPenetration: { hostId: host!.id, regionId: spigot.regionId, throughAxis: spigot.throughAxis } });
+        expect(pour).toMatchObject({ rcJoint: { hostId: host!.id, elevationMm: joint.elevationMm } });
+        const landed = withUpgradePolicy(() => true, () => landImport(base, result.records, { size: 1 }));
+        expect(landed).toMatchObject({ dropped: [], dependents: [] });
+        head = landed.model;
+        expect(buildStructureSummary(head.elements, host!.id)).toEqual({ ...original, hostId: host!.id });
+        const moved = withUpgradePolicy(() => true, () => executeCommand(head, { type: RC_COMMAND.moveConstructionJoint, id: pour.id, deltaZMm: 100 }));
+        if (!moved.ok) throw Error(moved.error.message);
+        expect(buildStructureSummary(moved.model.elements, host!.id)!.lowerPourVolumeM3).toBeGreaterThan(original.lowerPourVolumeM3);
+        const smaller = withUpgradePolicy(() => true, () => executeCommand(head, { type: RC_COMMAND.updatePenetration, id: hole.id, diameterMm: 300 }));
+        if (!smaller.ok) throw Error(smaller.error.message);
+        expect(buildStructureSummary(smaller.model.elements, host!.id)!.netVolumeM3).toBeGreaterThan(original.netVolumeM3);
+      }
+    });
   });
 });

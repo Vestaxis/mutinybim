@@ -84,9 +84,18 @@ function len(a: RunPoint): number {
   return Math.hypot(a.x, a.y, a.z);
 }
 
+// Only for distinct, validated stations or known nonzero frame axes.
+function normalized(a: RunPoint): RunPoint {
+  return scale(a, 1 / len(a));
+}
+
+function finiteStation(p: RunPoint): boolean {
+  return Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z);
+}
+
 function unit(a: RunPoint): RunPoint | null {
   const l = len(a);
-  return l > EPS ? { x: a.x / l, y: a.y / l, z: a.z / l } : null;
+  return l > EPS && Number.isFinite(l) ? { x: a.x / l, y: a.y / l, z: a.z / l } : null;
 }
 
 function dist(a: RunPoint, b: RunPoint): number {
@@ -149,7 +158,7 @@ function circularSpan(points: readonly RunPoint[], arc: SweptDiskArc) {
 /** Ignore stale span metadata after a non-circular edit. Never infer curves from a polyline. */
 export function sweptDiskArcs(path: SweptDiskPath) {
   const spans: NonNullable<ReturnType<typeof circularSpan>>[] = [];
-  if (!path.arcs?.length || (path.filletRadiusMm ?? 0) > 0) return spans;
+  if (!path.arcs?.length || (path.filletRadiusMm ?? 0) > 0 || !path.pointsMm.every(finiteStation)) return spans;
   let previous = 0;
   const last = path.pointsMm.length - (path.closed ? 0 : 1);
   for (const arc of path.arcs) {
@@ -167,9 +176,12 @@ export function sweptDiskArcs(path: SweptDiskPath) {
 function cleanVertices(points: readonly RunPoint[], closed: boolean): RunPoint[] {
   const out: RunPoint[] = [];
   for (const p of points) {
-    if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || !Number.isFinite(p.z)) continue;
+    // A missing station is a broken path, never a shortcut between neighbours.
+    if (!finiteStation(p)) return [];
     const prev = out[out.length - 1];
-    if (!prev || dist(prev, p) > DEDUP_MM) out.push(p);
+    const gap = prev ? dist(prev, p) : 0;
+    if (!Number.isFinite(gap)) return [];
+    if (!prev || gap > DEDUP_MM) out.push(p);
   }
   if (closed && out.length > 2) {
     const first = out[0]!;
@@ -177,7 +189,7 @@ function cleanVertices(points: readonly RunPoint[], closed: boolean): RunPoint[]
     if (dist(first, last) <= DEDUP_MM) out.pop();
   }
   // Remove redundant interior collinear points so fillets only act on real bends.
-  if (out.length <= 2) return out;
+  if (out.length <= 2) return closed ? [] : out;
   const simplified: RunPoint[] = [];
   const n = out.length;
   for (let i = 0; i < n; i++) {
@@ -190,12 +202,12 @@ function cleanVertices(points: readonly RunPoint[], closed: boolean): RunPoint[]
     const next = out[(i + 1) % n]!;
     const u1 = unit(sub(curr, prev));
     const u2 = unit(sub(next, curr));
-    if (!u1 || !u2) continue;
+    if (!u1 || !u2) return [];
     // A small turn at every station can accumulate into a large offset.
     if (dot(u1, u2) > 0 && len(cross(u1, u2)) <= 1e-12) continue;
     simplified.push(curr);
   }
-  return simplified;
+  return closed && simplified.length < 3 ? [] : simplified;
 }
 
 interface CornerFillet {
@@ -208,46 +220,32 @@ interface CornerFillet {
   readonly vVec: RunPoint;
 }
 
-function cornerAngle(prev: RunPoint, curr: RunPoint, next: RunPoint): number {
-  const dIn = unit(sub(curr, prev));
-  const dOut = unit(sub(next, curr));
-  if (!dIn || !dOut) return 0;
+// cleanVertices removed coincident stations. Classify each turn once, before
+// apportioning the available straight lengths between neighbouring bends.
+function cornerTurn(prev: RunPoint, curr: RunPoint, next: RunPoint) {
+  const dIn = normalized(sub(curr, prev));
+  const dOut = normalized(sub(next, curr));
   const cosTurn = dot(dIn, dOut);
-  // Nearly straight or 180° hairpin reversal cannot take a regular circular fillet.
-  return cosTurn > 1 - 1e-5 || cosTurn < -1 + 1e-5 ? 0 : Math.acos(cosTurn);
+  if (Math.abs(cosTurn) > 1 - 1e-5) return null;
+  return { dIn, dOut, theta: Math.acos(cosTurn) };
 }
 
 function computeCornerFillet(
-  prev: RunPoint,
   curr: RunPoint,
-  next: RunPoint,
-  theta: number,
+  { dIn, dOut, theta }: NonNullable<ReturnType<typeof cornerTurn>>,
   trim: number,
 ): CornerFillet | null {
-  if (!(theta > 0 && trim > 0)) return null;
   const effRadius = trim / Math.tan(theta / 2);
   if (!(effRadius > DEDUP_MM)) return null;
-  const dIn = unit(sub(curr, prev));
-  const dOut = unit(sub(next, curr));
-  if (!dIn || !dOut) return null;
-
   const tIn = add(curr, scale(dIn, -trim));
   const tOut = add(curr, scale(dOut, trim));
-
-  // Bisector points from corner toward circle center: (-dIn) + dOut.
-  const bisector = unit(add(scale(dIn, -1), dOut));
-  if (!bisector) return null;
-  const sinHalfInterior = Math.cos(theta / 2);
-  if (!(sinHalfInterior > EPS)) return null;
-  const center = add(curr, scale(bisector, effRadius / sinHalfInterior));
-
-  const uVec = unit(sub(tIn, center));
-  const planeNormal = unit(cross(dIn, dOut));
-  if (!uVec || !planeNormal) return null;
-  const vVec = unit(cross(planeNormal, uVec));
-  if (!vVec) return null;
-
-  return { tIn, tOut, center, effRadius, sweepRad: theta, uVec, vVec };
+  // The radial direction is perpendicular to the incoming tangent in the
+  // plane of the turn. Construct it locally to avoid subtracting two large
+  // world coordinates at the fillet. cornerTurn excludes parallel tangents.
+  const planeNormal = normalized(cross(dIn, dOut));
+  const uVec = cross(dIn, planeNormal);
+  const center = add(tIn, scale(uVec, -effRadius));
+  return { tIn, tOut, center, effRadius, sweepRad: theta, uVec, vVec: dIn };
 }
 
 /**
@@ -263,12 +261,12 @@ export function sweptDiskBends(path: SweptDiskPath) {
   if (!filleted) return { verts, closed, filleted, filletAt: (_i: number) => null };
   // One turn may legitimately consume more than half a segment when its
   // neighbour turns less. Reserve both actual tangent lengths before clamping.
-  const angles = new Array<number>(n).fill(0);
+  const turns = new Array<ReturnType<typeof cornerTurn>>(n);
   const trims = new Array<number>(n).fill(0);
   for (let i = closed ? 0 : 1; i < (closed ? n : n - 1); i++) {
-    const angle = cornerAngle(verts[(i - 1 + n) % n]!, verts[i]!, verts[(i + 1) % n]!);
-    angles[i] = angle;
-    trims[i] = radius * Math.tan(angle / 2);
+    const turn = cornerTurn(verts[(i - 1 + n) % n]!, verts[i]!, verts[(i + 1) % n]!);
+    turns[i] = turn;
+    if (turn) trims[i] = radius * Math.tan(turn.theta / 2);
   }
   const available = (i: number, j: number): number => {
     const length = dist(verts[i]!, verts[j]!);
@@ -277,11 +275,12 @@ export function sweptDiskBends(path: SweptDiskPath) {
     return length * (trims[j] ? 0.49 : 0.98);
   };
   const filletAt = (i: number): CornerFillet | null => {
-    if (!angles[i]) return null;
+    const turn = turns[i];
+    if (!turn) return null;
     const prev = (i - 1 + n) % n;
     const next = (i + 1) % n;
     const trim = Math.min(trims[i]!, available(i, prev), available(i, next));
-    return computeCornerFillet(verts[prev]!, verts[i]!, verts[next]!, angles[i]!, trim);
+    return computeCornerFillet(verts[i]!, turn, trim);
   };
   return { verts, closed, filleted, filletAt };
 }
@@ -445,7 +444,7 @@ export function sweptDiskBoundsMm(paths: readonly SweptDiskPath[]): { readonly m
       continue;
     }
     const { verts, filletAt } = sweptDiskBends(path);
-    if (verts.length < 2) continue;
+    if (verts.length < 2) return null;
     for (let i = 0; i < verts.length; i++) {
       const bend = filletAt(i);
       if (!bend) {
@@ -472,7 +471,8 @@ export function sweptDiskBoundsMm(paths: readonly SweptDiskPath[]): { readonly m
 
 function initialNormal(tangent: RunPoint): RunPoint {
   const ref: RunPoint = Math.abs(tangent.z) < 0.9 ? { x: 0, y: 0, z: 1 } : { x: 1, y: 0, z: 0 };
-  return unit(cross(tangent, ref)) ?? { x: 1, y: 0, z: 0 };
+  // The reference axis is chosen away from parallel.
+  return normalized(cross(tangent, ref));
 }
 
 /** Parallel-transport (Bishop) normal from tangent `tPrev` to `tNext` to avoid frame twist. */
@@ -490,7 +490,7 @@ function transportNormal(normal: RunPoint, tPrev: RunPoint, tNext: RunPoint): Ru
   const rotated = add(add(term1, term2), term3);
   // Re-orthogonalize against tNext to eliminate drift over long chains.
   const ortho = sub(rotated, scale(tNext, dot(rotated, tNext)));
-  return unit(ortho) ?? initialNormal(tNext);
+  return normalized(ortho);
 }
 
 /**
@@ -527,37 +527,27 @@ export function tessellateSweptDisk(paths: readonly SweptDiskPath[], options: Sw
   };
 
   for (const path of paths) {
-    if (!(Number.isFinite(path.radiusMm) && path.radiusMm > EPS)) continue;
     const tangents: RunPoint[] = [];
     const pts = sampleCenterline(path, arcPerQ, splitLimit, tangents);
-    if (pts.length < 2) continue;
+    if (pts.length < 2) return { positionsMm: new Float64Array(), indices: new Uint32Array(), boundsMm: null };
 
     const bore = path.innerRadiusMm;
     const closed = Boolean(path.closed) && pts.length >= 4 && dist(pts[0]!, pts[pts.length - 1]!) <= DEDUP_MM * 2;
     const ringCount = closed ? pts.length - 1 : pts.length;
-    if (ringCount < 2) continue;
 
     // Compute per-station unit tangents (averaged at interior corners for miter-free smooth rings).
     for (let i = 0; i < ringCount; i++) {
       if (tangents[i]) continue;
-      let t: RunPoint | null = null;
-      if (closed) {
-        const prev = pts[(i - 1 + ringCount) % ringCount]!;
-        const curr = pts[i]!;
-        const next = pts[(i + 1) % ringCount]!;
-        const t1 = unit(sub(curr, prev));
-        const t2 = unit(sub(next, curr));
-        t = t1 && t2 ? (unit(add(t1, t2)) ?? t2) : (t2 ?? t1);
-      } else if (i === 0) {
-        t = unit(sub(pts[1]!, pts[0]!));
-      } else if (i === ringCount - 1) {
-        t = unit(sub(pts[ringCount - 1]!, pts[ringCount - 2]!));
-      } else {
-        const t1 = unit(sub(pts[i]!, pts[i - 1]!));
-        const t2 = unit(sub(pts[i + 1]!, pts[i]!));
-        t = t1 && t2 ? (unit(add(t1, t2)) ?? t2) : (t2 ?? t1);
+      // Consecutive samples are distinct by construction. At a reversal
+      // the bisector vanishes, so use the outgoing direction.
+      const here = pts[i]!;
+      if (!closed && i === 0) tangents[i] = normalized(sub(pts[1]!, here));
+      else if (!closed && i === ringCount - 1) tangents[i] = normalized(sub(here, pts[i - 1]!));
+      else {
+        const incoming = normalized(sub(here, pts[(i - 1 + ringCount) % ringCount]!));
+        const outgoing = normalized(sub(pts[(i + 1) % ringCount]!, here));
+        tangents[i] = unit(add(incoming, outgoing)) ?? outgoing;
       }
-      tangents[i] = t ?? { x: 1, y: 0, z: 0 };
     }
 
     const ringBaseIndices: number[] = [];
@@ -565,7 +555,7 @@ export function tessellateSweptDisk(paths: readonly SweptDiskPath[], options: Sw
     for (let i = 0; i < ringCount; i++) {
       const t = tangents[i]!;
       if (i > 0) normal = transportNormal(normal, tangents[i - 1]!, t);
-      const binormal = unit(cross(t, normal)) ?? { x: 0, y: 1, z: 0 };
+      const binormal = normalized(cross(t, normal));
       const center = pts[i]!;
       const baseV = pos.length / 3;
       ringBaseIndices.push(baseV);

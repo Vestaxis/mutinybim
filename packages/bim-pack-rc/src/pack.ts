@@ -1,3 +1,4 @@
+import { concreteImport } from "./ifc-concrete";
 import {
   CALC_POINT,
   CLASS_POINT,
@@ -32,7 +33,7 @@ export const RC_PACK: Pack = definePack(RC_MANIFEST, [
   contribute(CLASS_POINT, RC_CLASSES),
   contribute(ELEMENT_KIND_POINT, RC_ELEMENT_KINDS),
   contribute(CLASS_SOLIDS_POINT, RC_CLASS_SOLIDS),
-  contribute(IFC_IMPORT_RULE_POINT, RC_IFC_IMPORT_RULES),
+  contribute(IFC_IMPORT_RULE_POINT, [...RC_IFC_IMPORT_RULES, concreteImport]),
   contribute(IFC_RELATION_POINT, RC_IFC_RELATIONS),
   contribute(COMMAND_POINT, RC_COMMANDS),
   contribute(LINT_RULE_POINT, RC_LINT_RULES),
