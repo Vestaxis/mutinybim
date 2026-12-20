@@ -3269,6 +3269,8 @@ export interface EgressLightingCheckSpec {
   interReflectance?: boolean; battery90MinDerate?: number;
   egressPaths?: readonly { id: string; name: string; levelId?: string; levelName?: string; outline?: readonly { x: Measure | number; y: Measure | number }[]; polyline?: readonly { x: Measure | number; y: Measure | number }[]; widthFt?: number }[];
   explicitOnly?: boolean;
+  /** "designated" reads Yes flags on doors. Include "opening" in reads.kinds. */
+  exitDoors?: "designated" | readonly string[];
 }
 export interface PhotometricOverlaySpec {
   mode: PhotometricOverlayMode; showContours?: boolean; showGridValues?: boolean; showFailingHighlights?: boolean;
