@@ -924,7 +924,12 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       bag.set("MutinyBIM_Source", { kind: "text", name: "Notice", value: element.sourceNotice });
     }
     // Parts and load points have their own value schemas and exporters.
-    if (element && element.kind !== "part" && element.kind !== "load_point" && "values" in element && element.values) parameterValues(bag, element.values, undefined, entity);
+    if (element && element.kind !== "part" && element.kind !== "load_point") {
+      const stored = "values" in element ? element.values : undefined;
+      const derived = kindRowOf(element.kind)?.ifcParameters?.(element);
+      const values = derived ? { ...stored, ...derived } : stored;
+      if (values) parameterValues(bag, values, undefined, entity);
+    }
     // An explicit host side overrides handing and swing. It has no registered IFC
     // home of its own, so preserve the divided leaf's face via the native swing field.
     if (element?.kind === "opening" && element.openingType === "door"
@@ -1709,6 +1714,11 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         }
       }
       product = writeElement(el, cls, name, mark, placement, body, extra);
+      const axis = projection?.positionedBy ? exportedAlignments.get(projection.positionedBy) : undefined;
+      if (axis && axis.elementId !== el.id) {
+        g.add("IFCRELPOSITIONS", [str(guids.rel("IfcRelPositions", [axis.productGuid, product.guid])),
+          $, $, $, axis.productRef, list([product.ref])]);
+      }
       if (alignSpec && alignDirectrixRef) {
         const info: ExportedAlignmentInfo = {
           elementId: el.id,

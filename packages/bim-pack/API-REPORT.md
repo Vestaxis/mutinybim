@@ -518,6 +518,7 @@ Contract version: **1.14.0**
 - `type IntakeProposal`
 - `type IntakeRowCell`
 - `isCalcUnit`
+- `isMeshOnlyBody`
 - `isPackRefusal`
 - `isSolidSweptDisk`
 - `isSpaceSeparator`
@@ -628,6 +629,7 @@ Contract version: **1.14.0**
 - `memberFrame`
 - `type MemberFrame`
 - `type MemberRanges`
+- `mergeImportMeshes`
 - `MESH_GEOMETRY`
 - `modelIdsOf`
 - `modelPackSet`
@@ -828,6 +830,7 @@ Contract version: **1.14.0**
 - `signKeyLogCheckpoint`
 - `SIGNOFFS_CHECKING_CONTEXT_FEATURE`
 - `SIGNOFFS_DISPOSITIONS_FEATURE`
+- `singlePrismMesh`
 - `SITE_CRS_FEATURE`
 - `type SiteBenchmark`
 - `type SiteContextMassing`
@@ -842,6 +845,7 @@ Contract version: **1.14.0**
 - `solarPositionForSite`
 - `type SolarPositionInput`
 - `SOLID_LOOKS`
+- `solidCylinder`
 - `type SolidLook`
 - `solveNetwork`
 - `SOURCE_SUPPLY_POINT`

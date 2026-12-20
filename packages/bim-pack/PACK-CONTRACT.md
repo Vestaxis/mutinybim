@@ -1139,6 +1139,14 @@ own words. Every name is trade-neutral.
   the value is left out and the import report says why. Door operations and window partitioning
   use this path. No stored model shape or protocol change.
 
+- 1.14.0, additive. An element kind can supply `ifcParameters(el)` for
+  occurrence parameters derived from its own record. Return a map of
+  parameter keys to values in their stored units. The IFC writer uses
+  each key's usual property mapping, falling back to `MutinyBIM_Parameters`.
+  A derived value takes precedence over the same key in `el.values` on
+  export only. Returning `null` or omitting the function keeps the stored
+  values. Parts and load points keep their own exporters.
+
 - 1.14.0, additive. An element kind can use `ifcAttributes(el, entity)` to map its own
   fields to IFC occurrence attributes for the resolved entity. For `IfcReinforcingBar`,
   the writer accepts positive `NominalDiameter` and `BarLength` in mm, `SteelGrade` as

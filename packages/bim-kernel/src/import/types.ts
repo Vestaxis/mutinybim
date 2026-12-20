@@ -275,6 +275,8 @@ export interface ImportProduct {
   /** Present only when a generic part can be written back under its original entity and classifications. */
   readonly partExportClass?: PartExportClass;
   readonly predefinedType: string | null;
+  /** The assigned type is ambiguous or contradicts the occurrence's explicit classification. */
+  readonly ambiguousPredefinedType?: true;
   readonly objectType: string | null;
   readonly name: string | null;
   readonly longName: string | null;
@@ -328,6 +330,15 @@ export interface ImportProduct {
   readonly geometry: ImportGeometry;
   /** Semantic 3D alignment definition read from IFC 4.3 `IfcAlignment` (horizontal, vertical, cant). */
   readonly alignment?: Alignment3dSpec;
+  /** Source GlobalId of the unique positioning alignment, when stated by IfcRelPositions. */
+  readonly positioningAlignmentId?: string;
+  /** Station and offsets in mm, only when the linear placement references
+   * the axis representation of that unique positioning alignment. */
+  readonly positioningStation?: {
+    readonly distanceAlongMm: number;
+    readonly offsetLateralMm: number;
+    readonly offsetVerticalMm: number;
+  };
   /** Its own placement. Absent if not supplied. Null if unreadable, so even its world bounds can't be trusted. */
   readonly placement?: ImportPlacement | null;
   /**
@@ -360,8 +371,8 @@ export interface ImportProduct {
   readonly lengths?: Readonly<Record<string, Readonly<Record<string, Quantity<"length">>>>>;
   /** Unitless ratios the reader could establish, by set and property name. */
   readonly ratios?: Readonly<Record<string, Readonly<Record<string, Quantity<"dimensionless">>>>>;
-  /** Other measured properties with settled units, in canonical SI, separate from raw values. */
-  readonly measuredProperties?: Readonly<Record<string, Readonly<Record<string, Measure>>>>;
+  /** Measured properties in canonical SI, separate from raw values. Null marks a stated measure whose unit or kind could not be resolved. */
+  readonly measuredProperties?: Readonly<Record<string, Readonly<Record<string, Measure | null>>>>;
   /**
    * The values on its type object that the file names a parameter for, kept apart from its own (`properties` merges
    * the two). Every product of one type carries the same. Absent or null: it has no type, or the type has no sets.
