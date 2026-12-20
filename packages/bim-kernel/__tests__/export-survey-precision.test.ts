@@ -1,18 +1,18 @@
 /** @jest-environment node */
 import { DEFAULT_SETTINGS, asElementId, asRevision, executeCommand, withUpgradePolicy, type ModelState } from "../src";
-import { GLB_EXPORT_TARGET, OBJ_EXPORT_TARGET, exportObj, exportStl } from "../src/formats";
+import { GLB_EXPORT_TARGET, OBJ_EXPORT_TARGET, STL_EXPORT_TARGET, exportGlb, exportObj, exportStl } from "../src/formats";
 import { writeObj } from "../src/export/mesh-writers";
 
 const x = 400_000_000, y = 4_540_000_000;
 const scope = { kind: "elements", ids: [asElementId("survey")] } as const;
 
-function fixture() {
+function fixture(easting = x, northing = y) {
   const empty: ModelState = { modelId: "survey", revision: asRevision(0), elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   const level = executeCommand(empty, { type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
   if (!level.ok) throw Error(level.error.message);
   const wall = withUpgradePolicy(() => true, () => executeCommand(level.model, {
     type: "create_element", elementId: "survey", kind: "wall", levelId: "L1",
-    placement: { kind: "line", start: { x, y }, end: { x: x + 2150, y } },
+    placement: { kind: "line", start: { x: easting, y: northing }, end: { x: easting + 2150, y: northing } },
     size: { thicknessMm: 200, heightMm: 3100 },
   }));
   if (!wall.ok) throw Error(wall.error.message);
@@ -63,4 +63,21 @@ it("keeps the edges of a fine mesh distinct when writing OBJ in metres", () => {
   };
   const lines = new TextDecoder().decode(writeObj(scene, { unit: "m", upAxis: "z" })).split("\n");
   expect(lines).toContain("v 0 0.0000004 0");
+});
+
+it("checks the resolution of GLB metres and the chosen STL unit as well as scene millimetres", () => {
+  // At 16,384 m a single-precision step is 1.953125 mm. These two
+  // millimetre positions are distinct in the scene and identical in GLB.
+  const input = fixture(16_384_001, 0);
+  const options = { centerAtOrigin: false };
+  expect(Math.fround(16_384.001)).toBe(Math.fround(16_384.002));
+  const glb = GLB_EXPORT_TARGET.write({ ...input, options });
+  expect(glb.warnings.join(" ")).toMatch(/single-precision/);
+  expect(exportGlb(input.model, scope, options).scene.warnings).toEqual(glb.warnings);
+  expect(exportStl(input.model, scope, options).scene.warnings.join(" ")).not.toMatch(/single-precision/);
+  for (const unit of ["m", "in", "ft"] as const) {
+    const stl = STL_EXPORT_TARGET.write({ ...input, options: { ...options, unit } });
+    expect(stl.warnings.join(" ")).toMatch(/single-precision/);
+    expect(exportStl(input.model, scope, { ...options, unit }).scene.warnings).toEqual(stl.warnings);
+  }
 });
