@@ -256,7 +256,10 @@ test("every authored item supplies a drawing anchor, including updated foundatio
   expect(buildPileSchedule(m.elements)[0]).toMatchObject({actualToeElevationMm:-4500,cutOffElevationMm:500,eccentricityMm:1});
   for (const row of BRIDGE_ELEMENT_KINDS) {
     const el = Object.values(m.elements).find(e=>e.kind === row.kind);
-    if (el) expect(row.anchor!(el)).toMatchObject({x:expect.any(Number),y:expect.any(Number)});
+    if (el) {
+      expect(row.anchor!(el)).toMatchObject({x:expect.any(Number),y:expect.any(Number)});
+      if (row.tagText) expect(row.tagText(el,m.elements)).toEqual(expect.any(String));
+    }
   }
   for (const data of [axis,{...pile,id:"extra",designToeElevationMm:10},{type:cmd.updatePileAsBuilt,id:"p",actualToeElevationMm:600}]) {
     expect(executeCommand(m,data as unknown as Command).ok).toBe(false);
@@ -275,4 +278,21 @@ test("an L-shaped abutment keeps its missing corner across a real IFC cycle", ()
   const rec = plan.records.map(decodeBridgeSubstructure).find(Boolean)!;
   expect(rec.bridgeSubstructure.baseOutlineMm).toEqual(expect.arrayContaining(baseOutlineMm));
   expect(rec.values[param.volumeM3]).toBe(0.58);
+}));
+
+import { BRIDGE_CALCS, BRIDGE_CALC, BRIDGE_CLASS_SOLIDS } from "../src";
+test("bridge read and class interfaces agree with native geometry and the tendon mass formula", () => withPackSet(pack, () => {
+  const m = apply(apply(apply(base,axis),deck),pile);
+  expect(BRIDGE_PACK_READS.find(r=>r.id===BRIDGE_READ.bridgeSummary)!.run(m,{})).toEqual(buildBridgeSummary(m.elements));
+  expect(BRIDGE_PACK_READS.find(r=>r.id===BRIDGE_READ.pileSchedule)!.run(m,{})).toEqual({rows:buildPileSchedule(m.elements)});
+  const ctx = {elements:m.elements,floorMm:0,whole:true};
+  const row = BRIDGE_CLASS_SOLIDS.find(r=>r.classId===cls.deckSegment)!;
+  expect(row.solids(m.elements.deck!,ctx)?.[0]?.shape).toEqual(solid(m.elements.deck!,m));
+  expect(row.solids(level,ctx)).toBeNull();
+  for (const kind of BRIDGE_ELEMENT_KINDS) {
+    if (kind.tagText) expect(kind.tagText(level,m.elements)).toBeNull();
+  }
+  const calc = BRIDGE_CALCS.find(c=>c.info.id===BRIDGE_CALC.tendonSteelMass)!;
+  const result = calc.execute({lengthM:1,strandCount:1,strandDiameterMm:16},{model:m,code:null} as Parameters<typeof calc.execute>[1]);
+  expect(result).toMatchObject({ok:true,output:{detail:{massKg:1.58}}});
 }));
