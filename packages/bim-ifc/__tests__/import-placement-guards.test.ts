@@ -53,8 +53,31 @@ it.each(["missing target", "bad target", "bad scale", "bad axis", "missing sourc
   if (fault === "type source") {
     const type = t.add("IFCCOLUMNTYPE", `${t.guid()},$,'Template',$,$,$,(#${map}),$,$,.COLUMN.`);
     t.add("IFCRELDEFINESBYTYPE", `${t.guid()},$,$,$,(#${id}),#${type}`);
+    // Without an occurrence body or a usable type, the column belongs in the unreadable count.
+    const source = readIfcSource(t.text(), opts);
+    expect(source.products.map(p => p.name)).toEqual(["Control"]);
+    expect(source.unreadable).toContainEqual(expect.objectContaining({ entity: "IfcColumn", count: 1 }));
+    expect(importIfc(t.text(), opts).records.filter(el => el.kind === "column")).toHaveLength(1);
+    return;
   }
   check(t.text());
+});
+
+it("counts a broken type-only bar as unreadable and keeps the neighbouring bar", () => {
+  const { t } = fixture();
+  const solid = t.extrude(t.circle(8), 2000);
+  const rep = t.add("IFCSHAPEREPRESENTATION", `#${t.context},'Body','SweptSolid',(#${solid})`);
+  for (const valid of [false, true]) {
+    const bar = t.product("Level 1", "IFCREINFORCINGBAR", valid ? "Good" : "Broken", [valid ? 200 : 0, 0, 0], null, "$,16.,$,$,.MAIN.,$");
+    const map = t.add("IFCREPRESENTATIONMAP", `#${valid ? t.axis3([0, 0, 0]) : 99999},#${rep}`);
+    const type = t.add("IFCREINFORCINGBARTYPE", `${t.guid()},$,'B16',$,$,$,(#${map}),$,$,.MAIN.,16.,$,$,$,$,$`);
+    t.add("IFCRELDEFINESBYTYPE", `${t.guid()},$,$,$,(#${bar}),#${type}`);
+  }
+  const source = readIfcSource(t.text(), opts);
+  const bars = source.products.filter(p => p.entity === "IfcReinforcingBar");
+  expect(bars.map(p => p.name)).toEqual(["Good"]);
+  expect(bars[0]!.geometry.extrusions).toHaveLength(1);
+  expect(source.unreadable).toContainEqual(expect.objectContaining({ entity: "IfcReinforcingBar", count: 1 }));
 });
 
 it.each([false, true])("applies the 64-frame limit independently of product order (parent first: %s)", parentFirst => {

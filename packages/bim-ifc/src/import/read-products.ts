@@ -1500,7 +1500,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const incomplete = made !== undefined && incompleteWholes.has(e.id);
     if (incomplete) shape.unread ??= `a ${e.type === "IFCROOF" ? "roof" : "stair"} with incomplete or repeated parts`;
     const parts = made && !incomplete ? [...made] : [];
-    if (!hasShape && !shape.unread && e.args[6]?.kind !== "ref" && !incomplete && parts.length === 0) {
+    if (!hasShape && e.args[6]?.kind !== "ref" && !incomplete && parts.length === 0) {
       opts.onUnreadable?.(e.id, entity, noShape);
       shapeless.set(entity, (shapeless.get(entity) ?? 0) + 1);
       if (unreadableObjects && unreadableObjects.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) recordImportObjectEvidence(unreadableObjects, { sourceId, entity, name }, { outcome: "unreadable", reason: noShape });
