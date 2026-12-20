@@ -1,6 +1,7 @@
+import { z } from "zod";
 import { lengthText, asElementId, type ElementId, type KindSolidShape, type RunPoint, type Vec2 } from "@permitzip/bim-kernel";
 import {
-  completeSolidSweeps,
+  completeSolidSweeps, sweptDiskPathLengthMm,
   sampleSweptDiskCenterline,
   type BimElement,
   type ClassSolidPart,
@@ -278,6 +279,29 @@ export function penetrationRecord(
   } as unknown as BimElement;
 }
 
+// A stepped suffix or a layer override belongs to one cut. Preserve the
+// schedule only if the IFC still contains the corresponding cut lengths.
+const cutLayout = z.array(z.tuple([z.string().regex(/^[a-z]{0,3}$/), z.enum(REBAR_LAYERS).nullable(), z.number().finite().positive()]));
+
+function readCutLayout(value: unknown, paths: readonly SweptDiskPath[]) {
+  if (typeof value !== "string" || value.length > 200_000) return null;
+  try {
+    const cuts = cutLayout.parse(JSON.parse(value));
+    return cuts.length === paths.length &&
+      cuts.every((cut, i) => Math.abs(cut[2] - sweptDiskPathLengthMm(paths[i]!)) <= 0.01) ? cuts : null;
+  } catch {
+    return null;
+  }
+}
+
+function scheduleLayout(spec: RebarSetSpec) {
+  if (spec.importedCuts) return spec.importedCuts;
+  if (!spec.dimsEnd && !spec.extraBars?.length && !spec.barOverrides?.length) return;
+  return expandRebarSetBars(spec).map(bar => [
+    bar.label.slice(spec.barMark.length), bar.layer === spec.layer ? null : bar.layer, bar.cutLengthMm,
+  ]);
+}
+
 /** Create a canonical stored `RebarSetRecord`. */
 export function rebarSetRecord(
   spec: RebarSetSpec,
@@ -286,6 +310,7 @@ export function rebarSetRecord(
   importedPaths?: readonly SweptDiskPath[],
 ): BimElement {
   const { barCount, totalMassKg, uniformCutLengthMm } = summarizeRebarSet(spec, importedPaths);
+  const layout = scheduleLayout(spec);
   return {
     id: asElementId(spec.id),
     kind: RC_KIND.rebarSet,
@@ -306,6 +331,8 @@ export function rebarSetRecord(
       [RC_PARAM.spacingMm]: spec.spacingMm,
       [RC_PARAM.layer]: spec.layer,
       [RC_PARAM.nominalCoverMm]: spec.coverMm,
+      "rc.inverted": Boolean(spec.inverted),
+      ...(layout ? { "rc.cut_layout_v1": JSON.stringify(layout) } : {}),
       ...(spec.markRange ? { "rc.mark_range": spec.markRange } : {}),
       ...(spec.regionId ? { "rc.region_id": spec.regionId } : {}),
       ...(spec.lapWithMark ? { "rc.lap_with_mark": spec.lapWithMark } : {}),
@@ -925,6 +952,13 @@ export const RC_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
           return { ok: false, reason: "the concrete host or reinforcement region could not be verified" };
         }
       }
+      const rawLayout = params["rc.cut_layout_v1"];
+      const importedCuts = rawLayout === undefined ? undefined : readCutLayout(rawLayout, disks);
+      if (importedCuts === null) return { ok: false, reason: "the per-bar schedule does not match the imported paths" };
+      const inverted = params["rc.inverted"];
+      if (inverted !== undefined && typeof inverted !== "boolean") {
+        return { ok: false, reason: "invalid bar inversion flag" };
+      }
       const markRange = params["rc.mark_range"];
       const note = params["rc.note"];
       const lapWithMark = params["rc.lap_with_mark"];
@@ -934,6 +968,8 @@ export const RC_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
         levelId: level.id,
         ...(p.aggregateParentId ? { hostId: ctx.idFor(p.aggregateParentId) } : {}),
         barMark,
+        ...(importedCuts ? { importedCuts } : {}),
+        inverted: inverted === true,
         shapeCode: inferShapeCode(reinf.BendingShapeCode ?? params[RC_PARAM.shapeCode]),
         diameterMm,
         steelGrade,
