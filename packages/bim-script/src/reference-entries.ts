@@ -225,7 +225,7 @@ export default defineScript({
   },
   {
     name: "cost.compareBids",
-    summary: "Hot-swap and level 2+ contractor bids, engineer estimates, or schematic pro formas directly against the working 3D model without mutating the model. Flags scope exclusions (noRate items on the contract drawings), labor hours, lowest bidder per line, and spread.",
+    summary: "Hot-swap and level 2+ contractor bids, engineer estimates, or schematic pro formas directly against the working 3D model without mutating the model. Flags scope a bid left out or priced only in part (`scopeGaps`), labor hours, and the lowest bidder and spread per line among bids for its whole quantity.",
     signature: "compareBids(ctx: ScriptContext, sourceIds: readonly string[], reader: ReaderParty, options?: CompareCostSourcesOptions): BidLevelingComparison",
     topics: ["cost", "bids", "bid leveling", "contractor", "hot swap", "scope gaps", "5d"],
     example: `import { cost, defineScript } from "@permitzip/bim-script";
