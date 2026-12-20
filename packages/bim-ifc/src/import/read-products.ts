@@ -16,6 +16,7 @@ import { GeometryReader, boundsIn, boundsOf, compose, hostFrame, type Frame } fr
 import { boxEvidence, pieceEvidence } from "./box-evidence";
 import { hasGlazedLeaf, stylesByItem } from "./glazed-leaf";
 import { buildAlignmentNestsIndex, readSemanticAlignment, resolveLinearStation, type AlignmentCurveCache } from "./alignment-reader";
+import { isLayerMaterial, readMaterialLayers } from "./material-layers";
 
 /**
  * Read a linked IFC model into the importer's neutral products (round 9
@@ -728,9 +729,19 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     }
   }
   const materialOf = new Map<number, string>();
+  /** Each object's associated material when it is a layer set or a usage of one (`material-layers.ts`). */
+  const layersOf = new Map<number, number>();
+  /** Each object's associated material of any kind, so an occurrence's own material wins over its type's layers. */
+  const ownMaterial = new Set<number>();
   for (const r of all("IFCRELASSOCIATESMATERIAL")) {
-    const name = materialName(file, refs(r.args[5])[0] ?? -1);
-    if (name) for (const o of refs(r.args[4])) materialOf.set(o, name);
+    const id = refs(r.args[5])[0] ?? -1;
+    const name = materialName(file, id);
+    const layered = isLayerMaterial(file, id);
+    for (const o of refs(r.args[4])) {
+      if (name) materialOf.set(o, name);
+      ownMaterial.add(o);
+      if (layered && !layersOf.has(o)) layersOf.set(o, id);
+    }
   }
   // A port is on its product by nesting (IFC4 on) or by the older port-to-element relation; a file may say both.
   const portsOf = new Map<number, number[]>();
@@ -1712,6 +1723,12 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const materialId = sets[UNMAPPED_PARAMETER_SET]?.[MATERIAL_ID_KEY] ?? sets.MutinyBIM_Type?.[MATERIAL_ID_KEY];
     const lengths = readLengths([...(type ? refs(type.args[5]) : []), ...(psetsOf.get(e.id) ?? [])]);
     const statedClassId = statedClassOf(sets[ELEMENT_SET]);
+    const axisOnly = entity === "IfcBeam" && sets[PLACEMENT_SET]?.SectionSource === "AxisOnly";
+    const axisWidth = lengths?.[PLACEMENT_SET]?.SectionWidth;
+    const axisDepth = lengths?.[PLACEMENT_SET]?.SectionDepth;
+    const axis = axisOnly && !hasShape && !shape.unread && !unresolved && geo.readsLocalPlacement(placementRef) && !refs(type?.args[6]).length &&
+      (sets[PLACEMENT_SET]?.SectionWidth === undefined || axisWidth !== undefined) &&
+      (sets[PLACEMENT_SET]?.SectionDepth === undefined || axisDepth !== undefined) ? geo.singleAxis(e.args[6], frame) : null;
     // A circular envelope on its own is insufficient. Use the declared trade size in the file's length unit.
     const diameter = entity === "IfcCableCarrierSegment" ? lengths?.MutinyBIM_Run?.diameter : undefined;
     const trade = diameter === undefined ? undefined : runSizeSchema.safeParse({
@@ -1725,6 +1742,13 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(typeof storedRun?.materialId === "string" ? { materialId: storedRun.materialId } : {}),
       ...(typeof storedRun?.spec === "string" ? { spec: storedRun.spec } : {}),
     } : undefined;
+    // Its own layer set (or a usage of one), else its type's, unless it has a material of another kind of its own.
+    const ownLayers = layersOf.get(e.id);
+    const typeLayers = type && !ownMaterial.has(e.id) ? layersOf.get(type.id) : undefined;
+    const materialLayers = ownLayers !== undefined || typeLayers !== undefined
+      ? readMaterialLayers(file, ownLayers ?? (typeLayers as number), ownLayers !== undefined ? "occurrence" : "type", frame,
+        [...shape.extrusions.flatMap((x) => x.base.flatMap((q) => [q, { x: q.x + x.along.x, y: q.y + x.along.y, z: q.z + x.along.z }])), ...shape.points], scale) ?? undefined
+      : undefined;
     // Dedicated rules can place a whole from mesh or box points alone. Use the same
     // shape reading, including mapped fallback, even when no representation is named Body.
     if (hasShape && wholes.has(e.id) && isPhysicalEntity(entity)) drawnWholes.add(e.id);
@@ -1781,6 +1805,12 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(positioning.get(e.id) ? { positioningAlignmentId: positioning.get(e.id)! } : {}),
       placement: !unresolved ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points, shape.sweptDisks, shape.meshes) } : null,
       ...(lineFace ? { lineFace } : {}),
+      ...(axisOnly ? { memberAxis: axis ? {
+        ends: axis,
+        ...(axisWidth !== undefined ? { widthMm: fromSI(axisWidth, "mm") } : {}),
+        ...(axisDepth !== undefined ? { depthMm: fromSI(axisDepth, "mm") } : {}),
+      } : null } : {}),
+      ...(sets[PLACEMENT_SET]?.SectionSource === "Catalogue" ? { catalogueProfile: true } : {}),
       ...(entity === "IfcColumn" && typeof topStorey === "string" && topStorey ? { topStoreyId: topStorey } : {}),
       ...(statedClassId ? { statedClassId } : {}),
       properties: sets,
@@ -1799,6 +1829,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       },
       material,
       ...(typeof materialId === "string" && materialId.trim() ? { materialId: materialId.trim() } : {}),
+      ...(materialLayers ? { materialLayers } : {}),
       ...(runSizing ? { runSizing } : {}),
       ports,
       ...(parts.length > 0 ? { parts } : {}),
