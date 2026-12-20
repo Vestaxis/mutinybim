@@ -9,7 +9,7 @@ import { cappedPrism, clipFootCut, clipTopCut, withFootCut, withTopCut } from ".
 import { readFacetedBrep, readPolygonalFaceSet, readShellBasedSurfaceModel, readTriangulatedFaceSet, shellPoint } from "./mesh-geometry";
 import { resolveAxis2PlacementLinear, type AlignmentCurveCache } from "./alignment-reader";
 import { readDirectrixSweptAreaSolid, readSectionedSolidHorizontal } from "./sectioned-solid-reader";
-import { add, apply, compose, IDENTITY, mul, rotate, type Frame } from "./frame";
+import { add, apply, compose, cross, dot, frameDeterminant, IDENTITY, mul, rotate, type Frame } from "./frame";
 
 export { apply, compose, hostFrame, IDENTITY, rotate, type Frame } from "./frame";
 
@@ -108,7 +108,6 @@ const MESH_SLOT_MM = 20;
 /** Maximum gap between the endpoints of a closed directrix in world millimetres. */
 const CURVE_CLOSE_MM = 1e-2;
 
-const dot = (a: ImportPoint, b: ImportPoint): number => a.x * b.x + a.y * b.y + a.z * b.z;
 /** The smallest and largest of `values`, by a loop: spreading a long list into `Math.min` overflows the stack. */
 function range(values: readonly number[]): [number, number] {
   let lo = Infinity;
@@ -119,7 +118,6 @@ function range(values: readonly number[]): [number, number] {
   }
   return [lo, hi];
 }
-const cross = (a: ImportPoint, b: ImportPoint): ImportPoint => ({ x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x });
 const norm = (a: ImportPoint): ImportPoint => {
   const l = Math.hypot(a.x, a.y, a.z);
   return l > 0 ? mul(a, 1 / l) : a;
@@ -784,7 +782,7 @@ export class GeometryReader {
     const items = rep?.args[3];
     if (items?.kind !== "list" || !items.items.length || items.items.some(ref => !this.entity(ref))) return null;
     const target = this.operator(item.args[1]);
-    const determinant = dot(cross(target.x, target.y), target.z);
+    const determinant = frameDeterminant(target);
     if (!Number.isFinite(determinant) || determinant === 0) return null;
     return { op, dimensions, items: items.items, frame: compose(compose(frame, target), this.axis2(map.args[0])) };
   }
