@@ -124,6 +124,7 @@ describe("IFC4X3_ADD2 facility schema boundaries", () => {
 
   it("refuses unsupported facility targets and enum values", () => {
     expect(() => exportIfc4Architecture({ ...opts, facility: { kind: "bridge" } })).toThrow(Ifc4ArchitectureRefusal);
+    expect(() => exportIfc4Architecture({ ...opts, facility: { kind: "building" } })).toThrow(/needs a wall on a named storey/);
     expect(() => exportIfc({ ...opts, facility: { kind: "tunnel" } })).toThrow(/IFC4X3_ADD2.*IfcTunnel/);
     expect(() => exportIfc({ ...opts, facility: { kind: "railway", predefinedType: "TRACKSTRUCTURE" } })).toThrow(/TRACKSTRUCTURE/);
     expect(() => exportIfc({ ...opts, facility: { kind: "railway", predefinedType: "USERDEFINED" } })).toThrow(/ObjectType/);

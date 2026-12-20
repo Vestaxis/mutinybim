@@ -1313,10 +1313,10 @@ export class GeometryReader {
    * Closed faces read as one prism, as `meshPrisms` or `meshPrismsAlong` ask: as they are, and failing that with
    * neighbouring faces in one plane put together (`mergeCoplanar`: a triangulated solid's triangles back into its
    * faces). A member may also be a faceted round bar.
-   * Null when neither is asked for; else, in words, why not.
+   * The caller selects a fitting mode. A failed fit returns its reason.
    */
   private fitFaces(faces: readonly MeshFace[] | string, opts: ReadShapeOptions, shellCuts?: () => ImportExtrusion | null): ImportExtrusion | string {
-    // Each caller selects a fitting mode before reading faces. Report a reason on every failed fit.
+    // Return an unreadable face description unchanged.
     if (typeof faces === "string") return faces;
     if (faces.reduce((n, f) => n + f.loops.reduce((m, loop) => m + loop.length, 0), 0) > MESH_MAX_CORNERS) return "too many faces";
     // A room's side may be split across or along, its edges meeting in a T: it still closes (`closedRoomFaces`).

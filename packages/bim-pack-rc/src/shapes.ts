@@ -143,6 +143,8 @@ export interface RebarSetSpec {
   readonly barOverrides?: readonly RebarBarOverride[];
   /** Individual bars added to this mark (e.g. adding 1No. BM12 in T2 layer or extra lap bars). */
   readonly extraBars?: readonly ExtraRebarBar[];
+  /** Schedule annotations attached to verified imported paths, in path order. */
+  readonly importedCuts?: readonly (readonly [suffix: string, layer: RebarLayer | null, lengthMm: number])[];
   /** Optional target bar mark this set must lap with (checked by `rc.lap_length`). */
   readonly lapWithMark?: string;
   /** Only the named additions participate when a lap was declared on addRebarBars. */
@@ -511,10 +513,22 @@ export function summarizeRebarSet(spec: RebarSetSpec, importedPaths?: readonly S
     });
   }
   if (importedPaths?.length) {
-    for (const path of importedPaths) {
-      const length = sweptDiskPathLengthMm(path);
-      add(spec.barMark, spec.layer, length, computeBarMassKg(path.radiusMm * 2, length));
+    // Reconstructing arcs after an IFC cycle can leave identical translated
+    // bars a few floating-point steps apart. Compare against the shortest
+    // member of each group to avoid chaining, never across a cutting boundary.
+    const lengths = importedPaths.map(path => sweptDiskPathLengthMm(path));
+    const representative = new Map<number, number>();
+    let first = -Infinity;
+    for (const length of [...new Set(lengths)].sort((a, b) => a - b)) {
+      if (length - first > 16 * Number.EPSILON * length ||
+          roundBs8666CutLengthMm(first) !== roundBs8666CutLengthMm(length)) first = length;
+      representative.set(length, first);
     }
+    importedPaths.forEach((path, i) => {
+      const length = lengths[i]!;
+      const cut = spec.importedCuts?.[i];
+      add(spec.barMark + (cut?.[0] ?? ""), cut?.[1] ?? spec.layer, representative.get(length)!, computeBarMassKg(path.radiusMm * 2, length));
+    });
   } else {
     for (const bar of expandRebarSetBars(spec)) add(bar.label, bar.layer, bar.cutLengthMm, bar.massKg);
   }
