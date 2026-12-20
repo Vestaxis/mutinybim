@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { recoverLayout, writeLayout } from "../src/rebar-layout";
 import {
   executeCommand,
   type Command,
@@ -11,6 +12,8 @@ import {
 import { exportIfc, importIfc } from "@permitzip/bim-ifc";
 import { PackSet, withPackSet } from "@permitzip/bim-pack";
 import {
+  rc, RC_PACK_READS, type RcScriptContext,
+  decodeRebarSet,
   RC_COMMAND,
   RC_PACK,
   REBAR_SHAPE_CODES,
@@ -80,6 +83,9 @@ it.each(REBAR_SHAPE_CODES)("retains one uniform cut for three translated bars th
     const expected = buildBbsSchedule(model.elements).rows[0]!;
     for (let cycle = 0; cycle < 2; cycle++) {
       model = read(write(model));
+      const recovered = Object.values(model.elements).map(decodeRebarSet).find(Boolean)!;
+      expect(recovered.spec.frame).toEqual(spec.frame);
+      expect(recovered.importedPaths).toBeUndefined();
       const row = buildBbsSchedule(model.elements).rows[0]!;
       expect(row).toMatchObject({
         shapeCode,
@@ -166,3 +172,126 @@ it("retains stepped suffixes, omissions, layer overrides and extra bars through 
       expect(buildBbsSchedule(read(altered).elements).rows).toHaveLength(0);
     }
   }));
+
+function editingFixture(native = false) {
+  const bar = rebarSetRecord({ ...spec, shapeCode: "00", dims: { A: 1200 }, dimsEnd: { A: 1800 },
+    barOverrides: [{ index: 1, layer: "B1" }] });
+  const text = write({ ...base, elements: { lv: level, bar } });
+  let model = read(native ? text : text.replace("rc.layout_v1", "legacy"));
+  const id = buildBbsSchedule(model.elements).rows[0]!.elementId;
+  const ctx: RcScriptContext = {
+    model: { levels: () => [level] },
+    edit(command) {
+      const result = executeCommand(model, command);
+      if (!result.ok) throw Error(result.error.message);
+      model = result.model;
+    },
+    read: (key, args) => RC_PACK_READS.find(r => r.id === key)!.run(model, args),
+    calc: () => { throw Error("unexpected calc"); },
+  };
+  return { ctx, id, head: () => model };
+}
+
+it("edits a recovered distribution through BIMScript and keeps it editable on the next save", () =>
+  withPackSet(packs, () => {
+    const { ctx, id, head } = editingFixture(true);
+    expect(rc.rebarGeometry(ctx, id)).toMatchObject({ mode: "parametric", spec: { count: 3 } });
+    expect(() => rc.updateRebarSet(ctx, id, { pathEdits: [{ index: 0, points: [origin, { ...origin, x: 1 }] }] })).toThrow(/native/);
+    rc.updateRebarSet(ctx, id, { spacing: 220, dims: { A: 900 }, diameter: 20 });
+    rc.extendRebarSet(ctx, id, { count: 5 });
+    rc.moveRebarBars(ctx, id, [{ index: 3, delta: { ...origin, x: 40 } }]);
+    const saved = read(write(head()));
+    const record = Object.values(saved.elements).map(decodeRebarSet).find(Boolean)!;
+    expect(record.importedPaths).toBeUndefined();
+    expect(record.spec).toMatchObject({ count: 5, spacingMm: 220, diameterMm: 20, dims: { A: 900 },
+      barOverrides: [{ index: 1, layer: "B1" }, { index: 3, deltaMm: { ...origin, x: 40 } }] });
+    expect(buildBbsSchedule(saved.elements).rows[0]!.cuts.map(c => c.lengthMm)).toEqual([900, 1125, 1350, 1575, 1800]);
+  }));
+
+it("moves independent IFC bars cumulatively, edits one path and resizes all cuts across two saves", () =>
+  withPackSet(packs, () => {
+    const { ctx, id, head } = editingFixture();
+    const before = head();
+    const original = decodeRebarSet(before.elements[id])!.importedPaths!;
+    expect(rc.rebarGeometry(ctx, id, 1)).toMatchObject({ mode: "paths", layer: "B1", path: original[1] });
+    expect(rc.rebarGeometry(ctx, id)).toMatchObject({ layer: "T2" });
+    for (const [key, index] of [["missing", 0], [id, -1], [id, 3]] as const) {
+      expect(rc.rebarGeometry(ctx, key, index)).toHaveProperty("error");
+    }
+    rc.moveRebarBars(ctx, id, [
+      { index: 1, delta: { ...origin, x: 15 }, layerOverride: "NF1" },
+      { index: 1, delta: { ...origin, x: 45 } },
+      { index: 2, delta: { ...origin, y: 10 } },
+    ]);
+    const moved = decodeRebarSet(head().elements[id])!.importedPaths!;
+    expect(moved[0]).toEqual(original[0]);
+    expect(moved[1]!.pointsMm).toEqual(original[1]!.pointsMm.map(p => ({ ...p, x: p.x + 60 })));
+    expect(moved[2]!.pointsMm).toEqual(original[2]!.pointsMm.map(p => ({ ...p, y: p.y + 10 })));
+    expect(rc.rebarGeometry(ctx, id, 1)).toMatchObject({ layer: "NF1" });
+    const points = [origin, { ...origin, x: 800 }, { ...origin, x: 800, z: 400 }];
+    rc.updateRebarSet(ctx, id, { pathEdits: [{ index: 0, points, closed: true, filletRadius: 60 }] });
+    expect(rc.rebarGeometry(ctx, id)).toMatchObject({ path: { closed: true, filletRadiusMm: 60 } });
+    rc.updateRebarSet(ctx, id, { pathEdits: [{ index: 0, points: points.slice(0, 2) }] });
+    rc.updateRebarSet(ctx, id, { diameter: 20 });
+    const edited = head().elements[id]!;
+    expect(edited).toMatchObject({ provenance: Reflect.get(before.elements[id]!, "provenance"), partition: before.elements[id]!.partition });
+    expect(edited.version).toBe(before.elements[id]!.version + 4);
+    expect(decodeRebarSet(before.elements[id])!.importedPaths![1]!.pointsMm[0]!.x).toBe(70);
+    for (const model of [head(), read(write(read(write(head()))))]) {
+      const row = buildBbsSchedule(model.elements).rows[0]!;
+      expect(row).toMatchObject({ barCount: 3, diameterMm: 20, shapeCode: "99", totalLengthM: 4.1 });
+      expect(row.cuts.map(c => [c.label, c.layer, c.lengthMm])).toEqual([["M1a","T2",800],["M1b","NF1",1500],["M1c","T2",1800]]);
+      const paths = decodeRebarSet(model.elements[row.elementId])!.importedPaths!;
+      expect(paths.map(p => p.radiusMm)).toEqual([10,10,10]);
+      expect(paths.map(p => p.pointsMm)).toEqual([points.slice(0, 2), moved[1]!.pointsMm, moved[2]!.pointsMm]);
+    }
+  }));
+
+it("rejects malformed, ambiguous or partial path edits atomically", () => withPackSet(packs, () => {
+  const { ctx, id, head } = editingFixture();
+  const before = JSON.stringify(head());
+  const points = [origin, { ...origin, x: 100 }];
+  const valid = { index: 0, points };
+  for (const bad of [valid, { index: 3, points }, { index: 1, points: [origin, origin] },
+    { index: 1, points, closed: true }, { index: 1, points, arcs: [{ start: 0, end: 3, sweepRad: 1 }] },
+    { index: 1, points: [origin, { ...origin, z: Infinity }] }]) {
+    expect(() => rc.updateRebarSet(ctx, id, { pathEdits: [valid, bad] })).toThrow();
+  }
+  expect(() => rc.updateRebarSet(ctx, id, { count: 2, pathEdits: [valid] })).toThrow(/distribution/);
+  expect(JSON.stringify(head())).toEqual(before);
+}));
+
+it("ignores malformed and stale layouts, including a moved last bar of identical length", () => withPackSet(packs, () => {
+  const text = write({ ...base, elements: { lv: level, bar: rebarSetRecord(spec) } });
+  for (const raw of ["{", JSON.stringify({ ...spec, hostId: "forged" }),
+    writeLayout({ ...spec, dims: { ...spec.dims, A: 1900 } }),
+    writeLayout({ ...spec, barOverrides: [{ index: 2, deltaMm: { ...origin, y: 1 } }] })]) {
+    const altered = text.replace(/'rc.layout_v1',\$,IFC\w+\('[^']*'\)/, "'rc.layout_v1',$,IFCTEXT('" + raw + "')");
+    expect(altered).not.toEqual(text);
+    const record = Object.values(read(altered).elements).map(decodeRebarSet).find(Boolean)!;
+    expect(record.importedPaths).toHaveLength(3);
+    expect(record.spec.hostId).toBeUndefined();
+  }
+}));
+
+it("distinguishes identical-length bends with opposite bulges and displaced exits", () => {
+  const shape: RebarSetSpec = { ...spec, count: 1, shapeCode: "11", bendRadiusMm: 94, dims: { A: 200, B: 200 },
+    frame: { originMm: origin, uAxis: { ...origin, x: 1 }, vAxis: { ...origin, y: 1 } } };
+  const arc = [0,1,2,3].map(i => ({ x: 100 + 100 * Math.sin(i * Math.PI / 6), y: 100 - 100 * Math.cos(i * Math.PI / 6), z: 0 }));
+  const restore = (curve: typeof arc, end: typeof origin) => recoverLayout(writeLayout(shape), shape, [{
+    pointsMm: [origin, ...curve, end], radiusMm: 6, arcs: [{ start: 1, end: 4, sweepRad: Math.PI / 2 }],
+  }]);
+  const end = { x: 200, y: 200, z: 0 };
+  expect(restore(arc, end)).not.toBeNull();
+  expect(restore(arc.map(p => ({ x: p.y + 100, y: p.x - 100, z: 0 })), end)).toBeNull();
+  expect(restore(arc.map(p => ({ ...p, y: -p.y })), { ...end, y: -200 })).toBeNull();
+});
+
+it("recovers a closed layout where the final arc ends on the first station", () => withPackSet(packs, () => {
+  const pointsMm = [origin, { ...origin, x: 200 }, { ...origin, x: 200, y: 200 }, { ...origin, y: 200 }];
+  const bar = rebarSetRecord({ ...spec, count: 1, shapeCode: "99", bendRadiusMm: 94, dims: { pointsMm, closed: true } });
+  const result = read(write({ ...base, elements: { lv: level, bar } }));
+  const record = Object.values(result.elements).map(decodeRebarSet).find(Boolean)!;
+  expect(record.spec.dims.pointsMm).toEqual(pointsMm);
+  expect(record.importedPaths).toBeUndefined();
+}));

@@ -59,6 +59,7 @@ export const RC_CALC = {
 } as const;
 
 export const RC_READ = {
+  rebarGeometry: "rc.rebar_geometry",
   bbsSchedule: "rc.bbs_schedule",
   structureSummary: "rc.structure_summary",
 } as const;
