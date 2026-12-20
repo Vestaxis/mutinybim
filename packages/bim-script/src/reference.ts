@@ -5618,7 +5618,7 @@ export interface BidLevelingComparison {
   readonly modelId: string; readonly revision: number; readonly referenceSourceId: string;
   readonly sources: readonly Record<string, unknown>[];
   readonly lines: readonly Record<string, unknown>[];
-  readonly scopeGaps: readonly { readonly system: string; readonly code: string; readonly stageId: string | null; readonly missingInSources: readonly string[] }[];
+  readonly scopeGaps: readonly { readonly system: string; readonly code: string; readonly stageId: string | null; readonly missingInSources: readonly string[]; readonly partialInSources?: readonly string[] }[];
 }
 export interface PinnedCurrencyRate {
   readonly fromCurrency: string; readonly toCurrency: string; readonly rate: number;
