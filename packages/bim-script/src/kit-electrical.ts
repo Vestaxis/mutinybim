@@ -1,6 +1,7 @@
 import { builtinPartType, elementsOfKind, type ModelState, type ParamValue, type PartInstance, type ServiceLink, type ViewElement, type ViewProps } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { DEMAND_FACT_NAME } from "@permitzip/bim-calc";
+import { schoolLightingMinimum2020 } from "@permitzip/bim-library/bim-calc";
 import type { DemandProfileItem } from "@permitzip/bim-library";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { editElementValues } from "./output";
@@ -306,6 +307,7 @@ export interface NodeDemandProfileSpec {
 }
 
 export const electrical = {
+  schoolLightingMinimum2020,
   powerScenario,
   comparePowerVariants,
   /** Review the selected saved fixture distributions and aiming, without exporting any IES text. */
