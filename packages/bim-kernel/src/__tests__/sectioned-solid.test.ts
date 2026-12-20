@@ -1,4 +1,4 @@
-import { closedTriangleMeshVolumeM3, sweepSectionAlongAlignment, tessellateSectionedSolid, type SectionedStation } from "../math/sectioned-solid";
+import { computeTriangleMeshVolumeM3, correspondingSectionProfiles, triangulateProfileLoops, closedTriangleMeshVolumeM3, sweepSectionAlongAlignment, tessellateSectionedSolid, type SectionedStation } from "../math/sectioned-solid";
 import type { Alignment3dSpec } from "../math/alignment-3d";
 
 describe("Multi-loop variable-section loft & alignment sweep solids", () => {
@@ -170,5 +170,77 @@ describe("hollow station correspondence", () => {
     expect(sweepSectionAlongAlignment(alignment, [
       { distanceAlongMm: 0, outer }, { distanceAlongMm: 20000, outer: small },
     ])).toBeNull();
+  });
+});
+
+describe("concrete volume and topology boundaries", () => {
+  const box = (x: number, y: number, w: number, h: number) => [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }];
+  const outer = box(0, 0, 1000, 1000);
+  const section = (x: number): SectionedStation => ({ outer, frame: { origin: { x, y: 0, z: 0 },
+    uAxis: { x: 0, y: 1, z: 0 }, vAxis: { x: 0, y: 0, z: 1 }, normal: { x: 1, y: 0, z: 0 } } });
+  it("measures the physical volume even when the presentation omits end caps", () => {
+    const stations = [section(0), section(1000)];
+    const open = tessellateSectionedSolid(stations, { capEnds: false })!;
+    expect(open.indices).toHaveLength(24);
+    expect(open.volumeM3).toBeCloseTo(1, 10);
+    expect(closedTriangleMeshVolumeM3(open.positionsMm, open.indices)).toBeUndefined();
+    const shifted = tessellateSectionedSolid(stations, { originShiftMm: { x: 100, y: 200, z: 300 } })!;
+    expect(shifted.positionsMm.slice(0, 3)).toEqual([-100, -200, -300]);
+    expect(shifted.volumeM3).toBeCloseTo(1, 10);
+  });
+  it("does not invent coordinates for broken triangle buffers or accept a flat shell", () => {
+    expect(computeTriangleMeshVolumeM3([], [])).toBe(0);
+    const tetra = [0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3];
+    const points = [0, 0, 0, 1000, 0, 0, 0, 1000, 0, 0, 0, 1000];
+    expect(closedTriangleMeshVolumeM3(points, tetra)).toBeCloseTo(1 / 6, 9);
+    expect(computeTriangleMeshVolumeM3(points, tetra)).toBeCloseTo(1 / 6, 9);
+    expect(closedTriangleMeshVolumeM3([...points.slice(0, 9), 20, 20, 0], tetra)).toBeUndefined();
+    expect(closedTriangleMeshVolumeM3(points, [0, 0, ...tetra.slice(2)])).toBeUndefined();
+    for (const [pos, idx] of [[[NaN, ...points.slice(1)], tetra], [points, [...tetra, 0]], [points.slice(1), tetra],
+      [points, [100, ...tetra.slice(1)]], [points, [0.5, ...tetra.slice(1)]]] as const) {
+      expect(closedTriangleMeshVolumeM3(pos, idx)).toBeUndefined();
+      expect(() => computeTriangleMeshVolumeM3(pos, idx)).toThrow(RangeError);
+    }
+  });
+  it("withholds ambiguous cells, lost profiles and coincident stations", () => {
+    expect(correspondingSectionProfiles([])).toEqual([]);
+    const pair = (a: number, b: number) => ({ outer, holes: [box(a, 100, 50, 50), box(b, 100, 50, 50)] });
+    expect(correspondingSectionProfiles([pair(100, 250), pair(300, 650)])).toBeNull();
+    const skipped = [{ x: 100, y: 100 }, { x: 900, y: 900 }, { x: 100, y: 900 }];
+    const five = [{ x: 100, y: 100 }, { x: 400, y: 100 }, { x: 450, y: 120 }, { x: 900, y: 900 }, { x: 100, y: 900 }];
+    expect(correspondingSectionProfiles([{ outer, holes: [skipped] }, { outer, holes: [box(650, 200, 80, 80)] }])).toBeNull();
+    expect(correspondingSectionProfiles([{ outer, holes: [box(100, 100, 800, 800)] }, { outer, holes: [five] }])).toBeNull();
+    const hair = [{ x: 0, y: 0 }, { x: 0.0000005, y: 0 }, { x: 1000, y: 1000 }];
+    expect(correspondingSectionProfiles([{ outer: hair }])).toBeNull();
+    expect(correspondingSectionProfiles([{ outer, holes: [hair.map(p => ({ x: p.x / 2 + 10, y: p.y / 2 + 10 }))] }])).toBeNull();
+    expect(tessellateSectionedSolid([])).toBeNull();
+    expect(tessellateSectionedSolid([section(0), { ...section(1), outer: [] }])).toBeNull();
+    expect(tessellateSectionedSolid([section(NaN), section(1)])).toBeNull();
+    // A sub-micron notch can pass the ring area check while all usable ears
+    // are below the triangulator tolerance. Never return an open skin as solid.
+    const tiny = Array.from({ length: 10 }, (_, i) => {
+      const r = i % 2 ? 0.0000175 : 0.000035;
+      return { x: r * Math.cos(i * Math.PI / 5), y: r * Math.sin(i * Math.PI / 5) };
+    });
+    expect(tessellateSectionedSolid([0, 100].map(x => ({ ...section(x), outer: tiny })))).toBeNull();
+    expect(tessellateSectionedSolid([section(1), section(1)])).toBeNull();
+    const route = { horizontal: [] };
+    expect(sweepSectionAlongAlignment(route, [])).toBeNull();
+    expect(sweepSectionAlongAlignment({ horizontal: [{ kind: "line", startPoint: { x: 0, y: 0 }, startDirectionRad: 0, lengthMm: 1000 }] },
+      [0, 500, 1000].map(distanceAlongMm => ({ outer, distanceAlongMm })))!.volumeM3).toBeCloseTo(1, 9);
+    expect(sweepSectionAlongAlignment(route, [{ outer, distanceAlongMm: 0 }, { outer, distanceAlongMm: 1e12 }])).toBeNull();
+  });
+  it("triangulates a three-point face and refuses an impossible cap", () => {
+    const vertices = outer.map((p, id) => ({ ...p, id }));
+    expect(triangulateProfileLoops(vertices.slice(0, 3), [])).toEqual([0, 1, 2]);
+    expect(triangulateProfileLoops(vertices, [vertices])).toBeNull();
+    expect(triangulateProfileLoops(vertices, [vertices.slice(0, 2)])).toBeNull();
+    const outside = box(2000, 2000, 200, 200).map((p, i) => ({ ...p, id: i + 4 }));
+    expect(triangulateProfileLoops(vertices, [outside])).toBeNull();
+    expect(triangulateProfileLoops(vertices, [[outside[0]!, outside[0]!, outside[0]!]])).toBeNull();
+    expect(triangulateProfileLoops(vertices, [outside.map(p => ({ ...p, x: NaN }))])).toBeNull();
+    expect(triangulateProfileLoops(vertices, [[{ ...outside[0]!, x: Infinity }, ...outside.slice(1)]])).toBeNull();
+    expect(triangulateProfileLoops([vertices[2]!, vertices[1]!, vertices[0]!, vertices[3]!], [])).toHaveLength(6);
+    expect(triangulateProfileLoops(vertices.slice(1).concat(vertices[0]!), [])).toHaveLength(6);
   });
 });

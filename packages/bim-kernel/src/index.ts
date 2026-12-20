@@ -306,7 +306,11 @@ export * from "./annotation/markup-owners";
 export * from "./annotation/markup-commands";
 // Station-elevation profile views (`views:profile`), graphic scale bars, and survey/plan annotation primitives.
 export * from "./drawing/profile-view";
-export * from "./drawing/corridor-sections";
+export {
+  type CorridorMeshInput, type CorridorSectionSegment, type CorridorCrossSectionStrip,
+  type DevelopedElevationEnvelope, type ChainageFilterableElement, sliceCorridorCrossSections,
+  projectDevelopedElevation, buildAlignmentProfileBands, filterElementsByChainage,
+} from "./drawing/corridor-sections";
 export * from "./drawing/scale-bar";
 export * from "./annotation/survey-primitives";
 // Async analysis-run metadata, deterministic fingerprinting, and O(touched) staleness (#306).
@@ -321,14 +325,25 @@ export * from "./part-model/schematic";
 export * from "./diagrams/schematic-glyphs";
 // Generic 3D swept-disk geometry (filleted 3D polylines -> watertight tube meshes).
 export {
-  type SweptDiskArc, type SweptDiskPath, validSweptDiskRadii, type SweptDiskMesh, 
+  type SweptDiskArc, type SweptDiskPath, validSweptDiskRadii, type SweptDiskMesh,
   type SweptDiskTessellationOptions, sweptDiskArcs, sweptDiskBends, sampleSweptDiskCenterline,
   sweptDiskPathLengthMm, sweptDiskBoundsMm, tessellateSweptDisk,
 } from "./math/swept-disk";
 // Generic 3D infrastructure alignment geometry (clothoids, vertical curves, cant, linear placements).
-export * from "./math/alignment-3d";
+export {
+  type Vec3Mm, type HorizontalCurveKind, type HorizontalAlignmentSegment, type VerticalCurveKind,
+  type VerticalAlignmentSegment, type CantCurveKind, type CantAlignmentSegment, type StationEquation,
+  type Alignment3dSpec, type CantReferenceMode, type LinearPlacement, type EvaluatedHorizontal2d,
+  type EvaluatedVertical, type EvaluatedCant, type AlignmentFrame3d, evaluateHorizontalSegment,
+  alignment3dLengthMm, evaluateHorizontal2d, evaluateVertical, evaluateCant, stationAtDistanceMm,
+  evaluateAlignmentFrame, alignmentSampleDistances, sampleAlignment3d,
+} from "./math/alignment-3d";
 // Multi-loop variable-section loft & alignment sweep solids (hollow box girders, decks, parapets).
-export * from "./math/sectioned-solid";
+export {
+  type SectionFrame3d, type SectionedStation, type SectionedSolidMesh, type AlignmentProfileStation,
+  correspondingSectionProfiles, triangulateProfileLoops, closedTriangleMeshVolumeM3,
+  computeTriangleMeshVolumeM3, tessellateSectionedSolid, sweepSectionAlongAlignment,
+} from "./math/sectioned-solid";
 export * from "./drawing/reviewed-title-block";
 export * from "./drawing/audience-issue";
 export * from "./drawing/external-plot";
