@@ -22,6 +22,7 @@ import {
   type ModelState,
   type Revision,
 } from "../index";
+import { kindRowFaceProblems } from "../registry/kind-row-faces";
 import { elementSolid, solidOfShape, planPointsOf } from "../drawing/solids";
 import { exportGlb } from "../export/mesh-targets";
 import { contribute, definePack, PACK_CONTRACT_VERSION, PackSet, bindModelPacks, unbindModelPacks, withPackSet } from "../packs";
@@ -300,7 +301,7 @@ describe("swept-disk kernel primitive", () => {
             kind: "tst.envelope",
             label: "Envelope",
             classId: "tst.envelope",
-            shape: { fields: [{ name: "box", form: "text" }], points: () => [{ x: 100, y: 200 }, { x: 900, y: 800 }] },
+            shape: { fields: [{ name: "box", form: "text" }], points: (el) => el.version === 1 ? [{ x: 100, y: 200 }, { x: 900, y: 800 }] : [] },
             anchor: () => ({ x: 500, y: 500 }),
           },
         ]),
@@ -329,6 +330,9 @@ describe("swept-disk kernel primitive", () => {
     const el = { id: asElementId("env-1"), kind: "tst.envelope", version: 1, authoredRev: {}, classId: "tst.envelope", box: "ok" } as unknown as BimElement;
     const pts = withPackSet(set, () => planPointsOf(el));
     expect(pts).toEqual([{ x: 100, y: 200 }, { x: 900, y: 800 }]);
+    expect(withPackSet(set, () => planPointsOf({ ...el, version: 2 }))).toEqual([{ x: 500, y: 500 }]);
+    expect(planPointsOf(el)).toEqual([]);
+    expect(withPackSet(set, () => elementSolid({ elements: { [el.id]: el } } as ModelState, el, 0)?.pieces)).toHaveLength(1);
 
     const model: ModelState = { modelId: "glb-translucent-test", revision: 0 as Revision, elements: { [el.id]: el }, connections: [], settings: DEFAULT_SETTINGS };
     bindModelPacks(model.modelId, set);
@@ -401,12 +405,16 @@ describe("swept disk section boundaries", () => {
 it("draws every disk in a multi-part class and remaps faces without joining the bars", () => {
   const shape = (y: number) => ({ form: "swept_disk", category: "structure", role: "architecture",
     paths: [{ radiusMm: 8, pointsMm: [0, 2500].map(x => ({ x, y, z: 100 })) }] } as const);
+  const run = { form: "run", category: "structure", role: "equipment", a: { x: 0, y: 0, z: 0 }, b: { x: 200, y: 0, z: 0 },
+    size: { shape: "round", diameter: 10 }, sizeMm: 10 } as const;
+  expect(solidOfShape("run", run)?.pieces).toHaveLength(1);
   const bar = solidOfShape("a", shape(0))!;
   expect(bar.sizeMm).toBe(16);
   expect(bar.centerline).toHaveLength(1);
   expect(solidOfShape("b", { ...shape(0), paths: [] })).toBeNull();
   const pack = definePack({ id: "bars", name: "Bars", version: "1.0.0", kernel: `^${PACK_CONTRACT_VERSION}` }, [
-    contribute(CLASS_SOLIDS_POINT, [{ classId: "bars.pair", label: "Pair", solids: () => [{ shape: shape(0) }, { shape: shape(200) }] }]),
+    contribute(CLASS_SOLIDS_POINT, [{ classId: "bars.pair", label: "Pair", solids: el => el.version === 2 ? [{ shape: shape(0) }] :
+      el.version === 3 ? [{ shape: { ...shape(0), paths: [] } }] : el.version === 4 ? [{ shape: run }] : [{ shape: shape(0) }, { shape: shape(200) }] }]),
   ]);
   const el = { id: asElementId("pair"), kind: "component", classId: "bars.pair" } as unknown as BimElement;
   const model: ModelState = { modelId: "bars", revision: 0 as Revision, elements: { pair: el }, connections: [], settings: DEFAULT_SETTINGS };
@@ -415,4 +423,65 @@ it("draws every disk in a multi-part class and remaps faces without joining the 
   expect(both.indices.length).toBe(2 * bar.mesh!.indices.length);
   expect(Math.min(...both.indices.slice(bar.mesh!.indices.length))).toBe(bar.mesh!.positions.length / 3);
   assertWatertightManifold(both.positions, both.indices);
+  withPackSet(PackSet.create([pack]), () => {
+    expect(elementSolid(model, { ...el, version: 2 }, 0)?.mesh?.indices).toEqual(bar.mesh!.indices);
+    expect(elementSolid(model, { ...el, version: 3 }, 0)).toBeNull();
+    const round = { ...el, version: 4, category: "footing" } as BimElement;
+    const glb = exportGlb({ ...model, elements: { pair: round } }, { kind: "model" });
+    expect(glb.scene.triangleCount).toBeGreaterThan(0);
+  });
+});
+
+describe("swept-disk path integrity", () => {
+  const a = { x: 0, y: 0, z: 0 }, b = { x: 500, y: 0, z: 0 }, c = { ...b, y: 500 };
+  const path = { radiusMm: 8, pointsMm: [a, b, c] };
+  it("never bridges a missing station or silently drops a failed member of the set", () => {
+    for (const bad of [
+      { ...path, pointsMm: [a, { ...b, x: NaN }, c] },
+      { ...path, pointsMm: [a, { ...b, y: Infinity }, b] },
+      { ...path, pointsMm: [a, a] },
+      { ...path, pointsMm: [a, b, { ...b, x: 900 }], closed: true },
+      { ...path, pointsMm: [{ ...a, x: -Number.MAX_VALUE }, { ...a, x: Number.MAX_VALUE }] },
+      { ...path, pointsMm: [{ ...a, x: -Number.MAX_VALUE }, a, { ...a, x: Number.MAX_VALUE }], closed: true },
+      { ...path, pointsMm: [a, b], closed: true },
+      { ...path, pointsMm: [] },
+    ]) {
+      expect(sweptDiskPathLengthMm(bad)).toBe(0);
+      expect(sampleSweptDiskCenterline(bad).length).toBeLessThan(2);
+      for (const paths of [[bad, path], [path, bad]]) {
+        expect(sweptDiskBoundsMm(paths)).toBeNull();
+        expect(tessellateSweptDisk(paths)).toMatchObject({ boundsMm: null, indices: new Uint32Array(0) });
+      }
+    }
+    expect(sweptDiskBoundsMm([])).toBeNull();
+    expect(tessellateSweptDisk([{ ...path, radiusMm: 1e-8 }]).indices.length).toBeGreaterThan(0);
+  });
+
+  it("keeps a repeated seam single and treats exact reversals as polygonal corners", () => {
+    for (const closed of [true, false]) {
+      const pointsMm = [a, b, a, c, ...(closed ? [a] : [])];
+      const disk = { ...path, pointsMm, closed, filletRadiusMm: 0.0001 };
+      expect(sweptDiskPathLengthMm(disk)).toBeCloseTo(1000 + (closed ? 2 : 1) * Math.hypot(500, 500), 8);
+      const mesh = tessellateSweptDisk([disk]);
+      expect(mesh.positionsMm.every(Number.isFinite)).toBe(true);
+      expect(mesh.indices.length).toBeGreaterThan(0);
+    }
+    const sliver = { ...path, pointsMm: [a, b, { ...b, x: 1000, y: 0.05 }], filletRadiusMm: 10 };
+    expect(sampleSweptDiskCenterline(sliver)).toEqual(sliver.pointsMm);
+  });
+
+  it("keeps tiny real turns and bend length stable at large project offsets", () => {
+    const translate = (n: number) => ({ ...path, filletRadiusMm: 40, pointsMm: path.pointsMm.map(p => ({ ...p, x: p.x + n, y: p.y - n })) });
+    const far = translate(1e12);
+    expect(sweptDiskPathLengthMm(far)).toBeCloseTo(920 + 20 * Math.PI, 7);
+    expect(sampleSweptDiskCenterline(far)).toHaveLength(sampleSweptDiskCenterline(translate(0)).length);
+  });
+});
+
+
+it("rejects non-callable IFC attributes and predefined type overrides on a kind", () => {
+  expect(kindRowFaceProblems("bars.set", { ifcAttributes: {}, ifcPredefinedType: "MAIN" })).toEqual([
+    "element kind bars.set: ifcPredefinedType must be a function",
+    "element kind bars.set: ifcAttributes must be a function",
+  ]);
 });
