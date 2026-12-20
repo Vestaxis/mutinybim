@@ -256,7 +256,9 @@ export class GeometryWriter {
       if (!validSweptDiskRadii(radiusMm, innerRadiusMm) || radiusMm <= EPS || pointsMm.length < 2) return null;
       if (innerRadiusMm !== undefined && Number(stepReal(innerRadiusMm)) >= Number(stepReal(radiusMm))) return null;
     }
-    const solids: StepRef[] = [];
+    // Build the directrices before mutating the graph. A bad later path
+    // must not leave the first bar as an orphan STEP solid.
+    const pending: Array<() => StepRef> = [];
     for (const path of paths) {
       const arcs = sweptDiskArcs(path);
       // Span indices refer to the original stations, before polygonal cleanup.
@@ -347,6 +349,7 @@ export class GeometryWriter {
           const first: Vec3 | undefined = closed && i === n - 1 ? coords[firstIdx - 1] : undefined;
           const iOut: number = first && Math.hypot(tOut.x - first.x, tOut.y - first.y, tOut.z - first.z) <= 1e-3
             ? firstIdx : addPt(tOut);
+          if (iIn === iMid || iMid === iOut || iOut === iIn) return null;
           segments.push(typed("IFCARCINDEX", list([int(iIn), int(iMid), int(iOut)])));
           prevIdx = iOut;
         }
@@ -355,13 +358,15 @@ export class GeometryWriter {
         }
       }
 
-      if (coords.length < 2 || segments.length === 0) return null;
-      const pointList = this.g.add("IFCCARTESIANPOINTLIST3D", [list(coords.map((p) => list([r(p.x), r(p.y), r(p.z)]))), $]);
-      const directrix = this.g.add("IFCINDEXEDPOLYCURVE", [pointList, list(segments), bool(false)]);
-      const inner = path.innerRadiusMm === undefined ? $ : real(path.innerRadiusMm);
-      solids.push(this.g.add("IFCSWEPTDISKSOLID", [directrix, real(path.radiusMm), inner, $, $]));
+      pending.push(() => {
+        const pointList = this.g.add("IFCCARTESIANPOINTLIST3D", [list(coords.map((p) => list([r(p.x), r(p.y), r(p.z)]))), $]);
+        const directrix = this.g.add("IFCINDEXEDPOLYCURVE", [pointList, list(segments), bool(false)]);
+        const inner = path.innerRadiusMm === undefined ? $ : real(path.innerRadiusMm);
+        return this.g.add("IFCSWEPTDISKSOLID", [directrix, real(path.radiusMm), inner, $, $]);
+      });
     }
-    if (solids.length === 0) return null;
+    if (!pending.length) return null;
+    const solids = pending.map(write => write());
     const rep = this.g.add("IFCSHAPEREPRESENTATION", [this.body, str("Body"), str("AdvancedSweptSolid"), list(solids)]);
     return this.g.add("IFCPRODUCTDEFINITIONSHAPE", [$, $, list([rep])]);
   }

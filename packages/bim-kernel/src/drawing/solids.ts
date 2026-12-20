@@ -379,8 +379,8 @@ export function solidOfShape(owner: string, shape: KindSolidShape): ElementSolid
       role: shape.role,
       pieces: [],
       mesh: { positions: built.positionsMm, indices: built.indices, edges: meshEdges(built.positionsMm, built.indices) },
-      ...(centerline.length > 0 ? { centerline } : {}),
-      ...(maxDia > 0 ? { sizeMm: maxDia } : {}),
+      // A nonempty tessellation guarantees at least one valid segment.
+      centerline, sizeMm: maxDia,
     };
   }
   const along = sub3(shape.b, shape.a);
@@ -404,7 +404,7 @@ function mergeWorldMeshes(meshes: readonly WorldMesh[]): WorldMesh {
   let vOff = 0;
   for (const m of meshes) {
     positions.set(m.positions, pOff);
-    for (let k = 0; k < m.indices.length; k++) indices[iOff + k] = (m.indices[k] ?? 0) + vOff;
+    for (let k = 0; k < m.indices.length; k++) indices[iOff + k] = m.indices[k]! + vOff;
     pOff += m.positions.length;
     iOff += m.indices.length;
     vOff += Math.floor(m.positions.length / 3);

@@ -320,7 +320,11 @@ export * from "./part-model/sections";
 export * from "./part-model/schematic";
 export * from "./diagrams/schematic-glyphs";
 // Generic 3D swept-disk geometry (filleted 3D polylines -> watertight tube meshes).
-export * from "./math/swept-disk";
+export {
+  type SweptDiskArc, type SweptDiskPath, validSweptDiskRadii, type SweptDiskMesh, 
+  type SweptDiskTessellationOptions, sweptDiskArcs, sweptDiskBends, sampleSweptDiskCenterline,
+  sweptDiskPathLengthMm, sweptDiskBoundsMm, tessellateSweptDisk,
+} from "./math/swept-disk";
 // Generic 3D infrastructure alignment geometry (clothoids, vertical curves, cant, linear placements).
 export * from "./math/alignment-3d";
 // Multi-loop variable-section loft & alignment sweep solids (hollow box girders, decks, parapets).
