@@ -447,3 +447,18 @@ test("rail pack reads expose the same counts, station and identity as the author
     expect(read(RAIL_READ.trackSchedule)).toMatchObject({ rows: [{ assetId: "A", ballastVolumeM3: 172 }] });
     expect(read(RAIL_READ.oleSchedule)).toEqual({ rows: buildRailOleSchedule(model.elements) });
   }));
+
+test("Cartesian fallback locates a mast without inventing a station on a missing or foreign axis", () => withPackSet(packs, () => {
+  const text = file(exec(line(), mast));
+  const read = (input: string) => importIfc(input, { ...opts, model: makeBaseModel() }).records.find(el => String(el.kind) === kind.oleStructure);
+  expect(read(text)).toMatchObject({ railOle: { linearPlacement: { distanceAlongMm: 50000 } } });
+  for (const changed of [
+    text.replace(/(IFCLINEARPLACEMENT\([^,]+,)#\d+,/, "$1$$,"),
+    text.replace(/(IFCPOINTBYDISTANCEEXPRESSION\([^;]+,)#\d+\);/, "$1#5);"),
+  ]) {
+    expect(changed).not.toEqual(text);
+    const imported = read(changed);
+    expect(imported).toMatchObject({ railOle: { xMm: 50000, yMm: 3200 } });
+    expect(imported).not.toHaveProperty("railOle.linearPlacement");
+  }
+}));
