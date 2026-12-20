@@ -93,7 +93,7 @@ function nearest(points: Vec2[], to: Vec2): number {
 
 /** A bevel can terminate at one corner. Match both ends of that edge to
  * the same point instead of inserting a vertex on an unrelated side.
- * Require exactly one circuit of the smaller ring, with no skipped corner. */
+ * Traverse the smaller ring exactly once, visiting every corner. */
 function correspondingRings(loops: Vec2[][]): Vec2[][] | null {
   if (!loops.length) return [];
   const reference = loops.reduce((a, b) => a.length >= b.length ? a : b);
