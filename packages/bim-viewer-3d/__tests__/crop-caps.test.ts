@@ -260,3 +260,16 @@ it("leaves transparent materials, arbitrary open meshes and uncut solids alone",
   view.setCropBox(null);
   expect(scene.children).toHaveLength(1);
 });
+
+it("keeps a damaged mesh out of the shared buffer and preserves the concrete material", () => {
+  const shape = prismsSolid(beam.elementId, 1, "structure", [{ outline, z0: 0, z1: 160 }])!;
+  const valid = { ...shape, materialId: "concrete" };
+  const broken = [
+    { ...shape, mesh: { ...shape.mesh!, positions: shape.mesh!.positions.slice(1) } },
+    { ...shape, mesh: { ...shape.mesh!, indices: shape.mesh!.indices.slice(1) } },
+  ];
+  const { batches, rest } = batchMeshSolids([...broken,valid], () => "structure");
+  expect(rest).toEqual(broken);
+  expect(batches[0]?.materialId).toBe("concrete");
+  expect(batches[0]?.indices).toEqual(shape.mesh!.indices);
+});

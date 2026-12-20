@@ -481,3 +481,55 @@ it.each([1, -1])("preserves survey-scale polygon area and winding (%i) with and 
   check([[0, 0], [8, 0], [8, 8], [4, 6], [0, 8]], 56);
   check([[0, 0], [8, 0], [8, 8], [5, 8], [5, 2], [3, 2], [3, 8], [0, 8]], 52);
 });
+
+it("retains a room mesh for reference, reports the open shell, and keeps missing units distinct from missing products", () => {
+  const src = readIfcSource(HEADER + `
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(2.,0.,0.),(0.,3.,1.)),$);
+#11=IFCTRIANGULATEDFACESET(#10,$,.F.,((1,2,3)),$);
+#12=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#11));
+#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
+#14=IFCSPACE('0000000000000000000014',$,'Room',$,$,#8,#13,$,.ELEMENT.,.INTERNAL.,$);
+#15=IFCBUILDINGSTOREY('0000000000000000000015',$,'Base',$,$,#8,$,$,.ELEMENT.,0.);
+#16=IFCRELAGGREGATES('0000000000000000000016',$,$,$,#15,(#14));
+#17=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000017',$,$,$,(#18),$);
+#18=IFCTENDON('0000000000000000000018',$,'Strand',$,$,#8,#13,$,'Grade',.STRAND.,0.02,0.0003,19000.,$,$,$);
+#19=IFCALIGNMENT('0000000000000000000019',$,'Axis',$,$,#8,$,$);
+ENDSEC;
+END-ISO-10303-21;`, {sourceId:"room",label:"Room",disciplines:["architecture","structure"]});
+  const room = src.products.find(p => p.entity === "IfcSpace")!;
+  expect(room.geometry.meshes).toHaveLength(1);
+  expect(room.geometry.unread).toBeTruthy();
+  expect(room.geometry.unread).not.toEqual(MESH_GEOMETRY);
+  expect(src.products.find(p => p.entity === "IfcTendon")?.properties.IfcTendon?.TensionForce).toBe(19000);
+});
+
+it("withholds unconvertible tendon forces, headings and port placements while retaining readable dimensions", () => {
+  const text = HEADER.replace("((#5))","((#5,#30,#31))") + `
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(2.,0.,0.),(0.,3.,1.)),$);
+#11=IFCTRIANGULATEDFACESET(#10,$,.F.,((1,2,3)),$);
+#12=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#11));
+#13=IFCPRODUCTDEFINITIONSHAPE($,$,(#12));
+#18=IFCTENDON('0000000000000000000018',$,'Strand',$,$,#8,#13,$,'Grade',.STRAND.,0.02,0.0003,19.,$,$,$);
+#19=IFCALIGNMENT('0000000000000000000019',$,'Axis',$,$,#8,#13,$);
+#20=IFCALIGNMENTHORIZONTAL('0000000000000000000020',$,$,$,$,$,$);
+#21=IFCALIGNMENTSEGMENT('0000000000000000000021',$,$,$,$,$,$,#22);
+#22=IFCALIGNMENTHORIZONTALSEGMENT($,$,#23,1.,0.,0.,10.,$,.LINE.);
+#23=IFCCARTESIANPOINT((0.,0.));
+#24=IFCRELNESTS('0000000000000000000024',$,$,$,#19,(#20));
+#25=IFCRELNESTS('0000000000000000000025',$,$,$,#20,(#21));
+#26=IFCDISTRIBUTIONPORT('0000000000000000000026',$,'Port',$,$,#27,$,.SOURCE.,.PIPE.,$);
+#27=IFCLOCALPLACEMENT(#99,#4);
+#28=IFCRELNESTS('0000000000000000000028',$,$,$,#18,(#26));
+#30=IFCSIUNIT(*,.FORCEUNIT.,.BAD.,.NEWTON.);
+#31=IFCSIUNIT(*,.PLANEANGLEUNIT.,.BAD.,.RADIAN.);
+ENDSEC;
+END-ISO-10303-21;`;
+  for (const valid of [false,true]) {
+    const source = readIfcSource(valid ? text.replace(".BAD.", ".KILO.").replace(".BAD.", "$") : text, {sourceId:"units",label:"Units",disciplines:["structure","civil"]});
+    const strand = source.products.find(p => p.entity === "IfcTendon")!;
+    expect(strand.properties.IfcTendon?.TensionForce).toBe(valid ? 19000 : undefined);
+    expect(strand.properties.IfcTendon?.NominalDiameter).toBe(20);
+    expect(strand.ports?.[0]?.position).toBeNull();
+    expect(source.products.find(p=>p.entity === "IfcAlignment")?.alignment?.horizontal[0]?.startDirectionRad).toBe(valid ? 1 : undefined);
+  }
+});

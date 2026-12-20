@@ -72,3 +72,52 @@ test("long-form logical flags do not make an open face set closed", () => {
   const file = step(triangles.replace(".T.",".FALSE."));
   expect(readTriangulatedFaceSet(file, file.entities.get(2)!, 1, IDENTITY, [])?.closed).toBe(false);
 });
+
+import { GeometryWriter } from "../src/geometry";
+import { StepGraph } from "../src/step";
+import { GeometryReader, boundsIn } from "../src/import/geometry";
+test("no STEP fragments when a second rigid piece has missing coordinates or invalid topology", () => {
+  const g = new StepGraph();
+  const writer = new GeometryWriter(g, g.add("IFCGEOMETRICREPRESENTATIONCONTEXT", []));
+  const good = { positions: [0,0,0,1,0,0,0,1,0], indices: [0,1,2] };
+  expect(writer.meshes([],true)).toBeNull();
+  for (const indices of [[],[0,1,2,3],[-1,1,2],[0,1,3],[0,1.5,2]]) expect(writer.meshes([good,{...good,indices}],true)).toBeNull();
+  for (const positions of [[],[...good.positions,1], [...good.positions,0,0,NaN]]) expect(writer.meshes([good,{...good,positions}],true)).toBeNull();
+  expect(g.size).toBe(1);
+  expect(writer.meshes([good,good],false)).toBeTruthy();
+  expect(g.all().filter(e => e.type === "IFCTRIANGULATEDFACESET")).toHaveLength(2);
+});
+test("write sloped blocks in both world and linear coordinates", () => {
+  const g = new StepGraph();
+  const writer = new GeometryWriter(g, g.add("IFCGEOMETRICREPRESENTATIONCONTEXT", []));
+  const tilt = { at: {x:0,y:0}, rise: {x:0.1,y:0} };
+  const block = { outline: [{x:0,y:0},{x:20,y:0},{x:20,y:20},{x:0,y:20}], z0:0, z1:100, tilt1:tilt };
+  expect(writer.blocks([block])).toBeTruthy();
+  const frame = { origin: IDENTITY.o, tangent: IDENTITY.x, lateral: IDENTITY.y, up: IDENTITY.z };
+  expect(writer.blocks([block],frame)).toBeTruthy();
+  expect(writer.blocks([{...block, tilt0:tilt}], frame)).toBeTruthy();
+  expect(writer.blocks([{...block, tilt0:tilt}])).toBeTruthy();
+  expect(g.all().filter(e=>e.type === "IFCEXTRUDEDAREASOLID")).toHaveLength(2);
+});
+test("reject degenerate maps, unresolved chains and malformed linear frames", () => {
+  const data = triangles + `
+    #3=IFCSHAPEREPRESENTATION($,'Body','Tessellation',(#2));
+    #4=IFCLOCALPLACEMENT($,#5);#5=IFCAXIS2PLACEMENT3D(#6,$,$);#6=IFCCARTESIANPOINT((0.,0.,0.));
+    #7=IFCAXIS2PLACEMENTLINEAR(#99,$,$);
+    #8=IFCCIRCLEPROFILEDEF(.AREA.,$,$,10.);
+    #9=IFCDIRECTION((0.,0.,1.));#10=IFCEXTRUDEDAREASOLID(#8,#5,#9,10.);
+    #11=IFCSHAPEREPRESENTATION($,'Body','SweptSolid',(#10));
+    #12=IFCPRODUCTDEFINITIONSHAPE($,$,(#11));`;
+  const reader = new GeometryReader(step(data),1);
+  const ref = (id:number) => ({kind:"ref",id} as const);
+  expect(reader.resolvedPlacement(ref(4),64)).toBeNull();
+  expect(reader.unresolvedPlacementReason(ref(99))).toMatch(/missing/);
+  expect(reader.unresolvedPlacementReason(undefined)).toMatch(/unresolved/);
+  expect(reader.axis2(ref(7))).toEqual(IDENTITY);
+  const state = reader.readShape(undefined, IDENTITY);
+  reader.readRepresentation(ref(3), IDENTITY, state);
+  reader.readRepresentation(ref(3), IDENTITY, state);
+  expect(state.meshes).toHaveLength(2);
+  expect(reader.readShape(ref(12),{...IDENTITY,y:IDENTITY.o}).unread).toMatch(/degenerate/);
+  expect(boundsIn(IDENTITY, [], [], [{positionsMm: [], indices: []}])).toBeNull();
+});
