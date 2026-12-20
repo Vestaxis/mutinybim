@@ -297,7 +297,10 @@ function appendRegionMesh(
         return { x, y, id };
       }));
       const face = triangulateProfileLoops(outer, rings);
-      if (!face) return null;
+      // A face can pass the area check even if a narrow rim collapsed into a
+      // line. Every boundary vertex must participate in the perforated face.
+      const vertices = outer.length + rings.reduce((n, ring) => n + ring.length, 0);
+      if (!face || face.length !== 3 * (vertices + 2 * rings.length - 2) || new Set(face).size !== vertices) return null;
       for (const i of face) idx.push(i);
       return rings;
     });
@@ -316,13 +319,14 @@ function appendRegionMesh(
   return true;
 }
 
+/** Called only after penetrationVolumeM3 validates the dimensions for this shape. */
 function openingLoop(p: RcPenetrationSpec): Vec2[] {
   const x = p.centerUMm, y = p.centerZMm;
   if (p.shape === "rectangle") {
-    const w = (p.widthMm ?? 0) / 2, h = (p.heightMm ?? 0) / 2;
+    const w = p.widthMm! / 2, h = p.heightMm! / 2;
     return [{ x: x - w, y: y - h }, { x: x + w, y: y - h }, { x: x + w, y: y + h }, { x: x - w, y: y + h }];
   }
-  const r = (p.diameterMm ?? 0) / 2;
+  const r = p.diameterMm! / 2;
   const count = 96;
   return Array.from({ length: count }, (_, i) => {
     const angle = 2 * Math.PI * i / count;

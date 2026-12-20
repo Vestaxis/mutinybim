@@ -83,3 +83,14 @@ it("rejects malformed mesh indices instead of substituting the origin in the vol
     expect(() => signedMeshVolumeM3({ ...body, indices })).toThrow(RangeError);
   }
 });
+
+it("reports an out-of-bounds opening and uses local depth if a damaged neighbour has no finite exterior", () => {
+  const misplaced = { ...pen, centerUMm: -100 };
+  expect(concretePointCover(host, [misplaced], { x: -100, y: 500, z: 2000 })).toMatchObject({
+    inside: false, clashingPenetrationId: "P", coverToSurfaceMm: -100,
+  });
+  const malformed = { ...web, minXMm: NaN };
+  expect(concretePointCover({ ...host, regions: [block, malformed] }, [], { x: 100, y: 200, z: 300 })).toMatchObject({
+    inside: true, coverToSurfaceMm: 100,
+  });
+});

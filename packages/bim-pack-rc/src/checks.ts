@@ -65,6 +65,9 @@ export function segmentDistance3dMm(a0: RunPoint, a1: RunPoint, b0: RunPoint, b1
   const a = ux * ux + uy * uy + uz * uz;
   const b = ux * vx + uy * vy + uz * vz;
   const c = vx * vx + vy * vy + vz * vz;
+  // The parallel case projects the first endpoint onto B. When only B is a
+  // point, swap the segments to project it onto the full length of A.
+  if (c === 0 && a > 0) return segmentDistance3dMm(b0, b1, a0, a1);
   const d = ux * wx + uy * wy + uz * wz;
   const e = vx * wx + vy * wy + vz * wz;
   const D = a * c - b * b;

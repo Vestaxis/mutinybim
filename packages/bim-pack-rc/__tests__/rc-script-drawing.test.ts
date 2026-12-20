@@ -2,7 +2,7 @@ import { executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/b
 import { PackSet, runPackCalc, withPackSet } from "@permitzip/bim-pack";
 import { measure } from "@permitzip/bim-units";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
-import { rc, RC_PACK, RC_PACK_READS, RC_CLASS_SOLIDS, RC_ELEMENT_KINDS, type RcScriptContext } from "../src";
+import { concreteStructureRecord, constructionJointRecord, penetrationRecord, rebarSetRecord, decodeConcreteStructure, decodeConstructionJoint, decodePenetration, decodeRebarSet, RC_IFC_RELATIONS, RC_CLASSES, rc, RC_PACK, RC_PACK_READS, RC_CLASS_SOLIDS, RC_ELEMENT_KINDS, type RcScriptContext } from "../src";
 
 const packs = PackSet.create([RC_PACK]);
 const m = (x: number) => measure("length", x, "m");
@@ -179,4 +179,94 @@ it("preserves optional steel attributes, taper, individual bar positions and not
   expect(head().elements[id]).toMatchObject({ rcRebar: { note: "flipped", inverted: true,
     extraBars: [{ id: "extra", absoluteOriginMm: { x: 100, y: 200, z: 1000 } }] } });
   expect(rc.bbsSchedule(ctx, { hostId })).toMatchObject({ totalBarCount: 6 });
+}));
+
+it("withholds damaged geometry, orphaned cuts and missing anchors instead of drawing them at the origin", () => withPackSet(packs, () => {
+  const { head, hostId, joint, hole, bars } = fixture();
+  const elements = head().elements;
+  const view = { elements, levelId: "L1", scale: 50, detail: "fine", lookingUp: false, drawing: "view", connectedTo: () => null,
+    floorMm: 0, cutStart: { x: 0, y: 0 }, axis: x, look: y, depthMm: 4000 } as const;
+  const row = (id: string) => RC_ELEMENT_KINDS.find(r => r.kind === elements[id]!.kind)!;
+  type Record = typeof elements[string];
+  for (const [id, key] of [[hostId, "rcSpec"], [joint, "rcJoint"], [hole, "rcPenetration"], [bars, "rcRebar"]] as const) {
+    const bad = { ...elements[id]!, [key]: {} } as Record;
+    const kind = row(id);
+    expect(kind.read!(elements[id]!)).toEqual({ ok: true });
+    expect(kind.read!(bad)).toMatchObject({ ok: false });
+    expect(kind.anchor!(bad)).toBeNull();
+    expect(kind.tagText!(bad, elements)).toBeNull();
+    expect(kind.shape!.points!(bad)).toEqual([]);
+    if (kind.planGraphics) expect(kind.planGraphics(bad, view)).toBeNull();
+    expect(kind.sectionGraphics!(bad, view)).toBeNull();
+    if (kind.pickShape) expect(kind.pickShape(bad, elements)).toBeNull();
+    if (kind.solid) expect(kind.solid(bad, view)).toBeNull();
+    if (id === hostId) expect(RC_CLASS_SOLIDS[0]!.solids(bad, view)).toBeNull();
+    if (id === bars) expect(kind.ifcAttributes!(bad, "IfcReinforcingBar")).toBeNull();
+    expect(RC_IFC_RELATIONS[0]!.relations(bad, elements).relations).toEqual([]);
+  }
+  for (const id of [joint, hole]) expect(row(id).sectionGraphics!(elements[id]!, { ...view, elements: {} })).toBeNull();
+  const spec = decodeConcreteStructure(elements[hostId])!;
+  const reg = spec.regions[0]!;
+  const brokenSlope = concreteStructureRecord({ ...spec, regions: [{ ...reg, topSlope: { axis: "x", startZMm: NaN, endZMm: 2500 } }] });
+  const fallback = row(hostId).sectionGraphics!(brokenSlope, view)![0]!.graphic;
+  expect(fallback.form === "polyline" && fallback.points.slice(2).map(p => p.y)).toEqual([reg.topZMm, reg.topZMm]);
+  const collapsed = concreteStructureRecord({ ...spec, regions: [{ ...reg, maxXMm: 0 }] });
+  expect(row(hostId).solid!(collapsed, view)).toBeNull();
+  expect(RC_CLASS_SOLIDS[0]!.solids(collapsed, view)).toBeNull();
+  const noPlan = concreteStructureRecord({ ...spec, regions: [{ ...reg, minXMm: Infinity }] });
+  expect(row(hostId).anchor!(noPlan)).toBeNull();
+  expect(row(hostId).shape!.points!(noPlan)).toEqual([]);
+  const pen = decodePenetration(elements[hole])!;
+  for (const shape of ["circle", "rectangle"] as const) {
+    const missing = penetrationRecord({ ...pen, shape, diameterMm: undefined });
+    expect(row(hole).sectionGraphics!(missing, view)).toBeNull();
+    expect(row(hole).tagText!(missing, elements)).toBeNull();
+  }
+  const b = decodeRebarSet(elements[bars])!.spec;
+  const empty = rebarSetRecord({ ...b, count: 0 });
+  expect(row(bars).solid!(empty, view)).toBeNull();
+  expect(row(bars).shape!.points!(empty)).toEqual([]);
+  expect(row(bars).anchor!(empty)).toMatchObject({ x: b.frame.originMm.x, y: b.frame.originMm.y });
+  const point = rebarSetRecord(b, "L1", 1, [{ radiusMm: 8, pointsMm: [x] }]);
+  expect(row(bars).planGraphics!(point, view)).toEqual([]);
+  expect(row(bars).sectionGraphics!(point, view)).toEqual([]);
+}));
+
+it("projects both tunnel axes, joint extents, bar marks and wall roles in plan and section", () => withPackSet(packs, () => {
+  const { head, hostId, joint, hole, bars } = fixture();
+  const elements = head().elements;
+  const view = { elements, levelId: "L1", scale: 50, detail: "fine", lookingUp: false, drawing: "view", connectedTo: () => null,
+    floorMm: 0, cutStart: { x: 0, y: -50 }, axis: x, look: y, depthMm: 4000 } as const;
+  const row = (id: string) => RC_ELEMENT_KINDS.find(r => r.kind === elements[id]!.kind)!;
+  const spec = decodeConcreteStructure(elements[hostId])!, reg = spec.regions[0]!;
+  const opaque = concreteStructureRecord({ ...spec, translucent: false });
+  expect(row(hostId).pickShape!(opaque, elements)).toMatchObject({ form: "outline", points: [{ x: 0, y: 0 }, { x: 4000, y: 0 }, { x: 4000, y: 400 }, { x: 0, y: 400 }] });
+  expect(RC_CLASS_SOLIDS[0]!.solids(opaque, view)![0]!.look).toBe("solid");
+  expect(row(hostId).sectionGraphics!(opaque, view)).toMatchObject([{ graphic: { pen: "medium" } }]);
+  for (const role of ["wingwall", "culvert_wall", "cutoff_toe", "footing"] as const) {
+    const el = concreteStructureRecord({ ...spec, regions: [{ ...reg, role }] });
+    const ink = row(hostId).planGraphics!(el, view)![0]!;
+    expect(ink).toMatchObject({ pen: role.endsWith("wall") ? "cut" : "medium" });
+    if (role === "cutoff_toe") expect(ink).toHaveProperty("dash", "dashed");
+  }
+  const unrestricted = constructionJointRecord({ ...decodeConstructionJoint(elements[joint])!, regionIds: [] });
+  expect(row(joint).sectionGraphics!(unrestricted, view)).toHaveLength(2);
+  const pen = decodePenetration(elements[hole])!;
+  for (const throughAxis of ["x", "y"] as const) {
+    const el = penetrationRecord({ ...pen, throughAxis, centerUMm: 200, bounds2d: undefined });
+    const pt = throughAxis === "x" ? { x: 0, y: 200 } : { x: 200, y: 0 };
+    expect(row(hole).shape!.points!(el)).toEqual([pt]);
+    expect(row(hole).anchor!(el)).toEqual(pt);
+    expect(row(hole).planGraphics!(el, view)).toBeNull();
+  }
+  const duct = penetrationRecord({ ...pen, throughAxis: "x", centerUMm: 200, shape: "rectangle", widthMm: 200, heightMm: 350 });
+  expect(row(hole).anchor!(duct)).toEqual({ x: 2000, y: 200 });
+  expect(row(hole).tagText!(duct, elements)).toContain("200×350");
+  expect(row(hole).sectionGraphics!(duct, view)).toMatchObject([{ graphic: { form: "line" } }, { graphic: { form: "line" } }]);
+  const b = decodeRebarSet(elements[bars])!.spec;
+  const tie = rebarSetRecord({ ...b, shapeCode: "51", markRange: "1-4" }, "L1", 1, [{ radiusMm: 8, pointsMm: [x, z] }]);
+  expect(row(bars).ifcAttributes!(tie, "IfcBeam")).toBeNull();
+  expect(row(bars).ifcPredefinedType!(tie, { ...RC_CLASSES[3]!, source: "provider:rc" })).toMatchObject({ predefinedType: "LIGATURE" });
+  expect(row(bars).tagText!(tie, elements)).toContain("1 B16 B1(1-4)");
+  expect(row(bars).sectionGraphics!(tie, { ...view, cutStart: { x: 0, y: 0 } })).toMatchObject([{ graphic: { form: "polyline" } }]);
 }));

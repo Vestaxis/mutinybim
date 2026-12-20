@@ -2,7 +2,7 @@ import { executeCommand, withUpgradePolicy, type Command, type ModelState } from
 import { PackSet, runPackLint, runPackCalc, withPackSet } from "@permitzip/bim-pack";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import {
-  RC_CALC, RC_LINT, RC_COMMAND as cmd, RC_COMMANDS, RC_PACK, RC_PACK_READS, RC_READ, buildBbsSchedule, buildStructureSummary,
+  segmentDistance3dMm, rebarSetRecord, penetrationRecord, RC_CALC, RC_LINT, RC_COMMAND as cmd, RC_COMMANDS, RC_PACK, RC_PACK_READS, RC_READ, buildBbsSchedule, buildStructureSummary,
   buildLocalShapeVertices, concreteStructureRecord, decodeRebarSet, expandRebarSetBars, roundBs8666CutLengthMm,
   summarizeRebarSet, type RebarSetSpec,
 } from "../src";
@@ -163,4 +163,53 @@ it("refuses unknown bar regions, zero or collinear axes and the removal of a nam
   expect(edit(m, { ...bars, regionId: "absent" })).toMatchObject({ ok: false });
   expect(edit(m, { ...bars, hostId: undefined })).toMatchObject({ ok: false });
   expect(edit(apply(m, bars), { type: cmd.updateConcreteStructure, id: host.id, regions: [{ ...wall, id: "new" }] })).toMatchObject({ ok: false });
+}));
+
+it("measures disjoint, reversed and zero-length bar segments symmetrically", () => {
+  const end = { ...zero, x: 10 };
+  for (const x of [-5, 5, 15]) for (const side of [-1, 1]) {
+    const near = { ...zero, x, y: side }, far = { ...near, y: side * 4 };
+    for (const [a, b] of [[near, far], [far, near], [near, near]] as const) {
+      const expected = Math.hypot(x - Math.max(0, Math.min(10, x)), 1);
+      expect(segmentDistance3dMm(zero, end, a, b).distMm).toBeCloseTo(expected, 9);
+      expect(segmentDistance3dMm(b, a, end, zero).distMm).toBeCloseTo(expected, 9);
+    }
+  }
+  expect(segmentDistance3dMm(zero, zero, end, end)).toEqual({ distMm: 10, midMm: { ...zero, x: 5 } });
+});
+
+it("refuses a positive opening too small to triangulate without corrupting the concrete mesh", () => withPackSet(pack, () => {
+  const model = start();
+  expect(edit(model, { ...hole, widthMm: 1e-14 })).toMatchObject({ ok: false, error: { message: expect.stringMatching(/cut/) } });
+  expect(model.elements.P).toBeUndefined();
+}));
+
+it("keeps dangling or damaged bars and openings out of geometry checks and flags missing lap partners", () => withPackSet(pack, () => {
+  const base = start();
+  const bar = rebarSetRecord({ ...spec, lapWithMark: "missing" });
+  const lint = (...records: (typeof bar)[]) => runPackLint({ ...base, elements: {
+    ...base.elements, ...Object.fromEntries(records.map(row => [row.id, row])),
+  } }, pack);
+  const missing = penetrationRecord({ ...hole, regionId: "gone" });
+  expect(lint(bar, missing).some(f => f.rule === RC_LINT.lapLength)).toBe(true);
+  for (const row of [
+    rebarSetRecord({ ...spec, hostId: "absent", count: 1 }),
+    rebarSetRecord({ ...spec, count: 0 }),
+    { ...bar, rcRebar: {} } as unknown as typeof bar,
+  ]) expect(lint(row)).toEqual([]);
+}));
+
+it("does not grant lap credit for arc chords or sub-millimetre tails at the seam of imported bars", () => withPackSet(pack, () => {
+  const base = start();
+  const ring = Array.from({ length: 5 }, (_, i) => ({
+    x: 1000 + 100 * Math.cos(i * Math.PI / 8), y: 200, z: 700 + 100 * Math.sin(i * Math.PI / 8),
+  }));
+  const target = rebarSetRecord({ ...spec, barMark: "target", id: "target", count: 1 });
+  for (const closed of [true, false]) {
+    const bar = rebarSetRecord({ ...spec, count: 1, lapWithMark: "target" }, "L1", 1, [{
+      pointsMm: [...ring, { ...ring[4]!, x: 999.5 }], radiusMm: 8, closed, arcs: [{ start: 0, end: 4, sweepRad: Math.PI / 2 }],
+    }]);
+    const findings = runPackLint({ ...base, elements: { ...base.elements, [bar.id]: bar, [target.id]: target } }, pack);
+    expect(findings.some(f => f.rule === RC_LINT.lapLength)).toBe(true);
+  }
 }));

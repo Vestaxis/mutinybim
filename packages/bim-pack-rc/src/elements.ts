@@ -135,6 +135,15 @@ export function decodePenetration(el: BimElement | undefined): RcPenetrationSpec
   return p;
 }
 
+function drawableOpening(el: BimElement) {
+  const p = decodePenetration(el);
+  if (!p) return null;
+  const positive = (n: number | undefined) => Number.isFinite(n) && n! > 0;
+  // Do not turn a damaged opening into a zero-size annotation or a pair of ghost section lines.
+  if (p.shape === "circle" ? !positive(p.diameterMm) : !(p.shape === "rectangle" && positive(p.widthMm) && positive(p.heightMm))) return null;
+  return p;
+}
+
 export function decodeRebarSet(el: BimElement | undefined): { readonly spec: RebarSetSpec; readonly importedPaths?: readonly SweptDiskPath[] } | null {
   if (!isRebarSetRecord(el)) return null;
   const rec = el as unknown as RebarSetRecord;
@@ -198,6 +207,9 @@ export function concreteStructureRecord(
     partition: { level: levelName, discipline: "structure" },
     values: {
       name: spec.name,
+      "mutiny.host_key": spec.id,
+      "rc.regions_v1": JSON.stringify(spec.regions),
+      ...(spec.note ? { "rc.note": spec.note } : {}),
       [RC_PARAM.concreteGrade]: spec.concreteGrade,
       [RC_PARAM.nominalCoverMm]: spec.nominalCoverMm,
       [RC_PARAM.translucent]: Boolean(spec.translucent),
@@ -224,6 +236,9 @@ export function constructionJointRecord(
     partition: { level: levelName, discipline: "structure" },
     values: {
       label: joint.label,
+      "rc.base_slab_top_z_mm": joint.baseSlabTopZMm,
+      ...(joint.regionIds ? { "rc.region_ids": JSON.stringify(joint.regionIds) } : {}),
+      ...(joint.note ? { "rc.note": joint.note } : {}),
       host_id: joint.hostId,
       elevation_mm: joint.elevationMm,
       [RC_PARAM.kickerHeightMm]: kickerMm,
@@ -251,6 +266,10 @@ export function penetrationRecord(
       host_id: pen.hostId,
       region_id: pen.regionId,
       shape: pen.shape,
+      "rc.through_axis": pen.throughAxis,
+      "rc.center_u_mm": pen.centerUMm,
+      "rc.center_z_mm": pen.centerZMm,
+      ...(pen.note ? { "rc.note": pen.note } : {}),
       ...(pen.diameterMm !== undefined ? { diameter_mm: pen.diameterMm } : {}),
       ...(pen.widthMm !== undefined ? { width_mm: pen.widthMm } : {}),
       ...(pen.heightMm !== undefined ? { height_mm: pen.heightMm } : {}),
@@ -286,6 +305,11 @@ export function rebarSetRecord(
       [RC_PARAM.barCount]: barCount,
       [RC_PARAM.spacingMm]: spec.spacingMm,
       [RC_PARAM.layer]: spec.layer,
+      [RC_PARAM.nominalCoverMm]: spec.coverMm,
+      ...(spec.markRange ? { "rc.mark_range": spec.markRange } : {}),
+      ...(spec.regionId ? { "rc.region_id": spec.regionId } : {}),
+      ...(spec.lapWithMark ? { "rc.lap_with_mark": spec.lapWithMark } : {}),
+      ...(spec.note ? { "rc.note": spec.note } : {}),
       [RC_PARAM.totalMassKg]: Math.round(totalMassKg * 1000) / 1000,
     },
     rcRebar: spec,
@@ -430,7 +454,7 @@ function constructionJointSectionGraphics(el: BimElement, ctx: SectionGraphicsCo
 }
 
 function penetrationSectionGraphics(el: BimElement, ctx: SectionGraphicsContext): readonly SectionGraphic[] | null {
-  const pen = decodePenetration(el);
+  const pen = drawableOpening(el);
   if (!pen) return null;
   const host = decodeConcreteStructure(ctx.elements[pen.hostId]);
   const reg = host?.regions.find((r) => r.id === pen.regionId);
@@ -442,7 +466,7 @@ function penetrationSectionGraphics(el: BimElement, ctx: SectionGraphicsContext)
   const c = projectToSection(centerWorld, ctx);
   // Project the whole tunnel, including its width. Its centre may be well
   // outside a shallow view even when a long opening crosses the cut plane.
-  const halfWidth = ((pen.shape === "circle" ? pen.diameterMm : pen.widthMm) ?? 0) / 2;
+  const halfWidth = (pen.shape === "circle" ? pen.diameterMm! : pen.widthMm!) / 2;
   const halfDepth = pen.throughAxis === "x"
     ? Math.abs(ctx.look.x) * (reg.maxXMm - reg.minXMm) / 2 + Math.abs(ctx.look.y) * halfWidth
     : Math.abs(ctx.look.y) * (reg.maxYMm - reg.minYMm) / 2 + Math.abs(ctx.look.x) * halfWidth;
@@ -450,14 +474,14 @@ function penetrationSectionGraphics(el: BimElement, ctx: SectionGraphicsContext)
   // Check if view looks roughly along throughAxis (showing the circular/rect opening face-on).
   const lookAlongThrough = pen.throughAxis === "x" ? Math.abs(ctx.look.x) > 0.7 : Math.abs(ctx.look.y) > 0.7;
   if (lookAlongThrough) {
-    if (pen.shape === "circle" && (pen.diameterMm ?? 0) > 0) {
+    if (pen.shape === "circle") {
       return [
         {
           depthMm: Math.max(0, c.depth - halfDepth),
           graphic: {
             form: "arc",
             center: { x: c.u, y: c.z },
-            radiusMm: (pen.diameterMm ?? 0) / 2,
+            radiusMm: pen.diameterMm! / 2,
             startDeg: 0,
             sweepDeg: 360,
             pen: "cut",
@@ -465,22 +489,16 @@ function penetrationSectionGraphics(el: BimElement, ctx: SectionGraphicsContext)
         },
       ];
     }
-    if (pen.shape === "rectangle" && (pen.widthMm ?? 0) > 0 && (pen.heightMm ?? 0) > 0) {
-      return [
-        {
-          depthMm: Math.max(0, c.depth - halfDepth),
-          graphic: {
-            form: "rect",
-            center: { x: c.u, y: c.z },
-            size: { x: pen.widthMm ?? 0, y: pen.heightMm ?? 0 },
-            pen: "cut",
-          },
-        },
-      ];
-    }
+    return [{
+      depthMm: Math.max(0, c.depth - halfDepth),
+      graphic: {
+        form: "rect", center: { x: c.u, y: c.z },
+        size: { x: pen.widthMm!, y: pen.heightMm! }, pen: "cut",
+      },
+    }];
   }
   // Cut perpendicular to opening: show dashed tunnel top & bottom lines across wall thickness.
-  const halfH = pen.shape === "circle" ? (pen.diameterMm ?? 0) / 2 : (pen.heightMm ?? 0) / 2;
+  const halfH = pen.shape === "circle" ? pen.diameterMm! / 2 : pen.heightMm! / 2;
   const tStart: RunPoint = pen.throughAxis === "x" ? { x: reg.minXMm, y: pen.centerUMm, z: pen.centerZMm } : { x: pen.centerUMm, y: reg.minYMm, z: pen.centerZMm };
   const tEnd: RunPoint = pen.throughAxis === "x" ? { x: reg.maxXMm, y: pen.centerUMm, z: pen.centerZMm } : { x: pen.centerUMm, y: reg.maxYMm, z: pen.centerZMm };
   const p0 = projectToSection(tStart, ctx);
@@ -492,10 +510,9 @@ function penetrationSectionGraphics(el: BimElement, ctx: SectionGraphicsContext)
 }
 
 function penetrationPlanGraphics(el: BimElement): readonly PlanGraphic[] | null {
-  const pen = decodePenetration(el);
+  const pen = drawableOpening(el);
   if (!pen || !pen.bounds2d) return null;
-  const halfSpan = pen.shape === "circle" ? (pen.diameterMm ?? 0) / 2 : (pen.widthMm ?? 0) / 2;
-  if (halfSpan <= 0) return null;
+  const halfSpan = pen.shape === "circle" ? pen.diameterMm! / 2 : pen.widthMm! / 2;
   const b = pen.bounds2d;
   if (pen.throughAxis === "x") {
     return [
@@ -596,7 +613,7 @@ export const RC_CLASSES: readonly PackClass[] = [
     id: RC_CLASS.concreteStructure,
     label: "Cast-in-place concrete structure",
     discipline: "structure",
-    ifc: { entity: "IfcCivilElement", predefinedType: "USERDEFINED", objectType: "CONCRETE_STRUCTURE" },
+    ifc: { entity: "IfcCivilElement", objectType: "CONCRETE_STRUCTURE" },
     recognize: { elementKinds: [RC_KIND.concreteStructure] },
     drawsUnder: "structure",
     description: "Parametric cast-in-place reinforced concrete structure (headwall, culvert, retaining wall, slab, footing)",
@@ -655,10 +672,7 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
       accepts: (record) => decodeConcreteStructure(record as unknown as BimElement) !== null,
       points: (el) => {
         const s = decodeConcreteStructure(el);
-        const outline = s ? concreteStructurePlanOutline(s) : null;
-        if (outline && outline.length > 0) return [...outline];
-        const a = concreteAnchor(el);
-        return a ? [a] : [];
+        return s ? [...(concreteStructurePlanOutline(s) ?? [])] : [];
       },
     },
     anchor: concreteAnchor,
@@ -704,7 +718,7 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
       accepts: (record) => decodeConstructionJoint(record as unknown as BimElement) !== null,
       points: (el) => {
         const j = decodeConstructionJoint(el);
-        return j?.bounds2d ? boxCorners2d(j.bounds2d) : [{ x: 0, y: 0 }];
+        return j?.bounds2d ? boxCorners2d(j.bounds2d) : [];
       },
     },
     anchor: (el) => {
@@ -732,14 +746,14 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
       ],
       accepts: (record) => decodePenetration(record as unknown as BimElement) !== null,
       points: (el) => {
-        const p = decodePenetration(el);
+        const p = drawableOpening(el);
         if (!p) return [];
         if (p.bounds2d) return boxCorners2d(p.bounds2d);
         return [p.throughAxis === "x" ? { x: 0, y: p.centerUMm } : { x: p.centerUMm, y: 0 }];
       },
     },
     anchor: (el) => {
-      const p = decodePenetration(el);
+      const p = drawableOpening(el);
       if (!p) return null;
       if (p.bounds2d) {
         return p.throughAxis === "x"
@@ -750,9 +764,9 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
     },
     read: (record) => (decodePenetration(record as unknown as BimElement) ? { ok: true } : { ok: false, reason: "Invalid rc.penetration record" }),
     tagText: (el) => {
-      const p = decodePenetration(el);
+      const p = drawableOpening(el);
       if (!p) return null;
-      return p.shape === "circle" ? `${p.name} Ø${Math.round(p.diameterMm ?? 0)}` : `${p.name} ${Math.round(p.widthMm ?? 0)}×${Math.round(p.heightMm ?? 0)}`;
+      return p.shape === "circle" ? `${p.name} Ø${Math.round(p.diameterMm!)}` : `${p.name} ${Math.round(p.widthMm!)}×${Math.round(p.heightMm!)}`;
     },
     planGraphics: (el) => penetrationPlanGraphics(el),
     sectionGraphics: (el, ctx) => penetrationSectionGraphics(el, ctx),
@@ -800,8 +814,7 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
           }
         }
         if (Number.isFinite(minX)) return boxCorners2d({ minXMm: minX, maxXMm: maxX, minYMm: minY, maxYMm: maxY });
-        const a = rebarAnchor(el);
-        return a ? [a] : [];
+        return [];
       },
     },
     anchor: rebarAnchor,
@@ -895,18 +908,42 @@ export const RC_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       const steelGrade = typeof reinf.SteelGrade === "string" && reinf.SteelGrade.trim() ? reinf.SteelGrade.trim() : "B500B";
       const barSurface = reinf.BarSurface === "PLAIN" ? "PLAIN" : "TEXTURED";
       const barMark = p.tag?.trim() || p.name?.trim() || p.sourceId.slice(0, 12);
+      const params = p.properties.MutinyBIM_Parameters ?? {};
+      const count = params[RC_PARAM.barCount];
+      const size = params[RC_PARAM.diameterMm];
+      const coverMm = params[RC_PARAM.nominalCoverMm] ?? 55;
+      const spacingMm = params[RC_PARAM.spacingMm] ?? 0;
+      if ((count !== undefined && count !== disks.length) || (size !== undefined && size !== diameterMm) ||
+          typeof coverMm !== "number" || !(coverMm >= 10 && coverMm <= 250) ||
+          typeof spacingMm !== "number" || !(spacingMm >= 0 && spacingMm <= 5000)) {
+        return { ok: false, reason: "the bar set parameters are invalid or disagree with its sweeps" };
+      }
+      const regionId = params["rc.region_id"];
+      if (p.aggregateParentId && ctx.product?.(p.aggregateParentId)?.objectType === "CONCRETE_STRUCTURE") {
+        const owner = decodeConcreteStructure(ctx.converted(p.aggregateParentId) ?? undefined);
+        if (!owner || (regionId !== undefined && !owner.regions.some(r => r.id === regionId))) {
+          return { ok: false, reason: "the concrete host or reinforcement region could not be verified" };
+        }
+      }
+      const markRange = params["rc.mark_range"];
+      const note = params["rc.note"];
+      const lapWithMark = params["rc.lap_with_mark"];
       const id = ctx.idFor(p.sourceId);
       const spec: RebarSetSpec = {
         id,
         levelId: level.id,
         ...(p.aggregateParentId ? { hostId: ctx.idFor(p.aggregateParentId) } : {}),
         barMark,
-        shapeCode: inferShapeCode(reinf.BendingShapeCode),
+        shapeCode: inferShapeCode(reinf.BendingShapeCode ?? params[RC_PARAM.shapeCode]),
         diameterMm,
         steelGrade,
         barSurface,
-        layer: inferLayer(p.properties.MutinyBIM_Element?.Layer),
-        coverMm: 55,
+        layer: inferLayer(params[RC_PARAM.layer] ?? p.properties.MutinyBIM_Element?.Layer),
+        ...(typeof regionId === "string" && regionId ? { regionId } : {}),
+        ...(typeof markRange === "string" && markRange ? { markRange } : {}),
+        ...(typeof note === "string" && note ? { note } : {}),
+        ...(typeof lapWithMark === "string" && lapWithMark ? { lapWithMark } : {}),
+        coverMm,
         dims: { pointsMm: firstDisk.pointsMm, ...(firstDisk.closed ? { closed: true } : {}) },
         frame: {
           originMm: { x: 0, y: 0, z: 0 },
@@ -914,7 +951,7 @@ export const RC_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
           vAxis: { x: 0, y: 1, z: 0 },
         },
         count: disks.length,
-        spacingMm: 0,
+        spacingMm,
       };
       const el = rebarSetRecord(spec, level.name, 0, disks);
       const withProv = {

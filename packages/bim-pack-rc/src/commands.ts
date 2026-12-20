@@ -334,7 +334,7 @@ function openingsIntersect(a: RcPenetrationSpec, b: RcPenetrationSpec): boolean 
   return Math.hypot(Math.max(0, du - rect.widthMm! / 2), Math.max(0, dz - rect.heightMm! / 2)) <= halfHeight(circle);
 }
 
-function validateHostOpenings(host: ConcreteStructureSpec, pens: readonly RcPenetrationSpec[], units: UnitSystem): void {
+export function validateHostOpenings(host: ConcreteStructureSpec, pens: readonly RcPenetrationSpec[], units: UnitSystem): void {
   for (const [i, pen] of pens.entries()) {
     validatePenetrationFits(pen, host, units);
     for (let j = 0; j < i; j++) {
@@ -349,7 +349,7 @@ function validateHostOpenings(host: ConcreteStructureSpec, pens: readonly RcPene
   }
 }
 
-function planBounds(regions: ConcreteStructureSpec["regions"]) {
+export function planBounds(regions: ConcreteStructureSpec["regions"]) {
   return {
     minXMm: Math.min(...regions.map(r => r.minXMm)),
     maxXMm: Math.max(...regions.map(r => r.maxXMm)),
@@ -358,7 +358,7 @@ function planBounds(regions: ConcreteStructureSpec["regions"]) {
   };
 }
 
-function validateJointElevation(joint: RcConstructionJointSpec, host: ConcreteStructureSpec, units: UnitSystem) {
+export function validateJointElevation(joint: RcConstructionJointSpec, host: ConcreteStructureSpec, units: UnitSystem) {
   const selected = new Set(joint.regionIds);
   const regions = selected.size ? host.regions.filter(r => selected.has(r.id)) : host.regions;
   if (selected.size && (regions.length !== joint.regionIds!.length || regions.some(r =>
@@ -391,7 +391,7 @@ function validateJointElevation(joint: RcConstructionJointSpec, host: ConcreteSt
 
 // Volumes sum disjoint prisms. The highest point of a linear roof over
 // the common footprint is at one of two opposite corners.
-function validateRegions(regions: ConcreteStructureSpec["regions"]) {
+export function validateRegions(regions: ConcreteStructureSpec["regions"]) {
   if (new Set(regions.map(r => r.id)).size !== regions.length) refuse("invalid_value", "Concrete region ids must be unique within a host.");
   for (const [i, r] of regions.entries()) {
     if (!isValidConcreteRegion(r)) refuse("invalid_value", `Concrete region "${r.id}" has non-positive dimensions or top below base.`);

@@ -314,6 +314,15 @@ export interface ImportProduct {
    * so these say how its body differs from the file's.
    */
   readonly features?: readonly ImportFeature[];
+  /** Unplaced features described by their owner's representation and native parameters.
+   * Null marks ambiguous ownership or an unsupported feature on an opted-in host. */
+  readonly hostedFeatures?: readonly {
+    readonly sourceId: string;
+    readonly entity: "IfcVoidingFeature" | "IfcSurfaceFeature";
+    readonly objectType: string | null;
+    readonly predefinedType: string | null;
+    readonly parameters: Readonly<Record<string, ParamValue>>;
+  }[] | null;
   /** Groups it is assigned to (distribution systems), by `sourceId`. */
   readonly groupIds: readonly string[];
   readonly geometry: ImportGeometry;
