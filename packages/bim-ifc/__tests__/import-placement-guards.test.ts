@@ -39,20 +39,24 @@ it.each(["missing axis", "missing parent axis", "bad origin", "parallel axes", "
   expect(check(input).placement).toBeNull();
 });
 
-it.each(["missing target", "bad target", "bad scale", "bad axis", "missing source", "type source", "singular"])("rejects a mapped column with %s", fault => {
+it.each(["missing target", "missing target with type", "bad target", "bad scale", "bad axis", "missing source", "type source", "singular"])("rejects a mapped column with %s", fault => {
   const { t, solid } = fixture();
   const rep = t.add("IFCSHAPEREPRESENTATION", `#${t.context},'Body','SweptSolid',(#${solid})`);
   const source = fault === "missing source" || fault === "type source" ? 99999 : t.axis3([0,0,0]);
   const map = t.add("IFCREPRESENTATIONMAP", `#${source},#${rep}`);
   const origin = t.pt(0,0,0);
   const axis = fault === "bad axis" ? "#99999" : fault === "singular" ? `#${t.dir(0,1,0)}` : "$";
-  const target = fault === "missing target" ? 99999 : fault === "bad target" ? origin
+  const target = fault.startsWith("missing target") ? 99999 : fault === "bad target" ? origin
     : t.add("IFCCARTESIANTRANSFORMATIONOPERATOR3D", `${axis},#${t.dir(0,1,0)},#${origin},${fault === "bad scale" ? "-2." : "1."},$`);
   const item = t.add("IFCMAPPEDITEM", `#${map},#${target}`);
   const id = t.product("Level 1", "IFCCOLUMN", "Suspect", [2000,0,0], fault === "type source" ? null : t.body([item]), ".COLUMN.");
-  if (fault === "type source") {
+  if (fault === "type source" || fault === "missing target with type") {
     const type = t.add("IFCCOLUMNTYPE", `${t.guid()},$,'Template',$,$,$,(#${map}),$,$,.COLUMN.`);
     t.add("IFCRELDEFINESBYTYPE", `${t.guid()},$,$,$,(#${id}),#${type}`);
+    if (fault === "missing target with type") {
+      check(t.text());
+      return;
+    }
     // Without an occurrence body or a usable type, the column belongs in the unreadable count.
     const source = readIfcSource(t.text(), opts);
     expect(source.products.map(p => p.name)).toEqual(["Control"]);

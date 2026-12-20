@@ -1486,8 +1486,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       topCuts: entity === "IfcWall" || entity === "IfcWallStandardCase" || general.includes("IfcWall"),
     };
     const shape = geo.readShape(local ? e.args[6] : undefined, frame, readOpts);
-    if (local && shape.extrusions.length === 0 && shape.points.length === 0 && type) {
-      // No shape of its own: its type's representation maps, placed at the product.
+    // A type can supply a missing body, but cannot recover a failed occurrence transform.
+    if (local && shape.unread === null && shape.extrusions.length === 0 && shape.points.length === 0 && type) {
       for (const m of refs(type.args[6])) geo.readTypeMap(file.entities.get(m), frame, shape, readOpts);
     }
     // Its own placement, and every one it is placed relative to, must be local, or it would come in at the wrong place.
