@@ -1839,7 +1839,7 @@ export class GeometryReader {
             }
           }
         }
-        if (pts.length < 2) return null;
+        // The stored list and every explicit index run have at least two stations.
         // A short arc's two endpoints can lie within the normal polyline seam tolerance.
         const closed = pts.length >= 4 && diskGap(pts[0]!, pts.at(-1)!) <= (arcs.length ? 0 : CURVE_CLOSE_MM);
         return { points: closed ? pts.slice(0, -1) : pts, closed, arcs };
@@ -1984,9 +1984,10 @@ function sampleArc3Points(a: ImportPoint, mid: ImportPoint, b: ImportPoint, segm
   };
   const aMid = angOf(mid);
   const aEnd = angOf(b);
-  // Choose arc direction from 0 to aEnd that passes through aMid.
-  const ccwSweep = aMid <= aEnd ? aEnd : -(Math.PI * 2 - aEnd);
-  if (!ccwSweep) return null;
+  // The oriented normal (mid - a) × (b - a) puts mid strictly before b.
+  // If rounding collapses the endpoints, do not manufacture a full circle.
+  if (!(aMid > 0 && aMid < aEnd && aEnd < 2 * Math.PI)) return null;
+  const ccwSweep = aEnd;
   const steps = Math.max(3, segments);
   const out: ImportPoint[] = [a];
   for (let i = 1; i < steps; i++) {

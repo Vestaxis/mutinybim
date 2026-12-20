@@ -103,3 +103,68 @@ describe("corridor cross-section strips, developed elevation, profile bands, and
     expect(wideLatEls.map((e) => e.id)).toEqual(["pier-30"]);
   });
 });
+
+describe("bounded corridor sections", () => {
+  const straight: Alignment3dSpec = {
+    horizontal: [{ kind: "line", startPoint: { x: 0, y: 0 }, startDirectionRad: 0, lengthMm: 10_000 }],
+  };
+  const triangle = { id: "deck", positionsMm: [500, -4000, 1000, 500, 4000, 3000, 1000, 0, 2000], indices: [0, 1, 2] };
+  const cut = (positionsMm: number[], indices = triangle.indices) => sliceCorridorCrossSections(
+    straight, [{ ...triangle, positionsMm, indices }], [500], { maxHalfWidthMm: 1000 },
+  )[0]!;
+  it("interpolates the height at both crop edges even when neither end falls inside", () => {
+    for (const indices of [[0, 1, 2], [1, 0, 2]]) {
+      const strip = cut(triangle.positionsMm, indices);
+      expect(strip.boundsUv).toEqual({ minU: -1000, maxU: 1000, minV: 1750, maxV: 2250 });
+      expect(strip.segments).toHaveLength(1);
+      expect(strip.chainageMm).toBe(500);
+      expect(strip.horizontalRadiusMm).toBeNull();
+    }
+    const half = cut([500, -4000, 1000, 500, 0, 3000, 1000, 1000, 0]);
+    expect(half.boundsUv).toEqual({ minU: -1000, maxU: 0, minV: 2500, maxV: 3000 });
+  });
+  it("ignores empty, nonfinite, distant and tangent triangles", () => {
+    for (const pts of [[], [500, 0, 2, 520, 200, 300, 540, 0, 0],
+      [500, -4000, 0, 500, -2000, 200, 550, 0, 0], [400, 0, 1, 500, 0, NaN, 600, 0, 3],
+      [499.8, 0, 0, 499.9, 0, 1, 499.9, 1, 1], [550, 0, 0, 560, 0, 1, 570, 0, 2],
+      [500, 1200, 200, 500, 1200, 300, 500, 2300, 300]]) {
+      expect(cut(pts)).toMatchObject({ segments: [], boundsUv: null });
+    }
+    expect(cut(triangle.positionsMm, [0, 1, 8]).segments).toEqual([]);
+  });
+
+  it("uses the left of travel for every heading and retains vertical and tiny corner cuts correctly", () => {
+    for (const heading of [Math.PI / 4, 3 * Math.PI / 4, 5 * Math.PI / 4, 7 * Math.PI / 4]) {
+      const alignment = { horizontal: [{ ...straight.horizontal[0]!, startDirectionRad: heading }] };
+      const cs = Math.cos(heading), sn = Math.sin(heading);
+      const positionsMm = [-200, 200, 0].flatMap((u, i) => [500 * cs - u * sn, 500 * sn + u * cs, 10 * i]);
+      const cut = sliceCorridorCrossSections(alignment, [{ ...triangle, positionsMm }], [500])[0]!;
+      expect(cut.boundsUv?.minU).toBeCloseTo(-200);
+      expect(cut.boundsUv?.maxU).toBeCloseTo(200);
+    }
+    expect(cut([500, 1400, 100, 500, 1200, 200, 1000, 0, 300]).boundsUv).toBeNull();
+    expect(cut([500, 0, 100, 500, 0, 110, 510, 0, 120]).boundsUv).toEqual({ minU: 0, maxU: 0, minV: 100, maxV: 110 });
+    expect(cut([500, 0, 100, 500, 0, 100.001, 510, 0, 120]).segments).toEqual([]);
+  });
+
+  it("applies station resets to labels without moving the physical section or clamping a far lateral vertex", () => {
+    const route = { ...straight, stationEquations: [{ distanceAlongMm: 4000, outgoingStationMm: 14000 }] };
+    expect(buildAlignmentProfileBands(route, [6000])[0]!.values).toEqual([{ stationMm: 16000, text: "TAN" }]);
+    expect(sliceCorridorCrossSections(route, [], [6000])[0]).toMatchObject({ chainageMm: 16000, centerlineMm: { x: 6000 } });
+    const deck = { ...triangle, label: "Deck", positionsMm: [2000, 120000, 30, 6000, 120000, 50, 9000, 120000, 40] };
+    expect(projectDevelopedElevation(route, [deck], { sampleStepMm: 500, binSizeMm: 500 })[0]!.bins.map(b => b.stationMm)).toEqual([2000, 16000, 19000]);
+    const envelopes = projectDevelopedElevation(route, [deck, { ...triangle, positionsMm: [] },
+      { ...triangle, positionsMm: [0, 0, NaN] }, { ...triangle, positionsMm: [NaN, 0, 100] }]);
+    expect(envelopes).toHaveLength(1);
+    expect(envelopes[0]).toMatchObject({ label: "Deck", minStationMm: 2000, maxStationMm: 19000 });
+    expect(envelopes[0]!.bins.map(b => b.stationMm)).toEqual([2000, 16000, 20000]);
+  });
+
+  it("keeps bounding boxes straddling a reversed window and ignores unlocated records", () => {
+    const crossing = { id: "crossing", boundsMm: { minX: 2500, minY: -10, maxX: 3100, maxY: 10 } };
+    const far = { id: "far", boundsMm: { minX: 0, minY: 1500, maxX: 10000, maxY: 3000 } };
+    const elements = [{ id: "none" }, crossing, far];
+    expect(filterElementsByChainage(straight, elements, 6000, 3000, { maxLateralMm: 500 })).toEqual([crossing]);
+    expect(filterElementsByChainage(straight, elements, 20000, 30000)).toEqual([]);
+  });
+});

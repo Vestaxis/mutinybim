@@ -14,15 +14,15 @@ import type { Frame } from "./frame";
  */
 type CachedLocalMesh = Pick<ImportMesh, "indices" | "closed"> & { readonly positionsMm: Float64Array };
 
-const localMeshCache = new WeakMap<StepFile, Map<number, CachedLocalMesh | null>>();
+type Templates = Map<number, CachedLocalMesh | null>;
+const localMeshCache = new WeakMap<StepFile, { scale: number; templates: Templates }>();
 
-function getFileCache(file: StepFile): Map<number, CachedLocalMesh | null> {
-  let map = localMeshCache.get(file);
-  if (!map) {
-    map = new Map();
-    localMeshCache.set(file, map);
-  }
-  return map;
+function getFileCache(file: StepFile, scale: number): Templates {
+  const cached = localMeshCache.get(file);
+  if (cached?.scale === scale) return cached.templates;
+  const templates: Templates = new Map();
+  localMeshCache.set(file, { scale, templates });
+  return templates;
 }
 
 function refEntity(file: StepFile, t: StepToken | undefined): ReadEntity | null {
@@ -37,8 +37,7 @@ function numVal(t: StepToken | undefined): number | null {
 }
 
 function boolVal(t: StepToken | undefined): boolean | undefined {
-  if (!t) return undefined;
-  if (t.kind === "enum") {
+  if (t?.kind === "enum") {
     const u = t.value.toUpperCase();
     if (u === "T" || u === "TRUE") return true;
     if (u === "F" || u === "FALSE") return false;
@@ -52,6 +51,16 @@ function buildCachedLocalMesh(
   closed: boolean | undefined,
 ): CachedLocalMesh | null {
   if (positionsMm.length < 9 || indices.length < 3) return null;
+  // Validate each triangle, including after PnIndex remapping. Counting unique
+  // vertices across the whole mesh misses a collapsed face beside a valid one.
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = 3 * indices[i]!, b = 3 * indices[i + 1]!, c = 3 * indices[i + 2]!;
+    const ux = positionsMm[b]! - positionsMm[a]!, uy = positionsMm[b + 1]! - positionsMm[a + 1]!, uz = positionsMm[b + 2]! - positionsMm[a + 2]!;
+    const vx = positionsMm[c]! - positionsMm[a]!, vy = positionsMm[c + 1]! - positionsMm[a + 1]!, vz = positionsMm[c + 2]! - positionsMm[a + 2]!;
+    const area2 = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+    if (!Number.isFinite(area2) || area2 === 0) return null;
+  }
+
 
   // A point list can serve several face sets. Keep only this mesh's vertices
   // after resolving PnIndex, so bounds and viewer origins agree with its faces.
@@ -59,13 +68,11 @@ function buildCachedLocalMesh(
   const remap = new Uint32Array(positionsMm.length / 3);
   let used = 0;
   for (const index of indices) {
-    if (index >= remap.length) return null;
     if (!remap[index]) {
       remap[index] = 1;
       used++;
     }
   }
-  if (used < 3) return null;
   const vertices = used === remap.length ? positionsMm : new Float64Array(used * 3);
   if (vertices !== positionsMm) {
     let next = 0;
@@ -77,7 +84,6 @@ function buildCachedLocalMesh(
     }
     for (let i = 0; i < indices.length; i++) indices[i] = remap[indices[i]!]!;
   }
-  if (!vertices.every(Number.isFinite)) return null;
   return { positionsMm: vertices, indices, ...(closed !== undefined ? { closed } : {}) };
 }
 
@@ -85,7 +91,7 @@ function instantiateCachedMesh(
   cached: CachedLocalMesh,
   frame: Frame,
   outPoints: ImportPoint[],
-): ImportMesh {
+): ImportMesh | null {
   const fx = frame.x;
   const fy = frame.y;
   const fz = frame.z;
@@ -105,6 +111,7 @@ function instantiateCachedMesh(
     const wx = fo.x + fx.x * lx + fy.x * ly + fz.x * lz;
     const wy = fo.y + fx.y * lx + fy.y * ly + fz.y * lz;
     const wz = fo.z + fx.z * lx + fy.z * ly + fz.z * lz;
+    if (!Number.isFinite(wx) || !Number.isFinite(wy) || !Number.isFinite(wz)) return null;
     worldPos[i] = wx;
     worldPos[i + 1] = wy;
     worldPos[i + 2] = wz;
@@ -115,9 +122,7 @@ function instantiateCachedMesh(
     if (wz < wMinZ) wMinZ = wz;
     if (wz > wMaxZ) wMaxZ = wz;
   }
-  if (Number.isFinite(wMinX)) {
-    outPoints.push({ x: wMinX, y: wMinY, z: wMinZ }, { x: wMaxX, y: wMaxY, z: wMaxZ });
-  }
+  outPoints.push({ x: wMinX, y: wMinY, z: wMinZ }, { x: wMaxX, y: wMaxY, z: wMaxZ });
   return {
     positionsMm: worldPos,
     indices: cached.indices,
@@ -131,7 +136,7 @@ function readLocalPointList3d(
   scale: number,
 ): Float64Array {
   const list = refEntity(file, token);
-  const coords = list?.args[0]?.kind === "list" ? list.args[0].items : [];
+  const coords = list?.type === "IFCCARTESIANPOINTLIST3D" && list.args[0]?.kind === "list" ? list.args[0].items : [];
   const positionsMm = new Float64Array(coords.length * 3);
   // A point list can serve several products. Keep invalid slots in place so
   // they neither shift valid indices nor create a vertex at the origin.
@@ -224,7 +229,7 @@ export function readTriangulatedFaceSet(
   frame: Frame,
   outPoints: ImportPoint[],
 ): ImportMesh | null {
-  const cache = getFileCache(file);
+  const cache = getFileCache(file, scale);
   let cached = cache.get(entity.id);
   if (cached === undefined) {
     const positionsMm = readLocalPointList3d(file, entity.args[0], scale);
@@ -264,7 +269,7 @@ export function readPolygonalFaceSet(
   frame: Frame,
   outPoints: ImportPoint[],
 ): ImportMesh | null {
-  const cache = getFileCache(file);
+  const cache = getFileCache(file, scale);
   let cached = cache.get(entity.id);
   if (cached === undefined) {
     const positionsMm = readLocalPointList3d(file, entity.args[0], scale);
@@ -357,7 +362,7 @@ export function readFacetedBrep(
   frame: Frame,
   outPoints: ImportPoint[],
 ): ImportMesh | null {
-  const cache = getFileCache(file);
+  const cache = getFileCache(file, scale);
   let cached = cache.get(entity.id);
   if (cached === undefined) {
     const shell = refEntity(file, entity.args[0]);
@@ -389,7 +394,7 @@ export function readShellBasedSurfaceModel(
   frame: Frame,
   outPoints: ImportPoint[],
 ): ImportMesh | null {
-  const cache = getFileCache(file);
+  const cache = getFileCache(file, scale);
   let cached = cache.get(entity.id);
   if (cached === undefined) {
     const shellsTok = entity.args[0];

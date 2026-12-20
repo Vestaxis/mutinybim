@@ -1541,7 +1541,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     let semanticAlignment: ImportProduct["alignment"];
     if (!unresolved && e.type === "IFCALIGNMENT") {
       alignmentNests ??= buildAlignmentNestsIndex(file);
-      alignmentAngleToRad ??= projectUnit("PLANEANGLEUNIT") ?? 1;
+      // Missing units already use SI. An explicitly unresolvable unit
+      // must not turn a degree value into the same number of radians.
+      alignmentAngleToRad ??= projectUnit("PLANEANGLEUNIT") ?? NaN;
       alignmentCurveCache ??= new Map();
       const parsed = readSemanticAlignment(file, e, scale, frame, alignmentAngleToRad, alignmentNests, alignmentCurveCache);
       if (parsed) {
@@ -1617,7 +1619,10 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
           return typeof diameter === "number" ? diameter * scale : diameter;
         }
         if (attr === "BarLength" || attr === "MinCurvatureRadius") return numberOf(token, scale);
-        if (attr === "TensionForce") return numberOf(token, projectUnit("FORCEUNIT") ?? 1);
+        if (attr === "TensionForce") {
+          const force = projectUnit("FORCEUNIT");
+          return force === null ? null : numberOf(token, force);
+        }
         if (attr === "CrossSectionArea") {
           // Normalize occurrence and inherited type areas to mm² alongside the mm lengths.
           const factor = projectUnit("AREAUNIT");

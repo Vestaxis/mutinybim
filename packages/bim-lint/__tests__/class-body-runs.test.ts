@@ -110,17 +110,25 @@ describe("a class body's run takes part in the clash check", () => {
 });
 
 describe("swept disk clashes", () => {
-  function tracks(invalidBore = false) {
+  function tracks(invalidBore = false, missingStation = false) {
     const shape = { form: "swept_disk", category: "structure", role: "architecture", paths: [
       { pointsMm: [0, 4 * FT].map(y => ({ x: 15 * FT, y, z: 8 * FT })), radiusMm: 30 },
-      { pointsMm: [-50, 50].map(y => ({ x: 25 * FT, y, z: 8 * FT })), radiusMm: 20, innerRadiusMm: invalidBore ? 20 : 10 },
+      { pointsMm: [-50, missingStation ? NaN : 50].map(y => ({ x: 25 * FT, y, z: 8 * FT })), radiusMm: 20, innerRadiusMm: invalidBore ? 20 : 10 },
     ] } as const;
     return PackSet.create([definePack({ id: "zzrt", name: "Round tracks", version: "1.0.0", kernel: `^${PACK_CONTRACT_VERSION}` }, [
       contribute(CLASS_POINT, [{ id: "zzrt.door", label: "Round tracks", parent: "arch.door", discipline: "architecture" }]),
-      contribute(CLASS_SOLIDS_POINT, [{ classId: "zzrt.door", label: "Track", solids: () => [{ shape }] }]),
+      contribute(CLASS_SOLIDS_POINT, [{ classId: "zzrt.door", label: "Track", solids: () => [{ shape }, { shape: { form: "mesh", category: "structure", role: "architecture",
+        positionsMm: [0, 0, 0, 1, 0, 0, 0, 1, 0], indices: [0, 1, 2] } }] }]),
     ])]);
   }
 
+  it("omits a damaged set instead of reporting only its surviving sibling", () => {
+    withPackSet(tracks(false, true), () => {
+      const m = building([[5, 2], [35, 2]], 8).head;
+      const member = { ...m.elements.d1, kind: "component" } as typeof m.elements[string];
+      expect(elementShape(m.elements, member, () => 0)?.pieces().length ?? 0).toBe(0);
+    });
+  });
   it("reports only the exposed track, leaving the in-wall section to its host", () => {
     withPackSet(tracks(), () => {
       const m = building([[5, 2], [35, 2]], 8).head;

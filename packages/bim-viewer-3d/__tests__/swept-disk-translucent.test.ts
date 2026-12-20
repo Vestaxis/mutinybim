@@ -4,13 +4,15 @@
  * Verifies that `KindSolidShape` form `"swept_disk"` and `SOLID_LOOKS` `"translucent"`
  * flow cleanly through 3D viewer solid generation (`elementSolids`) and binary GLB export.
  */
-import { CLASS_POINT, CLASS_SOLIDS_POINT, type ClassSolidPart, type ModelState } from "@permitzip/bim-kernel";
+import { CLASS_POINT, ELEMENT_KIND_POINT, type BimElement, CLASS_SOLIDS_POINT, type ClassSolidPart, type ModelState } from "@permitzip/bim-kernel";
 import { exportGlb } from "@permitzip/bim-kernel/formats";
-import { bindModelPacks, contribute, definePack, PackSet, unbindModelPacks } from "../../bim-kernel/src/packs";
+import { withPackSet, bindModelPacks, contribute, definePack, PackSet, unbindModelPacks } from "../../bim-kernel/src/packs";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
-import { elementSolids } from "../src/native-geometry";
+import { MATERIAL_POINT } from "../../bim-kernel/src/materials";
+import { classBodySolids, elementSolids, modelSolids } from "../src/native-geometry";
 
 const SWEPT_PACK = definePack({ id: "zzsd", name: "ZZ swept disk and translucent test", version: "1.0.0", kernel: "^1.14.0" }, [
+  contribute(MATERIAL_POINT, [{ id: "zzsd.grey", name: "Grey", color: "#777777", opacity: 0.6 }]),
   contribute(CLASS_POINT, [{ id: "zzsd.host", label: "Translucent host with swept core", discipline: "structure" }]),
   contribute(CLASS_SOLIDS_POINT, [
     {
@@ -50,7 +52,7 @@ const SWEPT_PACK = definePack({ id: "zzsd", name: "ZZ swept disk and translucent
                   filletRadiusMm: 32,
                 },
               ],
-              radialSegments: 8,
+
               category: "structure",
               role: "equipment",
             },
@@ -89,6 +91,17 @@ describe("swept_disk and translucent look in 3D viewer and GLB export", () => {
     expect(rod.shape).toBe("mesh");
     expect(rod.mesh?.positions.length).toBeGreaterThan(24);
     expect(rod.mesh?.indices.length).toBeGreaterThan(24);
+    const cached = modelSolids(model);
+    expect(modelSolids({ ...model, elements: { ...model.elements } })).toEqual(cached);
+    const body = { form: "swept_disk", category: "structure", role: "equipment", paths: [] } as const;
+    expect(classBodySolids(el, [{ shape: body }])).toEqual([]);
+    if (el.kind !== "component") throw Error("missing footing");
+    const material = { ...el, values: { "material.id": "zzsd.grey" } };
+    const visible = withPackSet(packSet, () => elementSolids(material, undefined, model));
+    expect(visible.find(s => s.group === "equipment")?.materialId).toBe("zzsd.grey");
+    expect(visible.find(s => s.group === "translucent")?.materialId).toBeUndefined();
+    const painted = exportGlb({ ...model, elements: { ...model.elements, c1: material } }, { kind: "model" }, { detail: "fine" });
+    expect(painted.scene.materials.map(m => m.baseColorFactor[3])).toEqual([0.6, 0.32]);
 
     const glb = exportGlb(model, { kind: "model" }, { detail: "fine" });
     expect(glb.bytes.byteLength).toBeGreaterThan(200);
@@ -112,4 +125,16 @@ describe("swept_disk and translucent look in 3D viewer and GLB export", () => {
     expect(String.fromCharCode(glb.bytes[0]!, glb.bytes[1]!, glb.bytes[2]!, glb.bytes[3]!)).toBe("glTF");
     expect(glb.scene.triangleCount).toBeGreaterThan(40);
   });
+});
+
+it("continues to render add-on prisms alongside the new swept body type", () => {
+  const shape = { form: "prism", outline: [{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 0, y: 80 }],
+    z0: 0, z1: 200, role: "architecture", category: "structure" } as const;
+  const pack = definePack({ id: "zzplain", name: "Plain", version: "1.0.0", kernel: "^1.14.0" }, [
+    contribute(CLASS_POINT, [{ id: "zzplain.base", label: "Base", discipline: "structure" }]),
+    contribute(ELEMENT_KIND_POINT, [{ kind: "zzplain.base", classId: "zzplain.base", label: "Base", solid: () => shape }]),
+  ]);
+  const el = { kind: "zzplain.base", version: 1, id: "plain" } as unknown as BimElement;
+  const model = twoLevels("ordinary-prism").head;
+  expect(withPackSet(PackSet.create([pack]), () => elementSolids(el, undefined, model))).toHaveLength(1);
 });

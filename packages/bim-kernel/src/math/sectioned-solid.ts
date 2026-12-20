@@ -185,7 +185,7 @@ function bridgeHolesIntoPolygon(outerCcw: readonly Vec2[], holesCw: readonly (re
     .sort((a, b) => b.maxX - a.maxX);
 
   for (const { hole, maxIdx } of sortedHoles) {
-    if (hole.length < 3) continue;
+    if (hole.length < 3) return [];
     const m = hole[maxIdx]!;
     // Find nearest outer vertex to `m` (preferring vertices with x >= m.x).
     let bestIdx = 0;
@@ -308,7 +308,7 @@ export function triangulateProfileLoops(
   for (let i = 0; i < triangles.length; i += 3) {
     covered += Math.abs(cross(poly[triangles[i]!]!, poly[triangles[i + 1]!]!, poly[triangles[i + 2]!]!)) / 2;
   }
-  if (Math.abs(covered - target) > 1e-8 * target) return null;
+  if (!Number.isFinite(target) || Math.abs(covered - target) > 1e-8 * target) return null;
   if (area < 0) triangles.reverse();
   return triangles.map((i) => ids.get(poly[i]!.x + "," + poly[i]!.y)!);
 }
@@ -358,31 +358,43 @@ export function closedTriangleMeshVolumeM3(positionsMm: ArrayLike<number>, indic
     if (!addEdge(a, b) || !addEdge(b, c) || !addEdge(c, a)) return undefined;
   }
   for (const balance of edges.values()) if (balance !== 0) return undefined;
-  const volume = computeTriangleMeshVolumeM3(positionsMm, indices);
+  const volume = volumeOfCheckedTriangles(positionsMm, indices);
   return Number.isFinite(volume) && volume > 0 ? volume : undefined;
 }
 
 /** Absolute volume in cubic metres for an already closed triangle mesh (world mm). */
 export function computeTriangleMeshVolumeM3(positionsMm: ArrayLike<number>, indices: ArrayLike<number>): number {
+  if (positionsMm.length % 3 || indices.length % 3) throw new RangeError("Expected complete XYZ and triangle triples");
+  for (let i = 0; i < positionsMm.length; i++) {
+    if (!Number.isFinite(positionsMm[i])) throw new RangeError("Triangle coordinates must be finite");
+  }
+  for (let i = 0; i < indices.length; i++) {
+    const index = indices[i]!;
+    if (!Number.isInteger(index) || index < 0 || index >= positionsMm.length / 3) throw new RangeError("Invalid triangle vertex index");
+  }
+  return indices.length ? volumeOfCheckedTriangles(positionsMm, indices) : 0;
+}
+
+function volumeOfCheckedTriangles(positionsMm: ArrayLike<number>, indices: ArrayLike<number>): number {
   // Subtract a local origin before taking triple products at survey coordinates.
-  const origin = (indices[0] ?? 0) * 3;
-  const ox = positionsMm[origin] ?? 0;
-  const oy = positionsMm[origin + 1] ?? 0;
-  const oz = positionsMm[origin + 2] ?? 0;
+  const origin = indices[0]! * 3;
+  const ox = positionsMm[origin]!;
+  const oy = positionsMm[origin + 1]!;
+  const oz = positionsMm[origin + 2]!;
   let vol6Mm3 = 0;
   for (let i = 0; i < indices.length; i += 3) {
     const i0 = indices[i]! * 3;
     const i1 = indices[i + 1]! * 3;
     const i2 = indices[i + 2]! * 3;
-    const ax = (positionsMm[i0] ?? 0) - ox;
-    const ay = (positionsMm[i0 + 1] ?? 0) - oy;
-    const az = (positionsMm[i0 + 2] ?? 0) - oz;
-    const bx = (positionsMm[i1] ?? 0) - ox;
-    const by = (positionsMm[i1 + 1] ?? 0) - oy;
-    const bz = (positionsMm[i1 + 2] ?? 0) - oz;
-    const cx = (positionsMm[i2] ?? 0) - ox;
-    const cy = (positionsMm[i2 + 1] ?? 0) - oy;
-    const cz = (positionsMm[i2 + 2] ?? 0) - oz;
+    const ax = positionsMm[i0]! - ox;
+    const ay = positionsMm[i0 + 1]! - oy;
+    const az = positionsMm[i0 + 2]! - oz;
+    const bx = positionsMm[i1]! - ox;
+    const by = positionsMm[i1 + 1]! - oy;
+    const bz = positionsMm[i1 + 2]! - oz;
+    const cx = positionsMm[i2]! - ox;
+    const cy = positionsMm[i2 + 1]! - oy;
+    const cz = positionsMm[i2 + 2]! - oz;
     vol6Mm3 += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
   }
   return Math.abs(vol6Mm3) / 6e9;
@@ -442,20 +454,21 @@ export function tessellateSectionedSolid(
   const outerIdx = skin(outerRings);
   const holesIdx = holeRingsByCell.map(skin);
 
-  // Cap the actual skin vertices so every boundary edge is used exactly twice.
-  if (capEnds) {
-    for (const s of [0, stations.length - 1]) {
-      const indexed = (loop: Vec2[], ids: number[]) => loop.map((p, i) => ({ ...p, id: ids[i]! }));
-      const tris = triangulateProfileLoops(indexed(outerRings[s]!, outerIdx[s]!),
-        holeRingsByCell.map((cell, c) => indexed(cell[s]!, holesIdx[c]![s]!)));
-      if (!tris) return null;
-      if (s === 0) tris.reverse();
-      for (const id of tris) indices.push(id);
-    }
+  // End caps affect display only. Measure and validate the same closed
+  // volume before dropping the temporary cap triangles for an open view.
+  const skinLength = indices.length;
+  for (const s of [0, stations.length - 1]) {
+    const indexed = (loop: Vec2[], ids: number[]) => loop.map((p, i) => ({ ...p, id: ids[i]! }));
+    const tris = triangulateProfileLoops(indexed(outerRings[s]!, outerIdx[s]!),
+      holeRingsByCell.map((cell, c) => indexed(cell[s]!, holesIdx[c]![s]!)));
+    if (!tris) return null;
+    if (s === 0) tris.reverse();
+    for (const id of tris) indices.push(id);
   }
 
   if (indices.length < 3 || !positionsMm.every(Number.isFinite)) return null;
-  const volumeM3 = capEnds ? closedTriangleMeshVolumeM3(positionsMm, indices) : computeTriangleMeshVolumeM3(positionsMm, indices);
+  const volumeM3 = closedTriangleMeshVolumeM3(positionsMm, indices);
+  if (!capEnds) indices.length = skinLength;
   if (volumeM3 === undefined) return null;
   return { positionsMm, indices, volumeM3 };
 }

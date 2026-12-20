@@ -263,36 +263,36 @@ export function evaluateHorizontal2d(segments: readonly HorizontalAlignmentSegme
   if (segments.length === 0) {
     return { x: 0, y: 0, directionRad: 0, curvaturePerMm: 0 };
   }
-  let acc = 0;
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i]!;
-    const len = Math.max(0, seg.lengthMm);
-    if (distanceAlongMm <= acc + len || i === segments.length - 1) {
-      const local = distanceAlongMm - acc;
-      if (local < 0 && i === 0) {
-        // Extrapolate backward along start tangent.
-        return {
-          x: seg.startPoint.x + Math.cos(seg.startDirectionRad) * local,
-          y: seg.startPoint.y + Math.sin(seg.startDirectionRad) * local,
-          directionRad: seg.startDirectionRad,
-          curvaturePerMm: 0,
-        };
-      }
-      if (local > len && i === segments.length - 1) {
-        const end = evaluateHorizontalSegment(seg, len);
-        const extra = local - len;
-        return {
-          x: end.x + Math.cos(end.directionRad) * extra,
-          y: end.y + Math.sin(end.directionRad) * extra,
-          directionRad: end.directionRad,
-          curvaturePerMm: 0,
-        };
-      }
-      return evaluateHorizontalSegment(seg, local);
-    }
-    acc += len;
+  let acc = 0, i = 0;
+  while (i + 1 < segments.length) {
+    const next = acc + Math.max(0, segments[i]!.lengthMm);
+    if (distanceAlongMm <= next) break;
+    acc = next;
+    i++;
   }
-  return evaluateHorizontalSegment(segments[segments.length - 1]!, segments[segments.length - 1]!.lengthMm);
+  const seg = segments[i]!;
+  const len = Math.max(0, seg.lengthMm);
+  const local = distanceAlongMm - acc;
+  if (local < 0 && i === 0) {
+    // Extrapolate backward along start tangent.
+    return {
+      x: seg.startPoint.x + Math.cos(seg.startDirectionRad) * local,
+      y: seg.startPoint.y + Math.sin(seg.startDirectionRad) * local,
+      directionRad: seg.startDirectionRad,
+      curvaturePerMm: 0,
+    };
+  }
+  if (local > len && i === segments.length - 1) {
+    const end = evaluateHorizontalSegment(seg, len);
+    const extra = local - len;
+    return {
+      x: end.x + Math.cos(end.directionRad) * extra,
+      y: end.y + Math.sin(end.directionRad) * extra,
+      directionRad: end.directionRad,
+      curvaturePerMm: 0,
+    };
+  }
+  return evaluateHorizontalSegment(seg, local);
 }
 
 /** Evaluates vertical profile elevation and longitudinal gradient at `distanceAlongMm`. */
@@ -300,44 +300,39 @@ export function evaluateVertical(segments: readonly VerticalAlignmentSegment[] |
   if (!segments || segments.length === 0) {
     return { elevationMm: 0, gradient: 0 };
   }
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i]!;
-    const endDist = seg.startDistMm + Math.max(0, seg.horizontalLengthMm);
-    if (distanceAlongMm <= endDist || i === segments.length - 1) {
-      const L = Math.max(0, seg.horizontalLengthMm);
-      const u = Math.max(0, Math.min(L, distanceAlongMm - seg.startDistMm));
-      const g0 = seg.startGradient;
-      const g1 = seg.endGradient ?? g0;
-      if (seg.kind === "constant_gradient" || L < 1e-9 || Math.abs(g1 - g0) < 1e-12) {
-        const rawDelta = distanceAlongMm - seg.startDistMm;
-        return { elevationMm: seg.startHeightMm + g0 * rawDelta, gradient: g0 };
-      }
-      if (seg.kind === "parabolic_arc") {
-        // z(u) = z0 + g0*u + (g1 - g0)/(2L) * u^2
-        const dg = g1 - g0;
-        let elev = seg.startHeightMm + g0 * u + (dg / (2 * L)) * u * u;
-        let grad = g0 + (dg / L) * u;
-        if (distanceAlongMm < seg.startDistMm) {
-          elev = seg.startHeightMm + g0 * (distanceAlongMm - seg.startDistMm);
-          grad = g0;
-        } else if (distanceAlongMm > endDist) {
-          elev += g1 * (distanceAlongMm - endDist);
-          grad = g1;
-        }
-        return { elevationMm: elev, gradient: grad };
-      }
-      // A circular chord slopes at the mean endpoint angle. This avoids
-      // subtracting nearly equal cosines on shallow changes in grade.
-      const a0 = Math.atan(g0), a1 = Math.atan(g1);
-      const sinA = Math.sin(a0) + (u / L) * (Math.sin(a1) - Math.sin(a0));
-      const a = u === L ? a1 : Math.asin(Math.max(-1, Math.min(1, sinA)));
-      const rise = u * Math.tan((a0 + a) / 2);
-      const gradient = Math.tan(a);
-      const extra = distanceAlongMm - seg.startDistMm - u;
-      return { elevationMm: seg.startHeightMm + rise + gradient * extra, gradient };
-    }
+  const seg = segments.find(row => distanceAlongMm <= row.startDistMm + Math.max(0, row.horizontalLengthMm)) ?? segments[segments.length - 1]!;
+  const L = Math.max(0, seg.horizontalLengthMm);
+  const u = Math.max(0, Math.min(L, distanceAlongMm - seg.startDistMm));
+  const g0 = seg.startGradient;
+  const g1 = seg.endGradient ?? g0;
+  if (seg.kind === "constant_gradient" || L < 1e-9 || Math.abs(g1 - g0) < 1e-12) {
+    const rawDelta = distanceAlongMm - seg.startDistMm;
+    return { elevationMm: seg.startHeightMm + g0 * rawDelta, gradient: g0 };
   }
-  return { elevationMm: 0, gradient: 0 };
+  if (seg.kind === "parabolic_arc") {
+    const endDist = seg.startDistMm + L;
+    // z(u) = z0 + g0*u + (g1 - g0)/(2L) * u^2
+    const dg = g1 - g0;
+    let elev = seg.startHeightMm + g0 * u + (dg / (2 * L)) * u * u;
+    let grad = g0 + (dg / L) * u;
+    if (distanceAlongMm < seg.startDistMm) {
+      elev = seg.startHeightMm + g0 * (distanceAlongMm - seg.startDistMm);
+      grad = g0;
+    } else if (distanceAlongMm > endDist) {
+      elev += g1 * (distanceAlongMm - endDist);
+      grad = g1;
+    }
+    return { elevationMm: elev, gradient: grad };
+  }
+  // A circular chord slopes at the mean endpoint angle. This avoids
+  // subtracting nearly equal cosines on shallow changes in grade.
+  const a0 = Math.atan(g0), a1 = Math.atan(g1);
+  const sinA = Math.sin(a0) + (u / L) * (Math.sin(a1) - Math.sin(a0));
+  const a = u === L ? a1 : Math.asin(Math.max(-1, Math.min(1, sinA)));
+  const rise = u * Math.tan((a0 + a) / 2);
+  const gradient = Math.tan(a);
+  const extra = distanceAlongMm - seg.startDistMm - u;
+  return { elevationMm: seg.startHeightMm + rise + gradient * extra, gradient };
 }
 
 /** Evaluates superelevation / cant (in mm and roll radians) at `distanceAlongMm`. */
@@ -348,21 +343,15 @@ export function evaluateCant(
 ): EvaluatedCant {
   if (!segments || segments.length === 0) return { cantMm: 0, rollRad: 0 };
   const gauge = Math.max(1, railHeadDistanceMm);
-  for (let i = 0; i < segments.length; i++) {
-    const seg = segments[i]!;
-    const L = Math.max(0, seg.horizontalLengthMm);
-    const endDist = seg.startDistMm + L;
-    if (distanceAlongMm <= endDist || i === segments.length - 1) {
-      const u = L > 1e-9 ? Math.max(0, Math.min(1, (distanceAlongMm - seg.startDistMm) / L)) : 0;
-      const c0 = seg.startCantLeftMm - seg.startCantRightMm;
-      const c1 = (seg.endCantLeftMm ?? seg.startCantLeftMm) - (seg.endCantRightMm ?? seg.startCantRightMm);
-      const cantMm =
-        seg.kind === "constant_cant" ? c0 : c0 + (c1 - c0) * transitionShape(seg.kind, u).f;
-      const rollRad = Math.asin(Math.max(-0.5, Math.min(0.5, cantMm / gauge)));
-      return { cantMm, rollRad };
-    }
-  }
-  return { cantMm: 0, rollRad: 0 };
+  const seg = segments.find(row => distanceAlongMm <= row.startDistMm + Math.max(0, row.horizontalLengthMm)) ?? segments[segments.length - 1]!;
+  const L = Math.max(0, seg.horizontalLengthMm);
+  const u = L > 1e-9 ? Math.max(0, Math.min(1, (distanceAlongMm - seg.startDistMm) / L)) : 0;
+  const c0 = seg.startCantLeftMm - seg.startCantRightMm;
+  const c1 = (seg.endCantLeftMm ?? seg.startCantLeftMm) - (seg.endCantRightMm ?? seg.startCantRightMm);
+  const cantMm =
+    seg.kind === "constant_cant" ? c0 : c0 + (c1 - c0) * transitionShape(seg.kind, u).f;
+  const rollRad = Math.asin(Math.max(-0.5, Math.min(0.5, cantMm / gauge)));
+  return { cantMm, rollRad };
 }
 
 /** Converts raw distance along alignment (mm) to displayed station/chainage (mm) applying station equations. */
@@ -411,7 +400,8 @@ export function evaluateAlignmentFrame(
     y: tangent.z * lateral.x - tangent.x * lateral.z,
     z: tangent.x * lateral.y - tangent.y * lateral.x,
   };
-  const upLen = Math.hypot(up.x, up.y, up.z) || 1;
+  // The unit tangent and lateral directions are perpendicular by construction.
+  const upLen = Math.hypot(up.x, up.y, up.z);
   up = { x: up.x / upLen, y: up.y / upLen, z: up.z / upLen };
 
   // Apply cant roll around tangent when cantMode === "follow".
@@ -508,6 +498,7 @@ export function alignmentSampleDistances(
   for (let i = 1; i < boundaries.length; i++) {
     const a = boundaries[i - 1]!, b = boundaries[i]!;
     const count = Math.max(boundaries.length > 2 ? 2 : 1, Math.ceil((b - a) / step));
+    if (distances.length + count > 0xffffffff) throw new RangeError("Alignment sample count exceeds the array limit");
     for (let j = 1; j < count; j++) distances.push(a + (b - a) * (j / count));
     distances.push(b);
   }

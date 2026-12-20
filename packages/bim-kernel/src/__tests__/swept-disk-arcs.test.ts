@@ -108,3 +108,13 @@ it("caps refinement per interval and per mesh even for many huge arcs", () => {
   expect(rings).toBeGreaterThan(source);
   expect(rings).toBeLessThanOrEqual(source + 8192);
 });
+
+it("rejects arc metadata with coincident guide points, a subnormal angle or a broken lead", () => {
+  const q = quarter(3, 500);
+  expect(sweptDiskArcs({ ...q, pointsMm: [q.pointsMm[0]!, ...q.pointsMm.slice(0, 3)] })).toEqual([]);
+  expect(sweptDiskArcs({ ...q, arcs: [{ ...q.arcs![0]!, sweepRad: Number.MIN_VALUE }] })).toEqual([]);
+  const gap = { ...q, pointsMm: [...q.pointsMm, { x: 0, y: 0, z: NaN }] };
+  expect(sweptDiskArcs(gap)).toEqual([]);
+  expect(sweptDiskBoundsMm([q, gap])).toBeNull();
+  expect(tessellateSweptDisk([q, gap]).boundsMm).toBeNull();
+});

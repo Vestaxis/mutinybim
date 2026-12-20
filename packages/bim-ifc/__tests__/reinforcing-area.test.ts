@@ -57,3 +57,19 @@ it("reads a bar type's area in cm² independently of the project's mm length uni
   expect(props?.CrossSectionArea).toBeCloseTo(201, 6);
   expect(props).toMatchObject({ NominalDiameter: 16, BarLength: 1000 });
 });
+
+it("ignores an unknown type, an anonymous parent and an unreadable area unit without losing bar diameter", () => {
+  const f = IfcText.start();
+  const area = f.add("IFCSIUNIT", "*,.AREAUNIT.,.INVALID.,.SQUARE_METRE.");
+  f.storey("L1", 0);
+  const bar = f.product("L1", "IFCREINFORCINGBAR", "Bar", [0, 0, 0], f.body([f.extrude(f.circle(8), 1000)]), "$,16.,200.,$,.MAIN.,.PLAIN.");
+  const type = f.add("IFCUNRECOGNIZEDTYPE", `${f.guid()},$,'Type',$,$,$,$,$,$,.MAIN.,20.,2.01,1000.,.PLAIN.,$,$`);
+  const owner = f.add("IFCELEMENTASSEMBLY", "$,$,'Owner',$,$,$,$,$,$,$");
+  f.add("IFCRELAGGREGATES", `${f.guid()},$,$,$,#${owner},(#${bar})`);
+  f.add("IFCRELDEFINESBYTYPE", `${f.guid()},$,$,$,(#${bar}),#${type}`);
+  const step = f.text().replace("IFCUNITASSIGNMENT((", `IFCUNITASSIGNMENT((#${area},`);
+  const product = readIfcSource(step, { sourceId: "area", label: "Bar", disciplines: ["structure"] }).products.find(p => p.entity === "IfcReinforcingBar")!;
+  expect(product.aggregateParentId).toBeUndefined();
+  expect(product.properties.IfcReinforcingBar).toMatchObject({ NominalDiameter: 16 });
+  expect(product.properties.IfcReinforcingBar?.CrossSectionArea).toBeUndefined();
+});

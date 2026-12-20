@@ -29,15 +29,16 @@ import { apply, compose, IDENTITY, rotate, type Frame } from "./frame";
 interface CurvedSpan {
   readonly frame: Frame;
   readonly segment: HorizontalAlignmentSegment;
+  readonly reversed?: boolean;
   readonly startMm: number;
   readonly lengthMm: number;
 }
 
 function pointOnSpan(span: CurvedSpan, offsetMm: number) {
-  const { x, y, directionRad } = evaluateHorizontalSegment(span.segment, span.startMm + offsetMm);
+  const { x, y, directionRad } = evaluateHorizontalSegment(span.segment, span.startMm + (span.reversed ? span.lengthMm - offsetMm : offsetMm));
   return {
     p: apply(span.frame, { x, y, z: 0 }),
-    t: rotate(span.frame, { x: Math.cos(directionRad), y: Math.sin(directionRad), z: 0 }),
+    t: mul3(rotate(span.frame, { x: Math.cos(directionRad), y: Math.sin(directionRad), z: 0 }), span.reversed ? -1 : 1),
   };
 }
 
@@ -151,12 +152,14 @@ function evalPoly1d(coeffs: readonly number[], u: number): number {
   return acc;
 }
 
-function numListOf(t: StepToken | undefined): number[] {
-  if (t?.kind !== "list") return [];
+function numListOf(t: StepToken | undefined): number[] | null {
+  if (t?.kind === "null") return [];
+  if (t?.kind !== "list" || !t.items.length) return null;
   const out: number[] = [];
   for (const item of t.items) {
     const n = numVal(item);
-    if (n !== null) out.push(n);
+    if (n === null) return null;
+    out.push(n);
   }
   return out;
 }
@@ -230,6 +233,8 @@ function sampleCurveSegment(
       const cx = numListOf(parent.args[1]);
       const cy = numListOf(parent.args[2]);
       const cz = numListOf(parent.args[3]);
+      // A missing coefficient cannot be dropped without changing the degree.
+      if (!cx || !cy || !cz) return [];
       // For polynomial curves (parabolic vertical curves & Bloss/cubic cant curves),
       // SegmentStart/SegmentLength are parameter/length values; scale outputs by `scale`.
       const u0 = rawStart;
@@ -373,10 +378,19 @@ export function getEvaluatedCurve(
           pts.push(...samples);
         } else if (seg.type === "IFCCOMPOSITECURVESEGMENT") {
           const inner = getEvaluatedCurve(file, seg.args[2], scale, cache, depth + 1);
-          if (!inner) return null;
-          for (const sample of inner.samples) {
-            pts.push(sample.p);
-            if (sample.incoming) spans.set(sample.p, sample.incoming);
+          const sense = enumVal(seg.args[1]);
+          if (!inner || (sense !== "T" && sense !== "F")) return null;
+          const reversed = sense === "F";
+          const seq = reversed ? [...inner.samples].reverse() : inner.samples;
+          for (const [i, sample] of seq.entries()) {
+            const prev = pts.at(-1);
+            // Never join disjoint pieces by a fabricated line. Each occurrence
+            // owns its stations even when two segments reuse one parent curve.
+            if (!i && prev && Math.hypot(prev.x - sample.p.x, prev.y - sample.p.y, prev.z - sample.p.z) > 1e-4) return null;
+            const point = { ...sample.p };
+            pts.push(point);
+            const span = reversed ? seq[i - 1]?.incoming : sample.incoming;
+            if (span) spans.set(point, reversed ? { ...span, reversed: !span.reversed } : span);
           }
         } else return null;
       }
@@ -405,9 +419,10 @@ export function getEvaluatedCurve(
         for (let i = 1; i < vPts.length; i++) {
           const a = vPts[i - 1]!;
           const b = vPts[i]!;
-          if (distMm <= b.x || i === vPts.length - 1) {
+          if (distMm <= b.x) {
             const dx = b.x - a.x;
-            const f = Math.abs(dx) > 1e-9 ? Math.max(0, Math.min(1, (distMm - a.x) / dx)) : 0;
+            // Search reached b only when a.x < distMm <= b.x, so dx is positive.
+            const f = (distMm - a.x) / dx;
             return a.y + (b.y - a.y) * f;
           }
         }
@@ -426,11 +441,12 @@ export function getEvaluatedCurve(
         const d = sorted[i]!;
         const h = evaluateCurveAtDistance(base, d);
         const cur: ImportPoint = { x: h.p.x, y: h.p.y, z: evalZ(d) };
-        const other = sorted[i + 1] ?? sorted[i - 1];
-        const t = other === undefined ? h.t : norm3({ ...h.t, z: (evalZ(other) - cur.z) / (other - d) });
+        // The positive-length base always supplies two distinct endpoint stations.
+        const other = sorted[i + 1] ?? sorted[i - 1]!;
+        const t = norm3({ ...h.t, z: (evalZ(other) - cur.z) / (other - d) });
         samples3d.push({ s: d, p: cur, t, up: { x: 0, y: 0, z: 1 } });
       }
-      result = samples3d.length > 0 ? { totalLengthMm: base.totalLengthMm, samples: samples3d, horizontal: base } : null;
+      result = { totalLengthMm: base.totalLengthMm, samples: samples3d, horizontal: base };
       break;
     }
 
@@ -638,13 +654,15 @@ function collectNestedDesignSegments(
   layoutId: number,
   nests: ReadonlyMap<number, readonly number[]>,
   expectedDesignType: string,
-): ReadEntity[] {
+): ReadEntity[] | null {
   const out: ReadEntity[] = [];
   for (const segId of nests.get(layoutId) ?? []) {
     const seg = file.entities.get(segId);
-    if (!seg || seg.type !== "IFCALIGNMENTSEGMENT") continue;
+    if (!seg) return null;
+    if (seg.type !== "IFCALIGNMENTSEGMENT") continue;
     const dp = refEnt(file, seg.args[7]);
-    if (dp?.type === expectedDesignType) out.push(dp);
+    if (dp?.type !== expectedDesignType) return null;
+    out.push(dp);
   }
   return out;
 }
@@ -668,7 +686,7 @@ function boundsCornersOfAlignment(spec: Alignment3dSpec): readonly ImportPoint[]
     if (p.y > maxY) maxY = p.y;
     if (p.z > maxZ) maxZ = p.z;
   }
-  if (!Number.isFinite(minX)) return [];
+  if (![minX, minY, minZ, maxX, maxY, maxZ].every(Number.isFinite)) return [];
   return [
     { x: minX, y: minY, z: minZ },
     { x: maxX, y: maxY, z: maxZ },
@@ -699,15 +717,18 @@ export function readSemanticAlignment(
 
   for (const layoutId of nests.get(alignmentEntity.id) ?? []) {
     const layout = file.entities.get(layoutId);
-    if (!layout) continue;
+    if (!layout) return null;
 
     if (layout.type === "IFCALIGNMENTHORIZONTAL" && horizontal.length === 0) {
-      for (const dp of collectNestedDesignSegments(file, layout.id, nests, "IFCALIGNMENTHORIZONTALSEGMENT")) {
-        const lengthMm = (numVal(dp.args[6]) ?? 0) * scale;
-        if (!(lengthMm > 1e-6)) continue; // Skip zero-length terminal endpoint markers.
-        const rawPt = readPoint(file, dp.args[2], scale) ?? { x: 0, y: 0, z: 0 };
+      const segments = collectNestedDesignSegments(file, layout.id, nests, "IFCALIGNMENTHORIZONTALSEGMENT");
+      if (!segments) return null;
+      for (const dp of segments) {
+        const lengthMm = (numVal(dp.args[6]) ?? NaN) * scale;
+        if (lengthMm === 0) continue; // Zero-length terminal marker.
+        const rawPt = readPoint(file, dp.args[2], scale);
+        const startDirectionRad = (numVal(dp.args[3]) ?? NaN) * angleToRad + frameYawRad;
+        if (!rawPt || !(lengthMm > 0) || !Number.isFinite(lengthMm) || !Number.isFinite(startDirectionRad)) return null;
         const worldPt = apply(frame, rawPt);
-        const startDirectionRad = (numVal(dp.args[3]) ?? 0) * angleToRad + frameYawRad;
         const rawR0 = numVal(dp.args[4]);
         const rawR1 = numVal(dp.args[5]);
         const startRadiusMm = rawR0 !== null && Math.abs(rawR0) > 1e-9 ? rawR0 * scale : undefined;
@@ -722,13 +743,17 @@ export function readSemanticAlignment(
         });
       }
     } else if (layout.type === "IFCALIGNMENTVERTICAL" && vertical.length === 0) {
-      for (const dp of collectNestedDesignSegments(file, layout.id, nests, "IFCALIGNMENTVERTICALSEGMENT")) {
-        const horizontalLengthMm = (numVal(dp.args[3]) ?? 0) * scale;
-        if (!(horizontalLengthMm > 1e-6)) continue;
-        const startDistMm = (numVal(dp.args[2]) ?? 0) * scale;
-        const startHeightMm = (numVal(dp.args[4]) ?? 0) * scale + frame.o.z;
-        const startGradient = numVal(dp.args[5]) ?? 0;
-        const endGradient = numVal(dp.args[6]) ?? startGradient;
+      const segments = collectNestedDesignSegments(file, layout.id, nests, "IFCALIGNMENTVERTICALSEGMENT");
+      if (!segments) return null;
+      for (const dp of segments) {
+        const horizontalLengthMm = (numVal(dp.args[3]) ?? NaN) * scale;
+        if (horizontalLengthMm === 0) continue;
+        const startDistMm = (numVal(dp.args[2]) ?? NaN) * scale;
+        if (!(horizontalLengthMm > 0) || !Number.isFinite(horizontalLengthMm + startDistMm)) return null;
+        const startHeightMm = (numVal(dp.args[4]) ?? NaN) * scale + frame.o.z;
+        const startGradient = numVal(dp.args[5]) ?? NaN;
+        const endGradient = numVal(dp.args[6]) ?? NaN;
+        if (![startHeightMm, startGradient, endGradient].every(Number.isFinite)) return null;
         vertical.push({
           kind: mapVerticalKind(enumVal(dp.args[8])),
           startDistMm,
@@ -741,14 +766,18 @@ export function readSemanticAlignment(
     } else if (layout.type === "IFCALIGNMENTCANT" && cant.length === 0) {
       const rhd = numVal(layout.args[7]);
       if (rhd !== null && rhd > 0) railHeadDistanceMm = rhd * scale;
-      for (const dp of collectNestedDesignSegments(file, layout.id, nests, "IFCALIGNMENTCANTSEGMENT")) {
-        const horizontalLengthMm = (numVal(dp.args[3]) ?? 0) * scale;
-        if (!(horizontalLengthMm > 1e-6)) continue;
-        const startDistMm = (numVal(dp.args[2]) ?? 0) * scale;
-        const startCantLeftMm = (numVal(dp.args[4]) ?? 0) * scale;
-        const endCantLeftMm = (numVal(dp.args[5]) ?? numVal(dp.args[4]) ?? 0) * scale;
-        const startCantRightMm = (numVal(dp.args[6]) ?? 0) * scale;
-        const endCantRightMm = (numVal(dp.args[7]) ?? numVal(dp.args[6]) ?? 0) * scale;
+      const segments = collectNestedDesignSegments(file, layout.id, nests, "IFCALIGNMENTCANTSEGMENT");
+      if (!segments) return null;
+      for (const dp of segments) {
+        const horizontalLengthMm = (numVal(dp.args[3]) ?? NaN) * scale;
+        if (horizontalLengthMm === 0) continue;
+        const startDistMm = (numVal(dp.args[2]) ?? NaN) * scale;
+        if (!(horizontalLengthMm > 0) || !Number.isFinite(horizontalLengthMm + startDistMm)) return null;
+        const startCantLeftMm = (numVal(dp.args[4]) ?? NaN) * scale;
+        const startCantRightMm = (numVal(dp.args[6]) ?? NaN) * scale;
+        const endCantLeftMm = dp.args[5]?.kind === "null" ? startCantLeftMm : (numVal(dp.args[5]) ?? NaN) * scale;
+        const endCantRightMm = dp.args[7]?.kind === "null" ? startCantRightMm : (numVal(dp.args[7]) ?? NaN) * scale;
+        if (![startCantLeftMm, endCantLeftMm, startCantRightMm, endCantRightMm].every(Number.isFinite)) return null;
         // IFC 4.3 ADD2 puts PredefinedType at args[8]; RC4 included SmoothingLength at args[8] and PredefinedType at args[9].
         const kindRaw = enumVal(dp.args[8]) ?? enumVal(dp.args[9]);
         cant.push({
@@ -837,5 +866,6 @@ export function readSemanticAlignment(
     ...(cant.length > 0 ? { cant } : {}),
   };
 
-  return { spec, boundsPoints: boundsCornersOfAlignment(spec) };
+  const boundsPoints = boundsCornersOfAlignment(spec);
+  return boundsPoints.length ? { spec, boundsPoints } : null;
 }
