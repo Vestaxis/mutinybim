@@ -924,7 +924,12 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       bag.set("MutinyBIM_Source", { kind: "text", name: "Notice", value: element.sourceNotice });
     }
     // Parts and load points have their own value schemas and exporters.
-    if (element && element.kind !== "part" && element.kind !== "load_point" && "values" in element && element.values) parameterValues(bag, element.values, undefined, entity);
+    if (element && element.kind !== "part" && element.kind !== "load_point") {
+      const stored = "values" in element ? element.values : undefined;
+      const derived = kindRowOf(element.kind)?.ifcParameters?.(element);
+      const values = derived ? { ...stored, ...derived } : stored;
+      if (values) parameterValues(bag, values, undefined, entity);
+    }
     // An explicit host side overrides handing and swing. It has no registered IFC
     // home of its own, so preserve the divided leaf's face via the native swing field.
     if (element?.kind === "opening" && element.openingType === "door"
@@ -1709,6 +1714,11 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         }
       }
       product = writeElement(el, cls, name, mark, placement, body, extra);
+      const axis = projection?.positionedBy ? exportedAlignments.get(projection.positionedBy) : undefined;
+      if (axis && axis.elementId !== el.id) {
+        g.add("IFCRELPOSITIONS", [str(guids.rel("IfcRelPositions", [axis.productGuid, product.guid])),
+          $, $, $, axis.productRef, list([product.ref])]);
+      }
       if (alignSpec && alignDirectrixRef) {
         const info: ExportedAlignmentInfo = {
           elementId: el.id,
@@ -1760,11 +1770,14 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     // Nothing below can throw: an element that fails above is in no list, so leaving it out leaves no trace of it.
     const typical = typicalOfGroup(els, el.groupId);
     const groupName = ifcOrganizationProperties(model, el)?.group.name;
-    if (typical) {
+    // A dependent feature inherits its spatial context from its host
+    // (IfcFeatureElement.NotContained), including in a typical group.
+    const hostedFeature = cls.entity === "IfcSurfaceFeature" || cls.entity === "IfcVoidingFeature";
+    if (typical && !hostedFeature) {
       const t = typicalMembers.get(typical.groupId) ?? { levelId, items: [] };
       t.items.push(product.ref);
       typicalMembers.set(typical.groupId, t);
-    } else containIn(levelId, planned ? spaceHint : hostSpace, product.ref);
+    } else if (!hostedFeature) containIn(levelId, planned ? spaceHint : hostSpace, product.ref);
     if (groupName) push(groupMembers, groupName, product.ref);
     if (materialName) push(materialMembers, materialName, product.ref);
     // The covering shares the same IFC material table as the product it covers.
@@ -1878,6 +1891,9 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         }
         if (r.entity === "IfcRelVoidsElement" || r.entity === "IfcRelFillsElement") {
           for (const x of related) g.add(r.entity.toUpperCase(), [relationRef(r.entity, relating, x), $, $, $, relating.ref, x.ref]);
+        } else if (r.entity === "IfcRelAdheresToElement") {
+          g.add("IFCRELADHERESTOELEMENT", [str(guids.rel(r.entity, [relating.guid, ...related.map(x => x.guid)])),
+            $, $, $, relating.ref, list(related.map(x => x.ref))]);
         } else if (r.entity === "IfcRelAggregates") {
           aggregate(relating.ref, relating.guid, related.map((x) => x.ref));
         } else if (r.entity === "IfcRelSpaceBoundary") {

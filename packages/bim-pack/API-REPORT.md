@@ -257,6 +257,7 @@ Contract version: **1.14.0**
 - `type CommandBuilderDef`
 - `type CommandContext`
 - `compareLineages`
+- `completeSolidSweeps`
 - `COMPONENT_FORM_POINT`
 - `type ComponentDraft`
 - `type ComponentFormDef`
@@ -517,7 +518,9 @@ Contract version: **1.14.0**
 - `type IntakeProposal`
 - `type IntakeRowCell`
 - `isCalcUnit`
+- `isMeshOnlyBody`
 - `isPackRefusal`
+- `isSolidSweptDisk`
 - `isSpaceSeparator`
 - `JOIN_STYLES`
 - `type JoinStyle`
@@ -626,6 +629,7 @@ Contract version: **1.14.0**
 - `memberFrame`
 - `type MemberFrame`
 - `type MemberRanges`
+- `mergeImportMeshes`
 - `MESH_GEOMETRY`
 - `modelIdsOf`
 - `modelPackSet`
@@ -826,6 +830,7 @@ Contract version: **1.14.0**
 - `signKeyLogCheckpoint`
 - `SIGNOFFS_CHECKING_CONTEXT_FEATURE`
 - `SIGNOFFS_DISPOSITIONS_FEATURE`
+- `singlePrismMesh`
 - `SITE_CRS_FEATURE`
 - `type SiteBenchmark`
 - `type SiteContextMassing`
@@ -840,6 +845,7 @@ Contract version: **1.14.0**
 - `solarPositionForSite`
 - `type SolarPositionInput`
 - `SOLID_LOOKS`
+- `solidCylinder`
 - `type SolidLook`
 - `solveNetwork`
 - `SOURCE_SUPPLY_POINT`
@@ -886,6 +892,8 @@ Contract version: **1.14.0**
 - `type SurfaceSample`
 - `type SurfaceSlope`
 - `sweepSectionAlongAlignment`
+- `sweptDiskArcs`
+- `sweptDiskBends`
 - `sweptDiskBoundsMm`
 - `type SweptDiskMesh`
 - `type SweptDiskPath`
