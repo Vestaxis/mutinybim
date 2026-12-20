@@ -1,7 +1,7 @@
 import { fineLengthText, unitSystemOf, type RunPoint } from "@permitzip/bim-kernel";
 import { qty, to } from "@permitzip/bim-units";
 import { sampleSweptDiskCenterline, sweptDiskArcs, sweptDiskBends, type BimElement, type RuleContext, type RuleDef, type SweptDiskPath } from "@permitzip/bim-pack/runtime";
-import { concretePointCover, regionSignedDepthMm, type ConcreteStructureSpec } from "./concrete";
+import { concretePointCover, penetrationClearanceMm, regionSignedDepthMm, type ConcreteRegion, type RcPenetrationSpec, type ConcreteStructureSpec } from "./concrete";
 import {
   constructionJointsForHost,
   decodeConcreteStructure,
@@ -280,6 +280,40 @@ export const RC_BAR_OUTSIDE_CONCRETE_RULE: RuleDef = {
   },
 };
 
+// The unsigned distance to a finite cylinder or box is convex along a
+// straight chord. A fixed sample interval can jump over a small opening.
+// Bound the search with the distance to the midpoint, then narrow the
+// interval below a micrometre even on a 50 m leg.
+function nearestOpening(points: readonly RunPoint[], pens: readonly RcPenetrationSpec[], regions: Map<string, ConcreteRegion>, limit: number) {
+  let nearest: { id: string; pt: RunPoint; distance: number } | undefined;
+  for (const pen of pens) {
+    const region = regions.get(pen.regionId);
+    if (!region) continue;
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1]!, b = points[i]!;
+      const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
+      const at = (t: number) => ({ x: a.x + t * dx, y: a.y + t * dy, z: a.z + t * dz });
+      const distance = (t: number) => Math.max(0, penetrationClearanceMm(pen, region, at(t)));
+      const span = Math.hypot(dx, dy, dz);
+      if (distance(0.5) - span / 2 >= limit) continue;
+      let left = 0, right = 1;
+      for (let k = 0; k < 64 && (right - left) * span > 1e-7; k++) {
+        const d = (right - left) / 3;
+        if (distance(left + d) <= distance(right - d)) right -= d;
+        else left += d;
+      }
+      for (const t of [0, (left + right) / 2, 1]) {
+        const mm = distance(t);
+        if (mm < limit) {
+          nearest = { id: pen.id, pt: at(t), distance: mm };
+          limit = mm;
+        }
+      }
+    }
+  }
+  return nearest;
+}
+
 export const RC_PENETRATION_CLASH_RULE: RuleDef = {
   id: RC_LINT.penetrationClash,
   version: 1,
@@ -297,26 +331,15 @@ export const RC_PENETRATION_CLASH_RULE: RuleDef = {
     const pens = penetrationsForHost(ctx.model.elements, host.id);
     if (pens.length === 0) return;
     const reqCover = dec.spec.coverMm;
+    const regions = new Map(host.regions.map(r => [r.id, r]));
     for (const path of rebarPathsOf(dec)) {
-      const sampled = samplePointsAlongPath(sampleSweptDiskCenterline(path, 2), 80);
-      for (const pt of sampled) {
-        const res = concretePointCover(host, pens, pt);
-        const clearToPen = res.penetrationClearanceMm - path.radiusMm;
-        if (res.clashingPenetrationId || clearToPen < reqCover - 1.0) {
-          const penId = res.clashingPenetrationId ?? pens[0]!.id;
-          const verb = clearToPen < 0 ? `intersects penetration "${penId}"` : `clears penetration "${penId}" by only ${fineLengthText(clearToPen, unitSystemOf(ctx.model))} (< ${fineLengthText(reqCover, unitSystemOf(ctx.model))} cover)`;
-          emitAt(
-            ctx,
-            el,
-            RC_LINT.penetrationClash,
-            "error",
-            [el.id, penId],
-            pt,
-            `Bar mark ${dec.spec.barMark} ${verb}.`,
-          );
-          return;
-        }
-      }
+      const points = sampleSweptDiskCenterline(path, 2);
+      const hit = nearestOpening(points, pens, regions, path.radiusMm + reqCover - 1);
+      if (!hit) continue;
+      const clearToPen = hit.distance - path.radiusMm;
+      const verb = clearToPen < 0 ? `intersects penetration "${hit.id}"` : `clears penetration "${hit.id}" by only ${fineLengthText(clearToPen, unitSystemOf(ctx.model))} (< ${fineLengthText(reqCover, unitSystemOf(ctx.model))} cover)`;
+      emitAt(ctx, el, RC_LINT.penetrationClash, "error", [el.id, hit.id], hit.pt, `Bar mark ${dec.spec.barMark} ${verb}.`);
+      return;
     }
   },
 };

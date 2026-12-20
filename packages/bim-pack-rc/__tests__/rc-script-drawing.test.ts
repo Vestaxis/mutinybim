@@ -97,3 +97,86 @@ it("retains a long rectangular tunnel intersecting a shallow cut and suppresses 
   expect(section(3999)).toMatchObject([{ depthMm: 0 }]);
   expect(section(4001)).toEqual([]);
 }));
+
+it("updates hosted spatial bounds with the concrete and preserves all three records on a refused resize", () => withPackSet(packs, () => {
+  const { ctx, head, hostId, joint, hole } = fixture();
+  const original = head();
+  const enlarged = [{ ...regions[0], maxX: 5000, minY: -200, maxY: 800 }];
+  rc.updateConcreteStructure(ctx, hostId, { regions: enlarged });
+  const changed = head();
+  const envelope = { minXMm: 0, maxXMm: 5000, minYMm: -200, maxYMm: 800 };
+  for (const id of [joint, hole]) {
+    const child = changed.elements[id]!;
+    expect(child.version).toBe(original.elements[id]!.version + 1);
+    expect(child).toMatchObject({ [id === hole ? "rcPenetration" : "rcJoint"]: { bounds2d: envelope } });
+    const kind = RC_ELEMENT_KINDS.find(k => k.kind === child.kind)!;
+    expect(kind.anchor!(child)).toEqual({ x: id === hole ? 2000 : 2500, y: 300 });
+  }
+  expect(() => rc.updateConcreteStructure(ctx, hostId, { regions: [{ ...enlarged[0]!, maxX: 2250 }] })).toThrow(/bounds/);
+  expect(head()).toBe(changed);
+  rc.updateConcreteStructure(ctx, hostId, { regions: enlarged, note: "verified" });
+  expect(head().elements[joint]!.version).toBe(changed.elements[joint]!.version);
+  expect(head().elements[hole]!.version).toBe(changed.elements[hole]!.version);
+}));
+
+it("requires a joint to cross the selected regions and takes just one movement instruction", () => withPackSet(packs, () => {
+  const { ctx, head, joint, hostId } = fixture();
+  const before = head();
+  const ledge = { ...regions[0], id: "ledge", minX: 4000, maxX: 4500, topZ: 500, topSlope: undefined };
+  for (const regionIds of [["absent"], ["wall", "wall"]]) {
+    expect(() => rc.constructionJoint(ctx, { id: "second", hostId, elevation: 900, regionIds })).toThrow(/region/i);
+  }
+  expect(() => rc.moveConstructionJoint(ctx, joint, { elevation: 750, deltaZ: 200 })).toThrow(/one/i);
+  expect(head()).toBe(before);
+  rc.updateConcreteStructure(ctx, hostId, { regions: [...regions, ledge] });
+  expect(() => rc.constructionJoint(ctx, { id: "second", hostId, elevation: 900, regionIds: ["ledge"] })).toThrow(/region/i);
+  expect(head().elements[joint]).toMatchObject({ rcJoint: { bounds2d: { maxXMm: 4000 } } });
+}));
+
+it("keeps a named flat pour, cut dimensions and joint elevations in model units through partial edits", () => withPackSet(packs, () => {
+  const { ctx, head } = fixture();
+  const slab = { ...regions[0], id: "plain", topSlope: undefined };
+  const hostId = rc.concreteStructure(ctx, { name: "柱", nominalCover: 45, concreteGrade: "C32/40", regions: [slab], note: "new" });
+  expect(hostId).toBe("rc-host-item");
+  expect(() => rc.concreteStructure({ ...ctx, model: { levels: () => [] } }, {
+    name: "Wall", nominalCover: 45, regions: [slab],
+  })).toThrow(/\(none\)/);
+  rc.updateConcreteStructure(ctx, hostId, { name: "Wall 2", note: "checked" });
+  expect(head().elements[hostId]).toMatchObject({ rcSpec: { name: "Wall 2", concreteGrade: "C32/40", note: "checked" } });
+  const id = rc.constructionJoint(ctx, { hostId, name: "Upper", elevation: m(1), note: "initial" });
+  rc.moveConstructionJoint(ctx, id, { elevation: m(1.2), note: "raised" });
+  expect(head().elements[id]).toMatchObject({ rcJoint: { elevationMm: 1200, note: "raised" } });
+  rc.moveConstructionJoint(ctx, id, { kickerHeight: m(0.7) });
+  const cut = rc.penetration(ctx, { hostId, regionId: slab.id, name: "pipe 2", throughAxis: "y", shape: "circle",
+    centerU: 600, centerZ: 800, diameter: 160, note: "existing" });
+  rc.updatePenetration(ctx, cut, { shape: "rectangle", name: "duct", centerZ: m(0.7), width: m(0.5), height: m(0.3), note: "revised" });
+  expect(head().elements[cut]).toMatchObject({ rcPenetration: { shape: "rectangle", name: "duct", centerZMm: expect.closeTo(700, 8), widthMm: 500, heightMm: 300, note: "revised" } });
+  expect(head().elements[cut]).not.toHaveProperty("rcPenetration.diameterMm");
+  expect(head().elements[cut]).not.toHaveProperty("values.diameter_mm");
+  expect(rc.structureSummary(ctx, hostId)).toMatchObject({ grossVolumeM3: 4.8, voidVolumeM3: 0.06, lowerPourVolumeM3: 1.09, upperPourVolumeM3: 3.65 });
+}));
+
+it("preserves optional steel attributes, taper, individual bar positions and notes through the script boundary", () => withPackSet(packs, () => {
+  const { ctx, head, frame, hostId } = fixture();
+  const dims = { A: m(1), B: m(0.5), C: 200, D: 250, E: 280, angleDeg: 35, closed: false };
+  const id = rc.rebarSet(ctx, { hostId, barMark: "B2", markRange: "a-b", shapeCode: "26", diameter: 12, layer: "T1",
+    steelGrade: "B500A", barSurface: "PLAIN", bendRadius: 40, cover: 35, dims, dimsEnd: { ...dims, A: m(1.5) },
+    frame, count: 2, spacing: 150, inverted: true, lapWithMark: "B1", note: "initial" });
+  expect(head().elements[id]).toMatchObject({ rcRebar: { steelGrade: "B500A", barSurface: "PLAIN", inverted: true,
+    dims: { A: 1000, B: 500, C: 200, D: 250, E: 280, angleDeg: 35, closed: false }, dimsEnd: { A: 1500 } } });
+  rc.updateRebarSet(ctx, id, { barMark: "B3", markRange: "A-B", shapeCode: "21", layer: "T2", bendRadius: 45,
+    dimsEnd: { C: 400 }, inverted: false, lapWithMark: "B1", note: "changed" });
+  rc.extendRebarSet(ctx, id, { count: 3, markRange: "A-C", note: "extended" });
+  rc.moveRebarBars(ctx, id, [{ index: 0, delta: { x: 5, y: 10, z: 0 } }], "moved");
+  rc.moveRebarBars(ctx, id, [{ index: 0, delta: { x: -3, y: 0, z: 2 } }]);
+  expect(head().elements[id]).toMatchObject({ rcRebar: { barMark: "B3", markRange: "A-C", count: 3, inverted: false, layer: "T2",
+    bendRadiusMm: 45, dimsEnd: { A: 1500, C: 400 }, barOverrides: [{ index: 0, deltaMm: { x: 2, y: 10, z: 2 } }] } });
+  const extra = { id: "extra", absoluteOrigin: { x: 100, y: 200, z: m(1) } };
+  rc.addRebarBars(ctx, id, { bars: [extra], note: "added", lapWithMark: "B1" });
+  expect(() => rc.addRebarBars(ctx, id, { bars: [extra] })).toThrow(/already exists/);
+  expect(() => rc.addRebarBars(ctx, id, { bars: [{ id: "other" }], lapWithMark: "B2" })).toThrow(/lap target/);
+  rc.invertRebarLayout(ctx, id, { note: "flipped" });
+  expect(head().elements[id]).toMatchObject({ rcRebar: { note: "flipped", inverted: true,
+    extraBars: [{ id: "extra", absoluteOriginMm: { x: 100, y: 200, z: 1000 } }] } });
+  expect(rc.bbsSchedule(ctx, { hostId })).toMatchObject({ totalBarCount: 6 });
+}));

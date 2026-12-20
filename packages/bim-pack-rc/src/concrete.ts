@@ -1,3 +1,4 @@
+import { exteriorDistance } from "./exterior";
 import { triangulateProfileLoops, type RunPoint, type Vec2 } from "@permitzip/bim-kernel";
 
 /**
@@ -338,7 +339,8 @@ export function buildConcreteStructureMesh(
   const idx: number[] = [];
   const hostedPens = penetrations.filter((p) => p.hostId === spec.id);
   for (const region of spec.regions) {
-    if (!appendRegionMesh(region, hostedPens, pos, idx)) {
+    if (hostedPens.some(p => p.regionId === region.id && !(penetrationVolumeM3(p, region) > 0)) ||
+        !appendRegionMesh(region, hostedPens, pos, idx)) {
       return { positionsMm: new Float64Array(), indices: new Uint32Array(), boundsMm: null };
     }
   }
@@ -369,14 +371,17 @@ export function signedMeshVolumeM3(mesh: ConcreteMesh): number {
   let vol6 = 0;
   const p = mesh.positionsMm;
   const idx = mesh.indices;
-  const ox = p[0] ?? 0, oy = p[1] ?? 0, oz = p[2] ?? 0;
+  if (idx.length % 3 || p.length % 3 || idx.some(i => i >= p.length / 3) || !p.every(Number.isFinite)) {
+    throw new RangeError("Concrete volume requires complete triangles with finite coordinates and valid indices.");
+  }
+  const ox = p[0]!, oy = p[1]!, oz = p[2]!;
   for (let i = 0; i + 2 < idx.length; i += 3) {
-    const i0 = (idx[i] ?? 0) * 3;
-    const i1 = (idx[i + 1] ?? 0) * 3;
-    const i2 = (idx[i + 2] ?? 0) * 3;
-    const x0 = (p[i0] ?? 0) - ox, y0 = (p[i0 + 1] ?? 0) - oy, z0 = (p[i0 + 2] ?? 0) - oz;
-    const x1 = (p[i1] ?? 0) - ox, y1 = (p[i1 + 1] ?? 0) - oy, z1 = (p[i1 + 2] ?? 0) - oz;
-    const x2 = (p[i2] ?? 0) - ox, y2 = (p[i2 + 1] ?? 0) - oy, z2 = (p[i2 + 2] ?? 0) - oz;
+    const i0 = idx[i]! * 3;
+    const i1 = idx[i + 1]! * 3;
+    const i2 = idx[i + 2]! * 3;
+    const x0 = p[i0]! - ox, y0 = p[i0 + 1]! - oy, z0 = p[i0 + 2]! - oz;
+    const x1 = p[i1]! - ox, y1 = p[i1 + 1]! - oy, z1 = p[i1 + 2]! - oz;
+    const x2 = p[i2]! - ox, y2 = p[i2 + 1]! - oy, z2 = p[i2 + 2]! - oz;
     vol6 += x0 * (y1 * z2 - z1 * y2) - y0 * (x1 * z2 - z1 * x2) + z0 * (x1 * y2 - y1 * x2);
   }
   return vol6 / 6 / 1e9;
@@ -468,14 +473,12 @@ export function concretePointCover(
 
   // Containment: point is inside the union if inside ANY region and outside all penetrations.
   let bestDepth = -Infinity;
-  const containingRegions: ConcreteRegion[] = [];
   for (const r of spec.regions) {
     const d = regionSignedDepthMm(r, pt);
     if (d > bestDepth) bestDepth = d;
-    if (d >= -1e-3) containingRegions.push(r);
   }
 
-  if (containingRegions.length === 0) {
+  if (bestDepth < -1e-3) {
     return {
       inside: false,
       coverToSurfaceMm: bestDepth,
@@ -484,42 +487,7 @@ export function concretePointCover(
     };
   }
 
-  // A point near the internal seam between two abutting regions (e.g. wall-apron junction)
-  // is NOT near an exterior face! Probe the 6 cardinal directions (±X, ±Y, ±Z) + sloped normal
-  // to find the true distance to the union's exterior boundary.
-  const insideUnion = (q: RunPoint): boolean => {
-    for (const r of spec.regions) {
-      if (regionSignedDepthMm(r, q) >= -1e-3) return true;
-    }
-    return false;
-  };
-
-  let minExtDist = Infinity;
-  // For each face of each containing region, check if stepping 2 mm past that face stays inside another region.
-  const probe = 2;
-  for (const r of containingRegions) {
-    const faces: Array<{ dist: number; outsidePt: RunPoint }> = [
-      { dist: pt.x - r.minXMm, outsidePt: { x: r.minXMm - probe, y: pt.y, z: pt.z } },
-      { dist: r.maxXMm - pt.x, outsidePt: { x: r.maxXMm + probe, y: pt.y, z: pt.z } },
-      { dist: pt.y - r.minYMm, outsidePt: { x: pt.x, y: r.minYMm - probe, z: pt.z } },
-      { dist: r.maxYMm - pt.y, outsidePt: { x: pt.x, y: r.maxYMm + probe, z: pt.z } },
-      { dist: pt.z - r.baseZMm, outsidePt: { x: pt.x, y: pt.y, z: r.baseZMm - probe } },
-    ];
-    const topZ = regionTopZAt(r, pt.x, pt.y);
-    let slopeMag = 0;
-    if (r.topSlope) {
-      const span = r.topSlope.axis === "x" ? r.maxXMm - r.minXMm : r.maxYMm - r.minYMm;
-      if (span > EPS) slopeMag = Math.abs(r.topSlope.endZMm - r.topSlope.startZMm) / span;
-    }
-    faces.push({ dist: (topZ - pt.z) / Math.hypot(1, slopeMag), outsidePt: { x: pt.x, y: pt.y, z: topZ + probe } });
-
-    for (const f of faces) {
-      if (!insideUnion(f.outsidePt)) {
-        if (f.dist < minExtDist) minExtDist = f.dist;
-      }
-    }
-  }
-
+  const minExtDist = spec.regions.length === 1 ? bestDepth : exteriorDistance(spec.regions, pt);
   const effectiveCover = Math.min(minExtDist, minPenClear);
   return {
     inside: minPenClear >= 0,
