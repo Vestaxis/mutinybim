@@ -68,12 +68,12 @@ function extractObstacleBox(ctx: RuleContext, el: BimElement): ObstacleBox | nul
   const signal = decodeRailSignalingAsset(el)?.railSignal;
   if (signal && (signal.category === "signal" || signal.category === "lineside_cabinet" || signal.category === "telecom_mast")) {
     // Balises, axle counters and train protection equipment are deliberately track-mounted.
-    const hw = Math.max(50, signal.widthMm / 2);
-    const hd = Math.max(50, signal.depthMm / 2);
+    const hw = signal.widthMm / 2;
+    const hd = signal.depthMm / 2;
     return {
       id: el.id, label: signal.mark,
       minX: signal.xMm - hw, maxX: signal.xMm + hw, minY: signal.yMm - hd, maxY: signal.yMm + hd,
-      minZ: signal.zMm, maxZ: signal.zMm + Math.max(100, signal.heightMm),
+      minZ: signal.zMm, maxZ: signal.zMm + signal.heightMm,
     };
   }
   const ole = decodeRailOleStructure(el);
@@ -123,17 +123,28 @@ const kinematicClearanceRule: RuleDef = {
 
     const stepMm = Math.max(1000, env.stepMm ?? 5000);
     const count = Math.max(2, Math.ceil((env.endDistanceMm - env.startDistanceMm) / stepMm) + 1);
+    if (!Number.isFinite(count) || count > 100_000) {
+      emitPoint(ctx, el, RAIL_LINT.kinematicClearance, "warning", 0, 0, 0, "Cannot verify clearance with invalid or excessive station count.");
+      return;
+    }
     const reportedObstacles = new Set<string>();
 
     // Spatial XY grid over obstacle AABBs (50 m cells) so clearance checks scale O(stations) on 20 km corridors.
     const CELL_MM = 50_000;
     const grid = new Map<string, ObstacleBox[]>();
+    const oversized: ObstacleBox[] = [];
+    const tooWide = (x0: number, x1: number, y0: number, y1: number) =>
+      ![x0,x1,y0,y1].every(Number.isSafeInteger) || (x1 - x0 + 1) * (y1 - y0 + 1) > 4096;
     for (const ob of obstacles) {
       if (!ctx.coexists(el.id, ob.id)) continue;
       const x0 = Math.floor(ob.minX / CELL_MM);
       const x1 = Math.floor(ob.maxX / CELL_MM);
       const y0 = Math.floor(ob.minY / CELL_MM);
       const y1 = Math.floor(ob.maxY / CELL_MM);
+      if (tooWide(x0,x1,y0,y1)) {
+        oversized.push(ob);
+        continue;
+      }
       for (let gx = x0; gx <= x1; gx++) {
         for (let gy = y0; gy <= y1; gy++) {
           const key = `${gx},${gy}`;
@@ -166,11 +177,16 @@ const kinematicClearanceRule: RuleDef = {
       const gx1 = Math.floor((ox + pad) / CELL_MM);
       const gy0 = Math.floor((oy - pad) / CELL_MM);
       const gy1 = Math.floor((oy + pad) / CELL_MM);
+      if (tooWide(gx0,gx1,gy0,gy1)) {
+        emitPoint(ctx, el, RAIL_LINT.kinematicClearance, "warning", ox, oy, oz, "Cannot verify clearance outside the supported station grid.");
+        return;
+      }
       const visitedStation = new Set<string>();
 
       for (let gx = gx0; gx <= gx1; gx++) {
         for (let gy = gy0; gy <= gy1; gy++) {
-          const cell = grid.get(`${gx},${gy}`);
+          const local = grid.get(`${gx},${gy}`);
+          const cell = oversized.length && gx === gx0 && gy === gy0 ? oversized.concat(local ?? []) : local;
           if (!cell) continue;
           for (const ob of cell) {
             if (reportedObstacles.has(ob.id) || visitedStation.has(ob.id)) continue;

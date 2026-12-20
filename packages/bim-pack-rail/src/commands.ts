@@ -13,11 +13,9 @@ import {
   type ExecuteResult,
   type ModelState,
   type PackCommand,
-  type Vec2,
 } from "@permitzip/bim-kernel";
 import {
   alignment3dLengthMm,
-  sweepSectionAlongAlignment,
   type PackCommandDef,
   type SweptDiskPath,
 } from "@permitzip/bim-pack/runtime";
@@ -26,6 +24,8 @@ import { sampleWireSpan } from "./wire-geometry";
 import { wireSettings } from "./wire-settings";
 import {
   buildClearanceMesh,
+  trackBody,
+  ballastQuantity,
   clearanceSettings,
   decodeRailSignalingAsset,
   findAlignmentSpec,
@@ -193,17 +193,6 @@ function requireAlignment(working: Record<string, BimElement>, alignmentId: stri
   return spec;
 }
 
-function appendMesh(
-  accPos: number[],
-  accIdx: number[],
-  positionsMm: readonly number[],
-  indices: readonly number[],
-): void {
-  const base = accPos.length / 3;
-  for (let i = 0; i < positionsMm.length; i++) accPos.push(positionsMm[i]!);
-  for (let i = 0; i < indices.length; i++) accIdx.push(indices[i]! + base);
-}
-
 function freshId(working: Readonly<Record<string, BimElement>>, raw: string) {
   const id = asElementId(raw);
   if (working[id]) refuse("invalid_value", "Element id " + raw + " is already in use.", [id]);
@@ -212,7 +201,7 @@ function freshId(working: Readonly<Record<string, BimElement>>, raw: string) {
 
 function execCreateTrackCorridor(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = createTrackCorridorSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${RAIL_COMMAND.createTrackCorridor}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RAIL_COMMAND.createTrackCorridor}: ${parsed.error.issues.map(i => i.message).join(", ")}`);
   const d = parsed.data;
   if (d.endDistanceMm <= d.startDistanceMm) refuse("invalid_value", "endDistanceMm must exceed startDistanceMm.");
 
@@ -227,53 +216,9 @@ function execCreateTrackCorridor(model: ModelState, command: PackCommand): Execu
   );
   if (!trackLengthM) refuse("invalid_value", "The track length rounds to zero in the schedule.");
 
-  // Trapezoidal ballast/slab bed cross-section below rail base (-172mm rail height - 210mm sleeper = -382mm to -382 - ballastDepth).
-  const halfTop = d.ballastTopWidthMm / 2;
-  const bedDepth = d.trackForm === "slab" ? 300 : d.ballastDepthMm;
-  const halfBot = d.trackForm === "slab" ? halfTop : halfTop + bedDepth * d.ballastSlopeRatio;
-  const bedTopY = d.trackForm === "slab" ? -180 : -220;
-  const bedBotY = bedTopY - bedDepth;
-  const bedOutline: Vec2[] = [
-    { x: -halfBot, y: bedBotY },
-    { x: halfBot, y: bedBotY },
-    { x: halfTop, y: bedTopY },
-    { x: -halfTop, y: bedTopY },
-  ];
-  const bedAreaM2 = ((halfTop + halfBot) * bedDepth) / 1e6;
-  const ballastVolumeM3 = d.trackForm === "ballasted" ? Math.round(bedAreaM2 * trackLengthM * 100) / 100 : 0;
-
-  const profileStations = [
-    { distanceAlongMm: d.startDistanceMm, outer: bedOutline },
-    { distanceAlongMm: d.endDistanceMm, outer: bedOutline },
-  ];
-
-  // Sweep ballast/slab prism + left & right canted rail bars in one unified corridor mesh.
-  const accPos: number[] = [];
-  const accIdx: number[] = [];
-  const bedMesh = sweepSectionAlongAlignment(alignment, profileStations, { stepMm: d.stepMm, cantMode: "follow" });
-  if (bedMesh) appendMesh(accPos, accIdx, bedMesh.positionsMm, bedMesh.indices);
-
-  const halfGauge = d.gaugeMm / 2 + 35; // rail centerline offset from track CL
-  const railW = 72;
-  const railH = 172;
-  for (const side of [-1, 1]) {
-    const cx = side * halfGauge;
-    const railProfile: Vec2[] = [
-      { x: cx - railW / 2, y: -railH },
-      { x: cx + railW / 2, y: -railH },
-      { x: cx + railW / 2, y: 0 },
-      { x: cx - railW / 2, y: 0 },
-    ];
-    const railMesh = sweepSectionAlongAlignment(
-      alignment,
-      [
-        { distanceAlongMm: d.startDistanceMm, outer: railProfile },
-        { distanceAlongMm: d.endDistanceMm, outer: railProfile },
-      ],
-      { stepMm: d.stepMm, cantMode: "follow" },
-    );
-    if (railMesh) appendMesh(accPos, accIdx, railMesh.positionsMm, railMesh.indices);
-  }
+  const body = trackBody(d, alignment);
+  if (!body) refuse("invalid_value", "Track bed and both rails must form complete sweeps.");
+  const ballastVolumeM3 = ballastQuantity(d, trackLengthM);
 
   const rec: RailTrackCorridorRecord = {
     id,
@@ -294,6 +239,11 @@ function execCreateTrackCorridor(model: ModelState, command: PackCommand): Execu
       [RAIL_PARAM.railSteelKg]: railSteelKg,
       [RAIL_PARAM.sleeperCount]: sleeperCount,
       [RAIL_PARAM.ballastVolumeM3]: ballastVolumeM3,
+      [RAIL_PARAM.ballastDepthMm]: d.ballastDepthMm,
+      [RAIL_PARAM.ballastTopWidthMm]: d.ballastTopWidthMm,
+      [RAIL_PARAM.ballastSlopeRatio]: d.ballastSlopeRatio,
+      [RAIL_PARAM.maxCantDeficiencyMm]: d.maxCantDeficiencyMm,
+      [RAIL_PARAM.stepMm]: d.stepMm,
       ...(d.meta?.assetId ? { [RAIL_PARAM.assetId]: d.meta.assetId } : {}),
       ...(d.meta?.uniclassCode ? { [RAIL_PARAM.uniclassCode]: d.meta.uniclassCode } : {}),
     },
@@ -315,8 +265,8 @@ function execCreateTrackCorridor(model: ModelState, command: PackCommand): Execu
       railSteelKg,
       sleeperCount,
       ballastVolumeM3,
-      profileStations,
-      ...(accIdx.length >= 3 ? { mesh: { positionsMm: accPos, indices: accIdx } } : {}),
+      stepMm: d.stepMm,
+      ...body,
       ...(d.meta ? { meta: d.meta } : {}),
     },
   };
@@ -328,7 +278,7 @@ function execCreateTrackCorridor(model: ModelState, command: PackCommand): Execu
 
 function execPlaceTurnout(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = placeTurnoutSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${RAIL_COMMAND.placeTurnout}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RAIL_COMMAND.placeTurnout}: ${parsed.error.issues.map(i => i.message).join(", ")}`);
   const d = parsed.data;
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
@@ -376,7 +326,7 @@ function execPlaceTurnout(model: ModelState, command: PackCommand): ExecuteResul
 
 function execPlaceOleStructure(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = placeOleStructureSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${RAIL_COMMAND.placeOleStructure}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RAIL_COMMAND.placeOleStructure}: ${parsed.error.issues.map(i => i.message).join(", ")}`);
   const d = parsed.data;
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
@@ -429,7 +379,7 @@ function execPlaceOleStructure(model: ModelState, command: PackCommand): Execute
 
 function execCreateOleWireSpan(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = createOleWireSpanSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${RAIL_COMMAND.createOleWireSpan}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RAIL_COMMAND.createOleWireSpan}: ${parsed.error.issues.map(i => i.message).join(", ")}`);
   const d = parsed.data;
   if (d.endDistanceMm <= d.startDistanceMm) refuse("invalid_value", "endDistanceMm must exceed startDistanceMm.");
   if (d.minContactHeightMm > d.maxContactHeightMm) refuse("invalid_value", "Minimum contact height exceeds maximum.");
@@ -495,7 +445,7 @@ function execCreateOleWireSpan(model: ModelState, command: PackCommand): Execute
 
 function execPlaceSignalingAsset(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = placeSignalingAssetSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${RAIL_COMMAND.placeSignalingAsset}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RAIL_COMMAND.placeSignalingAsset}: ${parsed.error.issues.map(i => i.message).join(", ")}`);
   const d = parsed.data;
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
@@ -556,17 +506,22 @@ function execMoveSignalingAsset(model: ModelState, command: PackCommand): Execut
   const working = draftElements(model.elements);
   const existing = decodeRailSignalingAsset(working[id]);
   const placement = existing?.railSignal.linearPlacement;
-  if (!existing || !placement || existing.railSignal.mesh) {
+  if (!existing || !placement) {
     refuse("invalid_value", "Only an alignment-based signaling asset can move along the track.", [id]);
   }
   const alignment = requireAlignment(working, placement.alignmentId, distanceAlongMm);
   const { origin } = evaluateAlignmentFrame(alignment, distanceAlongMm, {
     lateralOffsetMm: placement.offsetLateralMm, verticalOffsetMm: placement.offsetVerticalMm,
   });
+  // Imported signal meshes are in world coordinates. Translate all vertices
+  // with the anchor and keep the original snapshot intact for undo.
+  const prior = existing.railSignal;
+  const delta = [origin.x - prior.xMm, origin.y - prior.yMm, origin.z - prior.zMm];
+  const mesh = prior.mesh && { ...prior.mesh, positionsMm: Array.from(prior.mesh.positionsMm, (v, i) => v + delta[i % 3]!) };
   const next: RailSignalingAssetRecord = {
     ...existing, version: existing.version + 1,
     railSignal: {
-      ...existing.railSignal, linearPlacement: { ...placement, distanceAlongMm },
+      ...prior, ...(mesh ? { mesh } : {}), linearPlacement: { ...placement, distanceAlongMm },
       xMm: origin.x, yMm: origin.y, zMm: origin.z,
     },
   };
@@ -578,7 +533,7 @@ function execMoveSignalingAsset(model: ModelState, command: PackCommand): Execut
 
 function execCreateClearanceEnvelope(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = createClearanceEnvelopeSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${RAIL_COMMAND.createClearanceEnvelope}: ${parsed.error.issues[0]?.message ?? "invalid fields"}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RAIL_COMMAND.createClearanceEnvelope}: ${parsed.error.issues.map(i => i.message).join(", ")}`);
   const d = parsed.data;
   if (d.endDistanceMm <= d.startDistanceMm) refuse("invalid_value", "endDistanceMm must exceed startDistanceMm.");
 

@@ -69,6 +69,7 @@ export interface RailTrackCorridorSpec {
   readonly designSpeedKmh: number;
   readonly maxCantDeficiencyMm?: number;
   readonly sleeperSpacingMm?: number;
+  readonly stepMm?: number;
   readonly ballastDepthMm?: number;
   readonly ballastTopWidthMm?: number;
   readonly ballastSlopeRatio?: number;
@@ -243,8 +244,8 @@ function importedWireRuns(paths: readonly SweptDiskPath[]): readonly SweptDiskPa
   const second = wireContact(runs[1]!);
   return paths.filter((path) => {
     if (path.radiusMm >= 4) return true;
-    const [a, b] = path.pointsMm;
-    if (!a || !b) return true;
+    // The complete profile check above guarantees exactly two endpoints.
+    const a = path.pointsMm[0]!, b = path.pointsMm[1]!;
     return !((first.touches(a) && second.touches(b)) || (first.touches(b) && second.touches(a)));
   });
 }
@@ -475,19 +476,83 @@ export function buildClearanceMesh(spec: RailClearanceEnvelopeSpec, alignment: A
   return sweepSectionAlongAlignment(alignment, stations, { stepMm, cantMode: "follow" });
 }
 
+function appendMesh(
+  accPos: number[],
+  accIdx: number[],
+  positionsMm: readonly number[],
+  indices: readonly number[],
+): void {
+  const base = accPos.length / 3;
+  for (let i = 0; i < positionsMm.length; i++) accPos.push(positionsMm[i]!);
+  for (let i = 0; i < indices.length; i++) accIdx.push(indices[i]! + base);
+}
+
+type TrackDimensions = Required<Pick<RailTrackCorridorSpec, "trackForm" | "gaugeMm" | "startDistanceMm" | "endDistanceMm" |
+  "ballastDepthMm" | "ballastTopWidthMm" | "ballastSlopeRatio" | "stepMm">>;
+
+export function ballastQuantity(d: TrackDimensions, trackLengthM: number) {
+  const section = (d.ballastTopWidthMm + d.ballastDepthMm * d.ballastSlopeRatio) * d.ballastDepthMm / 1e6;
+  return d.trackForm === "ballasted" ? Math.round(section * trackLengthM * 100) / 100 : 0;
+}
+
+export function trackBody(d: TrackDimensions, alignment: Alignment3dSpec) {
+  if (!(d.stepMm >= 1000 && d.stepMm <= 20_000)) return null;
+  // Sweep the track bed and both rail heads as one indivisible body.
+  const halfTop = d.ballastTopWidthMm / 2;
+  const bedDepth = d.trackForm === "slab" ? 300 : d.ballastDepthMm;
+  const halfBot = d.trackForm === "slab" ? halfTop : halfTop + bedDepth * d.ballastSlopeRatio;
+  const bedTopY = d.trackForm === "slab" ? -180 : -220;
+  const bedBotY = bedTopY - bedDepth;
+  const bedOutline: Vec2[] = [
+    { x: -halfBot, y: bedBotY },
+    { x: halfBot, y: bedBotY },
+    { x: halfTop, y: bedTopY },
+    { x: -halfTop, y: bedTopY },
+  ];
+  const profileStations = [
+    { distanceAlongMm: d.startDistanceMm, outer: bedOutline },
+    { distanceAlongMm: d.endDistanceMm, outer: bedOutline },
+  ];
+
+  // Sweep ballast/slab prism + left & right canted rail bars in one unified corridor mesh.
+  const accPos: number[] = [];
+  const accIdx: number[] = [];
+  const parts = [profileStations];
+  const halfGauge = d.gaugeMm / 2 + 35; // rail centerline offset from track CL
+  const railW = 72;
+  const railH = 172;
+  for (const side of [-1, 1]) {
+    const cx = side * halfGauge;
+    const railProfile: Vec2[] = [
+      { x: cx - railW / 2, y: -railH },
+      { x: cx + railW / 2, y: -railH },
+      { x: cx + railW / 2, y: 0 },
+      { x: cx - railW / 2, y: 0 },
+    ];
+    parts.push([
+      { distanceAlongMm: d.startDistanceMm, outer: railProfile },
+      { distanceAlongMm: d.endDistanceMm, outer: railProfile },
+    ]);
+  }
+  for (const stations of parts) {
+    const part = sweepSectionAlongAlignment(alignment, stations, { stepMm: d.stepMm, cantMode: "follow" });
+    if (!part) return null;
+    appendMesh(accPos, accIdx, part.positionsMm, part.indices);
+  }
+  return { profileStations, mesh: { positionsMm: accPos, indices: accIdx } };
+}
+
 function trackCorridorSolidShape(rec: RailTrackCorridorRecord, elements: Readonly<Record<string, BimElement>>): KindSolidShape | null {
   const t = rec.railTrack;
   if (t.mesh && t.mesh.indices.length >= 3) {
     return { form: "mesh", positionsMm: t.mesh.positionsMm, indices: t.mesh.indices, category: "structure", role: "architecture" };
   }
   const alignment = findAlignmentSpec(elements, t.alignmentId);
-  if (alignment && t.profileStations && t.profileStations.length >= 2) {
-    const swept = sweepSectionAlongAlignment(alignment, t.profileStations, { stepMm: 5000, cantMode: "follow" });
-    if (swept && swept.indices.length >= 3) {
-      return { form: "mesh", positionsMm: swept.positionsMm, indices: swept.indices, category: "structure", role: "architecture" };
-    }
-  }
-  return null;
+  // Legacy profileStations describe only the bed. Never substitute them for both rails.
+  if (!alignment || t.ballastDepthMm === undefined || t.ballastTopWidthMm === undefined || t.ballastSlopeRatio === undefined) return null;
+  const body = trackBody({ ...t, ballastDepthMm: t.ballastDepthMm, ballastTopWidthMm: t.ballastTopWidthMm,
+    ballastSlopeRatio: t.ballastSlopeRatio, stepMm: t.stepMm ?? 5000 }, alignment);
+  return body ? { form: "mesh", ...body.mesh, category: "structure", role: "architecture" } : null;
 }
 
 function turnoutSolidShape(rec: RailTurnoutRecord): KindSolidShape {
@@ -513,7 +578,7 @@ function oleStructureSolidShape(rec: RailOleStructureRecord): KindSolidShape {
   if (o.mesh && o.mesh.indices.length >= 3) {
     return { form: "mesh", positionsMm: o.mesh.positionsMm, indices: o.mesh.indices, category: "structure", role: "equipment" };
   }
-  const hw = Math.max(120, (o.mastWidthMm ?? 320) / 2);
+  const hw = (o.mastWidthMm ?? 320) / 2;
   return {
     form: "prism",
     outline: [
@@ -545,8 +610,8 @@ function signalingSolidShape(rec: RailSignalingAssetRecord): KindSolidShape {
   if (s.mesh && s.mesh.indices.length >= 3) {
     return { form: "mesh", positionsMm: s.mesh.positionsMm, indices: s.mesh.indices, category: "structure", role: "equipment" };
   }
-  const hw = Math.max(50, s.widthMm / 2);
-  const hd = Math.max(50, s.depthMm / 2);
+  const hw = s.widthMm / 2;
+  const hd = s.depthMm / 2;
   return {
     form: "prism",
     outline: [
@@ -556,7 +621,7 @@ function signalingSolidShape(rec: RailSignalingAssetRecord): KindSolidShape {
       { x: s.xMm - hw, y: s.yMm + hd },
     ],
     z0: s.zMm,
-    z1: s.zMm + Math.max(100, s.heightMm),
+    z1: s.zMm + s.heightMm,
     category: "structure",
     role: "equipment",
   };
@@ -614,6 +679,10 @@ export const RAIL_ELEMENT_KINDS: readonly ElementKindItem[] = [
     solid: (el, ctx) => {
       const r = decodeRailTrackCorridor(el);
       return r ? trackCorridorSolidShape(r, ctx.elements) : null;
+    },
+    ifcAlignment: el => {
+      const positionedBy = decodeRailTrackCorridor(el)?.railTrack.alignmentId;
+      return positionedBy ? { positionedBy } : null;
     },
     tagText: (el) => decodeRailTrackCorridor(el)?.railTrack.name ?? null,
   },
@@ -741,21 +810,15 @@ export const RAIL_CLASS_SOLIDS: readonly ClassSolidsRow[] = [];
 
 function boundsCenterAndSize(product: ImportProduct) {
   const b = product.geometry.bounds;
-  if (b) {
-    return {
-      cx: (b.min.x + b.max.x) / 2,
-      cy: (b.min.y + b.max.y) / 2,
-      cz: b.min.z,
-      w: Math.max(100, b.max.x - b.min.x),
-      d: Math.max(100, b.max.y - b.min.y),
-      h: Math.max(100, b.max.z - b.min.z),
-    };
-  }
-  if (product.placement) {
-    const p = product.placement.origin;
-    return { cx: p.x, cy: p.y, cz: p.z, w: 500, d: 500, h: 1000 };
-  }
-  return null;
+  if (!b) return null;
+  const w = b.max.x - b.min.x, d = b.max.y - b.min.y, h = b.max.z - b.min.z;
+  if (![w, d, h].every(v => Number.isFinite(v) && v > 0)) return null;
+  return { cx: b.min.x + w / 2, cy: b.min.y + d / 2, cz: b.min.z, w, d, h };
+}
+
+// Neither a placement nor a bounding box can substitute for the body.
+function assetMesh(product: ImportProduct) {
+  return isMeshOnlyBody(product) ? mergeImportMeshes(product.geometry.meshes, "record") : singlePrismMesh(product);
 }
 
 // Quantities are authored along the alignment. An axis-aligned box cannot
@@ -774,6 +837,11 @@ const trackProperties = z.object({
   [RAIL_PARAM.sleeperSpacingMm]: z.number().finite().positive(),
   [RAIL_PARAM.sleeperCount]: z.number().int().nonnegative(),
   [RAIL_PARAM.ballastVolumeM3]: z.number().finite().nonnegative(),
+  [RAIL_PARAM.ballastDepthMm]: z.number().finite().min(150).max(800).optional(),
+  [RAIL_PARAM.ballastTopWidthMm]: z.number().finite().min(2500).max(6000).optional(),
+  [RAIL_PARAM.ballastSlopeRatio]: z.number().finite().min(1).max(3).optional(),
+  [RAIL_PARAM.maxCantDeficiencyMm]: z.number().finite().min(20).max(250).optional(),
+  [RAIL_PARAM.stepMm]: z.number().finite().min(1000).max(20_000).optional(),
 });
 
 function importedElement(record: object, product: ImportProduct, ctx: ImportRuleContext, level: Level): BimElement {
@@ -815,6 +883,29 @@ function makeTrackImportRule(classId: string, label: string): ImportRuleDef {
           (form !== "ballasted" && values[RAIL_PARAM.ballastVolumeM3] !== 0)) {
         return { ok: false, reason: "track quantities disagree with the rail profile, spacing or track form" };
       }
+      const depth = values[RAIL_PARAM.ballastDepthMm], width = values[RAIL_PARAM.ballastTopWidthMm];
+      const slope = values[RAIL_PARAM.ballastSlopeRatio], step = values[RAIL_PARAM.stepMm];
+      const limit = values[RAIL_PARAM.maxCantDeficiencyMm];
+      const basis = product.positioningAlignmentId;
+      const alignment = basis && ctx.product?.(basis)?.alignment;
+      let settings = {};
+      // Earlier exports carry no bed dimensions. New files must corroborate
+      // their schedule against the actual alignment, both rails and the bed.
+      if ([depth,width,slope,step,limit].some(v=>v !== undefined)) {
+        if (!basis || !alignment || depth === undefined || width === undefined || slope === undefined || step === undefined || limit === undefined) {
+          return { ok:false, reason:"the track alignment or section was only partially specified" };
+        }
+        const dimensions = { trackForm:form, gaugeMm:values[RAIL_PARAM.gaugeMm], startDistanceMm:values[RAIL_PARAM.startDistanceMm],
+          endDistanceMm:values[RAIL_PARAM.endDistanceMm], ballastDepthMm:depth, ballastTopWidthMm:width, ballastSlopeRatio:slope, stepMm:step };
+        if (dimensions.startDistanceMm < 0 || dimensions.endDistanceMm > alignment3dLengthMm(alignment) + 0.001 ||
+          ballastQuantity(dimensions, expected.trackLengthM) !== values[RAIL_PARAM.ballastVolumeM3]) {
+          return { ok:false, reason:"track limits or ballast quantities disagree with the section" };
+        }
+        const body = trackBody(dimensions,alignment);
+        if (!body || !matchesMesh(mesh,body.mesh)) return { ok:false, reason:"the track body disagrees with the section or alignment" };
+        settings = { alignmentId:ctx.idFor(basis), ballastDepthMm:depth, ballastTopWidthMm:width, ballastSlopeRatio:slope,
+          stepMm:step, maxCantDeficiencyMm:limit, profileStations:body.profileStations };
+      }
       const rec: RailTrackCorridorRecord = {
         id: asElementId(ctx.idFor(product.sourceId)),
         kind: RAIL_KIND.trackCorridor,
@@ -828,6 +919,7 @@ function makeTrackImportRule(classId: string, label: string): ImportRuleDef {
           ...(uniclassCode ? { [RAIL_PARAM.uniclassCode]: uniclassCode } : {}),
         },
         railTrack: {
+          ...settings,
           ...(assetId || uniclassCode ? { meta: { ...(assetId ? { assetId } : {}), ...(uniclassCode ? { uniclassCode } : {}) } } : {}),
           name: product.name ?? product.entity,
           startDistanceMm: values[RAIL_PARAM.startDistanceMm],
@@ -877,8 +969,8 @@ function makeSignalingImportRule(fallback: SignalingAssetCategory): ImportRuleDe
       if (!box) return { ok: false, reason: "it has no readable placement or bounds" };
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
-      const mesh = mergeImportMeshes(product.geometry.meshes, "record");
-      if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
+      const mesh = assetMesh(product);
+      if (!mesh) return { ok: false, reason: "an incomplete asset body" };
       // The IFC entity and predefined type select this rule first. An explicit
       // subtype may narrow that class, never turn a building product into rail.
       const supplied = product.properties.MutinyBIM_Parameters?.[RAIL_PARAM.signalingCategory];
@@ -910,7 +1002,7 @@ function makeSignalingImportRule(fallback: SignalingAssetCategory): ImportRuleDe
           widthMm: box.w,
           depthMm: box.d,
           heightMm: box.h,
-          ...(mesh ? { mesh } : {}),
+          mesh,
         },
       };
       return { ok: true, records: [importedElement(rec, product, ctx, level)] };
@@ -977,7 +1069,7 @@ const clearanceProperties = clearanceSettings.extend({
 
 // Only restore an editable clearance when the actual IFC body corroborates
 // the declared gauge and the positioning alignment. No bounding-box defaults.
-function matchesClearance(actual: RailStoredMesh, expected: RailStoredMesh): boolean {
+function matchesMesh(actual: RailStoredMesh, expected: RailStoredMesh): boolean {
   if (actual.indices.length !== expected.indices.length) return false;
   for (let i = 0; i < actual.indices.length; i++) {
     for (let axis = 0; axis < 3; axis++) {
@@ -1023,7 +1115,7 @@ export const RAIL_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       const spec = { ...params.data, alignmentId: ctx.idFor(basis) };
       const mesh = mergeImportMeshes(product.geometry.meshes, "record");
       const expected = buildClearanceMesh(spec, alignment);
-      if (!mesh || !expected || !matchesClearance(mesh, expected)) {
+      if (!mesh || !expected || !matchesMesh(mesh, expected)) {
         return { ok: false, reason: "the clearance shape disagrees with its alignment or gauge" };
       }
       const assetId = props?.[RAIL_PARAM.assetId], uniclassCode = props?.[RAIL_PARAM.uniclassCode];
@@ -1055,13 +1147,12 @@ export const RAIL_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       if (!box) return { ok: false, reason: "it has no readable turnout placement or bounds" };
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
-      const mesh = mergeImportMeshes(product.geometry.meshes, "record");
-      if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
+      const mesh = assetMesh(product);
+      if (!mesh) return { ok: false, reason: "an incomplete asset body" };
       const asset = readAsset(turnoutDetails, product.properties.MutinyBIM_Parameters);
-      if (!asset) return { ok: false, reason: "incomplete or invalid rail asset settings" };
+      if (!asset?.details) return { ok: false, reason: "incomplete or invalid rail asset settings" };
       const mark = product.tag ?? product.name ?? product.sourceId;
       const linearPlacement = assetStation(product, ctx);
-      const body = mesh ?? singlePrismMesh(product);
       const rec: RailTurnoutRecord = {
         id: asElementId(ctx.idFor(product.sourceId)),
         kind: RAIL_KIND.turnout,
@@ -1074,14 +1165,11 @@ export const RAIL_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
           mark,
           ...(asset.meta ? { meta: asset.meta } : {}),
           ...(linearPlacement ? { linearPlacement } : {}),
-          ...(asset.details ?? {
-            turnoutType: "simple", hand: "right", frogRatio: "1:15",
-            divergingRadiusMm: 500_000, lengthMm: Math.max(box.w, box.d),
-          }),
+          ...asset.details,
           xMm: linearPlacement ? product.placement!.origin.x : box.cx,
           yMm: linearPlacement ? product.placement!.origin.y : box.cy,
           zMm: linearPlacement ? product.placement!.origin.z : box.cz,
-          ...(body ? { mesh: body } : {}),
+          mesh,
         },
       };
       return { ok: true, records: [importedElement(rec, product, ctx, level)] };
@@ -1096,16 +1184,15 @@ export const RAIL_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       if (!box) return { ok: false, reason: "it has no readable OLE placement or bounds" };
       const level = ctx.level(product);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
-      const mesh = mergeImportMeshes(product.geometry.meshes, "record");
-      if (!mesh && product.geometry.meshes?.length) return { ok: false, reason: "an incomplete mesh" };
+      const mesh = assetMesh(product);
+      if (!mesh) return { ok: false, reason: "an incomplete asset body" };
       const asset = readAsset(mastDetails, product.properties.MutinyBIM_Parameters);
-      if (!asset) return { ok: false, reason: "incomplete or invalid rail asset settings" };
+      if (!asset?.details) return { ok: false, reason: "incomplete or invalid rail asset settings" };
       const mark = product.tag ?? product.name ?? product.sourceId;
       const linearPlacement = assetStation(product, ctx);
-      if (asset.details && Math.abs(asset.details.mastHeightMm - box.h) > 0.1) {
+      if (Math.abs(asset.details.mastHeightMm - box.h) > 0.1) {
         return { ok: false, reason: "mast height disagrees with the body" };
       }
-      const body = mesh ?? singlePrismMesh(product);
       const rec: RailOleStructureRecord = {
         id: asElementId(ctx.idFor(product.sourceId)),
         kind: RAIL_KIND.oleStructure,
@@ -1118,12 +1205,12 @@ export const RAIL_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
           mark,
           ...(asset.meta ? { meta: asset.meta } : {}),
           ...(linearPlacement ? { linearPlacement } : {}),
-          ...(asset.details ?? { structureType: "single_mast", voltageKv: 25, mastHeightMm: Math.max(4000, box.h) }),
+          ...asset.details,
           mastWidthMm: box.w,
           xMm: box.cx,
           yMm: box.cy,
           baseZMm: box.cz,
-          ...(body ? { mesh: body } : {}),
+          mesh,
         },
       };
       return { ok: true, records: [importedElement(rec, product, ctx, level)] };
