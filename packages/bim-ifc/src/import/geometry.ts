@@ -1558,9 +1558,9 @@ export class GeometryReader {
     const k2 = uneven ? (this.num(e.args[planar ? 4 : 5]) ?? k) : k;
     const k3 = planar ? 1 : uneven ? (this.num(e.args[6]) ?? k) : k;
     const x = this.direction(e.args[0], { x: 1, y: 0, z: 0 });
-    const zGiven = this.direction(e.args[4], { x: 0, y: 0, z: 1 });
-    const y = this.direction(e.args[1], cross(zGiven, x));
-    const z = planar || (e.args[4] && e.args[4].kind !== "null") ? zGiven : cross(x, y);
+    // IfcBaseAxis defaults Axis3 to +Z. Deriving it from X and Y would undo a reflection.
+    const z = this.direction(e.args[4], { x: 0, y: 0, z: 1 });
+    const y = this.direction(e.args[1], cross(z, x));
     return { o, x: mul(x, k), y: mul(y, k2), z: mul(z, k3) };
   }
 
