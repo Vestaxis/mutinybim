@@ -945,11 +945,11 @@ export class GeometryReader {
         if (!opts.preserveFaceSets && e.type !== "IFCTRIANGULATEDIRREGULARNETWORK" && (opts.meshPrisms || opts.meshPrismsAlong)) {
           const faces = this.faceSetFaces(e, frame);
           const prism = this.fitFaces(faces, opts);
-          if (prism && typeof prism !== "string") {
+          if (typeof prism !== "string") {
             this.pushPrism(prism, out);
             return;
           }
-          if (opts.explainFaces) out.facesWhy ??= roomFacesWhy(faces, prism ?? "");
+          if (opts.explainFaces) out.facesWhy ??= roomFacesWhy(faces, prism);
         }
         const read = e.type === "IFCPOLYGONALFACESET" ? readPolygonalFaceSet : readTriangulatedFaceSet;
         const mesh = read(this.file, e, this.scale, frame, out.meshWorldCorners);
@@ -964,7 +964,7 @@ export class GeometryReader {
         // Failing those, the shared path: its faces, triangles put back together (`fitFaces`).
         if (typeof prism === "string") {
           const again = this.fitFaces(this.shellFaces(e.args[0], frame, opts.explainFaces), opts);
-          if (again && typeof again !== "string") prism = again;
+          if (typeof again !== "string") prism = again;
         } else if (prism && opts.memberSections) prism = roundMemberPrism(prism);
         // A brep says its shell is closed; a room's faces must show it, and enclose the prism's volume (`roomPrismProblem`).
         if (prism && typeof prism !== "string" && opts.explainFaces) prism = roomPrismProblem(this.shellFaces(e.args[0], frame, true), prism) ?? prism;
@@ -1315,8 +1315,8 @@ export class GeometryReader {
    * faces). A member may also be a faceted round bar.
    * Null when neither is asked for; else, in words, why not.
    */
-  private fitFaces(faces: readonly MeshFace[] | string, opts: ReadShapeOptions, shellCuts?: () => ImportExtrusion | null): ImportExtrusion | string | null {
-    if (!opts.meshPrisms && !opts.meshPrismsAlong) return null;
+  private fitFaces(faces: readonly MeshFace[] | string, opts: ReadShapeOptions, shellCuts?: () => ImportExtrusion | null): ImportExtrusion | string {
+    // Each caller selects a fitting mode before reading faces. Report a reason on every failed fit.
     if (typeof faces === "string") return faces;
     if (faces.reduce((n, f) => n + f.loops.reduce((m, loop) => m + loop.length, 0), 0) > MESH_MAX_CORNERS) return "too many faces";
     // A room's side may be split across or along, its edges meeting in a T: it still closes (`closedRoomFaces`).
