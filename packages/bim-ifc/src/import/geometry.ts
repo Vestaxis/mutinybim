@@ -561,9 +561,11 @@ export class GeometryReader {
   /** Read a product's (or a type's) representation items under `frame`. */
   readShape(representation: StepToken | undefined, frame: Frame, opts: ReadShapeOptions = {}): ShapeReading {
     const out: ShapeReading = { extrusions: [], points: [], unread: null };
+    // An absent body can inherit its type. A failed read must leave evidence so it cannot.
+    if (!representation || representation.kind === "null") return out;
     const shape = this.entity(representation);
-    if (!shape) return out;
-    const reps = shape.args[2]?.kind === "list" ? shape.args[2].items : [];
+    const reps = shape?.args[2]?.kind === "list" ? shape.args[2].items : [];
+    if (reps.length === 0) out.unread = UNREADABLE_ITEM;
     for (const rep of this.bodyFirst(reps)) this.readRepresentation(rep, frame, out, opts);
     if (opts.footprints && out.extrusions.length === 0 && out.unread === "a box only") {
       const prism = this.footprintPrism(reps, frame);
@@ -626,7 +628,12 @@ export class GeometryReader {
   readRepresentation(rep: StepToken | undefined, frame: Frame, out: ShapeReading, opts: ReadShapeOptions = {}): void {
     const r = this.entity(rep);
     const items = r?.args[3]?.kind === "list" ? r.args[3].items : [];
+    // A missing auxiliary Reference item does not invalidate a Body supplied by the type.
+    const label = r?.args[1];
+    const auxiliary = label?.kind === "string" && label.value.toLowerCase() === "reference";
+    if (!auxiliary && items.length === 0) out.unread ??= UNREADABLE_ITEM;
     for (const item of items) {
+      if (auxiliary && !this.entity(item)) continue;
       // One item that can't be read (one too big to walk, say) leaves its product linked; it never stops the import.
       try {
         this.item(item, frame, out, 0, opts);
@@ -705,7 +712,10 @@ export class GeometryReader {
 
   private item(t: StepToken, frame: Frame, out: ShapeReading, depth: number, opts: ReadShapeOptions): void {
     const e = this.entity(t);
-    if (!e || depth > 8) return;
+    if (!e || depth > 8) {
+      out.unread ??= UNREADABLE_ITEM;
+      return;
+    }
     switch (e.type) {
       case "IFCEXTRUDEDAREASOLID": {
         const local = compose(frame, this.axis2(e.args[1]));
