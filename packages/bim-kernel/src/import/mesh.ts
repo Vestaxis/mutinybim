@@ -22,14 +22,15 @@ export function mergeImportMeshes(meshes: readonly ImportMesh[] | undefined, sto
     const n = m.positionsMm.length;
     const count = m.indices.length;
     if (n < 9 || n % 3 !== 0 || count < 3 || count % 3 !== 0) return undefined;
+    // Reject oversized array-like buffers before walking or allocating them.
+    coordinates += n;
+    indices += count;
+    if (coordinates >= 2 ** 32 || indices >= 2 ** 32) return undefined;
     for (let i = 0; i < n; i++) if (!Number.isFinite(m.positionsMm[i])) return undefined;
     for (let i = 0; i < count; i++) {
       const index = m.indices[i]!;
       if (!Number.isInteger(index) || index < 0 || index >= n / 3) return undefined;
     }
-    coordinates += n;
-    indices += count;
-    if (coordinates / 3 > 2 ** 32) return undefined;
   }
   if (meshes.length === 1) {
     const { positionsMm, indices } = meshes[0]!;
