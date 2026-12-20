@@ -1,6 +1,6 @@
 export * from "./types";
 export * from "./shape";
-export * from "./mesh";
+export { isMeshOnlyBody, mergeImportMeshes, singlePrismMesh } from "./mesh";
 export * from "./rule-point";
 export * from "./rules";
 export * from "./links";

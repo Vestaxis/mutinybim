@@ -358,6 +358,7 @@ END-ISO-10303-21;`);
       expect(named).toContain("IFCFORCEMEASURE(14500000.),#991");
       expect(named).toContain("IFCLENGTHMEASURE(0.08),#990");
       expect(schedule(named)).toMatchObject(expected);
+      expect(schedule(named.replace("IFCLENGTHMEASURE(0.08)", "0.08"))).toEqual([]);
       expect(schedule(named.replace("14500000.),#991", "14500000.),#990"))).toEqual([]);
       expect(schedule(named.replace("14500000.),#991", "14500000.),#999"))).toEqual([]);
       expect(schedule(text.replace("bridge.bearing_dof", "unused.dof"))).toEqual([]);

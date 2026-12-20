@@ -125,7 +125,7 @@ export function solidCylinder(geometry: ImportGeometry): { start: ImportPoint; e
     return { start, end, diameter: disk.radiusMm * 2 };
   }
   const prism = extrusions[0];
-  if (!prism?.circle || prism.outerBound || prism.holes?.length || prism.topCuts?.length || prism.base.length < 3) return null;
+  if (!prism?.circle || prism.outerBound || prism.holes?.length || prism.topCuts?.length || prism.footCuts?.length || prism.base.length < 3) return null;
   const sweep = straightSweep(geometry);
   if (sweep?.section.shape !== "round" || !Number.isFinite(sweep.section.diameter) || sweep.section.diameter <= 0) return null;
   const { start, end } = sweep;

@@ -1,4 +1,4 @@
-import { singlePrismMesh, type ImportProduct, isMeshOnlyBody, mergeImportMeshes, MESH_GEOMETRY, type ImportMesh } from "../src/import";
+import { solidCylinder, type ImportGeometry, singlePrismMesh, type ImportProduct, isMeshOnlyBody, mergeImportMeshes, MESH_GEOMETRY, type ImportMesh } from "../src/import";
 
 const triangle = { positionsMm: [0, 0, 0, 1, 0, 0, 0, 1, 0], indices: [0, 1, 2] };
 
@@ -63,4 +63,24 @@ it("only reconstructs a complete, planar, perpendicular prism from its own profi
     expect(read({}, extra)).toBeUndefined();
   }
   expect(isMeshOnlyBody({ geometry: { meshes: [triangle], sweptDisks: [{}], extrusions: [], unread: null } } as unknown as ImportProduct)).toBe(false);
+});
+
+it("rejects oversized coordinate and index allocations without iterating the claimed entries", () => {
+  for (const field of ["positionsMm", "indices"]) {
+    const oversized = { ...triangle, [field]: { length: 4294967295 } } as unknown as ImportMesh;
+    expect(mergeImportMeshes([triangle, oversized])).toBeUndefined();
+  }
+});
+
+it("cylinder takeoffs exclude mixed, curved, cut, hollow and collapsed supports", () => {
+  const centre = { x: 0, y: 0, z: 0 }, along = { ...centre, z: 3000 };
+  const base = [{ ...centre, x: 50 }, { ...centre, y: 50 }, { ...centre, x: -50 }, { ...centre, y: -50 }];
+  const prism = { base, circle: { centre, radius: 50 }, along };
+  const cylinder = (props: object) => solidCylinder({ bounds: null, unread: null, extrusions: [], ...props } as ImportGeometry);
+  expect(cylinder({ extrusions: [prism] })).toMatchObject({ diameter: 100 });
+  for (const cut of [{ holes: [base] }, { topCuts: [{}] }, { footCuts: [{}] }, { along: centre }, { circle: { centre, radius: 0 } }]) {
+    expect(cylinder({ extrusions: [{ ...prism, ...cut }] })).toBeNull();
+  }
+  expect(cylinder({ extrusions: [prism], meshes: [triangle] })).toBeNull();
+  expect(cylinder({ sweptDisks: [{ radiusMm: 50, pointsMm: [centre, along], arcs: [{}] }] })).toBeNull();
 });
