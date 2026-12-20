@@ -1,6 +1,6 @@
 import { triangulateProfileLoops, type ImportMesh, type ImportPoint } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
-import type { Frame } from "./frame";
+import { frameDeterminant, type Frame } from "./frame";
 
 /**
  * Exact triangle-mesh import for IFC 4 / IFC 4.3 tessellated and faceted BRep
@@ -12,7 +12,25 @@ import type { Frame } from "./frame";
  * parse & triangulate once in compact typed arrays, share index buffers, push only
  * 2 AABB corners to `outPoints`. Reuse never changes topology.
  */
-type CachedLocalMesh = Pick<ImportMesh, "indices" | "closed"> & { readonly positionsMm: Float64Array };
+interface CachedLocalMesh {
+  readonly positionsMm: Float64Array;
+  readonly indices: Uint32Array;
+  readonly closed?: boolean;
+  reflectedIndices?: Uint32Array;
+}
+
+/** Baking a reflection into the coordinates reverses every face. Cache the correction once per template. */
+function reflectedIndices(mesh: CachedLocalMesh): Uint32Array {
+  if (mesh.reflectedIndices) return mesh.reflectedIndices;
+  const indices = mesh.indices.slice();
+  for (let i = 0; i < indices.length; i += 3) {
+    const b = indices[i + 1]!;
+    indices[i + 1] = indices[i + 2]!;
+    indices[i + 2] = b;
+  }
+  mesh.reflectedIndices = indices;
+  return indices;
+}
 
 type Templates = Map<number, CachedLocalMesh | null>;
 const localMeshCache = new WeakMap<StepFile, { scale: number; templates: Templates }>();
@@ -125,7 +143,7 @@ function instantiateCachedMesh(
   outPoints.push({ x: wMinX, y: wMinY, z: wMinZ }, { x: wMaxX, y: wMaxY, z: wMaxZ });
   return {
     positionsMm: worldPos,
-    indices: cached.indices,
+    indices: frameDeterminant(frame) < 0 ? reflectedIndices(cached) : cached.indices,
     ...(cached.closed !== undefined ? { closed: cached.closed } : {}),
   };
 }
