@@ -35,6 +35,7 @@ import type { RunPoint, RunSize } from "../routing/types";
 import { serviceById } from "../services/registry";
 import { elementValues } from "../store";
 import type { BimElement, ElementId, ModelState, PartInstance, PartTypeElement, Vec2 } from "../types";
+import { UNIT_SCALE_FROM_MM } from "./mesh-coordinates";
 import { meshIdSample, type MeshExclusion, type MeshSceneFacts } from "./mesh-manifest";
 import type { ExportScope } from "./target-point";
 
@@ -1111,15 +1112,22 @@ function selectElementsForScope(model: ModelState, scope: ExportScope, warn: (ms
     .sort((a, b) => a.id.localeCompare(b.id));
 }
 
+interface SceneOptions extends ExportMeshOptions {
+  readonly separatePartMaterials?: boolean;
+  readonly doublePrecision?: boolean;
+  /** Unit of the serialized positions when the writer performs a second float32 conversion. */
+  readonly float32Unit?: ExportUnit;
+}
+
 /**
  * Extract a deterministic, high-detail 3D mesh scene for `scope` in `model`.
  * Every position is in millimetres (right-handed Z-up) with outward normals.
  */
-export function extractExportScene(model: ModelState, scope: ExportScope, options: ExportMeshOptions & { readonly separatePartMaterials?: boolean; readonly doublePrecision?: boolean } = {}): CollectedExportMeshScene {
+export function extractExportScene(model: ModelState, scope: ExportScope, options: SceneOptions = {}): CollectedExportMeshScene {
   return withModelPacks(model.modelId, () => extractExportSceneInScope(model, scope, options));
 }
 
-function extractExportSceneInScope(model: ModelState, scope: ExportScope, options: ExportMeshOptions & { readonly separatePartMaterials?: boolean; readonly doublePrecision?: boolean } = {}): CollectedExportMeshScene {
+function extractExportSceneInScope(model: ModelState, scope: ExportScope, options: SceneOptions = {}): CollectedExportMeshScene {
   const detail: ExportDetail = options.detail === "coarse" || options.detail === "medium" ? options.detail : "fine";
   const radialSegments = radialSegmentsFor(detail);
   const creaseAngleDeg = typeof options.creaseAngleDeg === "number" && Number.isFinite(options.creaseAngleDeg) ? options.creaseAngleDeg : 38;
@@ -1281,8 +1289,11 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
     }
   }
   const [ox, oy, oz] = originMm ?? [0, 0, 0];
-  // At 2^24 mm, adjacent single-precision positions can be 2 mm apart.
-  if (!options.doublePrecision && boundsMm && [...boundsMm.min, ...boundsMm.max].some(n => Math.abs(n) >= 2 ** 24)) {
+  // Float32 has 23 fraction bits. The first spacing greater than a millimetre
+  // occurs at 2^24 mm in the scene, but already at 2^14 m in a GLB.
+  const scale = UNIT_SCALE_FROM_MM[options.float32Unit ?? "mm"];
+  const limitMm = Math.min(2 ** 24, 2 ** (24 + Math.floor(Math.log2(scale))) / scale);
+  if (!options.doublePrecision && boundsMm && [...boundsMm.min, ...boundsMm.max].some(n => Math.abs(n) >= limitMm)) {
     warn("Large coordinates can lose millimetre detail in single-precision geometry. Set originShiftMm or centerAtOrigin and retain the mesh origin for placement.");
   }
   // Keep georeferenced coordinates in doubles for writers that can encode them (OBJ, CAD).

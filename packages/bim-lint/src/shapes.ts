@@ -8,8 +8,10 @@ import {
   wallBaseAtMm,
   flexPoints,
   flexRings,
+  hostVoidsOf,
   ringPoint,
   runOuterSize,
+  tradeSizeEnvelope,
   mountedGeometry,
   mountedPositions,
   mountPoint,
@@ -287,6 +289,8 @@ function diskPieces(paths: readonly SweptDiskPath[], out: Convex[], wall?: WallB
   for (const [index, path] of paths.entries()) {
     const pts = samples[index]!;
     const size: RunSize = { shape: "round", diameter: path.radiusMm * 2 };
+    // Test the full section of each track independently, as for a straight run.
+    if (wall && pts.every((p, i) => i === 0 || runWithinWall(pts[i - 1]!, p, size, wall))) continue;
     for (let i = 1; i < pts.length; i++) {
       const a = pts[i - 1]!, b = pts[i]!;
       const along = sub3(b, a);
@@ -371,19 +375,18 @@ function pointWithinWall(x: number, y: number, z: number, w: WallBody): boolean 
   return along >= -t && along <= w.length + t && Math.abs(across) <= w.half + t && z >= w.baseZ - t && z <= w.topZ + t;
 }
 
+function runWithinWall(a: RunPoint, b: RunPoint, size: RunSize, w: WallBody): boolean {
+  const along = sub3(b, a);
+  if (len3(along) < 1e-6) return true;
+  return [a, b].every(p => ring(p, along, size).every(q => pointWithinWall(q.x, q.y, q.z, w)));
+}
+
 /** True when a class body part stays in the wall: every corner of its outline, at its bottom and its top, or of a run's section at both its ends. Other forms are kept. */
 function partWithinWall(part: ClassSolidPart, w: WallBody): boolean {
   const s = part.shape;
   if (s.form === "prism") return s.outline.every((q) => pointWithinWall(q.x, q.y, s.z0, w) && pointWithinWall(q.x, q.y, s.z1, w));
   if (s.form === "prisms") return s.blocks.every((b) => b.outline.every((q) => pointWithinWall(q.x, q.y, tiltedZAt(b.z0, b.tilt0, q), w) && pointWithinWall(q.x, q.y, tiltedZAt(b.z1, b.tilt1, q), w)));
-  if (s.form === "run") {
-    const along = sub3(s.b, s.a);
-    if (len3(along) < 1e-6) return true;
-    return [...ring(s.a, along, s.size), ...ring(s.b, along, s.size)].every((q) => pointWithinWall(q.x, q.y, q.z, w));
-  }
-  if (s.form === "swept_disk") {
-    return s.paths.every((path) => sampleSweptDiskCenterline(path, 2).every((q) => pointWithinWall(q.x, q.y, q.z, w)));
-  }
+  if (s.form === "run") return runWithinWall(s.a, s.b, s.size, w);
   return false;
 }
 
@@ -543,12 +546,51 @@ function classSolidConvexesOutsideWall(parts: readonly ClassSolidPart[], w: Wall
   return out;
 }
 
+/** Use the active pack's standard OD for a physical contact check. Neither
+ * a nominal trade width nor an upper bound establishes a bearing surface. */
+export function clashSize(size: RunSize, insulation: Parameters<typeof runOuterSize>[1]): RunSize {
+  const envelope = tradeSizeEnvelope(size);
+  if (envelope?.basis === "standard") return { shape: "round", diameter: envelope.diameterMm };
+  return runOuterSize(size, insulation);
+}
+
+/**
+ * The box an opening's void cuts through its host wall: the wall's thickness
+ * over the opening's extent along it, from its sill to its head. A plain
+ * opening (a sleeve, a beam pocket) has no solid of its own, yet cutting,
+ * moving or filling it changes what passes the wall there, so an edit to it
+ * must recheck what stands in this box. Null for a hosted void in no wall.
+ */
+export function openingVoidBox(elements: Elements, el: BimElement, levelElevationByName: (name: string) => number | null): Aabb | null {
+  if (el.kind !== "opening") return null;
+  const host = elements[el.hostId];
+  if (!host || host.kind !== "wall") return null;
+  const w = wallBody(elements, host, levelElevationByName);
+  const v = w && hostVoidsOf(elements, host.id).find((h) => h.elementId === el.id);
+  if (!w || !v || v.profile.length < 3) return null;
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const p of v.profile) {
+    x0 = Math.min(x0, p.x);
+    x1 = Math.max(x1, p.x);
+    y0 = Math.min(y0, p.y);
+    y1 = Math.max(y1, p.y);
+  }
+  const n = { x: -w.u.y * w.half, y: w.u.x * w.half };
+  const points: P3[] = [];
+  for (const x of [x0, x1]) {
+    const base = w.floor + wallBaseAtMm(host, x);
+    const at = { x: w.start.x + w.u.x * x, y: w.start.y + w.u.y * x };
+    for (const side of [-1, 1]) for (const z of [base + y0, base + y1]) points.push(p3(at.x + side * n.x, at.y + side * n.y, z));
+  }
+  return aabbOfPoints(points);
+}
+
 /** The element as a body, or null when it has no body the lint tests (annotations, documents, systems). */
 export function elementShape(elements: Elements, el: BimElement, levelElevationByName: (name: string) => number | null): ElementShape | null {
   switch (el.kind) {
     case "run_segment": {
       const z = levelElevation(elements, el.levelId);
-      const outer = runOuterSize(el.size, el.insulation);
+      const outer = clashSize(el.size, el.insulation);
       if (el.flex) {
         // The bend may leave the end-to-end box. Only sample the swept faces
         // once the broad phase finds a candidate, using the same frames as 3D.
@@ -584,7 +626,7 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
     case "run_fitting": {
       const z = levelElevation(elements, el.levelId);
       const center = { x: el.position.x, y: el.position.y, z: el.position.z + z };
-      const ports = el.ports.map((port) => ({ at: { x: port.position.x, y: port.position.y, z: port.position.z + z }, size: runOuterSize(port.size, el.insulation) }));
+      const ports = el.ports.map((port) => ({ at: { x: port.position.x, y: port.position.y, z: port.position.z + z }, size: clashSize(port.size, el.insulation) }));
       if (ports.length === 0) return null;
       let box: Aabb | null = null;
       for (const port of ports) {
