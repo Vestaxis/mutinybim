@@ -1,5 +1,5 @@
 import type { ExportMaterialGroup, ExportMeshNode, ExportMeshScene, ExportUnit } from "./mesh-scene";
-import { GLB_COORDINATES, OBJ_COORDINATES, STL_COORDINATES } from "./mesh-coordinates";
+import { GLB_COORDINATES, OBJ_COORDINATES, STL_COORDINATES, UNIT_SCALE_FROM_MM } from "./mesh-coordinates";
 
 /**
  * Pure, zero-dependency, deterministic 3D mesh writers:
@@ -8,13 +8,6 @@ import { GLB_COORDINATES, OBJ_COORDINATES, STL_COORDINATES } from "./mesh-coordi
  * - Wavefront OBJ (`.obj`): named object groups (`o`), vertex normals (`vn`), configurable unit & up-axis.
  * - Binary STL (`.stl`): outward unit facet normals, configurable unit (default millimetres, Z-up).
  */
-
-const UNIT_SCALE_FROM_MM: Readonly<Record<ExportUnit, number>> = {
-  mm: 1,
-  m: 0.001,
-  in: 1 / 25.4,
-  ft: 1 / 304.8,
-};
 
 const UNIT_LABEL: Readonly<Record<ExportUnit, string>> = {
   mm: "millimeters",

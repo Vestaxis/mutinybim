@@ -1608,16 +1608,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
         shape.unread = null;
       }
     }
-    if (!unresolved && shape.extrusions.length === 0 && shape.sweptDisks.length === 0 && shape.meshes.length === 0 && shape.points.length === 0 && type) {
-      // No shape of its own: its type's representation maps, placed at the product.
-      const maps = refs(type.args[6]);
-      // A broken auxiliary reference is not part of the type's Body. Keep
-      // refusals for incomplete occurrence bodies and between mapped items.
-      if (shape.incompleteDisks && !geo.hasBody(e.args[6]) && maps.some(m => geo.isBody(file.entities.get(m)?.args[1]))) {
-        delete shape.incompleteDisks;
-        shape.unread = null;
-      }
-      for (const m of maps) geo.readTypeMap(file.entities.get(m), frame, shape, readOpts);
+    // A type can supply a missing body, but cannot recover a failed occurrence transform.
+    if (!unresolved && shape.unread === null && shape.extrusions.length === 0 && shape.sweptDisks.length === 0 && shape.meshes.length === 0 && shape.points.length === 0 && type) {
+      for (const m of refs(type.args[6])) geo.readTypeMap(file.entities.get(m), frame, shape, readOpts);
     }
     // Keep the indexed mesh for the link, but report why it could not define a room.
     if (shape.unread === MESH_GEOMETRY && shape.facesWhy) shape.unread = shape.facesWhy;
@@ -1647,7 +1640,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const openingType = filling != null && !ambiguousOpenings?.has(filling) ? file.entities.get(filling)?.type : undefined;
     const verifiedOpeningHostId = (openingType === "IFCOPENINGELEMENT" || openingType === "IFCOPENINGSTANDARDCASE") && isIfcGuid(hostId) ? hostId : undefined;
     const measuredOpeningPlacement = measuresOpeningPositions && (entity === "IfcDoor" || entity === "IfcWindow" || general.includes("IfcDoor") || general.includes("IfcWindow"))
-      && geo.readsLocalPlacement(placementRef);
+      && !unresolved && geo.readsLocalPlacement(placementRef);
     const measuredOpeningBody = measuredOpeningPlacement && geo.readsRectangularBody(e.args[6]);
     const openings = openingsIn.get(e.id) ?? 0;
     const typeSets = type ? typeValues(type) : null;
@@ -1738,10 +1731,10 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const physical = isPhysicalEntity(entity) && !wholes.has(e.id);
     if (physical && parent.has(e.id)) layers.set(products.length, e.id);
     // A separate IfcRelVoidsElement removes material even when the body alone is rectangular.
-    const evidence = physical && !openings && geo.readsLocalPlacement(placementRef)
+    const evidence = physical && !openings && !unresolved && geo.readsLocalPlacement(placementRef)
       ? boxEvidence(geo, frame, scale, e.args[6], type?.args[6]) : undefined;
     // A body of several separate solids, each traced on its own, for the classes that come in as their pieces.
-    const pieces = !evidence && physical && !openings && PIECED_ENTITIES.has(entity) && geo.readsLocalPlacement(placementRef)
+    const pieces = !evidence && physical && !openings && PIECED_ENTITIES.has(entity) && !unresolved && geo.readsLocalPlacement(placementRef)
       ? pieceEvidence(geo, frame, scale, e.args[6]) : undefined;
     const partExportClass = (evidence || pieces) && boxSchema && !uncertainType.has(e.id) ? partClassOf(e, entity, type, boxSchema) : undefined;
     const typeFamily = type?.type.endsWith("TYPE") ? str(type.args[TYPE_OWN_START - 1])?.trim() : null;
