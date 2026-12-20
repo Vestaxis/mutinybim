@@ -1,4 +1,4 @@
-import { isMeshOnlyBody, mergeImportMeshes, MESH_GEOMETRY, type ImportMesh } from "../src/import";
+import { singlePrismMesh, type ImportProduct, isMeshOnlyBody, mergeImportMeshes, MESH_GEOMETRY, type ImportMesh } from "../src/import";
 
 const triangle = { positionsMm: [0, 0, 0, 1, 0, 0, 0, 1, 0], indices: [0, 1, 2] };
 
@@ -43,4 +43,24 @@ it("keeps coordinates and rebased indices through JSON snapshots of single and c
       indices: Array.from({ length: 3 * count }, (_, i) => i),
     });
   }
+});
+
+it("only reconstructs a complete, planar, perpendicular prism from its own profile", () => {
+  const a = { x: 700000000, y: -4300000000, z: 1800 };
+  const b = { ...a, x: a.x + 200 };
+  const c = { ...a, y: a.y + 250 };
+  const along = { x: 0, y: 0, z: 300 };
+  const read = (section: object, extra: object = {}) => singlePrismMesh({
+    geometry: { extrusions: [{ base: [a, b, c], along, ...section }], unread: null, ...extra },
+  } as unknown as ImportProduct);
+  expect(read({})?.indices).toHaveLength(24);
+  for (const section of [
+    { base: [a, a, b] }, { along: { ...along, z: 0 } }, { along: { x: 1, y: 0, z: 0 } },
+    { base: [a, b, { ...c, z: c.z + 1 }] }, { base: [a, b, { ...b, x: b.x + 50 }] },
+    { holes: [[a, b, c]] }, { topCuts: [{}] }, { footCuts: [{}] }, { outerBound: true }, { circle: {} },
+  ]) expect(read(section)).toBeUndefined();
+  for (const extra of [{ meshes: [triangle] }, { sweptDisks: [{}] }, { unread: "partial" }, { extrusions: [] }]) {
+    expect(read({}, extra)).toBeUndefined();
+  }
+  expect(isMeshOnlyBody({ geometry: { meshes: [triangle], sweptDisks: [{}], extrusions: [], unread: null } } as unknown as ImportProduct)).toBe(false);
 });
