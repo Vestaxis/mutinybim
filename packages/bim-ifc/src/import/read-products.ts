@@ -1712,6 +1712,12 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const materialId = sets[UNMAPPED_PARAMETER_SET]?.[MATERIAL_ID_KEY] ?? sets.MutinyBIM_Type?.[MATERIAL_ID_KEY];
     const lengths = readLengths([...(type ? refs(type.args[5]) : []), ...(psetsOf.get(e.id) ?? [])]);
     const statedClassId = statedClassOf(sets[ELEMENT_SET]);
+    const axisOnly = entity === "IfcBeam" && sets[PLACEMENT_SET]?.SectionSource === "AxisOnly";
+    const axisWidth = lengths?.[PLACEMENT_SET]?.SectionWidth;
+    const axisDepth = lengths?.[PLACEMENT_SET]?.SectionDepth;
+    const axis = axisOnly && !hasShape && !shape.unread && local && geo.readsLocalPlacement(placementRef) && !refs(type?.args[6]).length &&
+      (sets[PLACEMENT_SET]?.SectionWidth === undefined || axisWidth !== undefined) &&
+      (sets[PLACEMENT_SET]?.SectionDepth === undefined || axisDepth !== undefined) ? geo.singleAxis(e.args[6], frame) : null;
     // A circular envelope on its own is insufficient. Use the declared trade size in the file's length unit.
     const diameter = entity === "IfcCableCarrierSegment" ? lengths?.MutinyBIM_Run?.diameter : undefined;
     const trade = diameter === undefined ? undefined : runSizeSchema.safeParse({
@@ -1781,6 +1787,12 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(positioning.get(e.id) ? { positioningAlignmentId: positioning.get(e.id)! } : {}),
       placement: !unresolved ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points, shape.sweptDisks, shape.meshes) } : null,
       ...(lineFace ? { lineFace } : {}),
+      ...(axisOnly ? { memberAxis: axis ? {
+        ends: axis,
+        ...(axisWidth !== undefined ? { widthMm: fromSI(axisWidth, "mm") } : {}),
+        ...(axisDepth !== undefined ? { depthMm: fromSI(axisDepth, "mm") } : {}),
+      } : null } : {}),
+      ...(sets[PLACEMENT_SET]?.SectionSource === "Catalogue" ? { catalogueProfile: true } : {}),
       ...(entity === "IfcColumn" && typeof topStorey === "string" && topStorey ? { topStoreyId: topStorey } : {}),
       ...(statedClassId ? { statedClassId } : {}),
       properties: sets,
