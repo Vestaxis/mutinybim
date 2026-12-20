@@ -36,6 +36,30 @@ END-ISO-10303-21;`);
     expect(shape.unread).toMatch(/incomplete/i);
   });
 
+  it("keeps mirrored shells outward and shares indices only within each handedness", () => {
+    const file = readStep(`${HEADER}
+#10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1.,0.,0.),(0.,2.,0.),(0.,0.,3.)),$);
+#11=IFCTRIANGULATEDFACESET(#10,$,.T.,((1,3,2),(1,2,4),(1,4,3),(2,3,4)),$);
+#12=IFCSHAPEREPRESENTATION(#2,'Body','Tessellation',(#11));
+#13=IFCREPRESENTATIONMAP(#4,#12);
+#14=IFCDIRECTION((0.,-1.,0.));
+#15=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,#14,#6,1.,$);
+#16=IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#6,1.,$);
+#17=IFCMAPPEDITEM(#13,#15);
+#18=IFCMAPPEDITEM(#13,#16);
+#19=IFCMAPPEDITEM(#13,#15);
+#20=IFCSHAPEREPRESENTATION(#2,'Body','MappedRepresentation',(#17,#18,#19));
+#21=IFCPRODUCTDEFINITIONSHAPE($,$,(#20));
+ENDSEC;
+END-ISO-10303-21;`);
+    const { meshes } = new GeometryReader(file, 1).readShape({ kind: "ref", id: 21 }, IDENTITY);
+    const [mirror, plain, repeated] = meshes;
+    expect(Array.from(mirror!.positionsMm)).toEqual([0, 0, 0, 1, 0, 0, 0, -2, 0, 0, 0, 3]);
+    expect(Array.from(mirror!.indices)).toEqual([0, 1, 2, 0, 3, 1, 0, 2, 3, 1, 3, 2]);
+    expect(Array.from(plain!.indices)).toEqual([0, 2, 1, 0, 1, 3, 0, 3, 2, 1, 2, 3]);
+    expect(repeated!.indices).toBe(mirror!.indices);
+  });
+
   it("scales mapped mesh axes independently without changing the shared template", () => {
     const step = `${HEADER}
 #10=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(2.,0.,0.),(0.,3.,1.)),$);
