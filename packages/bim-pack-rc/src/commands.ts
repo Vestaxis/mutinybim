@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { fineLengthText, unitSystemOf, type UnitSystem, asElementId, canonicalJson, draftElements, finish, guard, refuse, TrackedReader, type BimElement, type ExecuteResult, type ModelState, type PackCommand } from "@permitzip/bim-kernel";
-import { sweptDiskBends, type PackCommandDef } from "@permitzip/bim-pack/runtime";
+import { sweptDiskArcs, sweptDiskBends, sweptDiskPathLengthMm, type SweptDiskPath, type PackCommandDef } from "@permitzip/bim-pack/runtime";
 import { buildConcreteStructureMesh, regionTopZAt, CONCRETE_REGION_ROLES, PENETRATION_SHAPES, type ConcreteStructureSpec, type RcConstructionJointSpec, type RcPenetrationSpec } from "./concrete";
 import {
   concreteStructureRecord,
@@ -18,15 +18,14 @@ import {
   type RebarSetRecord,
 } from "./elements";
 import { RC_COMMAND, RC_PARAM } from "./ids";
-import { expandRebarSetBars, REBAR_LAYERS, REBAR_SHAPE_CODES, REBAR_SURFACES, type RebarSetSpec } from "./shapes";
+import { vec3Schema, rebarDimsSchema, rebarFrameSchema, rebarBarOverrideSchema, extraRebarBarSchema, validateBars } from "./rebar-layout";
+import { REBAR_LAYERS, REBAR_SHAPE_CODES, REBAR_SURFACES, type RebarSetSpec } from "./shapes";
 
 /**
  * MutinyBIM pack commands (`COMMAND_POINT`) for authoring and editing cast-in-place
  * reinforced concrete structures, construction joints (kickers), penetrations (spigots),
  * and 3D reinforcement bar sets (including greenline/redline structural edits).
  */
-
-const vec3Schema = z.object({ x: z.number().finite(), y: z.number().finite(), z: z.number().finite() }).strict();
 
 const concreteRegionSchema = z
   .object({
@@ -47,48 +46,6 @@ const concreteRegionSchema = z
       })
       .strict()
       .optional(),
-  })
-  .strict();
-
-const rebarDimsSchema = z
-  .object({
-    A: z.number().finite().min(0).max(50_000).optional(),
-    B: z.number().finite().min(0).max(50_000).optional(),
-    C: z.number().finite().min(0).max(50_000).optional(),
-    D: z.number().finite().min(0).max(50_000).optional(),
-    E: z.number().finite().min(0).max(50_000).optional(),
-    angleDeg: z.number().finite().min(1).max(179).optional(),
-    pointsMm: z.array(vec3Schema).min(2).max(200).optional(),
-    closed: z.boolean().optional(),
-  })
-  .strict();
-
-const rebarFrameSchema = z
-  .object({
-    originMm: vec3Schema,
-    uAxis: vec3Schema,
-    vAxis: vec3Schema,
-    distributionAxis: vec3Schema.optional(),
-  })
-  .strict();
-
-const rebarBarOverrideSchema = z
-  .object({
-    index: z.number().int().min(0).max(5000),
-    deltaMm: vec3Schema.optional(),
-    layer: z.enum(REBAR_LAYERS).optional(),
-    dimsOverride: rebarDimsSchema.optional(),
-    omitted: z.boolean().optional(),
-  })
-  .strict();
-
-const extraRebarBarSchema = z
-  .object({
-    id: z.string().trim().min(1).max(80),
-    offsetMm: vec3Schema.optional(),
-    absoluteOriginMm: vec3Schema.optional(),
-    layer: z.enum(REBAR_LAYERS).optional(),
-    dimsOverride: rebarDimsSchema.optional(),
   })
   .strict();
 
@@ -211,9 +168,20 @@ export const placeRebarSetSchema = z
   })
   .strict();
 
+const pathEditSchema = z.object({
+  index: z.number().int().nonnegative(),
+  pointsMm: z.array(vec3Schema).min(2).max(2048),
+  closed: z.boolean().optional(),
+  filletRadiusMm: z.number().finite().positive().max(2000).optional(),
+  arcs: z.array(z.object({
+    start: z.number().int(), end: z.number().int(), sweepRad: z.number().finite(),
+  }).strict()).min(1).max(682).optional(),
+}).strict();
+
 export const updateRebarSetSchema = z
   .object({
     type: z.literal(RC_COMMAND.updateRebarSet),
+    pathEdits: z.array(pathEditSchema).min(1).max(500).optional(),
     id: z.string().trim().min(1).max(120),
     barMark: z.string().trim().min(1).max(40).optional(),
     markRange: z.string().trim().min(1).max(20).optional(),
@@ -615,40 +583,6 @@ function execUpdatePenetration(model: ModelState, command: PackCommand): Execute
   return finish(reader, working, [id], changedFields(existing, "rcPenetration", next), () => [], { summary: [`Updated penetration ${next.name}.`] });
 }
 
-function validateBars(spec: RebarSetSpec): void {
-  const { uAxis: u, vAxis: v, distributionAxis: dist } = spec.frame;
-  const length = (p: typeof u) => Math.hypot(p.x, p.y, p.z);
-  const uLength = length(u);
-  const normal = Math.hypot(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x);
-  if (!(uLength > 1e-6 && Number.isFinite(normal) && normal / uLength > 1e-6) ||
-      (dist && !(length(dist) > 1e-6 && Number.isFinite(length(dist))))) {
-    refuse("invalid_value", "Bar placement requires two independent frame axes and a usable distribution direction.", [asElementId(spec.id)]);
-  }
-  const slots = new Set<number>();
-  let omitted = 0;
-  for (const override of spec.barOverrides ?? []) {
-    if (override.index >= spec.count || slots.has(override.index)) {
-      refuse("invalid_value", "Each override must name a different bar index within the set.", [asElementId(spec.id)]);
-    }
-    slots.add(override.index);
-    if (override.omitted) omitted++;
-  }
-  const extraIds = new Set(spec.extraBars?.map((bar) => bar.id));
-  if (extraIds.size !== (spec.extraBars?.length ?? 0)) {
-    refuse("invalid_value", "Each extra bar must have a unique ID within the set.", [asElementId(spec.id)]);
-  }
-  if (spec.lapExtraIds?.some((id) => !extraIds.has(id))) {
-    refuse("invalid_value", "An explicit lap refers to a missing extra bar.", [asElementId(spec.id)]);
-  }
-  const bars = expandRebarSetBars(spec);
-  const expected = spec.count - omitted + extraIds.size;
-  if (!bars.length || bars.length !== expected || bars.some(({ cutLengthMm, path }) =>
-    !Number.isFinite(cutLengthMm) || cutLengthMm <= 0 ||
-    (path.closed && sweptDiskBends(path).verts.length < 3) ||
-    path.pointsMm.some((p, i, points) => i > 0 && Math.hypot(p.x - points[i-1]!.x, p.y - points[i-1]!.y, p.z - points[i-1]!.z) < 1e-6)
-  )) refuse("invalid_value", "Each bar needs a usable path with positive leg lengths.", [asElementId(spec.id)]);
-}
-
 function execPlaceRebarSet(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = placeRebarSetSchema.safeParse(command);
   if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.placeRebarSet}: ${parsed.error.issues[0]!.message}`);
@@ -697,20 +631,69 @@ function execPlaceRebarSet(model: ModelState, command: PackCommand): ExecuteResu
 
 // Imported disks are independent paths. The fallback spec describes the first
 // one only, so regenerating an array from it would lose the other bars.
-const REBAR_METADATA_KEYS = new Set(["type", "id", "barMark", "markRange", "steelGrade", "barSurface", "layer", "coverMm", "lapWithMark", "note"]);
+const PATH_EDIT_KEYS = new Set(["pathEdits", "diameterMm", "type", "id", "barMark", "markRange", "steelGrade", "barSurface", "layer", "coverMm", "lapWithMark", "note"]);
 
-function editedRebarSet(existing: BimElement, next: RebarSetSpec, metadataOnly = false): BimElement {
-  const prev = existing as unknown as RebarSetRecord;
-  if (prev.importedPaths?.length && !metadataOnly) {
-    refuse("invalid_value", "Imported bar paths cannot be reshaped as a parametric set. Edit the source geometry or place a new set.", [existing.id]);
+function checkPath(path: SweptDiskPath, id: BimElement["id"]) {
+  const { verts, closed } = sweptDiskBends(path);
+  const length = sweptDiskPathLengthMm(path);
+  if (!Number.isFinite(length) || length <= 0 || verts.length !== path.pointsMm.length ||
+      (closed && verts.length < 3) || (path.arcs && sweptDiskArcs(path).length !== path.arcs.length)) {
+    refuse("invalid_value", "Each imported path needs distinct finite stations and valid circular spans.", [id]);
   }
-  if (!prev.importedPaths?.length) validateBars(next);
-  const rebuilt = rebarSetRecord(next, prev.partition?.level, existing.version + 1, prev.importedPaths) as unknown as RebarSetRecord;
+  return length;
+}
+
+function editPaths(
+  existing: BimElement, spec: RebarSetSpec, original: readonly SweptDiskPath[],
+  edits: readonly z.infer<typeof pathEditSchema>[], moves: z.infer<typeof moveRebarBarsSchema>["moves"],
+) {
+  const paths = original.map(path => ({ ...path, radiusMm: spec.diameterMm / 2 }));
+  const replaced = new Set<number>();
+  for (const { index, ...curve } of edits) {
+    if (!paths[index] || replaced.has(index)) refuse("invalid_value", "Each path edit needs a unique index within the imported set.", [existing.id]);
+    paths[index] = { ...curve, radiusMm: spec.diameterMm / 2 };
+    replaced.add(index);
+  }
+  const layers = new Map<number, RebarSetSpec["layer"]>();
+  for (const move of moves) {
+    const path = paths[move.index]!;
+    const d = move.deltaMm;
+    paths[move.index] = { ...path, pointsMm: path.pointsMm.map(p => ({ x: p.x + d.x, y: p.y + d.y, z: p.z + d.z })) };
+    if (move.layer) layers.set(move.index, move.layer);
+  }
+  const importedCuts = paths.map((path, i) => {
+    const cut = spec.importedCuts?.[i];
+    return [cut?.[0] ?? "", layers.get(i) ?? cut?.[1] ?? null, checkPath(path, existing.id)] as const;
+  });
+  const first = paths[0]!;
+  const next: RebarSetSpec = {
+    ...spec, importedCuts,
+    ...(edits.length ? { shapeCode: "99" } : {}),
+    dims: { pointsMm: first.pointsMm, ...(first.closed ? { closed: true } : {}) },
+  };
+  return { next, paths };
+}
+
+function editedRebarSet(existing: BimElement, next: RebarSetSpec, paths?: readonly SweptDiskPath[]): BimElement {
+  const prev = existing as unknown as RebarSetRecord;
+  if (prev.importedPaths?.length && !paths) {
+    refuse("invalid_value", "Imported paths have no verified distribution. Move bars, change diameter or supply pathEdits.", [existing.id]);
+  }
+  if (!paths) validateBars(next);
+  const rebuilt = rebarSetRecord(next, prev.partition?.level, existing.version + 1, paths) as unknown as RebarSetRecord;
   // Keep the original partition, provenance, authored revisions and custom values.
   const values = { ...prev.values };
   // A uniform set can become stepped. Its old common length no longer applies.
   delete values[RC_PARAM.cutLengthMm];
-  return { ...prev, version: rebuilt.version, rcRebar: next, values: { ...values, ...rebuilt.values } } as unknown as BimElement;
+  delete values["rc.cut_layout_v1"];
+  delete values["rc.layout_v1"];
+  return { ...prev, version: rebuilt.version, rcRebar: next, ...(paths ? { importedPaths: paths } : {}), values: { ...values, ...rebuilt.values } } as unknown as BimElement;
+}
+
+function pathWrites(existing: BimElement, next: RebarSetSpec, paths?: readonly SweptDiskPath[]) {
+  const writes = changedFields(existing, "rcRebar", next);
+  if (paths) writes.push(...changedFields(existing, "importedPaths", paths));
+  return writes;
 }
 
 function execUpdateRebarSet(model: ModelState, command: PackCommand): ExecuteResult {
@@ -746,8 +729,17 @@ function execUpdateRebarSet(model: ModelState, command: PackCommand): ExecuteRes
     ...(d.lapWithMark !== undefined ? { lapWithMark: d.lapWithMark, lapExtraIds: [] } : {}),
     ...(d.note !== undefined ? { note: d.note } : {}),
   };
-  working[id] = editedRebarSet(existing, next, Object.keys(d).every((key) => REBAR_METADATA_KEYS.has(key)));
-  return finish(reader, working, [id], changedFields(existing, "rcRebar", next), () => [], { summary: [`Updated rebar set ${next.barMark}.`] });
+  if (d.pathEdits && !dec.importedPaths) refuse("invalid_value", "Edit a native set using dimensions or per-bar overrides.", [id]);
+  let paths: readonly SweptDiskPath[] | undefined;
+  let updated = next;
+  if (dec.importedPaths && Object.keys(d).every((key) => PATH_EDIT_KEYS.has(key))) {
+    paths = dec.importedPaths;
+    if (d.pathEdits || d.diameterMm !== undefined) {
+      ({ next: updated, paths } = editPaths(existing, next, paths, d.pathEdits ?? [], []));
+    }
+  }
+  working[id] = editedRebarSet(existing, updated, paths);
+  return finish(reader, working, [id], pathWrites(existing, updated, paths), () => [], { summary: [`Updated rebar set ${next.barMark}.`] });
 }
 
 function execExtendRebarSet(model: ModelState, command: PackCommand): ExecuteResult {
@@ -785,11 +777,20 @@ function execMoveRebarBars(model: ModelState, command: PackCommand): ExecuteResu
   const existing = working[id];
   const dec = decodeRebarSet(existing);
   if (!existing || !dec) refuse("invalid_value", `Rebar set "${d.id}" was not found.`, [id]);
-  const byIdx = new Map((dec.spec.barOverrides ?? []).map((ov) => [ov.index, ov]));
   for (const mv of d.moves) {
     if (mv.index < 0 || mv.index >= dec.spec.count) {
       refuse("invalid_value", `Bar index ${mv.index} is out of range for rebar set "${d.id}" (count = ${dec.spec.count}).`, [id]);
     }
+  }
+  const spec = { ...dec.spec, ...(d.note !== undefined ? { note: d.note } : {}) };
+  const summary = [`Moved ${d.moves.length} bar(s) in rebar set ${spec.barMark}.`];
+  if (dec.importedPaths) {
+    const { next, paths } = editPaths(existing, spec, dec.importedPaths, [], d.moves);
+    working[id] = editedRebarSet(existing, next, paths);
+    return finish(reader, working, [id], pathWrites(existing, next, paths), () => [], { summary });
+  }
+  const byIdx = new Map((spec.barOverrides ?? []).map((ov) => [ov.index, ov]));
+  for (const mv of d.moves) {
     const prevOv = byIdx.get(mv.index);
     const prevDelta = prevOv?.deltaMm ?? { x: 0, y: 0, z: 0 };
     byIdx.set(mv.index, {
@@ -803,15 +804,9 @@ function execMoveRebarBars(model: ModelState, command: PackCommand): ExecuteResu
       ...(mv.layer !== undefined ? { layer: mv.layer } : {}),
     });
   }
-  const next: RebarSetSpec = {
-    ...dec.spec,
-    barOverrides: [...byIdx.values()].sort((a, b) => a.index - b.index),
-    ...(d.note !== undefined ? { note: d.note } : {}),
-  };
+  const next = { ...spec, barOverrides: [...byIdx.values()].sort((a, b) => a.index - b.index) };
   working[id] = editedRebarSet(existing, next);
-  return finish(reader, working, [id], changedFields(existing, "rcRebar", next), () => [], {
-    summary: [`Moved ${d.moves.length} bar(s) in rebar set ${next.barMark}.`],
-  });
+  return finish(reader, working, [id], changedFields(existing, "rcRebar", next), () => [], { summary });
 }
 
 function execAddRebarBars(model: ModelState, command: PackCommand): ExecuteResult {

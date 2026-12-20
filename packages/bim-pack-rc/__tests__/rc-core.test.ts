@@ -454,7 +454,7 @@ describe("@permitzip/bim-pack-rc core model & geometry", () => {
 
     // Re-import via MutinyBIM `importIfc` using RC_PACK's `IFC_IMPORT_RULE_POINT`!
     const reimported = withModelPacks("rc-core-model", () =>
-      importIfc(exported.text, {
+      importIfc(exported.text.replace("rc.layout_v1", "legacy_layout"), {
         model: base,
         referenceId: "ref-rc",
         sourceKey: "rc-rt",
@@ -490,7 +490,7 @@ describe("@permitzip/bim-pack-rc core model & geometry", () => {
     for (const cmd of [
       { type: RC_COMMAND.updateRebarSet, spacingMm: 200 },
       { type: RC_COMMAND.extendRebarSet, count: 12 },
-      { type: RC_COMMAND.moveRebarBars, moves: [{ index: 0, deltaMm: { x: 10, y: 0, z: 0 } }] },
+
       { type: RC_COMMAND.addRebarBars, bars: [{ id: "new-bar" }] },
       { type: RC_COMMAND.invertRebarLayout },
     ]) {

@@ -3,7 +3,7 @@ import { defineCalc, type PackReadDef } from "@permitzip/bim-pack/runtime";
 import { unitSystemOf, type BimElement } from "@permitzip/bim-kernel";
 import type { Citation } from "@permitzip/bim-calc";
 import { computeConcreteVolumeSummary } from "./concrete";
-import { constructionJointsForHost, decodeConcreteStructure, penetrationsForHost, rebarSetsInModel } from "./elements";
+import { constructionJointsForHost, decodeRebarSet, decodeConcreteStructure, penetrationsForHost, rebarSetsInModel } from "./elements";
 import { RC_CALC, RC_READ } from "./ids";
 import { DEFAULT_LAP_MULTIPLIER, lapText, meetsLapLength, requiredLapMm } from "./lap";
 import { summarizeRebarSet, type RebarCut, type RebarShapeCode } from "./shapes";
@@ -124,7 +124,26 @@ export function buildStructureSummary(elements: Readonly<Record<string, BimEleme
   };
 }
 
+const geometryQuery = z.object({ id: z.string().trim().min(1), index: z.number().int().nonnegative().default(0) }).strict();
+
 export const RC_PACK_READS: readonly PackReadDef[] = [
+  {
+    id: RC_READ.rebarGeometry,
+    label: "Read a rebar set's editable layout or one independent IFC path in world millimetres by id and zero-based index",
+    run(model, input) {
+      const query = geometryQuery.safeParse(input);
+      if (!query.success) return { error: "Provide a rebar set id and an optional non-negative integer index." };
+      const { id, index } = query.data;
+      const record = decodeRebarSet(model.elements[id]);
+      if (!record) return { error: "Rebar set not found." };
+      const { spec, importedPaths } = record;
+      if (!importedPaths) return { mode: "parametric", spec };
+      const path = importedPaths[index];
+      if (!path) return { error: "Bar index out of range." };
+      return { mode: "paths", index, count: importedPaths.length, diameterMm: spec.diameterMm,
+        layer: spec.importedCuts?.[index]?.[1] ?? spec.layer, path };
+    },
+  },
   {
     id: RC_READ.bbsSchedule,
     label: "Rebar schedule and reinforcement takeoff, bar bending schedule and steel mass (BS 8666 / ISO 3766)",

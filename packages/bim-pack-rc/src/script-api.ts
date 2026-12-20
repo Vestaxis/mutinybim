@@ -194,6 +194,14 @@ export interface RcRebarSetSpec {
 }
 
 export interface RcUpdateRebarSetPatch {
+  /** Replace the complete world-space centerline of each selected independent IFC bar. */
+  readonly pathEdits?: readonly {
+    readonly index: number;
+    readonly points: readonly RcVec3Input[];
+    readonly closed?: boolean;
+    readonly filletRadius?: Measure | number;
+    readonly arcs?: readonly { readonly start: number; readonly end: number; readonly sweepRad: number }[];
+  }[];
   readonly barMark?: string;
   readonly markRange?: string;
   readonly shapeCode?: RcRebarShapeCode;
@@ -438,6 +446,10 @@ export const rc = {
   updateRebarSet(ctx: RcScriptContext, id: string, patch: RcUpdateRebarSetPatch): void {
     ctx.edit({
       type: "rc.update_rebar_set",
+      ...(patch.pathEdits ? { pathEdits: patch.pathEdits.map(({ points, filletRadius, arcs, ...curve }) => ({
+        ...curve, ...(arcs ? { arcs: [...arcs] } : {}), pointsMm: points.map(p => mapVec3(p, "pathEdits.points")),
+        ...(filletRadius !== undefined ? { filletRadiusMm: lengthMm(filletRadius, "filletRadius") } : {}),
+      })) } : {}),
       id,
       ...(patch.barMark !== undefined ? { barMark: patch.barMark } : {}),
       ...(patch.markRange !== undefined ? { markRange: patch.markRange } : {}),
@@ -511,6 +523,11 @@ export const rc = {
       ...(spec.originShift !== undefined ? { originShiftMm: mapVec3(spec.originShift, "originShift") } : {}),
       ...(spec.note !== undefined ? { note: spec.note } : {}),
     });
+  },
+
+  /** Inspect the parametric layout or one imported world-space path before editing. */
+  rebarGeometry(ctx: RcScriptContext, id: string, index = 0): unknown {
+    return ctx.read("rc.rebar_geometry", { id, index });
   },
 
   /** Reads the live BS 8666 / ISO 3766 Bar Bending Schedule (`rc.bbs_schedule`).
