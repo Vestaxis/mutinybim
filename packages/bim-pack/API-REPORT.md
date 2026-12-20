@@ -631,6 +631,7 @@ Contract version: **1.14.0**
 - `type MemberRanges`
 - `mergeImportMeshes`
 - `MESH_GEOMETRY`
+- `type MissedWallOpening`
 - `modelIdsOf`
 - `modelPackSet`
 - `type ModelState`
@@ -846,6 +847,7 @@ Contract version: **1.14.0**
 - `type SolarPositionInput`
 - `SOLID_LOOKS`
 - `solidCylinder`
+- `solidInWallOpening`
 - `type SolidLook`
 - `solveNetwork`
 - `SOURCE_SUPPLY_POINT`
@@ -953,6 +955,7 @@ Contract version: **1.14.0**
 - `visualAssetOf`
 - `voidsOf`
 - `walkToOutfall`
+- `type WallOpeningMatch`
 - `WALLS_SURFACE_BINDING_FEATURE`
 - `WALLS_TOP_CONSTRAINT_FEATURE`
 - `WHOLE_MODEL_READ_SCOPE`

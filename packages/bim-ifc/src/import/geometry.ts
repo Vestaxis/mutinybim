@@ -211,7 +211,7 @@ function closedVolume(faces: readonly (readonly ImportPoint[])[]): number | null
 
 /** Reads entity graph geometry in file units times `scale` (mm per file unit). */
 export class GeometryReader {
-  private readonly placements = new Map<number, Frame | null>();
+  private readonly placements = new Map<number, { frame: Frame; depth: number }>();
   private readonly measuredPlacements = new Map<number, boolean>();
   readonly curveCache: AlignmentCurveCache = new Map();
 
@@ -280,32 +280,43 @@ export class GeometryReader {
     return this.resolvedPlacement(t) ?? IDENTITY;
   }
 
-  /** Resolve the entire chain once. A failed relative placement must never inherit its parent's coordinates. */
-  resolvedPlacement(t: StepToken | undefined, depth = 0): Frame | null {
-    const e = this.entity(t);
-    if (!e || (e.type !== "IFCLOCALPLACEMENT" && e.type !== "IFCLINEARPLACEMENT")) return null;
-    const memo = this.placements.get(e.id);
-    if (memo !== undefined) return memo;
-    if (depth >= 64) return null;
-    this.placements.set(e.id, null); // A cycle cannot supply a world frame.
-    const parent = e.args[0]?.kind === "null" ? IDENTITY : this.resolvedPlacement(e.args[0], depth + 1);
-    if (!parent) return null;
-    const relative = this.entity(e.args[1]);
-    let frame: Frame | null = null;
-    if (e.type === "IFCLOCALPLACEMENT") {
-      const dimensions = relative?.type === "IFCAXIS2PLACEMENT2D" ? 2 : 3;
-      if (this.readsAxisPlacement(e.args[1], dimensions)) frame = this.axis2(e.args[1]);
-    } else if (this.readsAxisPlacement(e.args[2], 3)) {
-      // An exact Cartesian frame can accompany a sampled alignment.
-      frame = this.axis2(e.args[2]);
-    } else if (relative) {
-      frame = resolveAxis2PlacementLinear(this.file, relative, this.scale, this.curveCache);
+  /** Bound the complete chain, including a cached suffix, before composing any world frames. */
+  resolvedPlacement(t: StepToken | undefined, initialDepth = 0): Frame | null {
+    const chain: ReadEntity[] = [];
+    let frame = IDENTITY;
+    let depth = 0;
+    for (let at = t; ; ) {
+      const e = this.entity(at);
+      if (!e || (e.type !== "IFCLOCALPLACEMENT" && e.type !== "IFCLINEARPLACEMENT")) return null;
+      const cached = this.placements.get(e.id);
+      if (initialDepth + chain.length + (cached?.depth ?? 1) > 64) return null;
+      if (cached) {
+        frame = cached.frame;
+        depth = cached.depth;
+        break;
+      }
+      chain.push(e);
+      at = e.args[0];
+      if (at?.kind === "null") break;
     }
-    if (!frame) return null;
-    const world = compose(parent, frame);
-    if (![world.o, world.x, world.y, world.z].every(v => Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z))) return null;
-    this.placements.set(e.id, world);
-    return world;
+    for (let i = chain.length - 1; i >= 0; i--) {
+      const e = chain[i]!;
+      const relative = this.entity(e.args[1]);
+      let local: Frame | null = null;
+      if (e.type === "IFCLOCALPLACEMENT") {
+        const dimensions = relative?.type === "IFCAXIS2PLACEMENT2D" ? 2 : 3;
+        if (this.readsAxisPlacement(e.args[1], dimensions)) local = this.axis2(e.args[1]);
+      } else if (this.readsAxisPlacement(e.args[2], 3)) {
+        local = this.axis2(e.args[2]);
+      } else if (relative) {
+        local = resolveAxis2PlacementLinear(this.file, relative, this.scale, this.curveCache);
+      }
+      if (!local) return null;
+      frame = compose(frame, local);
+      if (![frame.o, frame.x, frame.y, frame.z].every(v => Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z))) return null;
+      this.placements.set(e.id, { frame, depth: ++depth });
+    }
+    return frame;
   }
 
   /**
@@ -328,11 +339,8 @@ export class GeometryReader {
     if (!e || depth > 8) return null;
     switch (e.type) {
       case "IFCMAPPEDITEM": {
-        const map = this.entity(e.args[0]);
-        const rep = this.entity(map?.args[1]);
-        const items = rep?.args[3]?.kind === "list" ? rep.args[3].items : [];
-        if (!map || items.length !== 1) return null;
-        return this.itemVolume(items[0], compose(compose(frame, this.operator(e.args[1])), this.axis2(map.args[0])), depth + 1);
+        const mapped = this.mappedBody(e, frame);
+        return mapped?.items.length === 1 ? this.itemVolume(mapped.items[0], mapped.frame, depth + 1) : null;
       }
       case "IFCEXTRUDEDAREASOLID": {
         const profile = this.profile(e.args[0]);
@@ -677,8 +685,12 @@ export class GeometryReader {
     // A readable mesh is a fallback representation, not a reason to mask an
     // incomplete sibling. Keep a more specific refusal in either item order.
     if (out.unread === MESH_GEOMETRY) out.unread = null;
-    if (!items.length) this.incompleteBody(out);
+    // A missing auxiliary Reference item is not a missing disk in the Body.
+    const label = r?.args[1];
+    const auxiliary = label?.kind === "string" && label.value.toLowerCase() === "reference";
+    if (!items.length && !auxiliary) this.incompleteBody(out);
     for (const item of items) {
+      if (auxiliary && !this.entity(item)) continue;
       // One item that can't be read (one too big to walk, say) leaves its product linked; it never stops the import.
       try {
         this.item(item, frame, out, 0, opts);
@@ -738,6 +750,21 @@ export class GeometryReader {
       if (i === 2 || arg.kind === "null") return true;
       return i < 2 || (dimensions === 3 && i === 4) ? this.readsDirection(arg, dimensions) : this.positive(arg);
     });
+  }
+
+  /** Use the same validated transform for solid geometry and opening volume. */
+  private mappedBody(item: ReadEntity, frame: Frame) {
+    const map = this.entity(item.args[0]);
+    const dimensions = map && this.mapDimensions(map);
+    const op = this.entity(item.args[1]);
+    if (!map || !dimensions || !op || !this.readsMapTarget(op, dimensions)) return null;
+    const rep = this.entity(map.args[1]);
+    const items = rep?.args[3];
+    if (items?.kind !== "list" || !items.items.length || items.items.some(ref => !this.entity(ref))) return null;
+    const target = this.operator(item.args[1]);
+    const determinant = dot(cross(target.x, target.y), target.z);
+    if (!Number.isFinite(determinant) || determinant === 0) return null;
+    return { op, dimensions, items: items.items, frame: compose(compose(frame, target), this.axis2(map.args[0])) };
   }
 
   private incompleteBody(out: ShapeReading, reason = "an incomplete body representation"): void {
@@ -916,14 +943,9 @@ export class GeometryReader {
         return;
       }
       case "IFCMAPPEDITEM": {
-        const map = this.entity(e.args[0]);
-        const dimensions = map && this.mapDimensions(map);
-        const op = this.entity(e.args[1]);
-        if (!map || !dimensions || !op || !this.readsMapTarget(op, dimensions)) return this.incompleteBody(out);
-        const rep = this.entity(map.args[1]);
-        const items = rep?.args[3]?.kind === "list" ? rep.args[3].items : [];
-        if (!items.length) return this.incompleteBody(out);
-        const placed = compose(compose(frame, this.operator(e.args[1])), this.axis2(map.args[0]));
+        const mapped = this.mappedBody(e, frame);
+        if (!mapped) return this.incompleteBody(out);
+        const { op, dimensions, items, frame: placed } = mapped;
         // Even if a nested map cancels the distortion, each disk mapping must preserve a circular section.
         const uniform = uniformDiskMap && op.args.slice(dimensions + 2)
           .every((k) => k.kind === "null" || this.num(k) === (this.num(op.args[3]) ?? 1));
@@ -1507,13 +1529,14 @@ export class GeometryReader {
     if (!e) return IDENTITY;
     const o = this.point(e.args[2]) ?? { x: 0, y: 0, z: 0 };
     const k = this.num(e.args[3]) ?? 1;
-    const uneven = e.type === "IFCCARTESIANTRANSFORMATIONOPERATOR3DNONUNIFORM";
-    const k2 = uneven ? (this.num(e.args[5]) ?? k) : k;
-    const k3 = uneven ? (this.num(e.args[6]) ?? k) : k;
+    const planar = e.type.startsWith("IFCCARTESIANTRANSFORMATIONOPERATOR2D");
+    const uneven = e.type.endsWith("NONUNIFORM");
+    const k2 = uneven ? (this.num(e.args[planar ? 4 : 5]) ?? k) : k;
+    const k3 = planar ? 1 : uneven ? (this.num(e.args[6]) ?? k) : k;
     const x = this.direction(e.args[0], { x: 1, y: 0, z: 0 });
     const zGiven = this.direction(e.args[4], { x: 0, y: 0, z: 1 });
     const y = this.direction(e.args[1], cross(zGiven, x));
-    const z = e.args[4] && e.args[4].kind !== "null" ? zGiven : cross(x, y);
+    const z = planar || (e.args[4] && e.args[4].kind !== "null") ? zGiven : cross(x, y);
     return { o, x: mul(x, k), y: mul(y, k2), z: mul(z, k3) };
   }
 
