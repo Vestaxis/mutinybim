@@ -275,6 +275,8 @@ export interface ImportProduct {
   /** Present only when a generic part can be written back under its original entity and classifications. */
   readonly partExportClass?: PartExportClass;
   readonly predefinedType: string | null;
+  /** The assigned type is ambiguous or contradicts the occurrence's explicit classification. */
+  readonly ambiguousPredefinedType?: true;
   readonly objectType: string | null;
   readonly name: string | null;
   readonly longName: string | null;
@@ -328,6 +330,15 @@ export interface ImportProduct {
   readonly geometry: ImportGeometry;
   /** Semantic 3D alignment definition read from IFC 4.3 `IfcAlignment` (horizontal, vertical, cant). */
   readonly alignment?: Alignment3dSpec;
+  /** Source GlobalId of the unique positioning alignment, when stated by IfcRelPositions. */
+  readonly positioningAlignmentId?: string;
+  /** Station and offsets in mm, only when the linear placement references
+   * the axis representation of that unique positioning alignment. */
+  readonly positioningStation?: {
+    readonly distanceAlongMm: number;
+    readonly offsetLateralMm: number;
+    readonly offsetVerticalMm: number;
+  };
   /** Its own placement. Absent if not supplied. Null if unreadable, so even its world bounds can't be trusted. */
   readonly placement?: ImportPlacement | null;
   /**

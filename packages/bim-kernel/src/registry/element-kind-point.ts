@@ -217,6 +217,12 @@ export interface ElementKindItem {
    * Null or absent: keep the class hint. Names are IFC schema identifiers.
    */
   ifcPredefinedType?(el: BimElement, cls: ObjectClass): { readonly entity: string; readonly predefinedType: string } | null;
+  /**
+   * IFC occurrence parameters derived from a kind's own record. Use the
+   * ordinary parameter keys and stored units. Derived values win on matching
+   * keys without changing the model. Null or absent keeps the stored values.
+   */
+  ifcParameters?(el: BimElement): Readonly<Record<string, ParamValue>> | null;
   /** Schema-named occurrence attributes for the resolved IFC entity. The kind translates its
    * own parameters, the IFC writer validates supported attributes and converts units. Lengths
    * are in mm. Return null or omit a field if no single value describes this occurrence. */
@@ -226,6 +232,8 @@ export interface ElementKindItem {
    * of a composite body) to retain the complete native geometry instead. */
   ifcAlignment?(el: BimElement): {
     readonly alignment?: Alignment3dSpec;
+    /** Positioning dependency only. The product keeps its own placement and full geometry. */
+    readonly positionedBy?: string;
     readonly section?: { readonly alignmentId: string; readonly profileStations: readonly AlignmentProfileStation[] };
     readonly placement?: {
       readonly alignmentId: string;

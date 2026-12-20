@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { asElementId, asRevision, DEFAULT_SETTINGS, executeCommand, withUpgradePolicy, type Command, type Level } from "@permitzip/bim-kernel";
-import { importIfc, readIfcSource } from "@permitzip/bim-ifc";
+import { exportIfc, importIfc, readIfcSource } from "@permitzip/bim-ifc";
 import { PackSet, runPackLint, withPackSet } from "@permitzip/bim-pack";
 import type { ImportProduct, ImportRuleContext } from "@permitzip/bim-pack/runtime";
 import { concreteImport } from "../src/ifc-concrete";
@@ -163,3 +163,23 @@ it("checks mapped levels and keeps closed meshes and unnamed bars schedulable wi
     geometry: { ...geometry, unread: "a mesh", meshes: [{ indices: [0, 1, 2], positionsMm: [0, 0, 0, 1, 0, 0, 0, 1, 0] }] },
   }, context)).toMatchObject({ ok: false, reason: expect.stringMatching(/complete body/) });
 });
+
+it("translates a foreign trimmed circle in 3D without turning it into chords or losing its cut on save", () =>
+  withPackSet(packs, () => {
+    const model = modelFor(file);
+    const id = buildBbsSchedule(model.elements).rows[0]!.elementId;
+    const original = decodeRebarSet(model.elements[id])!.importedPaths![0]!;
+    const moved = executeCommand(model, { type: RC_COMMAND.moveRebarBars, id,
+      moves: [{ index: 0, deltaMm: { x: 25, y: -50, z: 75 } }] } as unknown as Command);
+    if (!moved.ok) throw Error(moved.error.message);
+    const path = decodeRebarSet(moved.model.elements[id])!.importedPaths![0]!;
+    expect(path.arcs).toHaveLength(1);
+    expect(path.arcs).toEqual(original.arcs);
+    expect(path.pointsMm).toEqual(original.pointsMm.map(p => ({ x: p.x + 25, y: p.y - 50, z: p.z + 75 })));
+    const text = exportIfc({ model: moved.model, project: { id: "p", name: "P" }, timeStamp: "2026-12-01T00:00:00Z" }).text;
+    expect(text).toContain("IFCARCINDEX");
+    const saved = modelFor(text);
+    const row = buildBbsSchedule(saved.elements).rows[0]!;
+    expect(row).toMatchObject({ exactMeanLengthMm: 1577.1, bs8666CutLengthMm: 1600, totalMassKg: 2.489 });
+    expect(decodeRebarSet(saved.elements[row.elementId])!.importedPaths![0]!.pointsMm[0]).toEqual({ x: 1029, y: -50, z: 75 });
+  }));

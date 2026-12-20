@@ -15,7 +15,7 @@ import { specificEntityOf } from "./legacy-entities";
 import { GeometryReader, boundsIn, boundsOf, compose, hostFrame, type Frame } from "./geometry";
 import { boxEvidence, pieceEvidence } from "./box-evidence";
 import { hasGlazedLeaf, stylesByItem } from "./glazed-leaf";
-import { buildAlignmentNestsIndex, readSemanticAlignment, type AlignmentCurveCache } from "./alignment-reader";
+import { buildAlignmentNestsIndex, readSemanticAlignment, resolveLinearStation, type AlignmentCurveCache } from "./alignment-reader";
 
 /**
  * Read a linked IFC model into the importer's neutral products (round 9
@@ -483,6 +483,41 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     return e ? globalIdOf(e) : null;
   };
   const world = (placement: StepToken | undefined): Frame => compose(host, geo.placement(placement));
+
+  // Positioning is independent of containment and STEP order. A conflicting
+  // or dangling reference cannot establish a unique track-relative frame.
+  const positioning = new Map<number, string | null>();
+  const positioningAxes = new Map<string, ReadEntity>();
+  for (const rel of all("IFCRELPOSITIONS")) {
+    const link = rel.args[4], products = rel.args[5];
+    const axis = link?.kind === "ref" ? file.entities.get(link.id) : undefined;
+    const id = axis?.type === "IFCALIGNMENT" && products?.kind === "list" ? globalIdOf(axis) : null;
+    if (axis && id) positioningAxes.set(id, axis);
+    for (const child of refs(products)) {
+      const prior = positioning.get(child);
+      positioning.set(child, prior === undefined || prior === id ? id : null);
+    }
+  }
+
+  const linearCurves: AlignmentCurveCache = new Map();
+  function stationOf(product: ReadEntity, placement: ReadEntity | undefined): ImportProduct["positioningStation"] {
+    const basis = positioning.get(product.id);
+    if (!basis || placement?.type !== "IFCLINEARPLACEMENT") return;
+    const entity = (t: StepToken | undefined) => t?.kind === "ref" ? file.entities.get(t.id) : undefined;
+    const axis = entity(placement.args[1]);
+    if (axis?.type !== "IFCAXIS2PLACEMENTLINEAR") return;
+    const curve = entity(entity(axis.args[0])?.args[4]);
+    const shape = entity(positioningAxes.get(basis)?.args[6]);
+    if (!curve || !shape) return;
+    const matches = refs(shape.args[2]).some(id => {
+      const rep = file.entities.get(id);
+      return rep?.type === "IFCSHAPEREPRESENTATION" && str(rep.args[1])?.toLowerCase() === "axis" && refs(rep.args[3]).includes(curve.id);
+    });
+    if (!matches) return;
+    const station = resolveLinearStation(file, axis, scale, linearCurves);
+    if (!station || station.offset.x !== 0 || station.distMm < 0) return;
+    return { distanceAlongMm: station.distMm, offsetLateralMm: station.offset.y, offsetVerticalMm: station.offset.z };
+  }
 
   // Storeys (plus IFC 4.3 facility/bridge parts), and what each spatial element sits in.
   const parent = new Map<number, number>();
@@ -1482,7 +1517,10 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
   let alignmentCurveCache: AlignmentCurveCache | null = null;
   let seen = 0;
   for (const e of file.entities.values()) {
-    if (NOT_PRODUCTS.has(e.type) || groupIds.has(e.id)) continue;
+    // A modeled clearance is a product in its own right. Ordinary virtual
+    // space boundaries must remain excluded from physical takeoffs.
+    const clearance = e.type === "IFCVIRTUALELEMENT" && enumOf(e.args[8]) === "CLEARANCE";
+    if ((NOT_PRODUCTS.has(e.type) && !clearance) || groupIds.has(e.id)) continue;
     if (e.type === "IFCSURFACEFEATURE" && hosted.get(owners.get(e.id) ?? -1)) continue;
     const sourceId = globalIdOf(e);
     if (!sourceId) continue;
@@ -1505,7 +1543,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const predefinedIndex = spatial ? 9 : ownIndex(written, "PredefinedType");
     // What a product is may be said once, on its type: its own PredefinedType wins, and the type's fills in when it is unset.
     const own = predefinedIndex !== null ? enumOf(e.args[predefinedIndex]) : null;
-    const typed = unset(own) ? typePredefined(type) : null;
+    const assigned = typePredefined(type);
+    const typed = unset(own) ? assigned : null;
+    const ambiguousPredefinedType = uncertainType.has(e.id) || (!unset(own) && !unset(assigned) && own !== assigned);
     const predefinedType = unset(typed) ? own : typed;
     // A user-defined kind named on the type is named in the type's ElementType.
     const objectType = str(e.args[4]) ?? (typed === "USERDEFINED" ? str(type?.args[TYPE_OWN_START - 1]) : null);
@@ -1532,6 +1572,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     // An alignment can omit its placement, but a broken reference must not turn into the world origin.
     const unresolved = placementRef?.kind !== "null" && !geo.resolvedPlacement(placementRef);
     const frame = world(placementRef);
+    const positioningStation = unresolved ? undefined : stationOf(e, placement);
     // A wall, column, slab or ceiling drawn as a brep that is a straight upright prism reads as that prism (a wall's, thin slots and all; hollow tubes/walls stay linked as "an outline with holes"); a beam, as a prism along its length.
     const column = entity === "IfcColumn" || entity === "IfcColumnStandardCase" || general.includes("IfcColumn");
     const slab = /^IfcSlab(StandardCase|ElementedCase)?$/.test(entity) || general.includes("IfcSlab");
@@ -1712,6 +1753,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       // A whole made of other elements isn't boxed when no class takes it: its parts come in on their own. Nor is a part its whole already draws.
       ...(physical ? { physical: true } : {}),
       predefinedType,
+      ...(ambiguousPredefinedType ? { ambiguousPredefinedType: true } : {}),
       objectType,
       name,
       longName: spatial ? str(e.args[7]) : null,
@@ -1742,6 +1784,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
         unread: shape.unread ?? (shape.topCut ? TOP_CUTS : shape.footCut ? FOOT_CUTS : shape.holed ? OUTLINE_WITH_HOLES : null),
       },
       ...(semanticAlignment ? { alignment: semanticAlignment } : {}),
+      ...(positioningStation ? { positioningStation } : {}),
+      ...(positioning.get(e.id) ? { positioningAlignmentId: positioning.get(e.id)! } : {}),
       placement: !unresolved ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points, shape.sweptDisks, shape.meshes) } : null,
       ...(lineFace ? { lineFace } : {}),
       ...(entity === "IfcColumn" && typeof topStorey === "string" && topStorey ? { topStoreyId: topStorey } : {}),

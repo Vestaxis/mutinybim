@@ -27,6 +27,7 @@ import {
   type RcConstructionJointSpec,
   type RcPenetrationSpec,
 } from "./concrete";
+import { recoverLayout, writeLayout } from "./rebar-layout";
 import { RC_CLASS, RC_KIND, RC_PARAM } from "./ids";
 import {
   expandRebarSetBars,
@@ -332,6 +333,7 @@ export function rebarSetRecord(
       [RC_PARAM.layer]: spec.layer,
       [RC_PARAM.nominalCoverMm]: spec.coverMm,
       "rc.inverted": Boolean(spec.inverted),
+      ...(!importedPaths ? { "rc.layout_v1": writeLayout(spec) } : {}),
       ...(layout ? { "rc.cut_layout_v1": JSON.stringify(layout) } : {}),
       ...(spec.markRange ? { "rc.mark_range": spec.markRange } : {}),
       ...(spec.regionId ? { "rc.region_id": spec.regionId } : {}),
@@ -825,7 +827,7 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
       fields: [
         { name: "levelId", form: "text", authored: true },
         { name: "rcRebar", form: "rc.rebar_set_spec", authored: true },
-        { name: "importedPaths", form: "rc.swept_disk_paths", optional: true },
+        { name: "importedPaths", form: "rc.swept_disk_paths", optional: true, authored: true },
       ],
       accepts: (record) => decodeRebarSet(record as unknown as BimElement) !== null,
       points: (el) => {
@@ -989,7 +991,8 @@ export const RC_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
         count: disks.length,
         spacingMm,
       };
-      const el = rebarSetRecord(spec, level.name, 0, disks);
+      const native = recoverLayout(params["rc.layout_v1"], spec, disks);
+      const el = native ? rebarSetRecord(native, level.name, 0) : rebarSetRecord(spec, level.name, 0, disks);
       const withProv = {
         ...el,
         partition: ctx.partition(level),
