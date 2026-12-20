@@ -1715,7 +1715,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const axisOnly = entity === "IfcBeam" && sets[PLACEMENT_SET]?.SectionSource === "AxisOnly";
     const axisWidth = lengths?.[PLACEMENT_SET]?.SectionWidth;
     const axisDepth = lengths?.[PLACEMENT_SET]?.SectionDepth;
-    const axis = axisOnly && !hasShape && !shape.unread && local && geo.readsLocalPlacement(placementRef) && !refs(type?.args[6]).length &&
+    const axis = axisOnly && !hasShape && !shape.unread && !unresolved && geo.readsLocalPlacement(placementRef) && !refs(type?.args[6]).length &&
       (sets[PLACEMENT_SET]?.SectionWidth === undefined || axisWidth !== undefined) &&
       (sets[PLACEMENT_SET]?.SectionDepth === undefined || axisDepth !== undefined) ? geo.singleAxis(e.args[6], frame) : null;
     // A circular envelope on its own is insufficient. Use the declared trade size in the file's length unit.
