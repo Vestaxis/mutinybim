@@ -112,6 +112,17 @@ it("scales the arc and disk radii together under a uniform mapping", () => {
   expect(sweptDiskPathLengthMm(disk)).toBeCloseTo(1000 * Math.PI, 6);
 });
 
+it.each(["$", "#6"])("mirrors only Y when Axis3 is default or explicit +Z (%s)", (axis3) => {
+  const shape = readDisk(`
+#4=IFCDIRECTION((1.,0.,0.));
+#5=IFCDIRECTION((0.,-1.,0.));
+#6=IFCDIRECTION((0.,0.,1.));
+#7=IFCCARTESIANPOINT((100.,200.,500.));
+#10=IFCPOLYLINE((#1,#7));`, `IFCCARTESIANTRANSFORMATIONOPERATOR3D(#4,#5,#1,1.,${axis3})`);
+  expect(shape.unread).toBeNull();
+  expect(shape.sweptDisks[0]?.pointsMm[1]).toEqual({ x: 100, y: -200, z: 500 });
+});
+
 it.each([quarter, `
 #4=IFCCARTESIANPOINTLIST3D(((0.,0.,0.),(1000.,1000.,0.),(2000.,0.,0.)),$);
 #10=IFCINDEXEDPOLYCURVE(#4,(IFCARCINDEX((1,2,3))),.F.);`])(
