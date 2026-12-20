@@ -38,8 +38,8 @@ function pt2(g: StepGraph, x: number, y: number): StepRef {
 }
 
 function dir2(g: StepGraph, x: number, y: number): StepRef {
-  const l = Math.hypot(x, y);
-  return g.add("IFCDIRECTION", [list([real(l > 1e-12 ? x / l : 1), real(l > 1e-12 ? y / l : 0)])]);
+  // Callers supply a unit vector. Invalid directions must fail real() validation.
+  return g.add("IFCDIRECTION", [list([real(x), real(y)])]);
 }
 
 function axis2d(g: StepGraph, x: number, y: number, angleRad: number): StepRef {
@@ -53,12 +53,17 @@ function writeHorizontalSegmentCurve(g: StepGraph, seg: HorizontalAlignmentSegme
   let segStart = 0;
   let segLen = seg.lengthMm;
 
-  if (seg.kind === "line") {
+  // Equal endpoint curvatures reduce a transition to a circle (or to a line).
+  const curvature = (r = 0) => Math.abs(r) < 1e-9 ? 0 : 1 / r;
+  const k0 = curvature(seg.startRadiusMm);
+  const k1 = seg.kind === "circular_arc" ? k0 : curvature(seg.endRadiusMm);
+  const constant = Math.abs(k1 - k0) < 1e-15;
+  if (seg.kind === "line" || (constant && Math.abs(k0) < 1e-15)) {
     const origin = pt2(g, 0, 0);
     const vec = g.add("IFCVECTOR", [dir2(g, 1, 0), real(1)]);
     parentCurve = g.add("IFCLINE", [origin, vec]);
-  } else if (seg.kind === "circular_arc") {
-    const r = seg.startRadiusMm ?? seg.endRadiusMm ?? 1e6;
+  } else if (constant) {
+    const r = 1 / k0;
     const absR = Math.abs(r);
     const sign = r >= 0 ? 1 : -1;
     // Circle centered at (0, +sign*R) in segment local frame so start tangent is +X and curves toward +sign*Y.
@@ -68,23 +73,11 @@ function writeHorizontalSegmentCurve(g: StepGraph, seg: HorizontalAlignmentSegme
     segLen = sign * seg.lengthMm;
   } else {
     // Clothoid / cubic spiral: IFC ClothoidConstant A where R * s = A^2 (sign gives curvature direction).
-    const r0 = seg.startRadiusMm && Math.abs(seg.startRadiusMm) > 1e-3 && Number.isFinite(seg.startRadiusMm) ? seg.startRadiusMm : 0;
-    const r1 = seg.endRadiusMm && Math.abs(seg.endRadiusMm) > 1e-3 && Number.isFinite(seg.endRadiusMm) ? seg.endRadiusMm : 0;
-    const k0 = r0 !== 0 ? 1 / r0 : 0;
-    const k1 = r1 !== 0 ? 1 / r1 : 0;
-    const dk = (k1 - k0) / Math.max(1, seg.lengthMm);
-    if (Math.abs(dk) < 1e-15) {
-      const origin = pt2(g, 0, 0);
-      const vec = g.add("IFCVECTOR", [dir2(g, 1, 0), real(1)]);
-      parentCurve = g.add("IFCLINE", [origin, vec]);
-    } else {
-      const aMag = Math.sqrt(1 / Math.abs(dk));
-      const aSigned = dk >= 0 ? aMag : -aMag;
-      const clothPos = axis2d(g, 0, 0, 0);
-      parentCurve = g.add("IFCCLOTHOID", [clothPos, real(aSigned)]);
-      segStart = k0 / dk;
-      segLen = seg.lengthMm;
-    }
+    const dk = (k1 - k0) / seg.lengthMm;
+    const aSigned = Math.sign(dk) * Math.sqrt(1 / Math.abs(dk));
+    const clothPos = axis2d(g, 0, 0, 0);
+    parentCurve = g.add("IFCCLOTHOID", [clothPos, real(aSigned)]);
+    segStart = k0 / dk;
   }
 
   return g.add("IFCCURVESEGMENT", [
@@ -214,7 +207,7 @@ export function writeAlignmentSemanticDecomposition(
         real(seg.endRadiusMm ?? 0),
         real(seg.lengthMm),
         $,
-        en(kindMap[seg.kind] ?? "LINE"),
+        en(kindMap[seg.kind]),
       ]);
       return g.add("IFCALIGNMENTSEGMENT", [str(segGuid), $, str(`H-${i + 1}`), $, $, $, $, design]);
     });
@@ -241,7 +234,7 @@ export function writeAlignmentSemanticDecomposition(
         real(seg.startGradient),
         real(seg.endGradient ?? seg.startGradient),
         $,
-        en(kindMap[seg.kind] ?? "CONSTANTGRADIENT"),
+        en(kindMap[seg.kind]),
       ]);
       return g.add("IFCALIGNMENTSEGMENT", [str(segGuid), $, str(`V-${i + 1}`), $, $, $, $, design]);
     });
@@ -271,7 +264,7 @@ export function writeAlignmentSemanticDecomposition(
         real(seg.endCantLeftMm ?? seg.startCantLeftMm),
         real(seg.startCantRightMm),
         real(seg.endCantRightMm ?? seg.startCantRightMm),
-        en(kindMap[seg.kind] ?? "CONSTANTCANT"),
+        en(kindMap[seg.kind]),
       ]);
       return g.add("IFCALIGNMENTSEGMENT", [str(segGuid), $, str(`C-${i + 1}`), $, $, $, $, design]);
     });
