@@ -1,3 +1,4 @@
+import { geometryAt } from "@permitzip/bim-kernel";
 import { assetParameters, mastDetails, signalDetails, turnoutDetails } from "./asset-settings";
 import {
   asElementId,
@@ -23,6 +24,7 @@ import { z } from "zod";
 import { sampleWireSpan } from "./wire-geometry";
 import { wireSettings } from "./wire-settings";
 import {
+  storedRailElement,
   buildClearanceMesh,
   trackBody,
   ballastQuantity,
@@ -270,7 +272,7 @@ function execCreateTrackCorridor(model: ModelState, command: PackCommand): Execu
       ...(d.meta ? { meta: d.meta } : {}),
     },
   };
-  working[id] = rec as unknown as BimElement;
+  working[id] = storedRailElement(rec);
   return finish(reader, working, [id], [], () => [], {
     summary: [`Created ${d.trackForm} track corridor "${d.name}" (${trackLengthM} m, ${d.railProfile}, ${railSteelKg} kg rail steel).`],
   });
@@ -318,7 +320,7 @@ function execPlaceTurnout(model: ModelState, command: PackCommand): ExecuteResul
       ...(d.meta ? { meta: d.meta } : {}),
     },
   };
-  working[id] = rec as unknown as BimElement;
+  working[id] = storedRailElement(rec);
   return finish(reader, working, [id], [], () => [], {
     summary: [`Placed ${d.hand}-hand ${d.frogRatio} turnout "${d.mark}" at s=${(d.distanceAlongMm / 1000).toFixed(1)} m.`],
   });
@@ -371,7 +373,7 @@ function execPlaceOleStructure(model: ModelState, command: PackCommand): Execute
       ...(d.meta ? { meta: d.meta } : {}),
     },
   };
-  working[id] = rec as unknown as BimElement;
+  working[id] = storedRailElement(rec);
   return finish(reader, working, [id], [], () => [], {
     summary: [`Placed ${d.voltageKv} kV OLE ${d.structureType} "${d.mark}" at s=${(d.distanceAlongMm / 1000).toFixed(1)} m (offset ${lengthText(d.offsetLateralMm, unitSystemOf(model))}).`],
   });
@@ -396,7 +398,9 @@ function execCreateOleWireSpan(model: ModelState, command: PackCommand): Execute
   requireLevel(working, d.levelId);
   const alignment = requireAlignment(working, d.alignmentId, d.endDistanceMm);
 
-  const { contactPts, catenaryPts, dropperPaths } = sampleWireSpan(alignment, d)!;
+  const span = sampleWireSpan(alignment, d);
+  if (!span) refuse("invalid_value", "The wire span cannot be sampled on this alignment.");
+  const { contactPts, catenaryPts, dropperPaths } = span;
   const paths: SweptDiskPath[] = [
     { radiusMm: d.contactWireDiameterMm / 2, pointsMm: contactPts },
     { radiusMm: d.catenaryWireDiameterMm / 2, pointsMm: catenaryPts },
@@ -437,7 +441,7 @@ function execCreateOleWireSpan(model: ModelState, command: PackCommand): Execute
       ...(d.meta ? { meta: d.meta } : {}),
     },
   };
-  working[id] = rec as unknown as BimElement;
+  working[id] = storedRailElement(rec);
   return finish(reader, working, [id], [], () => [], {
     summary: [`Created OLE contact + catenary wire span "${d.name}" (${wireLengthM} m total wire, stagger ±${lengthText(d.staggerMm, unitSystemOf(model))}, ${dropperPaths.length} droppers).`],
   });
@@ -491,7 +495,7 @@ function execPlaceSignalingAsset(model: ModelState, command: PackCommand): Execu
       ...(d.meta ? { meta: d.meta } : {}),
     },
   };
-  working[id] = rec as unknown as BimElement;
+  working[id] = storedRailElement(rec);
   return finish(reader, working, [id], [], () => [], {
     summary: [`Placed ${d.category} "${d.mark}" at s=${(d.distanceAlongMm / 1000).toFixed(1)} m.`],
   });
@@ -517,7 +521,7 @@ function execMoveSignalingAsset(model: ModelState, command: PackCommand): Execut
   // with the anchor and keep the original snapshot intact for undo.
   const prior = existing.railSignal;
   const delta = [origin.x - prior.xMm, origin.y - prior.yMm, origin.z - prior.zMm];
-  const mesh = prior.mesh && { ...prior.mesh, positionsMm: Array.from(prior.mesh.positionsMm, (v, i) => v + delta[i % 3]!) };
+  const mesh = prior.mesh && { ...prior.mesh, positionsMm: Array.from(prior.mesh.positionsMm, (v, i) => v + geometryAt(delta, i % 3)) };
   const next: RailSignalingAssetRecord = {
     ...existing, version: existing.version + 1,
     railSignal: {
@@ -525,7 +529,7 @@ function execMoveSignalingAsset(model: ModelState, command: PackCommand): Execut
       xMm: origin.x, yMm: origin.y, zMm: origin.z,
     },
   };
-  working[id] = next as unknown as BimElement;
+  working[id] = storedRailElement(next);
   return finish(reader, working, [id], [{ elementId: id, field: "railSignal.distanceAlongMm", value: distanceAlongMm }], () => [], {
     summary: [`Moved ${existing.railSignal.mark} to ${lengthText(distanceAlongMm, unitSystemOf(model))} along its alignment.`],
   });
@@ -577,7 +581,7 @@ function execCreateClearanceEnvelope(model: ModelState, command: PackCommand): E
       ...(d.meta ? { meta: d.meta } : {}),
     },
   };
-  working[id] = rec as unknown as BimElement;
+  working[id] = storedRailElement(rec);
   return finish(reader, working, [id], [], () => [], {
     summary: [`Created ${d.gaugeStandard} kinematic clearance envelope "${d.name}" from s=${(d.startDistanceMm / 1000).toFixed(1)} m to ${(d.endDistanceMm / 1000).toFixed(1)} m.`],
   });

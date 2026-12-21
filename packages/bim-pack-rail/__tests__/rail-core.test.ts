@@ -2,7 +2,7 @@ import { buildDemoRailModel } from "../examples/corridor-demo";
 import { PERMITZIP_DESIGN_CRITERIA } from "@permitzip/bim-calc";
 import { asElementId, asRevision, DEFAULT_SETTINGS, executeCommand, landImport, withUpgradePolicy, type Command, type Level, type ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, importIfc, readIfcSource, readStep } from "@permitzip/bim-ifc";
-import { PackSet, runPackLint, withPackSet } from "@permitzip/bim-pack";
+import { PackSet, runPackConformance, runPackLint, withPackSet } from "@permitzip/bim-pack";
 import { BRIDGE_COMMAND, BRIDGE_PACK } from "@permitzip/bim-pack-bridge";
 import {
   buildRailOleSchedule,
@@ -73,6 +73,13 @@ DATA;
 ENDSEC;
 END-ISO-10303-21;`;
 }
+
+it("requires the IFC occurrence and section callbacks added in contract 1.15", () => {
+  const older = runPackConformance(RAIL_PACK, { contractVersion: "1.14.0" });
+  expect(older.ok).toBe(false);
+  expect(older.problems).toContainEqual(expect.stringContaining("written for contract ^1.15.0"));
+  expect(runPackConformance(RAIL_PACK, { contractVersion: "1.15.0" }).problems).toEqual([]);
+});
 
 describe("@permitzip/bim-pack-rail standalone pack", () => {
   const packSet = PackSet.create([BRIDGE_PACK, RAIL_PACK]);

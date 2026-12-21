@@ -1,3 +1,4 @@
+import { geometryAt } from "@permitzip/bim-kernel";
 import { readAsset, mastDetails, signalDetails, turnoutDetails } from "./asset-settings";
 import { z } from "zod";
 import { readWireSettings, wireParameters } from "./wire-settings";
@@ -6,7 +7,7 @@ import {
   asElementId,
   evaluateHorizontal2d,
   evaluateAlignmentFrame,
-  type ElementId,
+  type ModelElementBase,
   type KindSolidShape,
   type Level,
   type Point3,
@@ -33,6 +34,22 @@ import {
   type SweptDiskPath,
 } from "@permitzip/bim-pack/runtime";
 import { RAIL_CLASS, RAIL_KIND, RAIL_PARAM } from "./ids";
+
+// Keep opt-in kinds out of the closed built-in kind union. Commands must
+// construct a complete pack record before handing it to model storage.
+type RailRecord =
+  | RailSleeperRecord
+  | RailTrackCorridorRecord
+  | RailTurnoutRecord
+  | RailOleStructureRecord
+  | RailOleWireRecord
+  | RailSignalingAssetRecord
+  | RailClearanceEnvelopeRecord;
+
+export function storedRailElement(record: RailRecord): BimElement {
+  const stored: ModelElementBase & { readonly kind: string } = record;
+  return stored as BimElement;
+}
 
 export interface RailAssetMetadata {
   readonly assetId?: string;
@@ -85,26 +102,20 @@ export interface RailTrackCorridorSpec {
 /** One explicitly classified occurrence, independent of any estimated
  * sleeper count on a track corridor. Preserve its body without deriving a
  * running length, gauge, steel mass or spacing from the bounding box. */
-export interface RailSleeperRecord {
-  readonly id: ElementId;
+export interface RailSleeperRecord extends ModelElementBase {
   readonly kind: typeof RAIL_KIND.sleeper;
-  readonly version: number;
-  readonly authoredRev: Readonly<Record<string, number>>;
   readonly levelId: string;
   readonly classId: typeof RAIL_CLASS.trackElement;
   readonly railSleeper: { readonly name: string; readonly xMm: number; readonly yMm: number; readonly mesh: RailStoredMesh };
 }
 
-export function decodeRailSleeper(el: BimElement | undefined): RailSleeperRecord | null {
-  const r = el as unknown as RailSleeperRecord | undefined;
-  return r?.kind === RAIL_KIND.sleeper && r.railSleeper ? r : null;
+export function decodeRailSleeper(el: object | undefined): RailSleeperRecord | null {
+  const r = el as Partial<RailSleeperRecord> | undefined;
+  return r?.kind === RAIL_KIND.sleeper && r.railSleeper ? r as RailSleeperRecord : null;
 }
 
-export interface RailTrackCorridorRecord {
-  readonly id: ElementId;
+export interface RailTrackCorridorRecord extends ModelElementBase {
   readonly kind: typeof RAIL_KIND.trackCorridor;
-  readonly version: number;
-  readonly authoredRev: Readonly<Record<string, number>>;
   readonly levelId: string;
   readonly classId: string;
   readonly values: Readonly<Record<string, number | string | boolean>>;
@@ -130,11 +141,8 @@ export interface RailTurnoutSpec {
   readonly meta?: RailAssetMetadata;
 }
 
-export interface RailTurnoutRecord {
-  readonly id: ElementId;
+export interface RailTurnoutRecord extends ModelElementBase {
   readonly kind: typeof RAIL_KIND.turnout;
-  readonly version: number;
-  readonly authoredRev: Readonly<Record<string, number>>;
   readonly levelId: string;
   readonly classId: typeof RAIL_CLASS.turnout;
   readonly values: Readonly<Record<string, number | string | boolean>>;
@@ -157,11 +165,8 @@ export interface RailOleStructureSpec {
   readonly meta?: RailAssetMetadata;
 }
 
-export interface RailOleStructureRecord {
-  readonly id: ElementId;
+export interface RailOleStructureRecord extends ModelElementBase {
   readonly kind: typeof RAIL_KIND.oleStructure;
-  readonly version: number;
-  readonly authoredRev: Readonly<Record<string, number>>;
   readonly levelId: string;
   readonly classId: typeof RAIL_CLASS.oleStructure;
   readonly values: Readonly<Record<string, number | string | boolean>>;
@@ -203,7 +208,7 @@ function wireContact(path: SweptDiskPath): WireContact {
       next++;
       continue;
     }
-    const a = points[i]!, b = points[(i + 1) % points.length]!;
+    const a = geometryAt(points, i), b = geometryAt(points, (i + 1) % points.length);
     const x = b.x - a.x, y = b.y - a.y, z = b.z - a.z;
     const length2 = x * x + y * y + z * z;
     spans.push({
@@ -217,7 +222,7 @@ function wireContact(path: SweptDiskPath): WireContact {
     i++;
   }
   function tree(start: number, stop: number): WireContact {
-    if (stop - start === 1) return spans[start]!;
+    if (stop - start === 1) return geometryAt(spans, start);
     const mid = Math.floor((start + stop) / 2);
     const left = tree(start, mid);
     const right = tree(mid, stop);
@@ -240,12 +245,12 @@ function importedWireRuns(paths: readonly SweptDiskPath[]): readonly SweptDiskPa
   const runs = paths.filter((p) => p.radiusMm >= 4);
   if (runs.length !== 2 || runs.some(p => p.pointsMm.length < 2) || !paths.every((p) => p.radiusMm >= 4 ||
     (Math.abs(p.radiusMm - DROPPER_RADIUS_MM) < 1e-6 && p.pointsMm.length === 2))) return paths;
-  const first = wireContact(runs[0]!);
-  const second = wireContact(runs[1]!);
+  const first = wireContact(geometryAt(runs, 0));
+  const second = wireContact(geometryAt(runs, 1));
   return paths.filter((path) => {
     if (path.radiusMm >= 4) return true;
     // The complete profile check above guarantees exactly two endpoints.
-    const a = path.pointsMm[0]!, b = path.pointsMm[1]!;
+    const a = geometryAt(path.pointsMm, 0), b = geometryAt(path.pointsMm, 1);
     return !((first.touches(a) && second.touches(b)) || (first.touches(b) && second.touches(a)));
   });
 }
@@ -272,11 +277,8 @@ export interface RailOleWireSpec {
   readonly meta?: RailAssetMetadata;
 }
 
-export interface RailOleWireRecord {
-  readonly id: ElementId;
+export interface RailOleWireRecord extends ModelElementBase {
   readonly kind: typeof RAIL_KIND.oleWire;
-  readonly version: number;
-  readonly authoredRev: Readonly<Record<string, number>>;
   readonly levelId: string;
   readonly classId: string;
   readonly values: Readonly<Record<string, number | string | boolean>>;
@@ -311,11 +313,8 @@ export interface RailSignalingAssetSpec {
   readonly meta?: RailAssetMetadata;
 }
 
-export interface RailSignalingAssetRecord {
-  readonly id: ElementId;
+export interface RailSignalingAssetRecord extends ModelElementBase {
   readonly kind: typeof RAIL_KIND.signalingAsset;
-  readonly version: number;
-  readonly authoredRev: Readonly<Record<string, number>>;
   readonly levelId: string;
   readonly classId: string;
   readonly values: Readonly<Record<string, number | string | boolean>>;
@@ -344,11 +343,8 @@ export interface RailClearanceEnvelopeSpec {
   readonly meta?: RailAssetMetadata;
 }
 
-export interface RailClearanceEnvelopeRecord {
-  readonly id: ElementId;
+export interface RailClearanceEnvelopeRecord extends ModelElementBase {
   readonly kind: typeof RAIL_KIND.clearanceEnvelope;
-  readonly version: number;
-  readonly authoredRev: Readonly<Record<string, number>>;
   readonly levelId: string;
   readonly classId: typeof RAIL_CLASS.clearanceEnvelope;
   readonly values: Readonly<Record<string, number | string | boolean>>;
@@ -387,33 +383,33 @@ export function findAlignmentSpec(
   return spec?.horizontal.length ? spec : null;
 }
 
-export function decodeRailTrackCorridor(el: BimElement | undefined): RailTrackCorridorRecord | null {
-  const r = el as unknown as Partial<RailTrackCorridorRecord> | undefined;
+export function decodeRailTrackCorridor(el: object | undefined): RailTrackCorridorRecord | null {
+  const r = el as Partial<RailTrackCorridorRecord> | undefined;
   return r && r.kind === RAIL_KIND.trackCorridor && r.railTrack ? (r as RailTrackCorridorRecord) : null;
 }
 
-export function decodeRailTurnout(el: BimElement | undefined): RailTurnoutRecord | null {
-  const r = el as unknown as Partial<RailTurnoutRecord> | undefined;
+export function decodeRailTurnout(el: object | undefined): RailTurnoutRecord | null {
+  const r = el as Partial<RailTurnoutRecord> | undefined;
   return r && r.kind === RAIL_KIND.turnout && r.railTurnout ? (r as RailTurnoutRecord) : null;
 }
 
-export function decodeRailOleStructure(el: BimElement | undefined): RailOleStructureRecord | null {
-  const r = el as unknown as Partial<RailOleStructureRecord> | undefined;
+export function decodeRailOleStructure(el: object | undefined): RailOleStructureRecord | null {
+  const r = el as Partial<RailOleStructureRecord> | undefined;
   return r && r.kind === RAIL_KIND.oleStructure && r.railOle ? (r as RailOleStructureRecord) : null;
 }
 
-export function decodeRailOleWire(el: BimElement | undefined): RailOleWireRecord | null {
-  const r = el as unknown as Partial<RailOleWireRecord> | undefined;
+export function decodeRailOleWire(el: object | undefined): RailOleWireRecord | null {
+  const r = el as Partial<RailOleWireRecord> | undefined;
   return r && r.kind === RAIL_KIND.oleWire && r.railWire ? (r as RailOleWireRecord) : null;
 }
 
-export function decodeRailSignalingAsset(el: BimElement | undefined): RailSignalingAssetRecord | null {
-  const r = el as unknown as Partial<RailSignalingAssetRecord> | undefined;
+export function decodeRailSignalingAsset(el: object | undefined): RailSignalingAssetRecord | null {
+  const r = el as Partial<RailSignalingAssetRecord> | undefined;
   return r && r.kind === RAIL_KIND.signalingAsset && r.railSignal ? (r as RailSignalingAssetRecord) : null;
 }
 
-export function decodeRailClearanceEnvelope(el: BimElement | undefined): RailClearanceEnvelopeRecord | null {
-  const r = el as unknown as Partial<RailClearanceEnvelopeRecord> | undefined;
+export function decodeRailClearanceEnvelope(el: object | undefined): RailClearanceEnvelopeRecord | null {
+  const r = el as Partial<RailClearanceEnvelopeRecord> | undefined;
   return r && r.kind === RAIL_KIND.clearanceEnvelope && r.railEnvelope ? (r as RailClearanceEnvelopeRecord) : null;
 }
 
@@ -483,8 +479,8 @@ function appendMesh(
   indices: readonly number[],
 ): void {
   const base = accPos.length / 3;
-  for (let i = 0; i < positionsMm.length; i++) accPos.push(positionsMm[i]!);
-  for (let i = 0; i < indices.length; i++) accIdx.push(indices[i]! + base);
+  for (let i = 0; i < positionsMm.length; i++) accPos.push(geometryAt(positionsMm, i));
+  for (let i = 0; i < indices.length; i++) accIdx.push(geometryAt(indices, i) + base);
 }
 
 type TrackDimensions = Required<Pick<RailTrackCorridorSpec, "trackForm" | "gaugeMm" | "startDistanceMm" | "endDistanceMm" |
@@ -844,8 +840,8 @@ const trackProperties = z.object({
   [RAIL_PARAM.stepMm]: z.number().finite().min(1000).max(20_000).optional(),
 });
 
-function importedElement(record: object, product: ImportProduct, ctx: ImportRuleContext, level: Level): BimElement {
-  return { ...record, partition: ctx.partition(level), provenance: ctx.provenance(product) } as BimElement;
+function importedElement(record: RailRecord, product: ImportProduct, ctx: ImportRuleContext, level: Level): BimElement {
+  return { ...storedRailElement(record), partition: ctx.partition(level), provenance: ctx.provenance(product) } as BimElement;
 }
 
 function makeTrackImportRule(classId: string, label: string): ImportRuleDef {
@@ -1073,8 +1069,8 @@ function matchesMesh(actual: RailStoredMesh, expected: RailStoredMesh): boolean 
   if (actual.indices.length !== expected.indices.length) return false;
   for (let i = 0; i < actual.indices.length; i++) {
     for (let axis = 0; axis < 3; axis++) {
-      const a = actual.positionsMm[3 * actual.indices[i]! + axis]!;
-      const b = expected.positionsMm[3 * expected.indices[i]! + axis]!;
+      const a = geometryAt(actual.positionsMm, 3 * geometryAt(actual.indices, i) + axis);
+      const b = geometryAt(expected.positionsMm, 3 * geometryAt(expected.indices, i) + axis);
       if (Math.abs(a - b) > 0.1) return false;
     }
   }
@@ -1153,6 +1149,8 @@ export const RAIL_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       if (!asset?.details) return { ok: false, reason: "incomplete or invalid rail asset settings" };
       const mark = product.tag ?? product.name ?? product.sourceId;
       const linearPlacement = assetStation(product, ctx);
+      const origin = linearPlacement && product.placement?.origin;
+      if (linearPlacement && !origin) return { ok: false, reason: "a turnout station needs a placement" };
       const rec: RailTurnoutRecord = {
         id: asElementId(ctx.idFor(product.sourceId)),
         kind: RAIL_KIND.turnout,
@@ -1166,9 +1164,9 @@ export const RAIL_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
           ...(asset.meta ? { meta: asset.meta } : {}),
           ...(linearPlacement ? { linearPlacement } : {}),
           ...asset.details,
-          xMm: linearPlacement ? product.placement!.origin.x : box.cx,
-          yMm: linearPlacement ? product.placement!.origin.y : box.cy,
-          zMm: linearPlacement ? product.placement!.origin.z : box.cz,
+          xMm: origin?.x ?? box.cx,
+          yMm: origin?.y ?? box.cy,
+          zMm: origin?.z ?? box.cz,
           mesh,
         },
       };

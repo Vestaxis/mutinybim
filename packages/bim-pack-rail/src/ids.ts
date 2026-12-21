@@ -6,7 +6,7 @@ export const RAIL_MANIFEST: PackManifest = {
   id: RAIL_PACK_ID,
   name: "Railway & Electrification",
   version: "0.2.0",
-  kernel: "^1.14.0",
+  kernel: "^1.15.0",
   description:
     "IFC 4.3 railways: canted track corridors, sleepers, ballast, turnouts, OLE masts & staggered catenary wires, ETCS signaling/balises, and kinematic clearance checks (opt-in).",
 };

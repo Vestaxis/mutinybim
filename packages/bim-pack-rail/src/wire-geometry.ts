@@ -1,4 +1,4 @@
-import { evaluateAlignmentFrame, type Vec3Mm } from "@permitzip/bim-kernel";
+import { geometryAt, evaluateAlignmentFrame, type Vec3Mm } from "@permitzip/bim-kernel";
 import { alignment3dLengthMm, type Alignment3dSpec, type SweptDiskPath } from "@permitzip/bim-pack/runtime";
 import { DROPPER_RADIUS_MM, type RailOleWireSpec } from "./elements";
 
@@ -63,24 +63,24 @@ const toleranceMm = 0.001;
 function follows(vertices: readonly Vec3Mm[], line: readonly Vec3Mm[]): boolean {
   let index = 1, distance = 0;
   for (let i = 1; i < vertices.length; i++) {
-    distance += gap(vertices[i - 1]!, vertices[i]!);
-    while (index < line.length - 1 && distance > gap(line[index - 1]!, line[index]!)) {
-      distance -= gap(line[index - 1]!, line[index]!);
+    distance += gap(geometryAt(vertices, i - 1), geometryAt(vertices, i));
+    while (index < line.length - 1 && distance > gap(geometryAt(line, index - 1), geometryAt(line, index))) {
+      distance -= gap(geometryAt(line, index - 1), geometryAt(line, index));
       index++;
     }
-    const a = line[index - 1]!, b = line[index]!;
+    const a = geometryAt(line, index - 1), b = geometryAt(line, index);
     const t = Math.min(1, distance / gap(a, b));
     const point = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), z: a.z + t * (b.z - a.z) };
-    if (!(gap(point, vertices[i]!) <= toleranceMm)) return false;
+    if (!(gap(point, geometryAt(vertices, i)) <= toleranceMm)) return false;
   }
   return true;
 }
 
 // The IFC body is an unordered SET. Either end can be first.
 function matches(path: SweptDiskPath, expected: Vec3Mm[]): boolean {
-  if (path.closed || path.arcs?.length || path.filletRadiusMm || path.pointsMm.length < 2) return false;
-  const actual = gap(path.pointsMm[0]!, expected[0]!) <= toleranceMm ? path.pointsMm : [...path.pointsMm].reverse();
-  return gap(actual[0]!, expected[0]!) <= toleranceMm && gap(actual.at(-1)!, expected.at(-1)!) <= toleranceMm &&
+  if (path.closed || path.arcs?.length || path.filletRadiusMm || path.pointsMm.length < 2 || expected.length < 2) return false;
+  const actual = gap(geometryAt(path.pointsMm, 0), geometryAt(expected, 0)) <= toleranceMm ? path.pointsMm : [...path.pointsMm].reverse();
+  return gap(geometryAt(actual, 0), geometryAt(expected, 0)) <= toleranceMm && gap(geometryAt(actual, actual.length - 1), geometryAt(expected, expected.length - 1)) <= toleranceMm &&
     follows(actual, expected) && follows(expected, actual);
 }
 
@@ -92,7 +92,7 @@ export function wireMatchesAlignment(wire: RailOleWireSpec, alignment: Alignment
       endDistanceMm > alignment3dLengthMm(alignment) + 0.001) return false;
   const runs = wire.paths.filter(p => p.radiusMm >= 4);
   if (runs.length !== 2) return false;
-  const [a, b] = [runs[0]!, runs[1]!];
+  const [a, b] = [geometryAt(runs, 0), geometryAt(runs, 1)];
   if (systemHeightMm - catenarySagMm <= a.radiusMm + b.radiusMm) return false;
   const shape = sampleWireSpan(alignment, { startDistanceMm, endDistanceMm, mastSpacingMm,
     dropperSpacingMm, staggerMm, contactHeightMm, systemHeightMm, catenarySagMm }, wire.paths.length - 2);

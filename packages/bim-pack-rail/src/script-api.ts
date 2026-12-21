@@ -1,4 +1,3 @@
-import type { Command } from "@permitzip/bim-kernel";
 import { RAIL_COMMAND } from "./ids";
 import type { RailAssetMetadata, RailProfileCode, SignalingAssetCategory, TrackFormKind } from "./elements";
 
@@ -27,8 +26,8 @@ export const railKit = {
     readonly ballastSlopeRatio?: number;
     readonly stepMm?: number;
     readonly meta?: RailAssetMetadata;
-  }): Command {
-    return { ...input, type: RAIL_COMMAND.createTrackCorridor } as unknown as Command;
+  }) {
+    return { ...input, type: RAIL_COMMAND.createTrackCorridor } as const;
   },
 
   placeTurnout(input: {
@@ -46,8 +45,8 @@ export const railKit = {
     readonly distanceAlongMm: number;
     readonly branchAlignmentId?: string;
     readonly meta?: RailAssetMetadata;
-  }): Command {
-    return { ...input, type: RAIL_COMMAND.placeTurnout } as unknown as Command;
+  }) {
+    return { ...input, type: RAIL_COMMAND.placeTurnout } as const;
   },
 
   placeOleStructure(input: {
@@ -65,8 +64,8 @@ export const railKit = {
     readonly offsetVerticalMm?: number;
     readonly mastWidthMm?: number;
     readonly meta?: RailAssetMetadata;
-  }): Command {
-    return { ...input, type: RAIL_COMMAND.placeOleStructure } as unknown as Command;
+  }) {
+    return { ...input, type: RAIL_COMMAND.placeOleStructure } as const;
   },
 
   createOleWireSpan(input: {
@@ -88,8 +87,8 @@ export const railKit = {
     readonly contactWireDiameterMm?: number;
     readonly catenaryWireDiameterMm?: number;
     readonly meta?: RailAssetMetadata;
-  }): Command {
-    return { ...input, type: RAIL_COMMAND.createOleWireSpan } as unknown as Command;
+  }) {
+    return { ...input, type: RAIL_COMMAND.createOleWireSpan } as const;
   },
 
   placeSignalingAsset(input: {
@@ -106,12 +105,12 @@ export const railKit = {
     readonly depthMm?: number;
     readonly heightMm?: number;
     readonly meta?: RailAssetMetadata;
-  }): Command {
-    return { ...input, type: RAIL_COMMAND.placeSignalingAsset } as unknown as Command;
+  }) {
+    return { ...input, type: RAIL_COMMAND.placeSignalingAsset } as const;
   },
 
-  moveSignalingAsset(input: { readonly id: string; readonly distanceAlongMm: number }): Command {
-    return { ...input, type: RAIL_COMMAND.moveSignalingAsset } as unknown as Command;
+  moveSignalingAsset(input: { readonly id: string; readonly distanceAlongMm: number }) {
+    return { ...input, type: RAIL_COMMAND.moveSignalingAsset } as const;
   },
 
   createClearanceEnvelope(input: {
@@ -129,7 +128,15 @@ export const railKit = {
     readonly verticalMarginMm?: number;
     readonly stepMm?: number;
     readonly meta?: RailAssetMetadata;
-  }): Command {
-    return { ...input, type: RAIL_COMMAND.createClearanceEnvelope } as unknown as Command;
+  }) {
+    return { ...input, type: RAIL_COMMAND.createClearanceEnvelope } as const;
   },
 };
+
+// Register the public script inputs with the command union. The pack schemas
+// validate these commands at execution time.
+type RailCommand = ReturnType<(typeof railKit)[keyof typeof railKit]>;
+type RailCommandByType = { [C in RailCommand as C["type"]]: C };
+declare module "@permitzip/bim-kernel/commands" {
+  interface PackCommandTypes extends RailCommandByType {}
+}
