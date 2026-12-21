@@ -479,8 +479,10 @@ describe("swept-disk path integrity", () => {
 });
 
 
-it("rejects non-callable IFC attributes and predefined type overrides on a kind", () => {
-  expect(kindRowFaceProblems("bars.set", { ifcAttributes: {}, ifcPredefinedType: "MAIN" })).toEqual([
+it("validates display, travel and IFC callbacks together on a kind", () => {
+  expect(kindRowFaceProblems("bars.set", { ifcAttributes: {}, ifcPredefinedType: "MAIN", displaySupplement: [], moveObstacle: "reference" })).toEqual([
+    "element kind bars.set: displaySupplement must be a function",
+    "element kind bars.set: moveObstacle must be a function",
     "element kind bars.set: ifcPredefinedType must be a function",
     "element kind bars.set: ifcAttributes must be a function",
   ]);
