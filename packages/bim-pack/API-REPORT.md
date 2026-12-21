@@ -833,6 +833,7 @@ Contract version: **1.15.0**
 - `type ServiceRow`
 - `type Severity`
 - `SIDE_FACE_IDS`
+- `signedTriangleMeshVolumeM3`
 - `signKeyLogCheckpoint`
 - `SIGNOFFS_CHECKING_CONTEXT_FEATURE`
 - `SIGNOFFS_DISPOSITIONS_FEATURE`

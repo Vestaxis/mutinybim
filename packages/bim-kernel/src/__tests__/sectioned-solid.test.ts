@@ -1,7 +1,19 @@
-import { computeTriangleMeshVolumeM3, correspondingSectionProfiles, triangulateProfileLoops, closedTriangleMeshVolumeM3, sweepSectionAlongAlignment, tessellateSectionedSolid, type SectionedStation } from "../math/sectioned-solid";
+import { computeTriangleMeshVolumeM3, signedTriangleMeshVolumeM3, correspondingSectionProfiles, interpolateSectionProfile, triangulateProfileLoops, closedTriangleMeshVolumeM3, sweepSectionAlongAlignment, tessellateSectionedSolid, type SectionedStation } from "../math/sectioned-solid";
 import type { Alignment3dSpec } from "../math/alignment-3d";
 
 describe("Multi-loop variable-section loft & alignment sweep solids", () => {
+  it("interpolates matching boundaries and cells without bridging absent vertices", () => {
+    const outer = [{ x: 0, y: 0 }, { x: 0, y: 8 }, { x: 8, y: 0 }];
+    const hole = [{ x: 1, y: 1 }, { x: 1, y: 2 }, { x: 2, y: 1 }];
+    const scaled = (ring: typeof outer, scale: number) => ring.map(({ x, y }) => ({ x: x * scale, y: y * scale }));
+    const a = { outer, holes: [hole] };
+    const b = { outer: scaled(outer, 3), holes: [scaled(hole, 3)] };
+    expect(interpolateSectionProfile(a, b, 0.5)).toEqual({ outer: scaled(outer, 2), holes: [scaled(hole, 2)] });
+    expect(interpolateSectionProfile(a, { outer }, 0.5)).toBeNull();
+    expect(interpolateSectionProfile(a, { outer, holes: [hole.slice(1)] }, 0.5)).toBeNull();
+    expect(interpolateSectionProfile(a, b, 1.01)).toBeNull();
+  });
+
   it("tessellates a hollow concrete box girder with exact analytical volume parity", () => {
     // 20m straight hollow box girder: 6m x 2m outer, 4m x 1m inner cell -> cross-section area = 12 - 4 = 8 m^2 -> V = 160 m^3
     const outer = [
@@ -194,6 +206,15 @@ describe("concrete volume and topology boundaries", () => {
     const points = [0, 0, 0, 1000, 0, 0, 0, 1000, 0, 0, 0, 1000];
     expect(closedTriangleMeshVolumeM3(points, tetra)).toBeCloseTo(1 / 6, 9);
     expect(computeTriangleMeshVolumeM3(points, tetra)).toBeCloseTo(1 / 6, 9);
+    expect(signedTriangleMeshVolumeM3(points, tetra)).toBeCloseTo(1 / 6, 9);
+    const insideOut = [...tetra].reverse();
+    expect(signedTriangleMeshVolumeM3(points, insideOut)).toBeCloseTo(-1 / 6, 9);
+    expect(computeTriangleMeshVolumeM3(points, insideOut)).toBeCloseTo(1 / 6, 9);
+    expect(closedTriangleMeshVolumeM3(points, insideOut)).toBeCloseTo(1 / 6, 9);
+    const sparse = tetra.slice();
+    delete sparse[2];
+    expect(closedTriangleMeshVolumeM3(points, sparse)).toBeUndefined();
+    expect(() => signedTriangleMeshVolumeM3(points, sparse)).toThrow(RangeError);
     expect(closedTriangleMeshVolumeM3([...points.slice(0, 9), 20, 20, 0], tetra)).toBeUndefined();
     expect(closedTriangleMeshVolumeM3(points, [0, 0, ...tetra.slice(2)])).toBeUndefined();
     for (const [pos, idx] of [[[NaN, ...points.slice(1)], tetra], [points, [...tetra, 0]], [points.slice(1), tetra],

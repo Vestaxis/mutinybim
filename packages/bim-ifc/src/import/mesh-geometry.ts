@@ -1,5 +1,4 @@
-import { geometryAt } from "@permitzip/bim-kernel";
-import { triangulateProfileLoops, type ImportIndexedMesh, type ImportPoint } from "@permitzip/bim-kernel";
+import { geometryAt, triangulateProfileLoops, type ImportIndexedMesh, type ImportPoint } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { frameDeterminant, type Frame } from "./frame";
 
@@ -69,13 +68,15 @@ function buildCachedLocalMesh(
   indices: Uint32Array,
   closed: boolean | undefined,
 ): CachedLocalMesh | null {
-  if (positionsMm.length < 9 || indices.length < 3) return null;
+  if (positionsMm.length < 9 || indices.length < 3 || positionsMm.length % 3 || indices.length % 3) return null;
   // Validate each triangle, including after PnIndex remapping. Counting unique
   // vertices across the whole mesh misses a collapsed face beside a valid one.
   for (let i = 0; i < indices.length; i += 3) {
     const a = 3 * geometryAt(indices, i), b = 3 * geometryAt(indices, i + 1), c = 3 * geometryAt(indices, i + 2);
-    const ux = geometryAt(positionsMm, b) - geometryAt(positionsMm, a), uy = geometryAt(positionsMm, b + 1) - geometryAt(positionsMm, a + 1), uz = geometryAt(positionsMm, b + 2) - geometryAt(positionsMm, a + 2);
-    const vx = geometryAt(positionsMm, c) - geometryAt(positionsMm, a), vy = geometryAt(positionsMm, c + 1) - geometryAt(positionsMm, a + 1), vz = geometryAt(positionsMm, c + 2) - geometryAt(positionsMm, a + 2);
+    if (a + 2 >= positionsMm.length || b + 2 >= positionsMm.length || c + 2 >= positionsMm.length) return null;
+    const x = geometryAt(positionsMm, a), y = geometryAt(positionsMm, a + 1), z = geometryAt(positionsMm, a + 2);
+    const ux = geometryAt(positionsMm, b) - x, uy = geometryAt(positionsMm, b + 1) - y, uz = geometryAt(positionsMm, b + 2) - z;
+    const vx = geometryAt(positionsMm, c) - x, vy = geometryAt(positionsMm, c + 1) - y, vz = geometryAt(positionsMm, c + 2) - z;
     const area2 = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
     if (!Number.isFinite(area2) || area2 === 0) return null;
   }
