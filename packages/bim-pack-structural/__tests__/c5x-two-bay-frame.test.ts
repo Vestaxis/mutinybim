@@ -103,7 +103,7 @@ describe("c5x the Structural pack goes through the contract", () => {
     expect(seen()).toEqual({ cls: null, service: null, rule: null });
     expect(addedBy(CLASS_POINT, (c) => c.id)).toEqual([...STRUCTURAL_CLASSES, ...STRUCT_CLASSES].map((c) => c.id));
     expect(addedBy(SERVICE_POINT, (r) => r.id)).toEqual(["struct.gravity_load"]);
-    expect(PackSet.create([]).packItems(DERIVED_ZONE_RULE_POINT).map((r) => r.id)).toEqual(["dedicated"]);
+    expect(PackSet.create([]).packItems(DERIVED_ZONE_RULE_POINT).map((r) => r.id)).toEqual(["dedicated", "opening.keep_out"]);
     expect(addedBy(DERIVED_ZONE_RULE_POINT, (r) => r.id)).toEqual(["struct.tributary"]);
     expect(addedBy(ZONE_PURPOSE_POINT, (r) => r.id)).toEqual(["struct.tributary"]);
     expect(addedBy(SPACE_USE_RATE_POINT, (r) => r.key)).toEqual(["struct.live_load"]);
@@ -111,7 +111,7 @@ describe("c5x the Structural pack goes through the contract", () => {
     expect(addedBy(SPACE_USE_RATE_VALUE_POINT, (r) => r.useId)).toEqual(["office_space", "corridor", "retail_sales", "storage"]);
     expect(addedBy(NETWORK_ADAPTER_POINT, (r) => r.id)).toEqual(["struct.load_path"]);
     expect(addedBy(PARAMETER_SET_POINT, (r) => r.id)).toEqual(["struct.framing"]);
-    expect(addedBy(LINT_RULE_POINT, (r) => r.id)).toEqual(["struct.footing_unsupported", "struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported", "struct.column_on_beam", "struct.column_head_contact", "struct.pile_length_required"]);
+    expect(addedBy(LINT_RULE_POINT, (r) => r.id)).toEqual(["struct.footing_unsupported", "struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported", "struct.column_on_beam", "struct.column_head_contact", "struct.pile_length_required", "struct.anchor_assembly_geometry", "struct.anchor_assembly_review", "struct.footing_outline_invalid", "struct.footing_butt_inactive"]);
     expect(addedBy(CALC_POINT, (c) => c.info.id)).toEqual(["struct.simple_beam", "struct.prestressed_member", "struct.spread_footing", "struct.wall_footing", "struct.rc_column"]);
     expect(addedBy(CALC_SHEET_POINT, (r) => r.id)).toEqual(["struct.prestressed_member", "struct.spread_footing"]);
     // The beam class is the pack's own since round 14 (first-party, so built-in in a host that installs it); the electrical adapter is still there.
@@ -171,9 +171,11 @@ describe("c5x the Structural pack goes through the contract", () => {
 
   it("every class carries the IFC hint the exporter reads", () => {
     // The precast classes write as their parents' IfcBeam / IfcColumn: a hint of their own would claim every imported IfcBeam BEAM.
+    // A framing part writes as the generic model it is a child of (a proxy; an imported plate stays an IfcPlate). Export only: no imported proxy lands as structure by guessing.
+    expect(STRUCT_CLASSES.find((c) => c.id === "struct.framing_part")?.ifc).toMatchObject({ exportOnly: true });
     const ifc = Object.fromEntries(STRUCT_CLASSES.filter((c) => !c.id.endsWith("_precast")).map((c) => [c.id, c.ifc ? `${c.ifc.entity}/${c.ifc.predefinedType ?? ""}` : null]));
     expect(STRUCT_CLASSES.filter((c) => c.id.endsWith("_precast")).map((c) => c.ifc ?? null)).toEqual([null, null]);
-    expect(ifc).toEqual({ "struct.beam_steel": "IfcBeam/BEAM", "struct.column_steel": "IfcColumn/COLUMN", "struct.footing_pad": "IfcFooting/PAD_FOOTING", "struct.pile_cap": "IfcFooting/PILE_CAP", "struct.roof_deck": "IfcSlab/ROOF", "struct.floor_deck": "IfcSlab/FLOOR" });
+    expect(ifc).toEqual({ "struct.anchor_assembly": "IfcPlate/BASE_PLATE", "struct.beam_steel": "IfcBeam/BEAM", "struct.column_steel": "IfcColumn/COLUMN", "struct.footing_pad": "IfcFooting/PAD_FOOTING", "struct.pile_cap": "IfcFooting/PILE_CAP", "struct.roof_deck": "IfcSlab/ROOF", "struct.floor_deck": "IfcSlab/FLOOR", "struct.framing_part": "IfcBuildingElementProxy/" });
   });
 });
 
@@ -384,7 +386,7 @@ describe("c5x struct.footing_unsupported", () => {
     const after: ModelState = { ...model, elements: rest };
     // The edit's scope is the removed footing alone (it has no box any more).
     const flagged = (set: PackSet) => runPackLint(after, set, { ids: ["F2B"] }).filter((f) => f.rule === "struct.footing_unsupported").map((f) => f.elementIds.join(","));
-    expect(FOOTING_UNSUPPORTED_RULE.reads).toEqual(["component", "column", "level"]);
+    expect(FOOTING_UNSUPPORTED_RULE.reads).toEqual(["component", "column", "level", "element_type"]);
     expect(flagged(SET)).toEqual(["C2B"]);
     // The same rule without `reads` (the old contract) leaves C2B unflagged until someone touches it.
     const noReads = definePack({ id: "nreads", name: "No reads", version: "1.0.0", kernel: "^1.2.0" }, [contribute(LINT_RULE_POINT, [{ ...FOOTING_UNSUPPORTED_RULE, id: "nreads.footing_unsupported", pack: "nreads", reads: undefined }])]);

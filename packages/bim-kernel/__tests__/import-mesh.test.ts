@@ -1,4 +1,4 @@
-import { solidCylinder, type ImportGeometry, singlePrismMesh, type ImportProduct, isMeshOnlyBody, mergeImportMeshes, MESH_GEOMETRY, type ImportMesh } from "../src/import";
+import { solidCylinder, type ImportGeometry, singlePrismMesh, type ImportProduct, isMeshOnlyBody, mergeImportMeshes, MESH_GEOMETRY, type ImportIndexedMesh } from "../src/import";
 
 const triangle = { positionsMm: [0, 0, 0, 1, 0, 0, 0, 1, 0], indices: [0, 1, 2] };
 
@@ -10,8 +10,9 @@ describe("import mesh assembly", () => {
     expect(mergeImportMeshes([triangle, other])?.indices).toEqual(new Uint32Array([0, 1, 2, 5, 4, 3]));
   });
 
-  const broken: ImportMesh[] = [
+  const broken: ImportIndexedMesh[] = [
     { ...triangle, indices: [] },
+    { ...triangle, indices: new Array<number>(3) },
     { ...triangle, indices: [0, 1, 2, 0] },
     { ...triangle, indices: [0, 1, 3] },
     { ...triangle, indices: [-1, 1, 2] },
@@ -67,7 +68,7 @@ it("only reconstructs a complete, planar, perpendicular prism from its own profi
 
 it("rejects oversized coordinate and index allocations without iterating the claimed entries", () => {
   for (const field of ["positionsMm", "indices"]) {
-    const oversized = { ...triangle, [field]: { length: 4294967295 } } as unknown as ImportMesh;
+    const oversized = { ...triangle, [field]: { length: 4294967295 } } as unknown as ImportIndexedMesh;
     expect(mergeImportMeshes([triangle, oversized])).toBeUndefined();
   }
 });

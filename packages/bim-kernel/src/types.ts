@@ -1,3 +1,4 @@
+import type { StraightSliderAttachment } from "./straight-slider";
 import type { DrawingItem, SheetProps, ViewProps, ViewTemplateElement, ViewType, Viewport } from "./documents";
 import { readStoredPackPins } from "./packs/pin";
 
@@ -20,6 +21,7 @@ import type { IntakeChoice } from "./part-model/intake-hood";
 import type { MountingPlane } from "./mounting-plane";
 import type { PlannedPlacement } from "./placement/types";
 import type { GeometricPlacement } from "./placement/geometric";
+import type { PlacementAnchor } from "./placement/anchor";
 import type { DrawingUnderlay, Space, SpaceSeparator, Zone } from "./spaces/types";
 import type { PackPin } from "./packs/set";
 import type { GraphElement } from "./graph/types";
@@ -378,6 +380,50 @@ export interface Slab extends ModelElementBase, ElementCore {
   readonly kind: "slab";
   readonly outline: readonly Vec2[];
   readonly thickness: number;
+  /**
+   * Turned-down or thickened edges: concrete hanging below the slab's underside
+   * along its edges (`placement/slab-edge-thickening.ts`). Absent: none, and
+   * the slab is exactly its outline and `thickness`. `thickness` stays the
+   * slab's own; an edge thickening never changes what a reader takes from it.
+   */
+  readonly edgeThickenings?: readonly SlabEdgeThickening[];
+}
+
+/** A slab edge's cross-section: a plain rectangle, or narrower at the bottom than at the slab's underside. */
+export type SlabEdgeThickeningProfile = "rectangular" | "tapered";
+
+/**
+ * Which stretch of a slab's outline a thickening follows. The slab's outline has
+ * no vertex ids, so the reference is the stretch's two end points as drawn
+ * (walking the outline counter-clockwise, `from` to `to`), with the edge's place in
+ * the outline as a fallback for a drag or move of the whole outline. Edits made
+ * through `set_element_placement` refresh it; see `readSlabEdgeThickenings`.
+ */
+export interface SlabEdgeRun {
+  readonly from: Vec2;
+  readonly to: Vec2;
+  /** Index of the first edge of the run in the counter-clockwise outline (edge i runs from vertex i to i + 1). */
+  readonly ordinal: number;
+  /** Edges in the run, at least 1 and fewer than the outline's. */
+  readonly edgeCount: number;
+  /** Vertices of the outline when the run was bound. */
+  readonly vertexCount: number;
+}
+
+/**
+ * One turned-down or thickened edge: a band `widthMm` wide inside the slab's
+ * edge along `run`, hanging `depthMm` below the slab's underside, its outer face
+ * flush with the slab's edge. A `tapered` one narrows to `bottomWidthMm` at its bottom.
+ */
+export interface SlabEdgeThickening {
+  /** Unique within the slab; the command names it. */
+  readonly id: string;
+  readonly run: SlabEdgeRun;
+  readonly widthMm: number;
+  readonly depthMm: number;
+  readonly profile: SlabEdgeThickeningProfile;
+  /** Tapered only: the width at the bottom, over 0 and under `widthMm`. */
+  readonly bottomWidthMm?: number;
 }
 
 /** A door or window hosted in a wall, placed by distance along the wall from its start. */
@@ -401,6 +447,12 @@ export interface Room extends ModelElementBase, ElementCore {
   readonly name: string;
   readonly outline: readonly Vec2[];
   readonly areaSqM: number;
+  /**
+   * Floor to ceiling, mm, as the room's body was drawn (an imported space's extrusion depth). Absent: not stated; an
+   * IFC export then sweeps the room to the next storey, or a display height it names. Its floor is the area
+   * placement's `offsetMm` above its level (absent: on the level). See `roomBody`.
+   */
+  readonly heightMm?: number;
 }
 
 export interface GridLine extends ModelElementBase, ElementCore {
@@ -523,6 +575,17 @@ export interface Component extends ModelElementBase, ElementCore {
    * Absent: drawn at its category's height from the floor, as before (`elements/component-box.ts`).
    */
   readonly height?: number;
+  /**
+   * Placement: what its plan position follows (a column, a grid intersection, a grid line), plus an eccentric
+   * offset. Absent: placed by hand, as before. Written by `set_element_anchor`; resolved inside every edit
+   * (`placement/anchor-follow.ts`). Not a statement about what it supports or carries.
+   */
+  readonly anchor?: PlacementAnchor;
+  /**
+   * What it is built to carry: element ids (any class, imported ones included), geometry and bookkeeping only.
+   * Moves nothing and derives no load. Written by `set_element_supports`. Absent: none stated.
+   */
+  readonly supports?: readonly ElementId[];
 }
 
 /**
@@ -593,6 +656,8 @@ export interface ElementTypeElement extends ModelElementBase, ValuedCore {
 /** A placed instance of a part type, hosted to a level. */
 export interface PartInstance extends ModelElementBase, ClassifiedCore {
   readonly kind: "part";
+  /** Optional child-owned named slider relation, separate from its actual parked geometry. */
+  readonly straightSlider?: StraightSliderAttachment;
   readonly typeId: ElementId;
   readonly levelId: ElementId;
   /** Insertion point in plan. Authored. */

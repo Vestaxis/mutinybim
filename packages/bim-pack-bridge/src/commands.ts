@@ -1,7 +1,8 @@
 import { z } from "zod";
-import { asElementId, canonicalJson, draftElements, finish, guard, lengthText, refuse, TrackedReader, unitSystemOf, type BimElement, type ExecuteResult, type ModelState, type PackCommand } from "@permitzip/bim-kernel";
+import { geometryAt, asElementId, canonicalJson, draftElements, finish, guard, lengthText, refuse, TrackedReader, unitSystemOf, type BimElement, type ExecuteResult, type ModelState, type PackCommand } from "@permitzip/bim-kernel";
 import { alignment3dLengthMm, sweepSectionAlongAlignment, sweptDiskPathLengthMm, type Alignment3dSpec, type PackCommandDef } from "@permitzip/bim-pack/runtime";
 import {
+  storedBridgeElement,
   bearingValues,
   computePileVolumeM3,
   computeTendonSteelMassKg,
@@ -299,7 +300,7 @@ function execCreateAlignment(model: ModelState, command: PackCommand): ExecuteRe
     alignmentSpec: spec,
     ...(d.meta ? { meta: d.meta } : {}),
   };
-  working[id] = rec as unknown as BimElement;
+  working[id] = storedBridgeElement(rec);
   return finish(reader, working, [id], [], () => [], {
     summary: [`Created 3D bridge alignment "${d.name}" (${lenM} m).`],
   });
@@ -326,9 +327,9 @@ function execCreateDeckSegment(model: ModelState, command: PackCommand): Execute
   let maxY = -Infinity;
   let maxZ = -Infinity;
   for (let i = 0; i < swept.positionsMm.length; i += 3) {
-    const x = swept.positionsMm[i]!;
-    const y = swept.positionsMm[i + 1]!;
-    const z = swept.positionsMm[i + 2]!;
+    const x = geometryAt(swept.positionsMm, i);
+    const y = geometryAt(swept.positionsMm, i + 1);
+    const z = geometryAt(swept.positionsMm, i + 2);
     if (x < minX) minX = x;
     if (y < minY) minY = y;
     if (z < minZ) minZ = z;
@@ -369,7 +370,7 @@ function execCreateDeckSegment(model: ModelState, command: PackCommand): Execute
       ...(d.meta ? { meta: d.meta } : {}),
     },
   };
-  working[id] = rec as unknown as BimElement;
+  working[id] = storedBridgeElement(rec);
   return finish(reader, working, [id], [], () => [], {
     summary: [`Created bridge deck segment "${d.name}" (${volRounded} m³).`],
   });
@@ -420,9 +421,9 @@ function execCreateCompositeGirder(model: ModelState, command: PackCommand): Exe
   let maxY = -Infinity;
   let maxZ = -Infinity;
   for (let i = 0; i < swept.positionsMm.length; i += 3) {
-    const x = swept.positionsMm[i]!;
-    const y = swept.positionsMm[i + 1]!;
-    const z = swept.positionsMm[i + 2]!;
+    const x = geometryAt(swept.positionsMm, i);
+    const y = geometryAt(swept.positionsMm, i + 1);
+    const z = geometryAt(swept.positionsMm, i + 2);
     if (x < minX) minX = x;
     if (y < minY) minY = y;
     if (z < minZ) minZ = z;
@@ -476,7 +477,7 @@ function execCreateCompositeGirder(model: ModelState, command: PackCommand): Exe
       ...(d.meta ? { meta: d.meta } : {}),
     },
   };
-  working[id] = rec as unknown as BimElement;
+  working[id] = storedBridgeElement(rec);
   return finish(reader, working, [id], [], () => [], {
     summary: [`Created ${d.doubleCompositeBottomSlabMm ? "double-composite" : "composite"} steel-concrete girder "${d.name}" (${concreteVolM3} m³ concrete, ${steelMassKg} kg ${d.steelGrade}).`],
   });
@@ -518,7 +519,7 @@ function execPlaceSubstructure(model: ModelState, command: PackCommand): Execute
       ...(d.meta ? { meta: d.meta } : {}),
     },
   };
-  working[id] = rec as unknown as BimElement;
+  working[id] = storedBridgeElement(rec);
   return finish(reader, working, [id], [], () => [], {
     summary: [`Placed bridge ${d.role} "${d.name}" (${volumeM3} m³).`],
   });
@@ -566,7 +567,7 @@ function execPlacePile(model: ModelState, command: PackCommand): ExecuteResult {
     },
     bridgePile: spec,
   };
-  working[id] = rec as unknown as BimElement;
+  working[id] = storedBridgeElement(rec);
   return finish(reader, working, [id], [], () => [], {
     summary: [`Placed ${d.pileType} pile ${d.mark} (Ø${lengthText(d.diameterMm, unitSystemOf(model))}, ${vol} m³).`],
   });
@@ -598,7 +599,7 @@ function execUpdatePileAsBuilt(model: ModelState, command: PackCommand): Execute
     },
     bridgePile: nextSpec,
   };
-  working[id] = nextRec as unknown as BimElement;
+  working[id] = storedBridgeElement(nextRec);
   const writes = Object.entries(d).filter(([key]) => key !== "type" && key !== "id")
     .map(([field, value]) => ({ elementId: id, field, value: canonicalJson(value) }));
   return finish(reader, working, [id], writes, () => [], {
@@ -643,7 +644,7 @@ function execPlaceBearing(model: ModelState, command: PackCommand): ExecuteResul
       ...(d.meta ? { meta: d.meta } : {}),
     },
   };
-  working[id] = rec as unknown as BimElement;
+  working[id] = storedBridgeElement(rec);
   return finish(reader, working, [id], [], () => [], {
     summary: [`Placed ${d.bearingType} bearing ${d.mark} (${d.dof}).`],
   });
@@ -679,7 +680,7 @@ function execUpdateBearing(model: ModelState, command: PackCommand): ExecuteResu
     },
     bridgeBearing: nextSpec,
   };
-  working[id] = nextRec as unknown as BimElement;
+  working[id] = storedBridgeElement(nextRec);
   const writes = Object.entries(d).filter(([key]) => key !== "type" && key !== "id")
     .map(([field, value]) => ({ elementId: id, field, value: canonicalJson(value) }));
   return finish(reader, working, [id], writes, () => [], {
@@ -726,7 +727,7 @@ function execPlaceTendon(model: ModelState, command: PackCommand): ExecuteResult
     },
     bridgeTendon: spec,
   };
-  working[id] = rec as unknown as BimElement;
+  working[id] = storedBridgeElement(rec);
   return finish(reader, working, [id], [], () => [], {
     summary: [`Placed prestressing tendon ${d.mark} (${massKg} kg).`],
   });

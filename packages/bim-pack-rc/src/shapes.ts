@@ -1,3 +1,4 @@
+import { geometryAt } from "@permitzip/bim-kernel";
 import type { RunPoint } from "@permitzip/bim-kernel";
 import { sweptDiskPathLengthMm, type SweptDiskPath } from "@permitzip/bim-pack/runtime";
 
@@ -119,8 +120,9 @@ export interface RebarSetSpec {
   /** Nominal bar diameter in millimetres (e.g. 12, 16, 20, 25). */
   readonly diameterMm: number;
   /** Steel grade designation (default "B500B"). */
-  readonly steelGrade: string;
-  readonly barSurface: RebarSurface;
+  /** Imported bars can omit material attributes. Never assign a grade from geometry. */
+  readonly steelGrade?: string;
+  readonly barSurface?: RebarSurface;
   readonly layer: RebarLayer;
   /** Required concrete cover to outer bar surface in millimetres (e.g. 55, 65, 70). */
   readonly coverMm: number;
@@ -379,7 +381,7 @@ function stepLetter(index: number): string {
   const letters = "abcdefghijklmnopqrstuvwxyz";
   let suffix = "";
   for (let n = index + 1; n > 0; n = Math.floor((n - 1) / letters.length)) {
-    suffix = letters[(n - 1) % letters.length]! + suffix;
+    suffix = geometryAt(letters, (n - 1) % letters.length) + suffix;
   }
   return suffix;
 }
@@ -525,9 +527,9 @@ export function summarizeRebarSet(spec: RebarSetSpec, importedPaths?: readonly S
       representative.set(length, first);
     }
     importedPaths.forEach((path, i) => {
-      const length = lengths[i]!;
+      const length = geometryAt(lengths, i);
       const cut = spec.importedCuts?.[i];
-      add(spec.barMark + (cut?.[0] ?? ""), cut?.[1] ?? spec.layer, representative.get(length)!, computeBarMassKg(path.radiusMm * 2, length));
+      add(spec.barMark + (cut?.[0] ?? ""), cut?.[1] ?? spec.layer, representative.get(length) ?? length, computeBarMassKg(path.radiusMm * 2, length));
     });
   } else {
     for (const bar of expandRebarSetBars(spec)) add(bar.label, bar.layer, bar.cutLengthMm, bar.massKg);

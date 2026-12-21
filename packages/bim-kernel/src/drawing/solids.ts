@@ -12,16 +12,17 @@ import { lyingConvexPieces, lyingIsConvex, lyingMesh } from "../part-lying";
 import { placedGeometry, placedIntakePrimitives } from "../part-placed";
 import { mountedPositions } from "../part-mount";
 import { isFaceConnection } from "../routing/topology";
-import { flexRings } from "../routing/flex";
+import { flexRings } from "../routing/flex-path";
 import { faceOpeningMesh } from "../routing/fittings/face-openings";
 import { fittingBody, openSectionTubes, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
 import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
 import { drawnWidth } from "../routing/pipe/geometry";
-import { partViewCategory } from "../view-categories";
+import { elementViewCategory } from "../categories/element";
 import { sizeHeight, sizeWidth } from "../routing/rules";
 import type { RunPoint, RunSize } from "../routing/types";
 import type { BimElement, ModelState, Vec2 } from "../types";
-import { partGeometryReady, partMesh, singleLoftPrism } from "../part-model/engine";
+import { partMesh, partModelReady, singleLoftPrism } from "../part-model/engine";
+import { meshFileBodyOf, meshFileLoaded } from "../part-model/mesh-file";
 import { meshEdges, type WorldMesh } from "./mesh-projection";
 import { areaConvexPieces, isConvexRing } from "../placement/area-pieces";
 import { convexPrismMesh, prismMesh } from "./prism-mesh";
@@ -32,7 +33,7 @@ import { columnVerticalSpan } from "../placement/top-tie";
 import { beamSectionMesh, columnSectionPlan, uprightSectionMesh } from "../elements/member-section";
 import { asCeiling } from "../ceilings/read";
 import { cleanRing2, mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "./cap-triangles";
-import { ceilingBody, slabBody, type LayerBody } from "./layer-bodies";
+import { ceilingBody, slabBody, slabEdgeBodies, type LayerBody } from "./layer-bodies";
 
 /**
  * Elements as 3D solids for sections, 3D views and plan hiding. A solid is a
@@ -57,7 +58,8 @@ export type SolidRole = "mep" | "architecture" | typeof EQUIPMENT_CATEGORY;
 
 export interface ElementSolid {
   readonly owner: string;
-  readonly category: ViewCategory;
+  /** Fixed view category for legacy pen settings; null leaves category styling to the element's class overrides. */
+  readonly category: ViewCategory | null;
   readonly role: SolidRole;
   readonly pieces: readonly Piece[];
   /** Duct and pipe centreline, for single-line (coarse) drawing. */
@@ -217,7 +219,9 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
       const z = levelElevation(model, el.levelId) + el.offsetMm;
       const drawnAs = PART_CATEGORY[type.definition.category] ?? EQUIPMENT_CATEGORY;
       const role: SolidRole = drawnAs === "air_terminal" || drawnAs === EQUIPMENT_CATEGORY ? EQUIPMENT_CATEGORY : "mep";
-      const category = partViewCategory(model, el) ?? drawnAs;
+      // Clash roles describe the body. Drawing categories follow the same class
+      // precedence as Visibility/Graphics, including explicit classifications.
+      const category = elementViewCategory(model.elements, el);
       // A curb is real: drawn from the host up to the base under the part's footprint, so 3D, sections and elevations show what it stands on.
       const curb: Piece[] = [];
       if (el.curbMm && el.curbMm > 0) {
@@ -225,7 +229,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
         const outline = [partToWorld(el, { x: b.min[0], y: b.min[1] }), partToWorld(el, { x: b.max[0], y: b.min[1] }), partToWorld(el, { x: b.max[0], y: b.max[1] }), partToWorld(el, { x: b.min[0], y: b.max[1] })];
         curb.push(prism(outline, z + b.min[2] - el.curbMm, z + b.min[2]));
       }
-      const ready = type.definition.model !== undefined && partGeometryReady();
+      const ready = partModelReady(type.definition);
       const loftRings = ready ? null : singleLoftPrism(type.definition, el.values);
       const modeled = ready || loftRings !== null;
       const pieces: Piece[] = [...curb];
@@ -280,6 +284,8 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
         }
       }
       if (mesh) return { owner: el.id, category, role, pieces, mesh: { ...mesh, edges: meshEdges(mesh.positions, mesh.indices) } };
+      // A part shaped by a mesh file this host hasn't loaded draws nothing, never a box in its place.
+      if (modeled && !loftRings && meshFileBodyOf(type.definition) && !meshFileLoaded(type.definition)) return { owner: el.id, category, role, pieces };
       if (modeled) {
         const local = loftRings ? convexPrismMesh(loftRings) : partMesh(type.definition, el.values, "fine");
         const mounted = mountedPositions(local.positions, el.mount);
@@ -384,7 +390,11 @@ export function solidOfShape(owner: string, shape: KindSolidShape): ElementSolid
     for (const p of shape.paths) {
       if (p.radiusMm * 2 > maxDia) maxDia = p.radiusMm * 2;
       const pts = sampleSweptDiskCenterline(p, 3);
-      for (let i = 0; i + 1 < pts.length; i++) centerline.push([pts[i]!, pts[i + 1]!]);
+      let previous: RunPoint | undefined;
+      for (const point of pts) {
+        if (previous) centerline.push([previous, point]);
+        previous = point;
+      }
     }
     return {
       owner,
@@ -403,7 +413,7 @@ export function solidOfShape(owner: string, shape: KindSolidShape): ElementSolid
 
 /** Merge several world meshes into one WorldMesh for multi-part class bodies. */
 function mergeWorldMeshes(meshes: readonly WorldMesh[]): WorldMesh {
-  if (meshes.length === 1) return meshes[0]!;
+  if (meshes.length === 1 && meshes[0]) return meshes[0];
   let totalPos = 0;
   let totalIdx = 0;
   for (const m of meshes) {
@@ -417,9 +427,8 @@ function mergeWorldMeshes(meshes: readonly WorldMesh[]): WorldMesh {
   let vOff = 0;
   for (const m of meshes) {
     positions.set(m.positions, pOff);
-    for (let k = 0; k < m.indices.length; k++) indices[iOff + k] = m.indices[k]! + vOff;
+    for (const index of m.indices) indices[iOff++] = index + vOff;
     pOff += m.positions.length;
-    iOff += m.indices.length;
     vOff += Math.floor(m.positions.length / 3);
   }
   return { positions, indices, edges: meshEdges(positions, indices) };
@@ -465,7 +474,24 @@ export function viewSolid3d(model: ModelState, el: BimElement, floorMm: number):
   if (solid) return solid;
   if (el.kind === "slab") {
     const body = slabBody(el, floorMm);
-    return body ? layerSolid(el.id, body) : null;
+    const floor = body ? layerSolid(el.id, body) : null;
+    const edges = slabEdgeBodies(el, floorMm);
+    if (edges.length === 0) return floor;
+    // Turned-down edges: one loft per slab edge, from its underside width to its bottom width, beside the slab's own body.
+    const pieces: Piece[] = edges.flatMap((e) =>
+      e.segments.map((s): Piece => {
+        const at = (q: Vec2, z: number) => p3(q.x, q.y, tiltedZ(z, e.tilt, q));
+        return {
+          r0: [s.outerA, s.outerB, s.innerTopB, s.innerTopA].map((q) => at(q, e.underZ)),
+          r1: [s.outerA, s.outerB, s.innerBotB, s.innerBotA].map((q) => at(q, e.bottomZ)),
+          smooth: false,
+          edge0: true,
+          edge1: true,
+        };
+      }),
+    );
+    const base = floor ?? { owner: el.id, category: "structure" as const, role: BUILDING_ROLE, pieces: [] };
+    return { ...base, pieces: [...base.pieces, ...pieces] };
   }
   const c = asCeiling(el);
   if (!c) return null;

@@ -1,4 +1,4 @@
-import { lengthText, unitSystemOf } from "@permitzip/bim-kernel";
+import { geometryAt, lengthText, unitSystemOf } from "@permitzip/bim-kernel";
 import { qty, to } from "@permitzip/bim-units";
 import { sweptDiskArcs, sweptDiskBends, type BimElement, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
 import {
@@ -169,7 +169,7 @@ const tendonMinRadiusRule: RuleDef = {
     for (const path of t.paths) {
       const tight = sweptDiskArcs(path).find(arc => arc.radiusMm < minReq - 1e-6);
       if (tight) {
-        const p = path.pointsMm[tight.start]!;
+        const p = geometryAt(path.pointsMm, tight.start);
         emitPoint(
           ctx, el, BRIDGE_LINT.tendonMinRadius, "error", p.x, p.y, p.z,
           `Tendon ${t.mark} arc radius ${lengthText(tight.radiusMm, units)} is below minimum bend radius ${lengthText(minReq, units, { round: "up" })}.`,
@@ -182,7 +182,7 @@ const tendonMinRadiusRule: RuleDef = {
       for (let i = 0; i < verts.length; i++) {
         const bend = filletAt(i);
         if (!bend || bend.effRadius >= minReq - 1e-6) continue;
-        const p = verts[i]!;
+        const p = geometryAt(verts, i);
         emitPoint(
           ctx,
           el,
@@ -221,11 +221,11 @@ const tendonCurvatureRule: RuleDef = {
       const arcs = sweptDiskArcs(path);
       let next = 0;
       for (let i = 1; i < pts.length - 1; i++) {
-        while (next < arcs.length && arcs[next]!.end <= i) next++;
-        if (next < arcs.length && arcs[next]!.start < i) continue;
-        const a = pts[i - 1]!;
-        const b = pts[i]!;
-        const c = pts[i + 1]!;
+        while (next < arcs.length && geometryAt(arcs, next).end <= i) next++;
+        if (next < arcs.length && geometryAt(arcs, next).start < i) continue;
+        const a = geometryAt(pts, i - 1);
+        const b = geometryAt(pts, i);
+        const c = geometryAt(pts, i + 1);
         const ab = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
         const bc = Math.hypot(c.x - b.x, c.y - b.y, c.z - b.z);
         const ac = Math.hypot(c.x - a.x, c.y - a.y, c.z - a.z);

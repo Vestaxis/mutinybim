@@ -1,6 +1,7 @@
+import { geometryAt } from "../math/geometry-index";
 import { tessellateSectionedSolid } from "../math/sectioned-solid";
 import type { Vec2 } from "../types";
-import { MESH_GEOMETRY, type ImportMesh, type ImportPoint, type ImportProduct } from "./types";
+import { MESH_GEOMETRY, type ImportIndexedMesh, type ImportPoint, type ImportProduct } from "./types";
 
 /** False when even a valid mesh would account for only part of the product.
  * Callers showing a partial surface can still use mergeImportMeshes for display. */
@@ -14,7 +15,7 @@ export function isMeshOnlyBody({ geometry, openings }: Pick<ImportProduct, "geom
  * A concatenation does not prove closure, volume or complete source coverage.
  * Use record storage before adding the mesh to a model. Typed arrays turn
  * into objects without a length when a snapshot crosses a JSON boundary. */
-export function mergeImportMeshes(meshes: readonly ImportMesh[] | undefined, storage: "buffer" | "record" = "buffer"): ImportMesh | undefined {
+export function mergeImportMeshes(meshes: readonly ImportIndexedMesh[] | undefined, storage: "buffer" | "record" = "buffer"): ImportIndexedMesh | undefined {
   if (!meshes?.length) return undefined;
   let coordinates = 0;
   let indices = 0;
@@ -28,12 +29,12 @@ export function mergeImportMeshes(meshes: readonly ImportMesh[] | undefined, sto
     if (coordinates >= 2 ** 32 || indices >= 2 ** 32) return undefined;
     for (let i = 0; i < n; i++) if (!Number.isFinite(m.positionsMm[i])) return undefined;
     for (let i = 0; i < count; i++) {
-      const index = m.indices[i]!;
-      if (!Number.isInteger(index) || index < 0 || index >= n / 3) return undefined;
+      const index = m.indices[i];
+      if (index === undefined || !Number.isInteger(index) || index < 0 || index >= n / 3) return undefined;
     }
   }
   if (meshes.length === 1) {
-    const { positionsMm, indices } = meshes[0]!;
+    const { positionsMm, indices } = geometryAt(meshes, 0);
     return storage === "record"
       ? { positionsMm: Array.from(positionsMm), indices: Array.from(indices) }
       : { positionsMm, indices };
@@ -44,9 +45,9 @@ export function mergeImportMeshes(meshes: readonly ImportMesh[] | undefined, sto
   let next = 0;
   for (const mesh of meshes) {
     if (positionsMm instanceof Float64Array) positionsMm.set(mesh.positionsMm, position);
-    else for (let i = 0; i < mesh.positionsMm.length; i++) positionsMm[position + i] = mesh.positionsMm[i]!;
+    else for (let i = 0; i < mesh.positionsMm.length; i++) positionsMm[position + i] = geometryAt(mesh.positionsMm, i);
     const offset = position / 3;
-    for (let i = 0; i < mesh.indices.length; i++) triangles[next++] = mesh.indices[i]! + offset;
+    for (let i = 0; i < mesh.indices.length; i++) triangles[next++] = geometryAt(mesh.indices, i) + offset;
     position += mesh.positionsMm.length;
   }
   return { positionsMm, indices: triangles };
@@ -55,18 +56,18 @@ export function mergeImportMeshes(meshes: readonly ImportMesh[] | undefined, sto
 /** Mapped members can lie on tilted planes far from the origin. Construct
  * the section in its own plane and retain the world-space extrusion vector.
  * Oblique, cut, hollow and approximate profiles must stay linked. */
-export function singlePrismMesh({ geometry, openings }: ImportProduct): ImportMesh | undefined {
+export function singlePrismMesh({ geometry, openings }: ImportProduct): ImportIndexedMesh | undefined {
   if (openings || geometry.unread !== null || geometry.meshes?.length || geometry.sweptDisks?.length || geometry.extrusions.length !== 1) return;
-  const e = geometry.extrusions[0]!;
+  const e = geometryAt(geometry.extrusions, 0);
   if (e.circle || e.outerBound || e.holes?.length || e.topCuts?.length || e.footCuts?.length || e.base.length < 3) return;
-  const origin = e.base[0]!;
+  const origin = geometryAt(e.base, 0);
   const local = (p: ImportPoint) => ({ x: p.x - origin.x, y: p.y - origin.y, z: p.z - origin.z });
   const unit = ({ x, y, z }: ImportPoint) => {
     const length = Math.hypot(x, y, z);
     return Number.isFinite(length) && length > 1e-6 ? { x: x / length, y: y / length, z: z / length } : undefined;
   };
   const n = unit(e.along);
-  const u = unit(local(e.base[1]!));
+  const u = unit(local(geometryAt(e.base, 1)));
   if (!n || !u) return;
   const v = unit({ x: n.y * u.z - n.z * u.y, y: n.z * u.x - n.x * u.z, z: n.x * u.y - n.y * u.x });
   if (!v) return;

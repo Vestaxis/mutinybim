@@ -150,6 +150,12 @@ describe("@permitzip/bim-pack-rc core model & geometry", () => {
     expect(res.ok).toBe(true);
   });
 
+  it("refuses an older contract without the swept section and IFC occurrence callbacks", () => {
+    const older = runPackConformance(RC_PACK, { contractVersion: "1.14.0" });
+    expect(older.ok).toBe(false);
+    expect(older.problems).toContainEqual(expect.stringContaining(`pack rc ${RC_PACK.manifest.version} was written for contract ^1.15.0`));
+  });
+
   it("verifies all 13 BS 8666 / ISO 3766 shape codes against analytical length & mass oracle", () => {
     expect(minMandrelRadiusMm(12)).toBe(24);
     expect(minMandrelRadiusMm(16)).toBe(32);

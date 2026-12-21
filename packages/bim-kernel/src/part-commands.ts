@@ -1,7 +1,9 @@
 import { z } from "zod";
+import { PARTS_SAVED_SLIDER_FEATURE, savedSliderStatus, sliderPlacementAt, straightSliderAttachmentSchema } from "./straight-slider";
 import { discardBranchChanges, type BranchBase } from "./discard-branch-changes";
 import { canonicalJson } from "./canonical";
 import { IFC_SET_KIND, sharedKeptSetIds } from "./import/kept-sets";
+import { MESH_FILE_KIND, meshFileIdsOf } from "./part-model/mesh-file";
 import { unitSystemOf } from "./display-units";
 import { round, roundVec } from "./geometry";
 import { TrackedReader, requireKind } from "./model";
@@ -84,6 +86,16 @@ const PARAM_NAME = /^[a-z][a-z0-9_]{0,47}$/;
 
 /** Commands that work on any part, in any discipline. */
 export const partCommandSchemas = [
+  z.object({
+    type:z.literal("set_straight_slider"),
+    childId:idSchema,
+    attachment:straightSliderAttachmentSchema.nullable().describe("The child's saved named slider or null to detach. Does not reposition it."),
+  }),
+  z.object({
+    type:z.literal("park_straight_slider"),
+    childId:idSchema,
+    at:z.string().min(1).max(48).optional().describe("A named pose; omit to realign the already selected pose."),
+  }),
   z.object({
     type: z.literal("place_part"),
     /** Chosen by the sender so a retried request places the same part, not a second one. */
@@ -716,7 +728,7 @@ function copyElements(model: ModelState, command: Extract<PartCommand, { type: "
     if (src.kind !== "part") refuse("wrong_kind", `${label(src)} can't be copied yet; copy works on placed parts`, [id]);
     const newId = newIds[i] ?? refuse("invalid_value", "Missing new id");
     if (reader.find(newId) || ids.includes(newId)) refuse("already_exists", `${newId} already exists; choose a new id for the copy`, [newId]);
-    const { links: _connected, served: _served, feeds: _feeds, supportedRunId: _support, ...unconnected } = src;
+    const { links: _connected, served: _served, feeds: _feeds, supportedRunId: _support, straightSlider: _slider, ...unconnected } = src;
     const values = unlinkedCopyValues(src.values);
     working[newId] = {
       ...unconnected,
@@ -854,6 +866,20 @@ function refuseNamedKeptSets(model: ModelState, removed: ReadonlySet<ElementId>)
   refuse("has_dependents", `Nothing deleted: ${plural(naming.length, "imported element")} (${names.join(", ")}${naming.length > 5 ? ", …" : ""}) still ${naming.length === 1 ? "keeps" : "keep"} ${these} from ${naming.length === 1 ? "its" : "their"} IFC file, and would lose ${sets.length === 1 ? "it" : "them"} from ${naming.length === 1 ? "its" : "their"} data and IFC export. Delete those elements first; once none keeps it, a set may go.`, [...naming.map((el) => el.id), ...sets]);
 }
 
+/**
+ * A mesh file (`mesh_file`) goes only once no part type that stays names it: its shape would be gone, and the parts
+ * of that type would draw nothing. Whatever the policy: cascading would delete a type and its parts for a file record.
+ */
+function refuseNamedMeshFiles(model: ModelState, removed: ReadonlySet<ElementId>): void {
+  const files = [...removed].filter((id) => String(model.elements[id]?.kind) === MESH_FILE_KIND);
+  if (files.length === 0) return;
+  const going = new Set<string>(files);
+  const naming = elementValues(model.elements).filter((el) => !removed.has(el.id) && el.kind === "part_type" && meshFileIdsOf(el.definition).some((id) => going.has(id)));
+  if (naming.length === 0) return;
+  const names = naming.slice(0, 5).map((el) => label(el));
+  refuse("has_dependents", `Nothing deleted: ${plural(naming.length, "part type")} (${names.join(", ")}${naming.length > 5 ? ", …" : ""}) still ${naming.length === 1 ? "takes its" : "take their"} shape from ${files.length === 1 ? "this mesh file" : "these mesh files"}. Delete ${naming.length === 1 ? "that type" : "those types"} first; once none names it, a mesh file may go.`, [...naming.map((el) => el.id), ...files]);
+}
+
 function deleteElements(model: ModelState, command: Extract<PartCommand, { type: "delete_elements" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const ids = uniqueIds(command.ids, "delete");
@@ -867,6 +893,7 @@ function deleteElements(model: ModelState, command: Extract<PartCommand, { type:
     }
   }
   refuseNamedKeptSets(model, plan.removed);
+  refuseNamedMeshFiles(model, plan.removed);
   let runPlan = planRunDelete(reader, plan.removed);
   const servicePlan = planServiceDelete(reader, plan.removed);
   const cutsOutside = [
@@ -1473,8 +1500,63 @@ function setPartType(model: ModelState, command: Extract<PartCommand, { type: "s
   return finish(reader, working, touched, [], NO_INTENTS, { summary: [`Changed ${who} to ${type.definition.familyName}, ${type.definition.typeName}`] });
 }
 
+/** Track the placement dependencies used to name/resolve an explicit authored layout operation. */
+function trackSliderOwners(reader: TrackedReader, child: PartInstance, parentId: string): void {
+  const parent = reader.find(asElementId(parentId));
+  reader.find(child.typeId);
+  reader.find(child.levelId);
+  if (parent?.kind === "part") {
+    reader.find(parent.typeId);
+    reader.find(parent.levelId);
+  }
+}
+
+function setStraightSlider(model: ModelState, command: Extract<PartCommand,{type:"set_straight_slider"}>): ExecuteResult {
+  const reader = new TrackedReader(model);
+  const child = requireKind(reader.get(asElementId(command.childId)),"part");
+  if (!peerReads(PARTS_SAVED_SLIDER_FEATURE)) refuse("invalid_value","This model version cannot store named slider relations. Update the server and connected peers.",[child.id]);
+  const { straightSlider: prior, ...rest } = child;
+  const working = draftElements(model.elements);
+  const next = command.attachment;
+  if (canonicalJson(prior ?? null) === canonicalJson(next)) return finish(reader,working,[],[],NO_INTENTS);
+  working[child.id] = next ? {...rest,straightSlider:next} : rest;
+  if (next) {
+    trackSliderOwners(reader,child,next.parent.partId);
+    const result = savedSliderStatus({...model,elements:working},child.id);
+    if (result.state === "unresolved") refuse("invalid_value",`Can't save this slider: ${result.problem.reason}`,[child.id,asElementId(next.parent.partId)]);
+  }
+  const authored = [{elementId:child.id,field:"straightSlider",value:canonicalJson(next)}];
+  return finish(reader,working,[child.id],authored,fieldIntents(authored));
+}
+
+function parkStraightSlider(model: ModelState, command: Extract<PartCommand,{type:"park_straight_slider"}>): ExecuteResult {
+  const reader = new TrackedReader(model);
+  const child = requireKind(reader.get(asElementId(command.childId)),"part");
+  if (!peerReads(PARTS_SAVED_SLIDER_FEATURE)) refuse("invalid_value","This model version cannot park a saved named slider. Update the server and connected peers.",[child.id]);
+  const status = savedSliderStatus(model,child.id);
+  if (status.state === "absent") refuse("invalid_value","This part has no saved slider.",[child.id]);
+  if (status.state === "unresolved") refuse("invalid_value",`Can't park this slider: ${status.problem.reason}`,[child.id]);
+  trackSliderOwners(reader,child,status.attachment.parent.partId);
+  const at = command.at ?? status.attachment.parked;
+  const pose = sliderPlacementAt(status.resolution,at);
+  if (!pose || Math.abs(pose.offsetMm - child.offsetMm) > 100_000) refuse("invalid_value","Choose an available named pose within the usual layout move limits.",[child.id]);
+  const next = {...status.attachment,parked:at};
+  const changes: [string,AuthoredWrite["value"]][] = [];
+  if (pose.position.x !== child.position.x || pose.position.y !== child.position.y) changes.push(["position",pose.position]);
+  if (pose.offsetMm !== child.offsetMm) changes.push(["offsetMm",pose.offsetMm]);
+  if (pose.rotationDeg !== status.actual.rotationDeg) changes.push(["rotationDeg",pose.rotationDeg]);
+  if (at !== status.attachment.parked) changes.push(["straightSlider",canonicalJson(next)]);
+  const working = draftElements(model.elements);
+  if (changes.length === 0) return finish(reader,working,[],[],NO_INTENTS);
+  working[child.id] = {...child, ...pose, straightSlider:next};
+  const authored = changes.map(([field,value])=>({elementId:child.id,field,value}));
+  return finish(reader,working,[child.id],authored,fieldIntents(authored));
+}
+
 export function executePartCommand(model: ModelState, command: PartCommand, context: CommandContext): ExecuteResult {
   switch (command.type) {
+    case "set_straight_slider": return setStraightSlider(model,command);
+    case "park_straight_slider": return parkStraightSlider(model,command);
     case "place_part":
       return placePart(model, command);
     case "set_part_type":

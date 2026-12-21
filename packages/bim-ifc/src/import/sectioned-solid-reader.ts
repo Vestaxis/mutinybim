@@ -1,5 +1,6 @@
+import { geometryAt } from "@permitzip/bim-kernel";
 import { indexedRun } from "./indexed-path";
-import { correspondingSectionProfiles, tessellateSectionedSolid, type ImportMesh, type ImportPoint, type SectionedStation, type Vec2 } from "@permitzip/bim-kernel";
+import { correspondingSectionProfiles, tessellateSectionedSolid, type ImportIndexedMesh, type ImportPoint, type SectionedStation, type Vec2 } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { curveFrameAtDistance, evaluateCurveAtDistance, getEvaluatedCurve, lengthValue, resolveLinearStation, type AlignmentCurveCache } from "./alignment-reader";
 import { apply, compose, rotate, type Frame } from "./frame";
@@ -87,20 +88,20 @@ function sectionLoop(host: SectionedSolidReaderHost, ref: StepToken | undefined)
         if (!run) return null;
         if (last !== undefined && last !== run[0]) {
           // Some RC3 rail exports duplicate the shared endpoint. Never bridge a gap.
-          const prev = raw[last - 1]!, next = raw[run[0]! - 1]!;
+          const prev = geometryAt(raw, last - 1), next = geometryAt(raw, geometryAt(run, 0) - 1);
           if (!host.file.schemas.includes("IFC4X3_RC3") || prev.x !== next.x || prev.y !== next.y) return null;
         }
         last = run[run.length - 1];
-        const pts = run.map(i => raw[i - 1]!);
-        const part = seg.kind === "typed" && seg.type === "IFCARCINDEX" ? host.sectionArc(pts[0]!, pts[1]!, pts[2]!) : pts;
+        const pts = run.map(i => geometryAt(raw, i - 1));
+        const part = seg.kind === "typed" && seg.type === "IFCARCINDEX" ? host.sectionArc(geometryAt(pts, 0), geometryAt(pts, 1), geometryAt(pts, 2)) : pts;
         if (!part) return null;
-        for (let i = points.length ? 1 : 0; i < part.length; i++) points.push(part[i]!);
+        for (let i = points.length ? 1 : 0; i < part.length; i++) points.push(geometryAt(part, i));
       }
     }
   }
   if (points.length < 4) return null;
-  const last = points.pop()!;
-  return last.x === points[0]!.x && last.y === points[0]!.y ? points : null;
+  const first = points[0], last = points.pop();
+  return first && last && last.x === first.x && last.y === first.y ? points : null;
 }
 
 /** Resolves a 2D profile including `IfcDerivedProfileDef` and `IfcIndexedPolyCurve` (with arcs). */
@@ -172,7 +173,7 @@ function frameToStation(worldFrame: Frame, profile: ReadProfile2d): SectionedSta
   };
 }
 
-function appendMeshPoints(mesh: ImportMesh, outPoints: ImportPoint[]): void {
+function appendMeshPoints(mesh: ImportIndexedMesh, outPoints: ImportPoint[]): void {
   const p = mesh.positionsMm;
   // tessellateSectionedSolid only returns non-empty, finite meshes.
   let minX = Infinity;
@@ -182,9 +183,9 @@ function appendMeshPoints(mesh: ImportMesh, outPoints: ImportPoint[]): void {
   let maxY = -Infinity;
   let maxZ = -Infinity;
   for (let i = 0; i + 2 < p.length; i += 3) {
-    const x = p[i]!;
-    const y = p[i + 1]!;
-    const z = p[i + 2]!;
+    const x = geometryAt(p, i);
+    const y = geometryAt(p, i + 1);
+    const z = geometryAt(p, i + 2);
     if (x < minX) minX = x;
     if (x > maxX) maxX = x;
     if (y < minY) minY = y;
@@ -199,14 +200,14 @@ function appendMeshPoints(mesh: ImportMesh, outPoints: ImportPoint[]): void {
 
 /**
  * Reads `IfcSectionedSolidHorizontal(Directrix, CrossSections, CrossSectionPositions)`
- * into an exact world-mm `ImportMesh`.
+ * into an exact world-mm `ImportIndexedMesh`.
  */
 export function readSectionedSolidHorizontal(
   host: SectionedSolidReaderHost,
   entity: ReadEntity,
   worldFrame: Frame,
   outPoints: ImportPoint[],
-): ImportMesh | null {
+): ImportIndexedMesh | null {
   const sectionsTok = entity.args[1];
   const positionsTok = entity.args[2];
   if (sectionsTok?.kind !== "list" || positionsTok?.kind !== "list") return null;
@@ -254,8 +255,8 @@ export function readSectionedSolidHorizontal(
   // Build stations, subdividing curved directrix spans between consecutive CrossSectionPositions.
   const stations: SectionedStation[] = [];
   for (let i = 0; i < parsed.length - 1; i++) {
-    const a = parsed[i]!;
-    const b = parsed[i + 1]!;
+    const a = geometryAt(parsed, i);
+    const b = geometryAt(parsed, i + 1);
     if (a.distMm !== null && b.distMm !== null && a.distMm >= b.distMm) return null;
     if (i === 0) stations.push(frameToStation(a.frame, a.profile));
 
@@ -272,14 +273,14 @@ export function readSectionedSolidHorizontal(
         });
         if (!mid) return null;
         const midWorld = compose(worldFrame, mid);
-        const left = profiles[i]!, right = profiles[i + 1]!;
+        const left = geometryAt(profiles, i), right = geometryAt(profiles, i + 1);
         const blend = (u: Vec2[], v: Vec2[]) => u.map((p, j) => ({
-          x: p.x + (v[j]!.x - p.x) * f,
-          y: p.y + (v[j]!.y - p.y) * f,
+          x: p.x + (geometryAt(v, j).x - p.x) * f,
+          y: p.y + (geometryAt(v, j).y - p.y) * f,
         }));
         const midProf = {
           points: blend(left.outer, right.outer),
-          holes: left.holes.map((h, j) => blend(h, right.holes[j]!)),
+          holes: left.holes.map((h, j) => blend(h, geometryAt(right.holes, j))),
         };
         stations.push(frameToStation(midWorld, midProf));
       }
@@ -290,7 +291,7 @@ export function readSectionedSolidHorizontal(
 
   const tess = tessellateSectionedSolid(stations, { capEnds: true });
   if (!tess) return null;
-  const mesh: ImportMesh = { positionsMm: tess.positionsMm, indices: tess.indices, closed: true };
+  const mesh: ImportIndexedMesh = { positionsMm: tess.positionsMm, indices: tess.indices, closed: true };
   appendMeshPoints(mesh, outPoints);
   return mesh;
 }
@@ -304,7 +305,7 @@ export function readDirectrixSweptAreaSolid(
   entity: ReadEntity,
   worldFrame: Frame,
   outPoints: ImportPoint[],
-): ImportMesh | null {
+): ImportIndexedMesh | null {
   const prof = resolveProfile2d(host, entity.args[0]);
   if (!prof || prof.points.length < 3) return null;
 
@@ -350,7 +351,7 @@ export function readDirectrixSweptAreaSolid(
 
   const tess = tessellateSectionedSolid(stations, { capEnds: true });
   if (!tess) return null;
-  const mesh: ImportMesh = { positionsMm: tess.positionsMm, indices: tess.indices, closed: true };
+  const mesh: ImportIndexedMesh = { positionsMm: tess.positionsMm, indices: tess.indices, closed: true };
   appendMeshPoints(mesh, outPoints);
   return mesh;
 }

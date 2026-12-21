@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { fineLengthText, unitSystemOf, type UnitSystem, asElementId, canonicalJson, draftElements, finish, guard, refuse, TrackedReader, type BimElement, type ExecuteResult, type ModelState, type PackCommand } from "@permitzip/bim-kernel";
+import { geometryAt, fineLengthText, unitSystemOf, type UnitSystem, asElementId, canonicalJson, draftElements, finish, guard, refuse, TrackedReader, type BimElement, type ExecuteResult, type ModelState, type PackCommand } from "@permitzip/bim-kernel";
 import { sweptDiskArcs, sweptDiskBends, sweptDiskPathLengthMm, type SweptDiskPath, type PackCommandDef } from "@permitzip/bim-pack/runtime";
-import { buildConcreteStructureMesh, regionTopZAt, CONCRETE_REGION_ROLES, PENETRATION_SHAPES, type ConcreteStructureSpec, type RcConstructionJointSpec, type RcPenetrationSpec } from "./concrete";
+import { openingDimension, buildConcreteStructureMesh, regionTopZAt, CONCRETE_REGION_ROLES, PENETRATION_SHAPES, type ConcreteStructureSpec, type RcConstructionJointSpec, type RcPenetrationSpec } from "./concrete";
 import {
   concreteStructureRecord,
   constructionJointRecord,
@@ -15,7 +15,7 @@ import {
   constructionJointsForHost,
   rebarSetRecord,
   rebarSetsInModel,
-  type RebarSetRecord,
+  isRebarSetRecord, storedRcElement,
 } from "./elements";
 import { RC_COMMAND, RC_PARAM } from "./ids";
 import { vec3Schema, rebarDimsSchema, rebarFrameSchema, rebarBarOverrideSchema, extraRebarBarSchema, validateBars } from "./rebar-layout";
@@ -291,22 +291,22 @@ function validatePenetrationFits(pen: RcPenetrationSpec, host: ConcreteStructure
 
 /** Separate through-tunnels may share a wall but never a surface or volume. */
 function openingsIntersect(a: RcPenetrationSpec, b: RcPenetrationSpec): boolean {
-  const halfHeight = (p: RcPenetrationSpec) => (p.shape === "circle" ? p.diameterMm! : p.heightMm!) / 2;
+  const halfHeight = (p: RcPenetrationSpec) => (p.shape === "circle" ? openingDimension(p.diameterMm) : openingDimension(p.heightMm)) / 2;
   const dz = Math.abs(a.centerZMm - b.centerZMm);
   if (dz > halfHeight(a) + halfHeight(b)) return false;
   if (a.throughAxis !== b.throughAxis) return true;
   const du = Math.abs(a.centerUMm - b.centerUMm);
-  if (a.shape === "rectangle" && b.shape === "rectangle") return du <= (a.widthMm! + b.widthMm!) / 2;
+  if (a.shape === "rectangle" && b.shape === "rectangle") return du <= (openingDimension(a.widthMm) + openingDimension(b.widthMm)) / 2;
   if (a.shape === "circle" && b.shape === "circle") return Math.hypot(du, dz) <= halfHeight(a) + halfHeight(b);
   const [circle, rect] = a.shape === "circle" ? [a, b] : [b, a];
-  return Math.hypot(Math.max(0, du - rect.widthMm! / 2), Math.max(0, dz - rect.heightMm! / 2)) <= halfHeight(circle);
+  return Math.hypot(Math.max(0, du - openingDimension(rect.widthMm) / 2), Math.max(0, dz - openingDimension(rect.heightMm) / 2)) <= halfHeight(circle);
 }
 
 export function validateHostOpenings(host: ConcreteStructureSpec, pens: readonly RcPenetrationSpec[], units: UnitSystem): void {
   for (const [i, pen] of pens.entries()) {
     validatePenetrationFits(pen, host, units);
     for (let j = 0; j < i; j++) {
-      const other = pens[j]!;
+      const other = geometryAt(pens, j);
       if (pen.regionId === other.regionId && openingsIntersect(pen, other)) {
         refuse("invalid_value", `Penetrations "${pen.id}" and "${other.id}" touch or intersect.`, [asElementId(host.id)]);
       }
@@ -329,7 +329,7 @@ export function planBounds(regions: ConcreteStructureSpec["regions"]) {
 export function validateJointElevation(joint: RcConstructionJointSpec, host: ConcreteStructureSpec, units: UnitSystem) {
   const selected = new Set(joint.regionIds);
   const regions = selected.size ? host.regions.filter(r => selected.has(r.id)) : host.regions;
-  if (selected.size && (regions.length !== joint.regionIds!.length || regions.some(r =>
+  if (selected.size && (regions.length !== joint.regionIds?.length || regions.some(r =>
     joint.elevationMm <= r.baseZMm || joint.elevationMm >= (r.topSlope ? Math.max(r.topSlope.startZMm, r.topSlope.endZMm) : r.topZMm)))) {
     refuse("invalid_value", "Each selected region must exist, be unique and cross the joint plane.", [asElementId(host.id)]);
   }
@@ -364,7 +364,7 @@ export function validateRegions(regions: ConcreteStructureSpec["regions"]) {
   for (const [i, r] of regions.entries()) {
     if (!isValidConcreteRegion(r)) refuse("invalid_value", `Concrete region "${r.id}" has non-positive dimensions or top below base.`);
     for (let j = 0; j < i; j++) {
-      const q = regions[j]!;
+      const q = geometryAt(regions, j);
       const x0 = Math.max(r.minXMm, q.minXMm), x1 = Math.min(r.maxXMm, q.maxXMm);
       const y0 = Math.max(r.minYMm, q.minYMm), y1 = Math.min(r.maxYMm, q.maxYMm);
       if (x1 <= x0 || y1 <= y0) continue;
@@ -378,7 +378,7 @@ export function validateRegions(regions: ConcreteStructureSpec["regions"]) {
 
 function execCreateConcrete(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = createConcreteStructureSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.createConcreteStructure}: ${parsed.error.issues[0]!.message}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.createConcreteStructure}: ${parsed.error.issues[0]?.message ?? "invalid input"}`);
   const d = parsed.data;
   validateRegions(d.regions);
   const reader = new TrackedReader(model);
@@ -411,7 +411,7 @@ function changedFields(existing: BimElement, field: string, next: object) {
 
 function execUpdateConcrete(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = updateConcreteStructureSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.updateConcreteStructure}: ${parsed.error.issues[0]!.message}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.updateConcreteStructure}: ${parsed.error.issues[0]?.message ?? "invalid input"}`);
   const d = parsed.data;
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
@@ -445,13 +445,18 @@ function execUpdateConcrete(model: ModelState, command: PackCommand): ExecuteRes
     // Keep host-dependent spatial queries, revision checks and locks in one edit.
     const refresh = (spec: RcConstructionJointSpec | RcPenetrationSpec, field: "rcJoint" | "rcPenetration", bounds2d: ReturnType<typeof planBounds>) => {
       if (spec.bounds2d && canonicalJson(spec.bounds2d) === canonicalJson(bounds2d)) return;
-      const childId = asElementId(spec.id), child = working[childId]!;
+      const childId = asElementId(spec.id), child = working[childId];
+      if (!child) refuse("invalid_value", "Missing hosted opening or joint.", [childId]);
       const revised = { ...spec, bounds2d };
       working[childId] = { ...child, [field]: revised, version: child.version + 1 };
       writes.push(...changedFields(child, field, revised));
       touched.push(childId);
     };
-    for (const pen of openings) refresh(pen, "rcPenetration", planBounds([next.regions.find(r => r.id === pen.regionId)!]));
+    for (const pen of openings) {
+      const region = next.regions.find(r => r.id === pen.regionId);
+      if (!region) refuse("invalid_value", "Missing opening region.", [id]);
+      refresh(pen, "rcPenetration", planBounds([region]));
+    }
     for (const joint of constructionJointsForHost(working, next.id)) refresh(joint, "rcJoint", validateJointElevation(joint, next, units));
   }
   working[id] = { ...existing, ...concreteStructureRecord(next, existing.partition?.level, existing.version + 1), partition: existing.partition, authoredRev: existing.authoredRev } as BimElement;
@@ -460,7 +465,7 @@ function execUpdateConcrete(model: ModelState, command: PackCommand): ExecuteRes
 
 function execPlaceJoint(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = placeConstructionJointSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.placeConstructionJoint}: ${parsed.error.issues[0]!.message}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.placeConstructionJoint}: ${parsed.error.issues[0]?.message ?? "invalid input"}`);
   const d = parsed.data;
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
@@ -488,7 +493,7 @@ function execPlaceJoint(model: ModelState, command: PackCommand): ExecuteResult 
 
 function execMoveJoint(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = moveConstructionJointSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.moveConstructionJoint}: ${parsed.error.issues[0]!.message}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.moveConstructionJoint}: ${parsed.error.issues[0]?.message ?? "invalid input"}`);
   const d = parsed.data;
   if ([d.deltaZMm, d.elevationMm, d.kickerHeightMm].filter(v => v !== undefined).length !== 1) {
     refuse("invalid_value", `Specify deltaZMm, elevationMm, or kickerHeightMm (exactly one) when moving construction joint "${d.id}".`);
@@ -501,12 +506,13 @@ function execMoveJoint(model: ModelState, command: PackCommand): ExecuteResult {
   if (!existing || !prev) refuse("invalid_value", `Construction joint "${d.id}" was not found.`, [id]);
   const host = decodeConcreteStructure(working[prev.hostId]);
   if (!host) refuse("invalid_value", `Host concrete structure "${prev.hostId}" was not found.`);
+  if (d.elevationMm === undefined && d.kickerHeightMm === undefined && d.deltaZMm === undefined) refuse("invalid_value", "Missing joint elevation change.");
   const nextElev =
     d.elevationMm !== undefined
       ? d.elevationMm
       : d.kickerHeightMm !== undefined
         ? prev.baseSlabTopZMm + d.kickerHeightMm
-        : prev.elevationMm + d.deltaZMm!;
+        : prev.elevationMm + (d.deltaZMm ?? 0);
   const next: RcConstructionJointSpec = {
     ...prev,
     elevationMm: nextElev,
@@ -523,7 +529,7 @@ function execMoveJoint(model: ModelState, command: PackCommand): ExecuteResult {
 
 function execPlacePenetration(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = placePenetrationSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.placePenetration}: ${parsed.error.issues[0]!.message}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.placePenetration}: ${parsed.error.issues[0]?.message ?? "invalid input"}`);
   const d = parsed.data;
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
@@ -555,7 +561,7 @@ function execPlacePenetration(model: ModelState, command: PackCommand): ExecuteR
 
 function execUpdatePenetration(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = updatePenetrationSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.updatePenetration}: ${parsed.error.issues[0]!.message}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.updatePenetration}: ${parsed.error.issues[0]?.message ?? "invalid input"}`);
   const d = parsed.data;
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
@@ -585,7 +591,7 @@ function execUpdatePenetration(model: ModelState, command: PackCommand): Execute
 
 function execPlaceRebarSet(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = placeRebarSetSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.placeRebarSet}: ${parsed.error.issues[0]!.message}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.placeRebarSet}: ${parsed.error.issues[0]?.message ?? "invalid input"}`);
   const d = parsed.data;
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
@@ -656,7 +662,7 @@ function editPaths(
   }
   const layers = new Map<number, RebarSetSpec["layer"]>();
   for (const move of moves) {
-    const path = paths[move.index]!;
+    const path = geometryAt(paths, move.index);
     const d = move.deltaMm;
     paths[move.index] = { ...path, pointsMm: path.pointsMm.map(p => ({ x: p.x + d.x, y: p.y + d.y, z: p.z + d.z })) };
     if (move.layer) layers.set(move.index, move.layer);
@@ -665,7 +671,7 @@ function editPaths(
     const cut = spec.importedCuts?.[i];
     return [cut?.[0] ?? "", layers.get(i) ?? cut?.[1] ?? null, checkPath(path, existing.id)] as const;
   });
-  const first = paths[0]!;
+  const first = geometryAt(paths, 0);
   const next: RebarSetSpec = {
     ...spec, importedCuts,
     ...(edits.length ? { shapeCode: "99" } : {}),
@@ -675,19 +681,21 @@ function editPaths(
 }
 
 function editedRebarSet(existing: BimElement, next: RebarSetSpec, paths?: readonly SweptDiskPath[]): BimElement {
-  const prev = existing as unknown as RebarSetRecord;
+  const prev: object = existing;
+  if (!isRebarSetRecord(prev)) refuse("invalid_value", "Expected a rebar set.", [existing.id]);
   if (prev.importedPaths?.length && !paths) {
     refuse("invalid_value", "Imported paths have no verified distribution. Move bars, change diameter or supply pathEdits.", [existing.id]);
   }
   if (!paths) validateBars(next);
-  const rebuilt = rebarSetRecord(next, prev.partition?.level, existing.version + 1, paths) as unknown as RebarSetRecord;
+  const rebuilt: object = rebarSetRecord(next, prev.partition?.level, existing.version + 1, paths);
+  if (!isRebarSetRecord(rebuilt)) refuse("invalid_value", "Invalid replacement bar set.", [existing.id]);
   // Keep the original partition, provenance, authored revisions and custom values.
   const values = { ...prev.values };
   // A uniform set can become stepped. Its old common length no longer applies.
   delete values[RC_PARAM.cutLengthMm];
   delete values["rc.cut_layout_v1"];
   delete values["rc.layout_v1"];
-  return { ...prev, version: rebuilt.version, rcRebar: next, ...(paths ? { importedPaths: paths } : {}), values: { ...values, ...rebuilt.values } } as unknown as BimElement;
+  return storedRcElement({ ...prev, version: rebuilt.version, rcRebar: next, ...(paths ? { importedPaths: paths } : {}), values: { ...values, ...rebuilt.values } });
 }
 
 function pathWrites(existing: BimElement, next: RebarSetSpec, paths?: readonly SweptDiskPath[]) {
@@ -698,7 +706,7 @@ function pathWrites(existing: BimElement, next: RebarSetSpec, paths?: readonly S
 
 function execUpdateRebarSet(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = updateRebarSetSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.updateRebarSet}: ${parsed.error.issues[0]!.message}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.updateRebarSet}: ${parsed.error.issues[0]?.message ?? "invalid input"}`);
   const d = parsed.data;
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
@@ -744,7 +752,7 @@ function execUpdateRebarSet(model: ModelState, command: PackCommand): ExecuteRes
 
 function execExtendRebarSet(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = extendRebarSetSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.extendRebarSet}: ${parsed.error.issues[0]!.message}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.extendRebarSet}: ${parsed.error.issues[0]?.message ?? "invalid input"}`);
   const d = parsed.data;
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
@@ -769,7 +777,7 @@ function execExtendRebarSet(model: ModelState, command: PackCommand): ExecuteRes
 
 function execMoveRebarBars(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = moveRebarBarsSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.moveRebarBars}: ${parsed.error.issues[0]!.message}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.moveRebarBars}: ${parsed.error.issues[0]?.message ?? "invalid input"}`);
   const d = parsed.data;
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
@@ -811,7 +819,7 @@ function execMoveRebarBars(model: ModelState, command: PackCommand): ExecuteResu
 
 function execAddRebarBars(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = addRebarBarsSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.addRebarBars}: ${parsed.error.issues[0]!.message}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.addRebarBars}: ${parsed.error.issues[0]?.message ?? "invalid input"}`);
   const d = parsed.data;
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);
@@ -846,7 +854,7 @@ function execAddRebarBars(model: ModelState, command: PackCommand): ExecuteResul
 
 function execInvertRebarLayout(model: ModelState, command: PackCommand): ExecuteResult {
   const parsed = invertRebarLayoutSchema.safeParse(command);
-  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.invertRebarLayout}: ${parsed.error.issues[0]!.message}`);
+  if (!parsed.success) refuse("invalid_value", `Invalid ${RC_COMMAND.invertRebarLayout}: ${parsed.error.issues[0]?.message ?? "invalid input"}`);
   const d = parsed.data;
   const reader = new TrackedReader(model);
   const working = draftElements(model.elements);

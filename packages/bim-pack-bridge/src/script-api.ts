@@ -1,4 +1,3 @@
-import type { Command } from "@permitzip/bim-kernel";
 import { BRIDGE_COMMAND } from "./ids";
 import type { BridgeAssetMetadata, BridgeBearingDof, BridgeBearingType } from "./elements";
 import type { AlignmentProfileStation, CantAlignmentSegment, HorizontalAlignmentSegment, StationEquation, SweptDiskPath, Vec2, VerticalAlignmentSegment } from "@permitzip/bim-kernel";
@@ -20,8 +19,8 @@ export const bridgeKit = {
     readonly cant?: readonly CantAlignmentSegment[];
     readonly stationEquations?: readonly StationEquation[];
     readonly meta?: BridgeAssetMetadata;
-  }): Command {
-    return { ...input, type: BRIDGE_COMMAND.createAlignment } as unknown as Command;
+  }) {
+    return { ...input, type: BRIDGE_COMMAND.createAlignment } as const;
   },
 
   createDeckSegment(input: {
@@ -35,8 +34,8 @@ export const bridgeKit = {
     readonly minClearanceMm?: number;
     readonly groundReferenceElevationMm?: number;
     readonly meta?: BridgeAssetMetadata;
-  }): Command {
-    return { ...input, type: BRIDGE_COMMAND.createDeckSegment } as unknown as Command;
+  }) {
+    return { ...input, type: BRIDGE_COMMAND.createDeckSegment } as const;
   },
 
   createCompositeGirder(input: {
@@ -59,8 +58,8 @@ export const bridgeKit = {
     readonly designSoffitElevationMm?: number;
     readonly maxSoffitDeviationMm?: number;
     readonly meta?: BridgeAssetMetadata;
-  }): Command {
-    return { ...input, type: BRIDGE_COMMAND.createCompositeGirder } as unknown as Command;
+  }) {
+    return { ...input, type: BRIDGE_COMMAND.createCompositeGirder } as const;
   },
 
   placeSubstructure(input: {
@@ -74,8 +73,8 @@ export const bridgeKit = {
     readonly topZMm: number;
     readonly concreteGrade?: string;
     readonly meta?: BridgeAssetMetadata;
-  }): Command {
-    return { ...input, type: BRIDGE_COMMAND.placeSubstructure } as unknown as Command;
+  }) {
+    return { ...input, type: BRIDGE_COMMAND.placeSubstructure } as const;
   },
 
   placePile(input: {
@@ -96,8 +95,8 @@ export const bridgeKit = {
     readonly rockheadElevationMm?: number;
     readonly concreteGrade?: string;
     readonly meta?: BridgeAssetMetadata;
-  }): Command {
-    return { ...input, type: BRIDGE_COMMAND.placePile } as unknown as Command;
+  }) {
+    return { ...input, type: BRIDGE_COMMAND.placePile } as const;
   },
 
   updatePileAsBuilt(input: {
@@ -105,8 +104,8 @@ export const bridgeKit = {
     readonly actualToeElevationMm?: number;
     readonly cutOffElevationMm?: number;
     readonly asBuiltEccentricityMm?: number;
-  }): Command {
-    return { ...input, type: BRIDGE_COMMAND.updatePileAsBuilt } as unknown as Command;
+  }) {
+    return { ...input, type: BRIDGE_COMMAND.updatePileAsBuilt } as const;
   },
 
   placeBearing(input: {
@@ -126,8 +125,8 @@ export const bridgeKit = {
     readonly maxMovementMm?: number;
     readonly pierId?: string;
     readonly meta?: BridgeAssetMetadata;
-  }): Command {
-    return { ...input, type: BRIDGE_COMMAND.placeBearing } as unknown as Command;
+  }) {
+    return { ...input, type: BRIDGE_COMMAND.placeBearing } as const;
   },
 
   updateBearing(input: {
@@ -135,8 +134,8 @@ export const bridgeKit = {
     readonly seatingElevationMm?: number;
     readonly presetOffsetMm?: number;
     readonly dof?: BridgeBearingDof;
-  }): Command {
-    return { ...input, type: BRIDGE_COMMAND.updateBearing } as unknown as Command;
+  }) {
+    return { ...input, type: BRIDGE_COMMAND.updateBearing } as const;
   },
 
   placeTendon(input: {
@@ -152,7 +151,15 @@ export const bridgeKit = {
     readonly minBendRadiusMm?: number;
     readonly hostId?: string;
     readonly meta?: BridgeAssetMetadata;
-  }): Command {
-    return { ...input, type: BRIDGE_COMMAND.placeTendon } as unknown as Command;
+  }) {
+    return { ...input, type: BRIDGE_COMMAND.placeTendon } as const;
   },
 };
+
+// Register the public script inputs with the command union. The pack schemas
+// validate these commands at execution time.
+type BridgeCommand = ReturnType<(typeof bridgeKit)[keyof typeof bridgeKit]>;
+type BridgeCommandByType = { [C in BridgeCommand as C["type"]]: C };
+declare module "@permitzip/bim-kernel/commands" {
+  interface PackCommandTypes extends BridgeCommandByType {}
+}

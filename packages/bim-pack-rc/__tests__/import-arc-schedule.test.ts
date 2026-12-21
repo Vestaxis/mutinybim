@@ -153,8 +153,9 @@ it("checks mapped levels and keeps closed meshes and unnamed bars schedulable wi
   const result = convert(mesh, context);
   if (!result.ok) throw Error(result.reason);
   expect(decodeRebarSet(result.records[0])).toMatchObject({
-    spec: { barMark: "Mesh 1", steelGrade: "B500B", dims: { closed: true }, layer: "T2" }, importedPaths: [disk],
+    spec: { barMark: "Mesh 1", dims: { closed: true }, layer: "T2" }, importedPaths: [disk],
   });
+  expect(decodeRebarSet(result.records[0])?.spec.steelGrade).toBeUndefined();
   const unnamed = convert({ ...mesh, properties: {}, name: null }, context);
   if (!unnamed.ok) throw Error(unnamed.reason);
   expect(decodeRebarSet(unnamed.records[0])!.spec.barMark).toBe(input.sourceId.slice(0, 12));

@@ -1,4 +1,4 @@
-import { sweptDiskArcs, sweptDiskBends, validSweptDiskRadii, tiltedZ, type ClassSolidPart, type ResolvedPrimitive, type SweptDiskPath, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
+import { geometryAt, sweptDiskArcs, sweptDiskBends, validSweptDiskRadii, tiltedZ, type ClassSolidPart, type ResolvedPrimitive, type SweptDiskPath, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
 import { $, bool, en, int, list, raw, real, stepReal, str, typed, type StepGraph, type StepRef, type StepValue } from "./step";
 
 /**
@@ -211,31 +211,32 @@ export class GeometryWriter {
 
   /** Keep separate rigid pieces, validating the entire body before adding
    * STEP entities. A truncated part must not leave a plausible partial solid. */
-  meshes(parts: ReadonlyArray<{ readonly positions: ArrayLike<number>; readonly indices: ArrayLike<number> }>, closed: boolean): StepRef | null {
+  meshes(parts: ReadonlyArray<{ readonly positions: ArrayLike<number>; readonly indices: ArrayLike<number> }>, closed: boolean, exact = false): StepRef | null {
     if (!parts.length) return null;
     for (const { positions, indices } of parts) {
       if (indices.length < 3 || positions.length < 9 || positions.length % 3 || indices.length % 3) return null;
       for (let i = 0; i < positions.length; i++) {
-        if (!Number.isFinite(positions[i]! * 100)) return null;
+        const coordinate = positions[i];
+        if (coordinate === undefined || !Number.isFinite(coordinate * (exact ? 1 : 100))) return null;
       }
       for (let i = 0; i < indices.length; i++) {
-        const index = indices[i]!;
-        if (!Number.isInteger(index) || index < 0 || index >= positions.length / 3) return null;
+        const index = indices[i];
+        if (index === undefined || !Number.isInteger(index) || index < 0 || index >= positions.length / 3) return null;
       }
     }
-    return this.tessellated(...parts.map(p => this.faceSet(p.positions, p.indices, closed)));
+    return this.tessellated(...parts.map(p => this.faceSet(p.positions, p.indices, closed, exact)));
   }
 
-  /** One `IfcTriangulatedFaceSet`: corners (local mm, rounded to 0.01 mm) and zero-based triangle indices. */
-  private faceSet(positions: ArrayLike<number>, indices: ArrayLike<number>, closed: boolean): StepRef {
-    const r = (n: number) => stepReal(Math.round(n * 100) / 100);
+  /** One `IfcTriangulatedFaceSet`: corners (local mm, rounded to 0.01 mm unless preserving original file coordinates) and zero-based triangle indices. */
+  private faceSet(positions: ArrayLike<number>, indices: ArrayLike<number>, closed: boolean, exact = false): StepRef {
+    const r = (n: number) => exact ? stepReal(n, true) : stepReal(Math.round(n * 100) / 100);
     const coordParts: string[] = [];
     for (let i = 0; i + 2 < positions.length; i += 3) {
-      coordParts.push(`(${r(positions[i]!)},${r(positions[i + 1]!)},${r(positions[i + 2]!)})`);
+      coordParts.push(`(${r(geometryAt(positions, i))},${r(geometryAt(positions, i + 1))},${r(geometryAt(positions, i + 2))})`);
     }
     const triParts: string[] = [];
     for (let t = 0; t + 2 < indices.length; t += 3) {
-      triParts.push(`(${(indices[t]!) + 1},${(indices[t + 1]!) + 1},${(indices[t + 2]!) + 1})`);
+      triParts.push(`(${(geometryAt(indices, t)) + 1},${(geometryAt(indices, t + 1)) + 1},${(geometryAt(indices, t + 2)) + 1})`);
     }
     const pts = this.g.add("IFCCARTESIANPOINTLIST3D", [raw(`(${coordParts.join(",")})`), $]);
     return this.g.add("IFCTRIANGULATEDFACESET", [pts, $, bool(closed), raw(`(${triParts.join(",")})`), $]);
@@ -285,13 +286,13 @@ export class GeometryWriter {
 
       if (!bends) {
         // A closed source may already include its first station at the end.
-        const first = clean[0]!;
-        const last = clean.at(-1)!;
-        const repeated = arcs.at(-1)!.end < clean.length && Math.hypot(first.x - last.x, first.y - last.y, first.z - last.z) <= EPS;
+        const first = clean[0], last = clean.at(-1), finalArc = arcs.at(-1);
+        if (!first || !last || !finalArc) return null;
+        const repeated = finalArc.end < clean.length && Math.hypot(first.x - last.x, first.y - last.y, first.z - last.z) <= EPS;
         const stop = closed && !repeated ? clean.length : clean.length - 1;
         let cursor = 0;
         let index = addPt(first);
-        const station = (i: number) => closed && i === stop ? 1 : addPt(clean[i]!);
+        const station = (i: number) => closed && i === stop ? 1 : addPt(geometryAt(clean, i));
         // Keep a contiguous straight run in one line index and reuse its last index at the join.
         const straightTo = (end: number) => {
           if (cursor === end) return;
@@ -310,14 +311,17 @@ export class GeometryWriter {
         };
         for (const arc of arcs) {
           straightTo(arc.start);
-          const end = closed && arc.end === stop ? null : clean[arc.end]!;
+          const end = closed && arc.end === stop ? null : clean[arc.end];
+          if (end === undefined) return null;
           if (arc.sweepRad === 2 * Math.PI) {
             // A single IfcArcIndex needs three distinct points. Exact quadrants
             // give two semicircles even when the original sample count is odd.
             arcTo(arc.at(Math.PI / 2), arc.at(Math.PI));
             arcTo(arc.at(3 * Math.PI / 2), end);
           } else {
-            arcTo(clean[Math.floor((arc.start + arc.end) / 2)]!, end);
+            const middle = clean[Math.floor((arc.start + arc.end) / 2)];
+            if (!middle) return null;
+            arcTo(middle, end);
           }
           cursor = arc.end;
         }
@@ -331,10 +335,10 @@ export class GeometryWriter {
         const n = clean.length;
         let prevIdx: number | null = null;
         let firstIdx: number | null = null;
-        for (let i = 0; i < n; i++) {
+        for (const [i, point] of clean.entries()) {
           const bend = bends.filletAt(i);
           if (!bend) {
-            const idx = addPt(clean[i]!);
+            const idx = addPt(point);
             if (prevIdx !== null && prevIdx !== idx) segments.push(typed("IFCLINEINDEX", list([int(prevIdx), int(idx)])));
             if (firstIdx === null) firstIdx = idx;
             prevIdx = idx;
@@ -406,6 +410,34 @@ export class GeometryWriter {
     const pos = this.g.add("IFCAXIS2PLACEMENT2D", [this.point2({ x: base.x, y: base.y }), $]);
     const profile = this.g.add("IFCCIRCLEPROFILEDEF", [en("AREA"), $, pos, real(radius)]);
     return this.shape(this.extrude(profile, this.axis({ x: 0, y: 0, z: base.z }), height));
+  }
+
+  /** Upright class bodies are in storey coordinates. Transform every profile into
+   * the product's own frame so placement and rotation are applied exactly once.
+   * A partial assembly would misrepresent the model, so reject it as a whole. */
+  classPrisms(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number): StepRef | null {
+    const a = angleDeg * Math.PI / 180;
+    const c = Math.cos(a), s = Math.sin(a);
+    const solids: StepRef[] = [];
+    for (const { shape } of parts) {
+      if (shape.form !== "prism" && shape.form !== "prisms") return null;
+      const blocks: readonly Block[] = shape.form === "prism" ? [shape] : shape.blocks;
+      if (!blocks.length) return null;
+      for (const block of blocks) {
+        const depth = block.z1 - block.z0;
+        if (block.tilt0 || block.tilt1 || !(depth > EPS)) return null;
+        const ring = this.ring(block.outline.map(({ x, y }) => ({
+          x: (x - origin.x) * c + (y - origin.y) * s,
+          y: (y - origin.y) * c - (x - origin.x) * s,
+        })));
+        const first = ring?.[0];
+        if (!ring || !first) return null;
+        const item = this.uprightPrism(ring, first, block.z0 - origin.z, depth, { x: 0, y: 0 });
+        if (!item) return null;
+        solids.push(item);
+      }
+    }
+    return solids.length ? this.shape(...solids) : null;
   }
 
   /** Registered rectangular frame and glass parts in the opening's local coordinates. */
@@ -613,7 +645,7 @@ export class GeometryWriter {
       const positions: number[] = [];
       for (const heights of [bottom, top]) {
         for (const [i, p] of ring.entries()) {
-          const z = heights[i]!;
+          const z = geometryAt(heights, i);
           if (linear) {
             const local = linearPoint(linear, { x: p.x, y: p.y, z });
             positions.push(local.x, local.y, local.z);

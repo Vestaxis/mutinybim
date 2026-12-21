@@ -113,6 +113,7 @@ function placedAlong(el: BimElement, field: string): number | undefined {
 }
 
 export function authoredFieldValue(el: BimElement, field: string): AuthoredValue | undefined {
+  if (el.kind === "opening" && (field === "width" || field === "height")) return el[field];
   if (el.kind === "part" && field.startsWith("values.")) return valuesField(el.values, field, "values.");
   if (el.kind === "part_type" && field.startsWith("typeValues.")) return valuesField(el.definition.typeValues, field, "typeValues.");
   switch (field) {
@@ -123,6 +124,10 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
     case "endAttachments.start":
     case "endAttachments.end":
       return el.kind === "wall" ? canonicalJson(el.endAttachments?.[field === "endAttachments.start" ? "start" : "end"] ?? null) : undefined;
+    case "anchor":
+      return el.kind === "component" ? canonicalJson(el.anchor ?? null) : undefined;
+    case "supports":
+      return el.kind === "component" ? canonicalJson(el.supports ?? []) : undefined;
     case "coefficientOverride.c":
       return el.kind === "run_fitting" ? el.coefficientOverride?.c ?? "none" : undefined;
     case "design":
@@ -163,6 +168,8 @@ export function authoredFieldValue(el: BimElement, field: string): AuthoredValue
       return el.kind === "part" ? (el.mount ?? "as_drawn") : undefined;
     case "intakes":
       return el.kind === "part" ? canonicalJson(el.intakes ?? null) : undefined;
+    case "straightSlider":
+      return el.kind === "part" ? canonicalJson(el.straightSlider ?? null) : undefined;
     case "connectorDispositions":
       return el.kind === "part" ? canonicalJson(el.connectorDispositions ?? null) : undefined;
     case "elevationMm":

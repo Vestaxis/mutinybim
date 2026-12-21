@@ -46,6 +46,7 @@ import {
   type PartInstance,
   type PartTypeDefinition,
   type Revision,
+  meshFileIdsOf,
 } from "@permitzip/bim-kernel";
 import { activePackSet, installedFirstPartyPacks, modelPackSet, modelStatePackSet, withModelStatePacks, withPackSet } from "@permitzip/bim-kernel/packs";
 import { scriptReadsSchema, type ScriptReads } from "@permitzip/bim-library";
@@ -162,6 +163,8 @@ export interface ModelSlice {
    */
   readonly seedRevision?: number;
   /** Linked IFC/architectural reference sources attached by the host for read-only geometric queries and wall-face snapping. */
+  /** Only a host with a complete, untruncated inventory may attest this. */
+  readonly moveLinkInventoryComplete?: true;
   readonly linkedSources?: readonly LinkedSurfaceSource[];
   readonly linkedSamples?: readonly LinkedPointSample[];
   /** `reads.undo`: the history an undo step is decided on, read by the host on this slice's branch, or why it couldn't be read. */
@@ -202,6 +205,8 @@ export interface SliceModelOptions {
   /** Optional revision used to seed deterministic IDs during disjoint HEAD rebase. */
   readonly seedRevision?: number;
   /** Linked architectural/IFC surface sources to expose via `ctx.model.linked*` and `ctx.model.snapToLinkedWall`. */
+  /** Only a host with a complete, untruncated inventory may attest this. */
+  readonly moveLinkInventoryComplete?: true;
   readonly linkedSources?: readonly LinkedSurfaceSource[];
   readonly linkedSamples?: readonly LinkedPointSample[];
   /**
@@ -316,6 +321,7 @@ const linkedSurfaceElementSchema = z.object({
 });
 
 const linkedSurfaceSourceSchema = z.object({
+  verifiedEmpty: z.literal(true).optional(),
   linkId: z.string().min(1).max(200).optional(),
   modelId: z.string().min(1).max(200),
   label: z.string().max(400),
@@ -354,6 +360,7 @@ export const modelSliceSchema = z.object({
   branches: z.array(sliceBranchInfoSchema).max(500).optional(),
   pullRequests: z.array(scriptPullRequestSchema).optional(),
   seedRevision: z.number().int().min(0).optional(),
+  moveLinkInventoryComplete: z.literal(true).optional(),
   linkedSources: z.array(linkedSurfaceSourceSchema).max(32).optional(),
   linkedSamples: z.array(linkedPointSampleSchema).max(32).optional(),
   undo: z.union([
@@ -547,6 +554,13 @@ export function sliceModel(
   const subjects = Object.values(elements);
   let wallVoidKinds: ReadonlySet<string> | undefined;
   for (const el of subjects) {
+    // A part type shaped by a mesh file brings the file's record: its digest, counts and measures (`ifc.mesh`).
+    if (el.kind === "part_type") {
+      for (const id of meshFileIdsOf(el.definition)) {
+        const file = model.elements[id];
+        if (file) elements[id] ??= file;
+      }
+    }
     // An element that kept its IFC file's sets brings the records of the sets it shares with others, and the openings in it:
     // whether its kept quantities still describe it counts them (`ifc.keptSets`).
     if (hasKeptSets(el)) {
@@ -795,6 +809,7 @@ export function sliceModel(
     ...(options.pullRequests !== undefined ? { pullRequests: options.pullRequests } : {}),
     ...(options.branches !== undefined ? { branches: [...options.branches] } : {}),
     ...(options.seedRevision !== undefined ? { seedRevision: options.seedRevision } : {}),
+    ...(options.moveLinkInventoryComplete ? { moveLinkInventoryComplete: true as const } : {}),
     ...(options.linkedSources && options.linkedSources.length > 0 ? { linkedSources: options.linkedSources } : {}),
     ...(reads.linkedPoints && options.linkedSamples ? { linkedSamples: options.linkedSamples } : {}),
     ...(undo ? { undo: "history" in undo ? { actorId: undo.actorId, history: undo.history.map((cs) => historyForSlice(cs, includePrivateNotes)) } : undo } : {}),

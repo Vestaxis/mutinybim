@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { asElementId, refuse, type RunPoint } from "@permitzip/bim-kernel";
+import { geometryAt, asElementId, refuse, type RunPoint } from "@permitzip/bim-kernel";
 import { sweptDiskArcs, sweptDiskBends, sweptDiskPathLengthMm, type SweptDiskPath } from "@permitzip/bim-pack/runtime";
 import { expandRebarSetBars, REBAR_LAYERS, type RebarSetSpec } from "./shapes";
 
@@ -77,7 +77,7 @@ export function validateBars(spec: RebarSetSpec) {
   if (!bars.length || bars.length !== expected || bars.some(({ cutLengthMm, path }) =>
     !Number.isFinite(cutLengthMm) || cutLengthMm <= 0 ||
     (path.closed && sweptDiskBends(path).verts.length < 3) ||
-    path.pointsMm.some((p, i, points) => i > 0 && Math.hypot(p.x - points[i-1]!.x, p.y - points[i-1]!.y, p.z - points[i-1]!.z) < 1e-6)
+    path.pointsMm.some((p, i, points) => i > 0 && Math.hypot(p.x - geometryAt(points, i-1).x, p.y - geometryAt(points, i-1).y, p.z - geometryAt(points, i-1).z) < 1e-6)
   )) refuse("invalid_value", "Each bar needs a usable path with positive leg lengths.", [asElementId(spec.id)]);
   return bars;
 }
@@ -113,13 +113,13 @@ function matchesSweep(path: SweptDiskPath, disk: SweptDiskPath): boolean {
   let previous: RunPoint | undefined;
   for (let i = 0; i < verts.length; i++) {
     const bend = filletAt(i);
-    const start = bend ? bend.tIn : verts[i]!;
+    const start = bend ? bend.tIn : geometryAt(verts, i);
     if (previous && !near(previous, start)) cursor++;
-    if (cursor >= points.length || !near(start, points[cursor]!)) return false;
+    if (cursor >= points.length || !near(start, geometryAt(points, cursor))) return false;
     previous = start;
     if (bend) {
       const arc = spans[span++];
-      if (!arc || arc.start !== cursor || !near(bend.tOut, points[arc.end % points.length]!)) return false;
+      if (!arc || arc.start !== cursor || !near(bend.tOut, geometryAt(points, arc.end % points.length))) return false;
       const { center, uVec, vVec, effRadius, sweepRad } = bend;
       const u = effRadius * Math.cos(sweepRad / 2), v = effRadius * Math.sin(sweepRad / 2);
       if (!near(arc.at(arc.sweepRad / 2), {
@@ -144,7 +144,7 @@ export function recoverLayout(raw: unknown, fallback: RebarSetSpec, disks: reado
     if (bars.length !== disks.length || !bars.every((bar, i) => {
       const cut = importedCuts?.[i];
       return bar.label === base.barMark + (cut?.[0] ?? "") && bar.layer === (cut?.[1] ?? base.layer)
-        && matchesSweep(bar.path, disks[i]!);
+        && matchesSweep(bar.path, geometryAt(disks, i));
     })) return null;
     return candidate;
   } catch {

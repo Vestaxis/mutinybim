@@ -1,6 +1,6 @@
 import { asElementId, asRevision, DEFAULT_SETTINGS, executeCommand, landImport, withUpgradePolicy, type Command, type Level, type ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, importIfc, readStep } from "@permitzip/bim-ifc";
-import { PackSet, runPackLint, withPackSet } from "@permitzip/bim-pack";
+import { PackSet, runPackConformance, runPackLint, withPackSet } from "@permitzip/bim-pack";
 import {
   BRIDGE_CLASS, BRIDGE_ELEMENT_KINDS, decodeBridgeAccessory, decodeBridgeGeotechStratum,
   BRIDGE_COMMAND,
@@ -34,6 +34,13 @@ function exec(model: ModelState, cmd: Record<string, unknown>): ModelState {
   if (!res.ok) throw new Error(`Command ${(cmd as { type?: string }).type} failed: ${JSON.stringify(res)}`);
   return res.model;
 }
+
+it("requires the IFC occurrence and section callbacks added in contract 1.15", () => {
+  const older = runPackConformance(BRIDGE_PACK, { contractVersion: "1.14.0" });
+  expect(older.ok).toBe(false);
+  expect(older.problems).toContainEqual(expect.stringContaining("written for contract ^1.15.0"));
+  expect(runPackConformance(BRIDGE_PACK, { contractVersion: "1.15.0" }).problems).toEqual([]);
+});
 
 describe("@permitzip/bim-pack-bridge standalone pack", () => {
   const packSet = PackSet.create([BRIDGE_PACK]);

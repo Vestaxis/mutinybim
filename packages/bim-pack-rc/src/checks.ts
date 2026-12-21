@@ -1,4 +1,4 @@
-import { fineLengthText, unitSystemOf, type RunPoint } from "@permitzip/bim-kernel";
+import { geometryAt, fineLengthText, unitSystemOf, type RunPoint } from "@permitzip/bim-kernel";
 import { qty, to } from "@permitzip/bim-units";
 import { sampleSweptDiskCenterline, sweptDiskArcs, sweptDiskBends, type BimElement, type RuleContext, type RuleDef, type SweptDiskPath } from "@permitzip/bim-pack/runtime";
 import { concretePointCover, penetrationClearanceMm, regionSignedDepthMm, type ConcreteRegion, type RcPenetrationSpec, type ConcreteStructureSpec } from "./concrete";
@@ -42,10 +42,10 @@ function emitAt(ctx: RuleContext, el: BimElement, rule: string, severity: "error
 function samplePointsAlongPath(pts: readonly RunPoint[], stepMm = 100): RunPoint[] {
   const out: RunPoint[] = [];
   for (let i = 0; i < pts.length; i++) {
-    const a = pts[i]!;
+    const a = geometryAt(pts, i);
     if (i === 0) out.push(a);
     if (i + 1 < pts.length) {
-      const b = pts[i + 1]!;
+      const b = geometryAt(pts, i + 1);
       const d = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
       const n = Math.max(1, Math.ceil(d / stepMm));
       for (let k = 1; k <= n; k++) {
@@ -153,8 +153,8 @@ function clashIndexOf(elements: Elements): ClashIndex {
     for (const p of paths) {
       const pts = sampleSweptDiskCenterline(p, 2);
       for (let i = 0; i + 1 < pts.length; i++) {
-        const a = pts[i]!;
-        const b = pts[i + 1]!;
+        const a = geometryAt(pts, i);
+        const b = geometryAt(pts, i + 1);
         const r = p.radiusMm + 2;
         const min = { x: Math.min(a.x, b.x) - r, y: Math.min(a.y, b.y) - r, z: Math.min(a.z, b.z) - r };
         const max = { x: Math.max(a.x, b.x) + r, y: Math.max(a.y, b.y) + r, z: Math.max(a.z, b.z) + r };
@@ -293,7 +293,7 @@ function nearestOpening(points: readonly RunPoint[], pens: readonly RcPenetratio
     const region = regions.get(pen.regionId);
     if (!region) continue;
     for (let i = 1; i < points.length; i++) {
-      const a = points[i - 1]!, b = points[i]!;
+      const a = geometryAt(points, i - 1), b = geometryAt(points, i);
       const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z;
       const at = (t: number) => ({ x: a.x + t * dx, y: a.y + t * dy, z: a.z + t * dz });
       const distance = (t: number) => Math.max(0, penetrationClearanceMm(pen, region, at(t)));
@@ -449,7 +449,7 @@ export const RC_MIN_BEND_RADIUS_RULE: RuleDef = {
       };
       const arcs = sweptDiskArcs(path);
       if (arcs.length) {
-        for (const arc of arcs) if (check(arc.radiusMm, path.pointsMm[arc.start]!)) return;
+        for (const arc of arcs) if (check(arc.radiusMm, geometryAt(path.pointsMm, arc.start))) return;
         continue;
       }
       const bends = sweptDiskBends(path);
@@ -475,7 +475,7 @@ function lapRuns(path: SweptDiskPath) {
     from = arc.end;
   }
   const tail = path.pointsMm.slice(from);
-  if (path.closed) parts[0] = tail.concat(parts[0]!);
+  if (path.closed) parts[0] = tail.concat(geometryAt(parts, 0));
   else parts.push(tail);
   return parts.flatMap(pointsMm => pointsMm.length < 2 ? [] : polygonalRuns({ pointsMm, radiusMm: path.radiusMm }));
 }
@@ -487,8 +487,8 @@ function polygonalRuns(path: SweptDiskPath) {
   const edges = closed ? verts.length : verts.length - 1;
   for (let i = 0; i < edges; i++) {
     const j = (i + 1) % verts.length;
-    const start = bends[i]?.tOut ?? verts[i]!;
-    const end = bends[j]?.tIn ?? verts[j]!;
+    const start = bends[i]?.tOut ?? geometryAt(verts, i);
+    const end = bends[j]?.tIn ?? geometryAt(verts, j);
     const dx = end.x - start.x, dy = end.y - start.y, dz = end.z - start.z;
     const lengthMm = Math.hypot(dx, dy, dz);
     if (lengthMm < 1) continue;
@@ -534,7 +534,7 @@ export const RC_LAP_LENGTH_RULE: RuleDef = {
             const proj = zMax - j.elevationMm;
             if (proj < minProjectionAboveJoint) {
               minProjectionAboveJoint = proj;
-              worstAt = { x: p.pointsMm[0]!.x, y: p.pointsMm[0]!.y, z: j.elevationMm };
+              worstAt = { x: geometryAt(p.pointsMm, 0).x, y: geometryAt(p.pointsMm, 0).y, z: j.elevationMm };
             }
           }
         }
@@ -591,7 +591,7 @@ export const RC_LAP_LENGTH_RULE: RuleDef = {
           el,
           RC_LINT.lapLength,
           "error",
-          [el.id, targetSets[0]!.id],
+          [el.id, geometryAt(targetSets, 0).id],
           dec.spec.frame.originMm,
           `Bar mark ${dec.spec.barMark} laps with ${dec.spec.lapWithMark} by only ${lapText(bestOverlapMm, units)}, below the lap screening threshold of ${lapText(reqLapMm, units)}. Verify the design lap.`,
         );
