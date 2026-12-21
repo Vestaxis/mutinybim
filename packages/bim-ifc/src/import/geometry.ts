@@ -1,3 +1,4 @@
+import { geometryAt } from "@permitzip/bim-kernel";
 import { MESH_FILE_LIMITS, MESH_GEOMETRY, OUTLINE_WITH_HOLES, faceTriangles, polygonAreaAndCentroid, sweptDiskArcs, sweptDiskBends, sweptDiskBoundsMm, validSweptDiskRadii, type ImportExtrusion, type ImportIndexedMesh, type ImportMesh, type ImportPoint, type ImportSweptDisk, type SweptDiskArc } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { indexedLinePath, indexedRun } from "./indexed-path";
@@ -316,7 +317,7 @@ export class GeometryReader {
       if (at?.kind === "null") break;
     }
     for (let i = chain.length - 1; i >= 0; i--) {
-      const e = chain[i]!;
+      const e = geometryAt(chain, i);
       const relative = this.entity(e.args[1]);
       let local: Frame | null = null;
       if (e.type === "IFCLOCALPLACEMENT") {
@@ -2482,7 +2483,7 @@ export function boundsIn(
   for (const p of points) include(p.x, p.y, p.z);
   if (meshes) {
     for (const { positionsMm: p } of meshes) {
-      for (let i = 0; i + 2 < p.length; i += 3) include(p[i]!, p[i + 1]!, p[i + 2]!);
+      for (let i = 0; i + 2 < p.length; i += 3) include(geometryAt(p, i), geometryAt(p, i + 1), geometryAt(p, i + 2));
     }
   }
   return Number.isFinite(min.x) ? { min, max } : null;

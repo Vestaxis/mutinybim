@@ -216,11 +216,12 @@ export class GeometryWriter {
     for (const { positions, indices } of parts) {
       if (indices.length < 3 || positions.length < 9 || positions.length % 3 || indices.length % 3) return null;
       for (let i = 0; i < positions.length; i++) {
-        if (!Number.isFinite(positions[i]! * (exact ? 1 : 100))) return null;
+        const coordinate = positions[i];
+        if (coordinate === undefined || !Number.isFinite(coordinate * (exact ? 1 : 100))) return null;
       }
       for (let i = 0; i < indices.length; i++) {
-        const index = indices[i]!;
-        if (!Number.isInteger(index) || index < 0 || index >= positions.length / 3) return null;
+        const index = indices[i];
+        if (index === undefined || !Number.isInteger(index) || index < 0 || index >= positions.length / 3) return null;
       }
     }
     return this.tessellated(...parts.map(p => this.faceSet(p.positions, p.indices, closed, exact)));
@@ -231,11 +232,11 @@ export class GeometryWriter {
     const r = (n: number) => exact ? stepReal(n, true) : stepReal(Math.round(n * 100) / 100);
     const coordParts: string[] = [];
     for (let i = 0; i + 2 < positions.length; i += 3) {
-      coordParts.push(`(${r(positions[i]!)},${r(positions[i + 1]!)},${r(positions[i + 2]!)})`);
+      coordParts.push(`(${r(geometryAt(positions, i))},${r(geometryAt(positions, i + 1))},${r(geometryAt(positions, i + 2))})`);
     }
     const triParts: string[] = [];
     for (let t = 0; t + 2 < indices.length; t += 3) {
-      triParts.push(`(${(indices[t]!) + 1},${(indices[t + 1]!) + 1},${(indices[t + 2]!) + 1})`);
+      triParts.push(`(${(geometryAt(indices, t)) + 1},${(geometryAt(indices, t + 1)) + 1},${(geometryAt(indices, t + 2)) + 1})`);
     }
     const pts = this.g.add("IFCCARTESIANPOINTLIST3D", [raw(`(${coordParts.join(",")})`), $]);
     return this.g.add("IFCTRIANGULATEDFACESET", [pts, $, bool(closed), raw(`(${triParts.join(",")})`), $]);
@@ -644,7 +645,7 @@ export class GeometryWriter {
       const positions: number[] = [];
       for (const heights of [bottom, top]) {
         for (const [i, p] of ring.entries()) {
-          const z = heights[i]!;
+          const z = geometryAt(heights, i);
           if (linear) {
             const local = linearPoint(linear, { x: p.x, y: p.y, z });
             positions.push(local.x, local.y, local.z);

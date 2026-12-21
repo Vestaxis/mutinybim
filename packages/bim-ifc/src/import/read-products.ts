@@ -1784,6 +1784,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       : undefined;
     const partExportClass = (evidence || pieces || mesh) && boxSchema && !uncertainType.has(e.id) ? partClassOf(e, entity, type, boxSchema) : undefined;
     const typeFamily = type?.type.endsWith("TYPE") ? str(type.args[TYPE_OWN_START - 1])?.trim() : null;
+    const positioningAlignmentId = positioning.get(e.id);
     products.push({
       sourceId,
       entity,
@@ -1825,7 +1826,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       },
       ...(semanticAlignment ? { alignment: semanticAlignment } : {}),
       ...(positioningStation ? { positioningStation } : {}),
-      ...(positioning.get(e.id) ? { positioningAlignmentId: positioning.get(e.id)! } : {}),
+      ...(positioningAlignmentId ? { positioningAlignmentId } : {}),
       placement: !unresolved ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points, shape.sweptDisks, shape.meshes) } : null,
       ...(lineFace ? { lineFace } : {}),
       ...(axisOnly ? { memberAxis: axis ? {

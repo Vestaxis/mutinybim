@@ -81,8 +81,8 @@ test("no STEP fragments when a second rigid piece has missing coordinates or inv
   const writer = new GeometryWriter(g, g.add("IFCGEOMETRICREPRESENTATIONCONTEXT", []));
   const good = { positions: [0,0,0,1,0,0,0,1,0], indices: [0,1,2] };
   expect(writer.meshes([],true)).toBeNull();
-  for (const indices of [[],[0,1,2,3],[-1,1,2],[0,1,3],[0,1.5,2]]) expect(writer.meshes([good,{...good,indices}],true)).toBeNull();
-  for (const positions of [[],[...good.positions,1], [...good.positions,0,0,NaN]]) expect(writer.meshes([good,{...good,positions}],true)).toBeNull();
+  for (const indices of [[],new Array<number>(3),[0,1,2,3],[-1,1,2],[0,1,3],[0,1.5,2]]) expect(writer.meshes([good,{...good,indices}],true)).toBeNull();
+  for (const positions of [[],new Array<number>(9),[...good.positions,1], [...good.positions,0,0,NaN]]) expect(writer.meshes([good,{...good,positions}],true)).toBeNull();
   expect(g.size).toBe(1);
   expect(writer.meshes([good,good],false)).toBeTruthy();
   expect(g.all().filter(e => e.type === "IFCTRIANGULATEDFACESET")).toHaveLength(2);
