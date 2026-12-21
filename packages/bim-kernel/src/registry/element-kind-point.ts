@@ -5,7 +5,7 @@ import type { KernelErrorCode } from "../model";
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
-import type { BimElement, ConnectorEnd, ElementId, ModelSettings, ParamValue, Vec2 } from "../types";
+import type { BimElement, ConnectorEnd, ElementId, ModelElementBase, ModelSettings, ParamValue, Vec2 } from "../types";
 import type { RunPoint } from "../routing/types";
 import type { ObjectClass } from "./types";
 import { kindRowFaceProblems, type KindPickShapeFace, type KindPlanGraphicsFace, type KindSectionGraphicsFace, type KindCreateFace, type KindSolidFace, type KindSurfaceQueryFace, type KindMoveObstacleFace, type KindSymbolFace, type KindTagTextFace } from "./kind-row-faces";
@@ -295,6 +295,28 @@ export function kindShapeAccepts(item: ElementKindItem, record: object): boolean
     if (!(field.name in record)) return false;
   }
   return true;
+}
+
+/**
+ * Admit an add-on's own typed record at the boundary with the store. Dynamic
+ * kinds are absent from the built-in union. Require their owner to check the
+ * payload, even when constructing a record outside an active model scope.
+ * Model writes still go through the normal command, peer and access checks.
+ */
+function assertPackRecord(rows: readonly ElementKindItem[], record: ModelElementBase & { readonly kind: string }): asserts record is BimElement {
+  const row = rows.find(item => item.kind === record.kind);
+  if (!row || !NAMESPACED.test(row.kind) || !row.read) throw new TypeError(`No add-on reader declared for "${record.kind}".`);
+  if (!record.id.trim() || !Number.isSafeInteger(record.version) || record.version < 0 || !kindShapeAccepts(row, record)) {
+    throw new TypeError(`Invalid record for "${row.kind}".`);
+  }
+  const result = row.read(record);
+  if (!result.ok) throw new TypeError(result.reason);
+}
+
+/** Return the same record and its custom fields after validating it against the owning add-on. */
+export function packElementRecord<T extends ModelElementBase & { readonly kind: string }>(rows: readonly ElementKindItem[], record: T): BimElement {
+  assertPackRecord(rows, record);
+  return record;
 }
 
 export const ELEMENT_KIND_POINT = defineExtensionPoint<ElementKindItem>({

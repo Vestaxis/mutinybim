@@ -77,7 +77,11 @@ export function validateBars(spec: RebarSetSpec) {
   if (!bars.length || bars.length !== expected || bars.some(({ cutLengthMm, path }) =>
     !Number.isFinite(cutLengthMm) || cutLengthMm <= 0 ||
     (path.closed && sweptDiskBends(path).verts.length < 3) ||
-    path.pointsMm.some((p, i, points) => i > 0 && Math.hypot(p.x - geometryAt(points, i-1).x, p.y - geometryAt(points, i-1).y, p.z - geometryAt(points, i-1).z) < 1e-6)
+    path.pointsMm.some((p, i, points) => {
+      if (i === 0) return false;
+      const prev = points[i - 1];
+      return !prev || Math.hypot(p.x - prev.x, p.y - prev.y, p.z - prev.z) < 1e-6;
+    })
   )) refuse("invalid_value", "Each bar needs a usable path with positive leg lengths.", [asElementId(spec.id)]);
   return bars;
 }
