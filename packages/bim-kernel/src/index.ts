@@ -331,6 +331,7 @@ export * from "./analysis/weather-asset";
 export * from "./requirements/scenario";
 // Generic 1D/2D piecewise-linear lookup tables (`TableLookup`).
 export * from "./math/table-lookup";
+export { geometryAt } from "./math/geometry-index";
 export * from "./performance";
 export * from "./part-model/sections";
 export * from "./part-model/schematic";
