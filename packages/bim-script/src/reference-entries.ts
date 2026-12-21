@@ -1538,6 +1538,20 @@ export default defineScript({
     ],
   },
   {
+    name: "building.moveBeamEnd",
+    summary:
+      "Stretch or shorten one end of an existing straight beam in plan: the same change as dragging its end grip. The other end, section, material, roll and both end heights stay. Snapping to a column or beam is only a choice of `to`; no connection or support is recorded. Refused in words: an id that is not a beam, a curved beam, an end moved onto the other end. One `set_element_placement`, one undo step. Read the beams (`reads.kinds: [\"beam\"]`) and levels.",
+    signature: 'moveBeamEnd(ctx: ScriptContext, beamId: string, end: "start" | "end", to: PlanPoint): void',
+    example: layout(`    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    const at = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+    building.column(ctx, { level, at: at(30, 0), width: units.in(16), depth: units.in(16), height: units.ft(12) });
+    const beam = building.beam(ctx, { level, from: at(0, 0), to: at(20, 0), width: units.in(8), depth: units.in(18) });
+    // Stretch the far end 10 ft, to the column's centre; the start stays put.
+    building.moveBeamEnd(ctx, beam, "end", at(30, 0));`, '{ levels: true, kinds: ["beam", "column"] }'),
+    topics: ["beam", "beam end", "stretch beam", "shorten beam", "extend beam", "move beam end", "beam grip", "set_element_placement", "column"],
+    searchPhrases: ["extend a beam to a column", "stretch a beam end", "shorten a beam", "move one end of a beam"],
+  },
+  {
     name: "building.setWallBase",
     summary:
       'Move the bases of walls that already exist (one id or many): the same `base` building.walls takes. `{ offset }` stands each on its level raised by the offset (both ends; negative: below it); "slab below" stands it on the top of the floor under it, and `{ to: "slab below", offset }` that much above it. Each wall keeps its ends, top, thickness, type, values, doors and joins. A wall whose top follows a level or a surface keeps that top and changes height; a wall with a set height keeps its height, so its top moves with its base. Refused in words as building.setWallTop is. To change both, order the two calls so the wall keeps some height after each.',
@@ -3510,10 +3524,10 @@ export default defineScript({
   },
   {
     name: "documents.projectIntakeBoard",
-    summary: "Classify explicitly supplied project document metadata. Named matches are suggestions only. A requirement needs current reviewed evidence and a complete read to be confirmed.",
-    signature: "projectIntakeBoard(input: unknown): { readonly sha256: string; readonly project: string; readonly documents: readonly object[]; readonly requirements: readonly { readonly id: string; readonly status: string }[] }",
+    summary: "Review supplied document metadata by exact project, requirement and revision pin. The default v1 can reproduce older receipts. Pick v2 to include declared owners, separate counts for received metadata and unresolved slots, and supplement revision totals. An exact review claim does not make an incomplete read or missing signature evidence a confirmed input. The digest covers this board only; it does not verify signatures, read files or grant authorization.",
+    signature: "projectIntakeBoard(input: unknown, version?: 'v1'): ProjectIntakeBoardV1;\n  projectIntakeBoard(input: unknown, version: 'v2'): ProjectIntakeBoardV2",
     example: kitExampleSource("discipline-brief"),
-    topics: ["intake board", "evidence", "document classification", "missing inputs"],
+    topics: ["intake board", "evidence", "document classification", "missing inputs", "missing items", "owner", "unsigned", "unsigned originals", "supplement revisions"],
   },
   {
     name: "documents.portableDisciplineBrief",
@@ -3537,11 +3551,19 @@ export default defineScript({
     topics: ["title block", "signature fields", "assignment", "review", "stamped PDF"],
   },
   {
+    name: "documents.pageRevisionSet",
+    summary: "Compare a reviewed batch of sheet proofs with a previous register. Keep one latest proof per sheet number. Pages outside the batch are notReviewed, never assumed unchanged. Compare scene hashes separately from issued PDF bytes.",
+    signature: "pageRevisionSet(previous: readonly PageProof[], reviewed: readonly PageProof[]): PageRevisionSet",
+    example: kitExampleSource("print-proof"),
+    topics: ["print hash", "sheet set", "revision set", "compare", "reissue", "changed pages"],
+    searchPhrases: ["which sheets changed", "recheck sheets"],
+  },
+  {
     name: "documents.proofSheet",
-    summary: "Print Proof: check one sheet against the model that printed it. Needs reads: { all: true } (bim_check_output warns before the run when the reads are partial). Reports review notes that cover printed text when no clear spot was found, labels that collide (estimated text boxes), space labels printed outside their outline, printed values that disagree with the model, lengths a metric model prints in feet and inches, title block values too long for their slot even wrapped and shrunk to 1.8 mm text (title_block_overflow; a value that wrapped or shrank to fit is fine), sheet notes that print across a border or into the title block (note_overhang), viewports that run past the drawing area (viewport_overhang, the same rule as the warning an edit gets), and viewports whose printed frames overlap (viewport_overlap; a schedule's frame includes its totals and footer notes). Use kinds to select details before maxFindings limits the list. Counts and totalFindings stay complete. Read-only.",
+    summary: "Print Proof: check one sheet against the model that printed it. Needs reads: { all: true } (bim_check_output warns before the run when the reads are partial). `printHash` is a sha384 of the native drawing as it prints. It leaves out reference-model backgrounds, stored picture bytes and the finished PDF. Reports review notes that cover printed text when no clear spot was found, labels that collide (estimated text boxes), space labels printed outside their outline, printed values that disagree with the model, lengths a metric model prints in feet and inches, title block values too long for their slot even wrapped and shrunk to 1.8 mm text (title_block_overflow; a value that wrapped or shrank to fit is fine), sheet notes that print across a border or into the title block (note_overhang), viewports that run past the drawing area (viewport_overhang, the same rule as the warning an edit gets), and viewports whose printed frames overlap (viewport_overlap; a schedule's frame includes its totals and footer notes). Use kinds to select details before maxFindings limits the list. Counts and totalFindings stay complete. Read-only.",
     signature: "proofSheet(ctx: ScriptContext, sheet: string, spec?: { projectName?: string; labelsOnly?: boolean; kinds?: readonly SheetProofKind[]; maxFindings?: number }): ProofSheetReport",
     example: kitExampleSource("print-proof"),
-    topics: ["sheets", "print proof", "labels", "collisions", "review label overlap", "markup covers text", "hidden schedule values", "units", "checks", "title block overflow", "long project name", "text fit", "sheet note margin", "note overhang", "viewport overhang", "viewport overlap", "schedule footer notes", "drawing area", "issuable"],
+    topics: ["sheets", "print proof", "labels", "collisions", "review label overlap", "markup covers text", "hidden schedule values", "units", "checks", "title block overflow", "long project name", "text fit", "sheet note margin", "note overhang", "viewport overhang", "viewport overlap", "schedule footer notes", "drawing area", "issuable", "print hash", "reissue"],
   },
   {
     name: "documents.sealProjectTemplate",
