@@ -687,8 +687,7 @@ export class GeometryReader {
    * corners of the world envelope of non-point geometry: a diagonal alone
    * can collapse when projected onto a turned wall. A partial body cannot
    * establish that the entire opening is small enough to leave out. */
-  featurePoints(representation: StepToken | undefined, frame: Frame): ImportPoint[] {
-    const shape = this.readShape(representation, frame);
+  featurePoints(shape: ShapeReading): ImportPoint[] {
     if (shape.unread && shape.unread !== MESH_GEOMETRY) return [];
     const bounds = boundsOf(shape.meshWorldCorners, shape.sweptDisks);
     if (bounds) {
