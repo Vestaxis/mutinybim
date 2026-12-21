@@ -487,3 +487,15 @@ it("validates display, travel and IFC callbacks together on a kind", () => {
     "element kind bars.set: ifcAttributes must be a function",
   ]);
 });
+
+test("a missing station cannot become a chord, a partial mesh or an arc", () => {
+  const pointsMm = new Array<{ x: number; y: number; z: number }>(4);
+  pointsMm[0] = { x: 0, y: 0, z: 0 };
+  pointsMm[2] = { x: 200, y: 20, z: 0 };
+  pointsMm[3] = { x: 300, y: 30, z: 0 };
+  const path = { radiusMm: 6, pointsMm, arcs: [{ start: 0, end: 3, sweepRad: Math.PI / 2 }] };
+  expect(sampleSweptDiskCenterline(path)).toEqual([]);
+  expect(sweptDiskPathLengthMm(path)).toBe(0);
+  expect(sweptDiskBoundsMm([path])).toBeNull();
+  expect(tessellateSweptDisk([path]).indices).toHaveLength(0);
+});

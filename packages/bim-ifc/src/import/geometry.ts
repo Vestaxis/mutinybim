@@ -173,6 +173,12 @@ function diskGap(a: ImportPoint, b: ImportPoint): number {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 }
 
+/** A seam needs two actual endpoints and at least three distinct stations. */
+function diskCloses(points: readonly ImportPoint[], tolerance = CURVE_CLOSE_MM): boolean {
+  const first = points[0], last = points.at(-1);
+  return points.length >= 4 && !!first && !!last && diskGap(first, last) <= tolerance;
+}
+
 interface DiskCurve {
   readonly points: ImportPoint[];
   readonly closed: boolean;
@@ -1841,9 +1847,11 @@ export class GeometryReader {
   /** A scheduled path must not substitute zero for a missing ordinate. Only planar lists omit Z. */
   private diskStation(coords: StepToken | undefined, dimensions: 2 | 3): ImportPoint | null {
     if (!numberList(coords, dimensions)) return null;
-    const x = coords.items[0]!.value * this.scale;
-    const y = coords.items[1]!.value * this.scale;
-    const z = dimensions === 3 ? coords.items[2]!.value * this.scale : 0;
+    const [a, b, c] = coords.items;
+    if (!a || !b || (dimensions === 3 && !c)) return null;
+    const x = a.value * this.scale;
+    const y = b.value * this.scale;
+    const z = c ? c.value * this.scale : 0;
     return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) ? { x, y, z } : null;
   }
 
@@ -1882,7 +1890,10 @@ export class GeometryReader {
     const dir = this.direction(vector.args[0], { x: 0, y: 0, z: 0 });
     const distance = (trim: DiskTrim) => {
       if (trim.dimensions && trim.dimensions !== origin.dimensions) return null;
-      const t = trim.param !== undefined ? trim.param * magnitude * this.scale : dot(add(trim.point!, mul(origin.point, -1)), dir);
+      let t: number;
+      if (trim.param !== undefined) t = trim.param * magnitude * this.scale;
+      else if (trim.point) t = dot(add(trim.point, mul(origin.point, -1)), dir);
+      else return null;
       if (!Number.isFinite(t)) return null;
       // A Cartesian trim must lie on the line and agree with its parameter if both are supplied.
       if (trim.point && diskGap(trim.point, add(origin.point, mul(dir, t))) > CURVE_CLOSE_MM) return null;
@@ -1910,22 +1921,26 @@ export class GeometryReader {
       dimensions = station.dimensions;
       stations.push(station.point);
     }
-    const station = (u: number): ImportPoint => {
+    const station = (u: number): ImportPoint | null => {
       const i = Math.floor(u);
-      const a = stations[i]!;
-      return u === i ? a : add(mul(a, 1 - (u - i)), mul(stations[i + 1]!, u - i));
+      const a = stations[i];
+      if (!a) return null;
+      if (u === i) return a;
+      const b = stations[i + 1];
+      return b ? add(mul(a, 1 - (u - i)), mul(b, u - i)) : null;
     };
     const pts: ImportPoint[] = [];
     // Interpolate before removing duplicates so the parameters keep their original indices.
     for (let u: number = start; ; u = Math.min(stop, Math.floor(u) + 1)) {
-      const q = apply(frame, station(u));
+      const p = station(u);
+      if (!p) return null;
+      const q = apply(frame, p);
       const prev = pts.at(-1);
       if (!prev || Math.hypot(q.x - prev.x, q.y - prev.y, q.z - prev.z) > 1e-3) pts.push(q);
       if (u === stop) break;
     }
     if (pts.length < 2) return null;
-    const closed = start === 0 && stop === last && pts.length >= 4
-      && Math.hypot(pts[0]!.x - pts.at(-1)!.x, pts[0]!.y - pts.at(-1)!.y, pts[0]!.z - pts.at(-1)!.z) <= CURVE_CLOSE_MM;
+    const closed = start === 0 && stop === last && diskCloses(pts);
     return { points: closed ? pts.slice(0, -1) : pts, closed };
   }
 
@@ -1957,7 +1972,8 @@ export class GeometryReader {
         const arcs: SweptDiskArc[] = [];
         if (!segments || segments.kind === "null") {
           for (const p of stored) {
-            if (pts.length && diskGap(pts.at(-1)!, p) <= 1e-3) return null;
+            const prior = pts.at(-1);
+            if (prior && diskGap(prior, p) <= 1e-3) return null;
             pts.push(p);
           }
         } else {
@@ -1967,28 +1983,40 @@ export class GeometryReader {
             // An omitted index or disconnected run would add a chord or lose part of the bar.
             const ids = indexedRun(seg, stored.length);
             if (!ids || (previous !== undefined && ids[0] !== previous)) return null;
-            // Adjacent arc controls can be closer than the straight segment tolerance on a short trim.
-            const circular = seg.kind === "typed" && seg.type === "IFCARCINDEX";
-            for (let i = 1; i < ids.length; i++) {
-              if (diskGap(stored[ids[i - 1]! - 1]!, stored[ids[i]! - 1]!) <= (circular ? 0 : 1e-3)) return null;
-            }
+            const firstId = ids[0];
+            if (firstId === undefined) return null;
+            const first = stored[firstId - 1];
+            if (!first) return null;
             previous = ids.at(-1);
             // Only the shared endpoint is repeated. Even a short arc needs all its equally spaced stations.
-            if (!pts.length) pts.push(stored[ids[0]! - 1]!);
-            if (circular) {
-              const arc = sampleArc3Points(stored[ids[0]! - 1]!, stored[ids[1]! - 1]!, stored[ids[2]! - 1]!, 24);
+            if (!pts.length) pts.push(first);
+            if (seg.kind === "typed" && seg.type === "IFCARCINDEX") {
+              const [, middleId, lastId] = ids;
+              if (middleId === undefined || lastId === undefined) return null;
+              const middle = stored[middleId - 1], last = stored[lastId - 1];
+              // Adjacent arc controls can be closer than the straight segment tolerance on a short trim.
+              if (!middle || !last || diskGap(first, middle) <= 0 || diskGap(middle, last) <= 0) return null;
+              const arc = sampleArc3Points(first, middle, last, 24);
               if (!arc) return null;
               const start = pts.length - 1;
-              pts.push(...arc.points.slice(1));
+              for (const [i, p] of arc.points.entries()) if (i !== 0) pts.push(p);
               if (arc.sweepRad) arcs.push({ start, end: pts.length - 1, sweepRad: arc.sweepRad });
             } else {
-              for (let i = 1; i < ids.length; i++) pts.push(stored[ids[i]! - 1]!);
+              let prior = first;
+              for (let i = 1; i < ids.length; i++) {
+                const id = ids[i];
+                if (id === undefined) return null;
+                const point = stored[id - 1];
+                if (!point || diskGap(prior, point) <= 1e-3) return null;
+                pts.push(point);
+                prior = point;
+              }
             }
           }
         }
         // The stored list and every explicit index run have at least two stations.
         // A short arc's two endpoints can lie within the normal polyline seam tolerance.
-        const closed = pts.length >= 4 && diskGap(pts[0]!, pts.at(-1)!) <= (arcs.length ? 0 : CURVE_CLOSE_MM);
+        const closed = diskCloses(pts, arcs.length ? 0 : CURVE_CLOSE_MM);
         return { points: closed ? pts.slice(0, -1) : pts, closed, arcs };
       }
       case "IFCCOMPOSITECURVE": {
@@ -2005,17 +2033,24 @@ export class GeometryReader {
           if (sameSense === null || openEnd || !["DISCONTINUOUS", "CONTINUOUS", "CONTSAMEGRADIENT", "CONTSAMEGRADIENTSAMECURVATURE"].includes(transition)) return null;
           const sub = this.readCurve3d(seg.args[2], frame, depth + 1);
           if (!sub || sub.points.length < 2) return null;
-          const points = sub.closed ? [...sub.points, sub.points[0]!] : sub.points;
-          const ordered = sameSense ? points : [...points].reverse();
-          // Only the first station can duplicate the preceding segment's end.
-          // Filtering inside a short arc can discard its actual endpoint.
-          if (pts.length && diskGap(pts.at(-1)!, ordered[0]!) > CURVE_CLOSE_MM) return null;
-          if (!pts.length) pts.push(ordered[0]!);
+          // Walk in the requested sense without copying or reversing the directrix.
+          const n = sub.points.length;
+          const first = sub.points[sameSense || sub.closed ? 0 : n - 1];
+          const previous = pts.at(-1);
+          if (!first || (previous && diskGap(previous, first) > CURVE_CLOSE_MM)) return null;
+          if (!previous) pts.push(first);
           const start = pts.length - 1;
-          for (let i = 1; i < ordered.length; i++) pts.push(ordered[i]!);
+          for (let i = 1; i < n; i++) {
+            const p = sub.points[sameSense ? i : (sub.closed ? n : n - 1) - i];
+            if (!p) return null;
+            pts.push(p);
+          }
+          if (sub.closed) pts.push(first);
           const end = pts.length - 1;
           if (sub.arcs) {
-            for (const arc of sameSense ? sub.arcs : [...sub.arcs].reverse()) {
+            for (let i = 0; i < sub.arcs.length; i++) {
+              const arc = sub.arcs[sameSense ? i : sub.arcs.length - 1 - i];
+              if (!arc) return null;
               arcs.push(sameSense
                 ? { start: start + arc.start, end: start + arc.end, sweepRad: arc.sweepRad }
                 : { start: end - arc.end, end: end - arc.start, sweepRad: arc.sweepRad });
@@ -2028,7 +2063,7 @@ export class GeometryReader {
           if (segRefs.length === 1 && !sub.closed) return { points: pts, closed: false, arcs };
         }
         if (pts.length < 2) return null;
-        const closed = !openEnd && pts.length >= 4 && Math.hypot(pts[0]!.x - pts[pts.length - 1]!.x, pts[0]!.y - pts[pts.length - 1]!.y, pts[0]!.z - pts[pts.length - 1]!.z) <= CURVE_CLOSE_MM;
+        const closed = !openEnd && diskCloses(pts);
         return { points: closed ? pts.slice(0, -1) : pts, closed, arcs };
       }
       case "IFCTRIMMEDCURVE": {

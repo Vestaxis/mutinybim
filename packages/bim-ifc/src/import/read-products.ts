@@ -706,7 +706,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     // A box: one prism of four corners. An arched or shaped hole isn't one the model can cut, so it isn't passed on.
     const [solid] = shape.extrusions;
     const corners = solid ? solid.base.length - (solid.base.length > 1 && samePoint(solid.base[0]!, solid.base[solid.base.length - 1]!) ? 1 : 0) : 0;
-    const box = shape.unread === null && shape.sweptDisks.length === 0 && shape.extrusions.length === 1 && corners === 4 && !solid!.outerBound;
+    const box = shape.unread === null && shape.sweptDisks.length === 0 && shape.extrusions.length === 1 && solid && corners === 4 && !solid.outerBound;
     return box ? { points: shape.points } : undefined;
   };
   for (const [opening, host] of voidHost) {

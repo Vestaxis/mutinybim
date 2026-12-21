@@ -1,4 +1,4 @@
-import { sweptDiskArcs, sweptDiskBends, validSweptDiskRadii, tiltedZ, type ClassSolidPart, type ResolvedPrimitive, type SweptDiskPath, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
+import { geometryAt, sweptDiskArcs, sweptDiskBends, validSweptDiskRadii, tiltedZ, type ClassSolidPart, type ResolvedPrimitive, type SweptDiskPath, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
 import { $, bool, en, int, list, raw, real, stepReal, str, typed, type StepGraph, type StepRef, type StepValue } from "./step";
 
 /**
@@ -285,13 +285,13 @@ export class GeometryWriter {
 
       if (!bends) {
         // A closed source may already include its first station at the end.
-        const first = clean[0]!;
-        const last = clean.at(-1)!;
-        const repeated = arcs.at(-1)!.end < clean.length && Math.hypot(first.x - last.x, first.y - last.y, first.z - last.z) <= EPS;
+        const first = clean[0], last = clean.at(-1), finalArc = arcs.at(-1);
+        if (!first || !last || !finalArc) return null;
+        const repeated = finalArc.end < clean.length && Math.hypot(first.x - last.x, first.y - last.y, first.z - last.z) <= EPS;
         const stop = closed && !repeated ? clean.length : clean.length - 1;
         let cursor = 0;
         let index = addPt(first);
-        const station = (i: number) => closed && i === stop ? 1 : addPt(clean[i]!);
+        const station = (i: number) => closed && i === stop ? 1 : addPt(geometryAt(clean, i));
         // Keep a contiguous straight run in one line index and reuse its last index at the join.
         const straightTo = (end: number) => {
           if (cursor === end) return;
@@ -310,14 +310,17 @@ export class GeometryWriter {
         };
         for (const arc of arcs) {
           straightTo(arc.start);
-          const end = closed && arc.end === stop ? null : clean[arc.end]!;
+          const end = closed && arc.end === stop ? null : clean[arc.end];
+          if (end === undefined) return null;
           if (arc.sweepRad === 2 * Math.PI) {
             // A single IfcArcIndex needs three distinct points. Exact quadrants
             // give two semicircles even when the original sample count is odd.
             arcTo(arc.at(Math.PI / 2), arc.at(Math.PI));
             arcTo(arc.at(3 * Math.PI / 2), end);
           } else {
-            arcTo(clean[Math.floor((arc.start + arc.end) / 2)]!, end);
+            const middle = clean[Math.floor((arc.start + arc.end) / 2)];
+            if (!middle) return null;
+            arcTo(middle, end);
           }
           cursor = arc.end;
         }
@@ -331,10 +334,10 @@ export class GeometryWriter {
         const n = clean.length;
         let prevIdx: number | null = null;
         let firstIdx: number | null = null;
-        for (let i = 0; i < n; i++) {
+        for (const [i, point] of clean.entries()) {
           const bend = bends.filletAt(i);
           if (!bend) {
-            const idx = addPt(clean[i]!);
+            const idx = addPt(point);
             if (prevIdx !== null && prevIdx !== idx) segments.push(typed("IFCLINEINDEX", list([int(prevIdx), int(idx)])));
             if (firstIdx === null) firstIdx = idx;
             prevIdx = idx;
