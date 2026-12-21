@@ -1,7 +1,7 @@
 import { indexedRun } from "./indexed-path";
 import { geometryAt, correspondingSectionProfiles, interpolateSectionProfile, tessellateSectionedSolid, type ImportIndexedMesh, type ImportPoint, type SectionedStation, type Vec2 } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
-import { curveFrameAtDistance, evaluateCurveAtDistance, getEvaluatedCurve, lengthValue, resolveLinearStation, type AlignmentCurveCache } from "./alignment-reader";
+import { coversStation, curveFrameAtDistance, evaluateCurveAtDistance, getEvaluatedCurve, lengthValue, resolveLinearStation, type AlignmentCurveCache } from "./alignment-reader";
 import { apply, compose, rotate, type Frame } from "./frame";
 
 /**
@@ -314,6 +314,7 @@ export function readDirectrixSweptAreaSolid(
   const s1 = parameter(entity.args[4], directrix.totalLengthMm);
   if (!(s0 >= 0 && s1 > s0 + 1e-6 && s1 <= directrix.totalLengthMm + 1e-6)) return null;
 
+  if (!coversStation(directrix, s0) || !coversStation(directrix, s1)) return null;
   const ref = host.entity(entity.args[5]);
   if (ref?.type !== "IFCDIRECTION" || ref.args[0]?.kind !== "list" || ref.args[0].items.length !== 3) return null;
   const [x, y, z] = ref.args[0].items.map(t => host.num(t));

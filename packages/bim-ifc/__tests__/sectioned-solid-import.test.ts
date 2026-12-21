@@ -131,6 +131,24 @@ describe("IFC 4.3 sectioned & directrix-swept solid import", () => {
     expect(g.unread).toMatch(/sectioned/i);
   });
 
+  it("does not extend a partial grade into a full deck or beam, but accepts a sweep inside it", () => {
+    const partial = SECTIONED_AND_SWEPT_SOLID_IFC
+      .replace("POINT((0.,10.))", "POINT((10.,10.))")
+      .replace("IFCLENGTHMEASURE(40.),#34", "IFCLENGTHMEASURE(20.),#34");
+    const read = (text: string) => readIfcSource(text, { sourceId: "grade", label: "Grade", disciplines: ["structural"] });
+    const products = read(partial).products;
+    for (const entity of ["IfcSlab", "IfcBeam"]) {
+      const product = products.find(p => p.entity === entity)!;
+      expect(product.geometry.meshes?.length ?? 0).toBe(0);
+      expect(product.geometry.bounds).toBeNull();
+    }
+    const trimmed = read(partial.replace("#36,$,$,#61", "#36,IFCLENGTHMEASURE(12.),IFCLENGTHMEASURE(27.),#61"));
+    const geometry = trimmed.products.find(p => p.entity === "IfcBeam")!.geometry;
+    expect(geometry.meshes).toHaveLength(1);
+    expect(geometry.bounds?.min.x).toBeCloseTo(12000, 5);
+    expect(geometry.bounds?.max.x).toBeCloseTo(27000, 5);
+  });
+
   it("reads inline IfcSectionedSolidHorizontal and IfcFixedReferenceSweptAreaSolid into world-mm meshes", () => {
     const src = readIfcSource(SECTIONED_AND_SWEPT_SOLID_IFC, {
       sourceId: "ssh-inline",

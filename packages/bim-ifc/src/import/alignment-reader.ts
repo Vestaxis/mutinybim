@@ -59,6 +59,24 @@ export interface EvaluatedCurve {
   readonly samples: readonly CurveSample[];
   /** Preserve the exact plan and heading under an elevation profile. */
   readonly horizontal?: EvaluatedCurve;
+  /** Grade and cant may cover less than the plan. Keep the plan's original station numbers. */
+  readonly coverage?: { readonly start: number; readonly end: number };
+}
+
+/** Test station support before using a measured profile for an implicit placement or swept body. */
+export function coversStation(curve: EvaluatedCurve, distMm: number): boolean {
+  const range = curve.coverage;
+  return !range || (distMm >= range.start - 1e-6 && distMm <= range.end + 1e-6);
+}
+
+function profileCoverage(curve: EvaluatedCurve, points: readonly ImportPoint[]) {
+  const start = Math.max(curve.coverage?.start ?? 0, geometryAt(points, 0).x);
+  const end = Math.min(curve.coverage?.end ?? curve.totalLengthMm, geometryAt(points, points.length - 1).x);
+  return end > start ? { start, end } : null;
+}
+
+function completeProfile(curve: EvaluatedCurve): boolean {
+  return coversStation(curve, 0) && coversStation(curve, curve.totalLengthMm);
 }
 
 export type AlignmentCurveCache = Map<number, EvaluatedCurve | null>;
@@ -336,12 +354,12 @@ export function evaluateCurveAtDistance(curve: EvaluatedCurve, distMm: number): 
   const samples = curve.samples;
   const first = geometryAt(samples, 0);
   if (samples.length === 1) return { p: first.p, t: first.t, up: first.up };
-  if (distMm <= 0) {
-    return { p: add3(first.p, mul3(first.t, distMm)), t: first.t, up: first.up };
+  const last = geometryAt(samples, samples.length - 1);
+  if (distMm <= first.s) {
+    return { p: add3(first.p, mul3(first.t, distMm - first.s)), t: first.t, up: first.up };
   }
-  if (distMm >= curve.totalLengthMm) {
-    const last = geometryAt(samples, samples.length - 1);
-    return { p: add3(last.p, mul3(last.t, distMm - curve.totalLengthMm)), t: last.t, up: last.up };
+  if (distMm >= last.s) {
+    return { p: add3(last.p, mul3(last.t, distMm - last.s)), t: last.t, up: last.up };
   }
 
   // Binary search for segment containing `distMm`.
@@ -407,7 +425,7 @@ export function getEvaluatedCurve(
         } else if (seg.type === "IFCCOMPOSITECURVESEGMENT") {
           const inner = getEvaluatedCurve(file, seg.args[2], scale, cache, depth + 1);
           const sense = enumVal(seg.args[1]);
-          if (!inner || (sense !== "T" && sense !== "F")) return null;
+          if (!inner || !completeProfile(inner) || (sense !== "T" && sense !== "F")) return null;
           const reversed = sense === "F";
           const seq = reversed ? [...inner.samples].reverse() : inner.samples;
           for (const [i, sample] of seq.entries()) {
@@ -432,6 +450,8 @@ export function getEvaluatedCurve(
       const base = getEvaluatedCurve(file, ent.args[2], scale, cache, depth + 1);
       const vPts = stationProfile(file, ent, scale, "grade");
       if (!base || !vPts) return null;
+      const coverage = profileCoverage(base, vPts);
+      if (!coverage) return null;
       // Strictly increasing stations allow logarithmic lookup while sampling long profiles.
       const first = geometryAt(vPts, 0), last = geometryAt(vPts, vPts.length - 1);
       const evalZ = (distMm: number): number => {
@@ -447,11 +467,11 @@ export function getEvaluatedCurve(
         return a.y + (b.y - a.y) * ((distMm - a.x) / (b.x - a.x));
       };
       // Merge horizontal sample stations and vertical breakpoints for accurate 3D profile.
-      const stations = new Set<number>();
-      for (const s of base.samples) stations.add(s.s);
-      for (const vp of vPts) {
-        if (vp.x >= 0 && vp.x <= base.totalLengthMm) stations.add(vp.x);
-      }
+      // Include both measured ends. The last tangent comes from the preceding
+      // measured span, never a fabricated flat continuation to the plan end.
+      const stations = new Set([coverage.start, coverage.end]);
+      for (const { s } of base.samples) if (s > coverage.start && s < coverage.end) stations.add(s);
+      for (const { x } of vPts) if (x > coverage.start && x < coverage.end) stations.add(x);
       const sorted = [...stations].sort((a, b) => a - b);
       if (sorted.length < 2) return null;
       // Preserve horizontal `BaseCurve` distance `s` per IFC 4.3 (DistanceAlong is measured horizontally on IfcGradientCurve).
@@ -465,7 +485,7 @@ export function getEvaluatedCurve(
         const t = norm3({ ...h.t, z: (evalZ(other) - cur.z) / (other - d) });
         samples3d.push({ s: d, p: cur, t, up: { x: 0, y: 0, z: 1 } });
       }
-      result = { totalLengthMm: base.totalLengthMm, samples: samples3d, horizontal: base };
+      result = { totalLengthMm: base.totalLengthMm, samples: samples3d, horizontal: base, coverage };
       break;
     }
 
@@ -473,8 +493,11 @@ export function getEvaluatedCurve(
       // IfcSegmentedReferenceCurve(Segments, SelfIntersect, BaseCurve, EndPoint)
       // Carries cant/roll orientation layered on top of BaseCurve (usually IfcGradientCurve).
       const base = getEvaluatedCurve(file, ent.args[2], scale, cache, depth + 1);
-      if (!base || ent.args[3]?.kind !== "null" || !stationProfile(file, ent, scale, "marker")) return null;
-      result = base;
+      if (!base || ent.args[3]?.kind !== "null") return null;
+      const markers = stationProfile(file, ent, scale, "marker");
+      const coverage = markers && profileCoverage(base, markers);
+      if (!coverage) return null;
+      result = { ...base, coverage };
       break;
     }
 
@@ -567,6 +590,7 @@ export function resolveLinearStation(file: StepFile, entity: ReadEntity, scale: 
 }
 
 export function curveFrameAtDistance(curve: EvaluatedCurve, distMm: number, offset: ImportPoint): Frame | null {
+  if (!coversStation(curve, distMm)) return null;
   const { p, t, up: curveUp } = evaluateCurveAtDistance(curve, distMm);
   // Build right-handed curve frame: x = tangent, z = curveUp orthogonalized, y = z × x (left of travel).
   const xCurve = norm3(t, { x: 1, y: 0, z: 0 });
@@ -820,7 +844,7 @@ export function readSemanticAlignment(
       const items = rep?.args[3]?.kind === "list" ? rep.args[3].items : [];
       for (const itemRef of items) {
         const curve = getEvaluatedCurve(file, itemRef, scale, curveCache);
-        if (!curve || curve.samples.length < 2) continue;
+        if (!curve || !completeProfile(curve) || curve.samples.length < 2) continue;
         let acc = 0;
         for (let i = 1; i < curve.samples.length; i++) {
           const a = apply(frame, geometryAt(curve.samples, i - 1).p);
