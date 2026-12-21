@@ -28,9 +28,11 @@ import { BUILTIN_CONNECTOR_IDS } from "../services/builtin";
 import { PART_CATEGORIES, PART_CONNECTOR_LIMIT, connectorSchema, connectorValuesSchema, orientedExtrusionFrame, primitivePlanSymbol, type ParamDef, type PartCategory, type PartConnector, type PartPrimitive, type PartTypeDefinition } from "../parts";
 import type { ImportRuleContext, ImportRuleDef } from "./rule-point";
 import { catalogueSectionOf } from "../elements/member-catalogue";
+import { MESH_SEVERAL_PIECES, checkMesh, meshFileBodyOf, meshFileOf, meshFilePartModel, type MeshFileInfo } from "../part-model/mesh-file";
 import { elementSolid } from "../drawing/solids";
 import { COMPONENT_HEIGHT_MAX_MM, keepsOwnHeight } from "../elements/component-box";
 import { OPENING_CUT_KEYS, OPENING_SILL_KEY, OPENING_VOID_ROW, PLAIN_OPENING_TYPES, type OpeningCutSide } from "../hosting/rows";
+import { PLACEMENT_MAX_OFFSET_MM } from "../placement/geometric";
 import { profileAreaMm2 } from "../placement/geometric-math";
 import { wallBaseAtMm } from "../placement/surface-bind";
 import { areaHolesProblem, areaRingsProblem } from "../placement/area-holes";
@@ -48,6 +50,7 @@ import { LYING_FRAMING, prismFromEvidence } from "./prism-evidence";
 import { solidFromPiece } from "./piece-evidence";
 import { unevenLayers } from "./uneven-layers";
 import { selfIntersects } from "../spaces/space-geometry";
+import { bodyHeightProblem, roomRings, statedHeightNotes } from "./room-import";
 import { cutBody, cutFoot, cutTop, highestFoot, withoutTopCuts, type CutBody } from "./wall-top";
 import { FOOT_CUTS, OUTLINE_WITH_HOLES, TOP_CUTS, UNCLASSED_OPTION, type ImportExtrusion, type ImportFeature, type ImportGroup, type ImportJoin, type ImportPoint, type ImportPort, type ImportProduct, type ImportRuleResult } from "./types";
 
@@ -789,9 +792,6 @@ const ceiling: ImportRuleDef = {
   },
 };
 
-/** A room whose floor is further than this from its level gets a report note, mm. */
-const ROOM_FLOOR_NOTE_MM = 10;
-
 const room: ImportRuleDef = {
   id: "kernel.room",
   label: "Rooms",
@@ -805,19 +805,36 @@ const room: ImportRuleDef = {
       const { unread } = p.geometry;
       // Faces read but not one prism (a sloped or stepped ceiling, say): the importer says why in those words.
       if (unread?.startsWith("faces ")) return fail(`its shape is ${unread}, and a room here is one floor outline with upright sides to a flat ceiling`);
+      // More faces than the reader searches for a prism: it may well be one, so say only what was too many.
+      if (unread?.startsWith("a body of ")) return fail(`its shape is ${unread}`);
+      const [only, ...rest] = p.geometry.extrusions;
+      if (!unread && only && rest.length === 0 && Math.hypot(only.along.x, only.along.y, only.along.z) === 0) return fail(bodyHeightProblem(0, ctx.units) ?? "");
       return fail(unread ? `its outline is ${unread}` : "its outline couldn't be read as a floor plan");
     }
-    const outline = prism.outline.map(roundPlan);
+    // Its body's height and floor, from the file: never a default (`roomBody` reads them back).
+    const heightMm = steady(prism.top - prism.bottom);
+    const tall = bodyHeightProblem(heightMm, ctx.units);
+    if (tall) return fail(tall);
+    const floorOffsetMm = steady(prism.bottom - level.elevationMm);
+    if (!Number.isFinite(floorOffsetMm) || Math.abs(floorOffsetMm) > PLACEMENT_MAX_OFFSET_MM) {
+      return fail(`its floor offset must be within ${lengthText(PLACEMENT_MAX_OFFSET_MM, ctx.units)} of its level for a room placement`);
+    }
     // Validate the rounded placement as stored. Even a closed shell can describe intersecting shafts.
-    const holes = prism.holes.map((h) => h.map(roundPlan));
-    const problem = areaRingsProblem(outline, holes);
-    if (problem) return fail(selfIntersects(outline) ? "its outline crosses itself" : `its floor outline can't be kept (${problem})`);
+    const rings = roomRings(prism.outline.map(roundPlan), prism.holes.map((h) => h.map(roundPlan)), ctx.units);
+    if (!rings.ok) {
+      if (rings.reason) return fail(rings.reason);
+      const outline = prism.outline.map(roundPlan);
+      return fail(selfIntersects(outline) ? "its outline crosses itself" : `its floor outline can't be kept (${areaRingsProblem(outline, prism.holes.map((h) => h.map(roundPlan)))})`);
+    }
+    const { outline, holes } = rings;
     // As with slabs, IfcRelVoidsElement cuts are separate from the prism's own profile holes.
     if ((p.openings ?? 0) > 0) return fail("the file cuts openings separately, so the room's net floor area can't be verified");
     const net = outlineArea(outline) - holes.reduce((sum, h) => sum + outlineArea(h), 0);
-    // A room keeps its outline and area only: say what of the file it doesn't keep, where that matters.
-    const off = prism.bottom - level.elevationMm;
-    if (Math.abs(off) > ROOM_FLOOR_NOTE_MM) ctx.note(`${nameOf(p)}: its floor is ${lengthText(Math.abs(off))} ${off > 0 ? "above" : "below"} its level in the file, and a room here sits on its level`);
+    if (rings.note) ctx.note(`${nameOf(p)}: ${rings.note}`);
+    for (const note of statedHeightNotes(p, heightMm, ctx.units)) ctx.note(`${nameOf(p)}: ${note}`);
+    // IFC allows no negative depth; read as drawn, the body runs the other way. Say so rather than pass it silently.
+    if (p.geometry.extrusions.some((x) => x.negativeDepth)) ctx.note(`${nameOf(p)}: its body is extruded by a negative depth, which IFC doesn't allow; it is read as drawn, running the other way from its profile`);
+    const placed = holes.length > 0 || floorOffsetMm !== 0;
     const record: Room = {
       ...base(ctx, p, level),
       kind: "room",
@@ -825,7 +842,8 @@ const room: ImportRuleDef = {
       name: (p.longName?.trim() || p.name?.trim() || "Room").slice(0, 120),
       outline,
       areaSqM: Math.round((net / 1e6) * 100) / 100,
-      ...(holes.length > 0 ? { placement: { kind: "area" as const, levelId: level.id, outline, holes, offsetMm: 0, vertical: "bottom" as const } } : {}),
+      heightMm,
+      ...(placed ? { placement: { kind: "area" as const, levelId: level.id, outline, ...(holes.length > 0 ? { holes } : {}), offsetMm: floorOffsetMm, vertical: "bottom" as const } } : {}),
     };
     return { ok: true, records: [record] };
   },
@@ -1938,6 +1956,7 @@ interface PartSeat {
 
 /** How near the vertical a product's own z axis must be to count as upright (cosine; about 0.03°). */
 const UPRIGHT_COS = 1 - 1e-7;
+const MESH_UPRIGHT_COS = 1 - 1e-12;
 /** How far outside its shape's plan box an insertion point may be and still be the part's point, mm. */
 const SEAT_REACH_MM = 1;
 
@@ -2013,8 +2032,9 @@ function fileTurnDeg(p: ImportProduct): number {
 const HOST_AXES: PartSeat["axes"] = { x: { x: 1, y: 0, z: 0 }, y: { x: 0, y: 1, z: 0 }, z: { x: 0, y: 0, z: 1 } };
 
 /** Whether a part type made here is this solid with these connectors: the same shape from its own point, the same connection points. */
-function hasShape(type: PartTypeElement, solids: readonly PartPrimitive[], connectors: readonly PartConnector[]): boolean {
+function hasShape(type: PartTypeElement, solids: readonly PartPrimitive[], connectors: readonly PartConnector[], meshDigest?: string): boolean {
   const own = type.definition.geometry;
+  if ((meshFileBodyOf(type.definition)?.contentHash) !== meshDigest) return false;
   return own.length === solids.length && own.every((g, i) => shapeKey(g) === shapeKey(solids[i]!)) && connectorsKey(type.definition.connectors) === connectorsKey(connectors);
 }
 
@@ -2536,6 +2556,8 @@ const part: ImportRuleDef = {
     let solid: PartPrimitive | null = null;
     // Or its several solids, when the file draws it as separate pieces (`ImportGeometry.pieces`).
     let solids: PartPrimitive[] | null = null;
+    // Or, when no exact simple solid fits, its free-form mesh kept as a mesh file (`ImportGeometry.mesh`).
+    let mesh: MeshSeat["file"] | null = null;
     let mount: "on_side" | undefined;
     if (exact && p.geometry.pieces) {
       if (p.openings || p.features?.length) return fail(unclassed ? BOX_UNSURE : "it has separate openings or projections a generic model cannot keep");
@@ -2557,11 +2579,16 @@ const part: ImportRuleDef = {
         } else {
           // Not a box: an upright or level prism or an upright cylinder, every face checked, is stored as itself.
           const prism = prismSeat(p);
-          if (typeof prism === "string") return fail(prism);
-          if (!prism || prism.size.x < 1 || prism.size.y < 1 || prism.size.z < 1) {
-            return fail(unclassed ? BOX_UNSURE : p.geometry.unread ? `its shape is ${p.geometry.unread}, and a generic model here can only be a box, upright prism or cylinder` : NOT_A_BOX);
-          }
-          ({ seat, size, solid, mount } = prism);
+          if (typeof prism === "string" || !prism || prism.size.x < 1 || prism.size.y < 1 || prism.size.z < 1) {
+            // Failing those, a free-form mesh is kept exactly, as a mesh file, before the product stays linked.
+            const meshed = meshSeat(p, ctx);
+            if (typeof meshed === "string") return fail(meshed);
+            if (!meshed) {
+              if (typeof prism === "string") return fail(prism);
+              return fail(unclassed ? BOX_UNSURE : p.geometry.unread ? `its shape is ${p.geometry.unread}, and a generic model here can only be a box, upright prism or cylinder` : NOT_A_BOX);
+            }
+            ({ seat, size, solid, file: mesh } = meshed);
+          } else ({ seat, size, solid, mount } = prism);
         }
       }
     }
@@ -2577,7 +2604,7 @@ const part: ImportRuleDef = {
     const { connectors } = ports;
     // A part type's box and connectors hang off its own point, so products share one only while theirs sit the same way from theirs.
     const geometry: PartPrimitive[] = solids ?? [solid ?? { kind: "box", center: [centre.x, centre.y, centre.z], size: [size.x, size.y, size.z] }];
-    const boxKey = `${size.x}x${size.y}x${size.z}@${centre.x},${centre.y},${centre.z}${solids ? `~${solids.map(shapeKey).join("~")}` : solid ? `~${shapeKey(solid)}` : ""}${connectors.length > 0 ? `#${connectorsKey(connectors)}` : ""}${kept ? `!${kept.entity}:${kept.exportClass.occurrence ?? ""}:${kept.exportClass.type}` : ""}`;
+    const boxKey = `${size.x}x${size.y}x${size.z}@${centre.x},${centre.y},${centre.z}${mesh ? `~mesh:${mesh.info.digest}` : ""}${solids ? `~${solids.map(shapeKey).join("~")}` : solid ? `~${shapeKey(solid)}` : ""}${connectors.length > 0 ? `#${connectorsKey(connectors)}` : ""}${kept ? `!${kept.entity}:${kept.exportClass.occurrence ?? ""}:${kept.exportClass.type}` : ""}`;
     const parameters = typeParameters(ctx, p, category, typeName);
     const typeOf = (source: string, suffix: string) => (): PartTypeElement => {
       const definition: PartTypeDefinition = {
@@ -2590,12 +2617,20 @@ const part: ImportRuleDef = {
         instanceParams: [...parameters.instanceParams],
         connectors,
         geometry,
-        symbol: geometry.map(primitivePlanSymbol),
+        // A mesh is drawn as itself in plans (`planDisplay: "model"`): its box is for picking and clash only.
+        symbol: mesh ? [] : geometry.map(primitivePlanSymbol),
         tagFields: ["mark"],
         source: { kind: "ifc", ...(kept ?? { entity: p.entity }), typeName, boundingBoxGeometry: true },
+        ...(mesh ? { model: meshFilePartModel(mesh.info), description: MESH_PART_DESCRIPTION } : {}),
       };
       return { id: ctx.idFor(source, suffix), kind: "part_type", version: 0, authoredRev: {}, definition };
     };
+    // Its mesh file, before the type that names it: one record and one file however many products and types name it.
+    if (mesh) {
+      const why = ctx.meshFile ? ctx.meshFile(mesh) : "this import has nowhere to keep a mesh file";
+      if (why !== null) return fail(why);
+      if (mesh.turned > 0) ctx.note(`${typeName}: ${mesh.turned} of its mesh's triangles faced inwards in the file and were turned to face out`);
+    }
     let type: PartTypeElement | string;
     if (p.typeId) {
       // The first met of a file type keeps the type's plain id; a product of that type whose box or connectors sit differently gets a variant of its own.
@@ -2605,7 +2640,7 @@ const part: ImportRuleDef = {
         const source = type.definition.source;
         const differentKind = kept && (source.kind !== "ifc" || source.entity !== kept.entity
           || source.exportClass?.occurrence !== kept.exportClass.occurrence || source.exportClass.type !== kept.exportClass.type);
-        if (differentKind || !hasShape(type, geometry, connectors)) type = ctx.shared<PartTypeElement>(`part_type:${p.typeId}:${boxKey}`, typeOf(p.typeId, `type-${shortHash(boxKey)}`));
+        if (differentKind || !hasShape(type, geometry, connectors, mesh?.info.digest)) type = ctx.shared<PartTypeElement>(`part_type:${p.typeId}:${boxKey}`, typeOf(p.typeId, `type-${shortHash(boxKey)}`));
       }
     } else type = ctx.shared<PartTypeElement>(`part_type:${category}:${typeName}:${boxKey}${parameters.key ? `:${parameters.key}` : ""}`, typeOf(p.sourceId, "type"));
     if (typeof type === "string") return fail(type);
@@ -2629,6 +2664,63 @@ const part: ImportRuleDef = {
     return { ok: true, records: [record] };
   },
 };
+
+/** What a part type whose shape is a mesh file says of itself (its description, shown with its properties). */
+export const MESH_PART_DESCRIPTION = "Shape: a mesh kept exactly from its IFC file. It can be moved, copied, deleted and scheduled; its shape can't be edited.";
+
+/** A part's seat, box and mesh file, for a product whose shape is a free-form mesh (`ImportGeometry.mesh`). */
+interface MeshSeat {
+  readonly seat: PartSeat;
+  readonly size: ImportPoint;
+  /** Its box, as the type's feature box (picking, clash). */
+  readonly solid: PartPrimitive;
+  readonly file: { readonly info: MeshFileInfo; readonly bytes: Uint8Array; readonly turned: number };
+}
+
+/**
+ * A product's free-form mesh as a mesh file, seated at the file's own placement: turned about the vertical as it is,
+ * the triangles in its own frame as the file gives them (so copies of one type share one file). A product tilted in
+ * the file keeps its tilt in its triangles, turned 0. Null: it has no mesh. A string: why it stays linked.
+ */
+function meshSeat(p: ImportProduct, ctx: ImportRuleContext): MeshSeat | string | null {
+  const read = p.geometry.mesh;
+  if (!read) return null;
+  // An import with nowhere to keep a mesh file doesn't try: the product stays linked as a mesh no simple solid fits.
+  if (!ctx.meshFile) return null;
+  if ("unread" in read) return `its shape is a mesh, and ${read.unread}`;
+  const own = p.placement;
+  if (!own) return null;
+  // Upright to within 1.4 µm a metre: a mesh is exact, so a lean the box rules let pass is kept in its triangles.
+  const upright = own.zAxis.z >= MESH_UPRIGHT_COS;
+  const { xAxis: x, zAxis: z } = own;
+  const y = { x: z.y * x.z - z.z * x.y, y: z.z * x.x - z.x * x.z, z: z.x * x.y - z.y * x.x };
+  const tris = read.triangles;
+  const positions = upright ? tris : tris.map((_, i) => {
+    const k = i - (i % 3);
+    const [u, v, w] = [tris[k] as number, tris[k + 1] as number, tris[k + 2] as number];
+    const axis = (["x", "y", "z"] as const)[i % 3]!;
+    return u * x[axis] + v * y[axis] + w * z[axis];
+  });
+  const indices = Array.from({ length: positions.length / 3 }, (_, i) => i);
+  const checked = checkMesh(positions, indices);
+  if (typeof checked === "string") return checked === MESH_SEVERAL_PIECES ? `its shape is ${checked}` : `its shape is a mesh that isn't one closed solid: ${checked}`;
+  const { bytes, info } = meshFileOf(checked);
+  const [x0, y0, z0] = info.bounds.min;
+  const [x1, y1, z1] = info.bounds.max;
+  const size = { x: x1 - x0, y: y1 - y0, z: z1 - z0 };
+  if (size.x < 1 || size.y < 1 || size.z < 1) return "it has no size";
+  const angle = upright ? (Math.atan2(x.y, x.x) * 180) / Math.PI : 0;
+  const seat: PartSeat = {
+    origin: own.origin,
+    rotationDeg: ((angle % 360) + 360) % 360,
+    box: { min: { x: x0, y: y0, z: z0 }, max: { x: x1, y: y1, z: z1 } },
+    own: true,
+    why: upright ? null : "it is tilted in the file; its mesh keeps the tilt",
+    axes: upright ? { x, y, z } : HOST_AXES,
+  };
+  const solid: PartPrimitive = { kind: "box", center: [(x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2], size: [size.x, size.y, size.z] };
+  return { seat, size, solid, file: { info, bytes, turned: checked.turned } };
+}
 
 const SIZE_UNREAD = "its size couldn't be read";
 const NOT_A_BOX = "its shape isn't a box, upright prism or cylinder the importer can verify, so it could come in too big";
