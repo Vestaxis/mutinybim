@@ -261,6 +261,37 @@ function sampleCurveSegment(
   }
 }
 
+/** Adjacent curve pieces must meet before their station ranges can be combined. */
+function joins(previous: ImportPoint | undefined, next: ImportPoint | undefined): boolean {
+  return !!next && (!previous || Math.hypot(next.x - previous.x, next.y - previous.y, next.z - previous.z) <= 1e-4);
+}
+
+/** A station/elevation profile cannot skip a gap, run backward or jump at a shared station.
+ * The writer's planar cant markers carry stations only. A rolled or offset reference curve
+ * needs its own frame evaluator, so it cannot inherit the plumb frame of the base. */
+function stationProfile(file: StepFile, entity: ReadEntity, scale: number, kind: "grade" | "marker"): ImportPoint[] | null {
+  const refs = entity.args[0];
+  if (refs?.kind !== "list" || !refs.items.length) return null;
+  const points: ImportPoint[] = [];
+  for (const [i, ref] of refs.items.entries()) {
+    const segment = refEnt(file, ref);
+    if (segment?.type !== "IFCCURVESEGMENT") return null;
+    if (kind === "marker" && (refEnt(file, segment.args[1])?.type !== "IFCAXIS2PLACEMENT2D" || refEnt(file, segment.args[4])?.type !== "IFCLINE")) return null;
+    const samples = sampleCurveSegment(file, segment, scale, IDENTITY);
+    if (!joins(points.at(-1), samples[0])) return null;
+    // An IFC alignment can end in a zero-length endpoint segment.
+    if (samples.length === 1 && i !== refs.items.length - 1) return null;
+    for (const [j, point] of samples.entries()) {
+      if (!finitePoint(point) || point.z !== 0 || (kind === "marker" && point.y !== 0)) return null;
+      const previous = points.at(-1);
+      if (previous && !j) continue;
+      if (previous && point.x <= previous.x) return null;
+      points.push(point);
+    }
+  }
+  return points.length >= 2 ? points : null;
+}
+
 function buildEvaluatedCurveFromPoints(points: readonly ImportPoint[], spans?: ReadonlyMap<ImportPoint, CurvedSpan>): EvaluatedCurve | null {
   const first = points[0];
   if (!first) return null;
@@ -268,7 +299,7 @@ function buildEvaluatedCurveFromPoints(points: readonly ImportPoint[], spans?: R
   let previous: ImportPoint | undefined;
   for (const point of points) {
     if (!point || !finitePoint(point)) return null;
-    if (!previous || Math.hypot(point.x - previous.x, point.y - previous.y, point.z - previous.z) > 1e-4) {
+    if (!previous || !joins(previous, point)) {
       deduped.push(point);
       previous = point;
     }
@@ -371,7 +402,7 @@ export function getEvaluatedCurve(
         if (!seg) return null;
         if (seg.type === "IFCCURVESEGMENT") {
           const samples = sampleCurveSegment(file, seg, scale, IDENTITY, spans);
-          if (!samples.length) return null;
+          if (!joins(pts.at(-1), samples[0])) return null;
           pts.push(...samples);
         } else if (seg.type === "IFCCOMPOSITECURVESEGMENT") {
           const inner = getEvaluatedCurve(file, seg.args[2], scale, cache, depth + 1);
@@ -383,7 +414,7 @@ export function getEvaluatedCurve(
             const prev = pts.at(-1);
             // Never join disjoint pieces by a fabricated line. Each occurrence
             // owns its stations even when two segments reuse one parent curve.
-            if (!i && prev && Math.hypot(prev.x - sample.p.x, prev.y - sample.p.y, prev.z - sample.p.z) > 1e-4) return null;
+            if (!i && !joins(prev, sample.p)) return null;
             const point = { ...sample.p };
             pts.push(point);
             const span = reversed ? seq[i - 1]?.incoming : sample.incoming;
@@ -399,32 +430,21 @@ export function getEvaluatedCurve(
       // IfcGradientCurve(Segments, SelfIntersect, BaseCurve, EndPoint)
       // Each vertical segment lives in (distanceAlongBase, elevation) 2D space!
       const base = getEvaluatedCurve(file, ent.args[2], scale, cache, depth + 1);
-      const segRefs = ent.args[0]?.kind === "list" ? ent.args[0].items : [];
-      const vPts: ImportPoint[] = [];
-      for (const sRef of segRefs) {
-        const seg = refEnt(file, sRef);
-        if (seg?.type !== "IFCCURVESEGMENT") return null;
-        const samples = sampleCurveSegment(file, seg, scale, IDENTITY);
-        if (!samples.length) return null;
-        vPts.push(...samples);
-      }
-      // A vertical profile in station/elevation space is never an XY alignment.
-      const first = vPts[0], last = vPts.at(-1);
-      if (!base || !first || !last || vPts.length < 2 || !vPts.every(finitePoint)) return null;
-      // Build vertical elevation lookup z(s) from vPts where x = distanceAlongBase, y = elevation.
+      const vPts = stationProfile(file, ent, scale, "grade");
+      if (!base || !vPts) return null;
+      // Strictly increasing stations allow logarithmic lookup while sampling long profiles.
+      const first = geometryAt(vPts, 0), last = geometryAt(vPts, vPts.length - 1);
       const evalZ = (distMm: number): number => {
         if (distMm <= first.x) return first.y;
-        for (let i = 1; i < vPts.length; i++) {
-          const a = geometryAt(vPts, i - 1);
-          const b = geometryAt(vPts, i);
-          if (distMm <= b.x) {
-            const dx = b.x - a.x;
-            // Search reached b only when a.x < distMm <= b.x, so dx is positive.
-            const f = (distMm - a.x) / dx;
-            return a.y + (b.y - a.y) * f;
-          }
+        if (distMm >= last.x) return last.y;
+        let lo = 0, hi = vPts.length - 1;
+        while (hi - lo > 1) {
+          const mid = Math.floor((lo + hi) / 2);
+          if (geometryAt(vPts, mid).x <= distMm) lo = mid;
+          else hi = mid;
         }
-        return last.y;
+        const a = geometryAt(vPts, lo), b = geometryAt(vPts, hi);
+        return a.y + (b.y - a.y) * ((distMm - a.x) / (b.x - a.x));
       };
       // Merge horizontal sample stations and vertical breakpoints for accurate 3D profile.
       const stations = new Set<number>();
@@ -453,9 +473,8 @@ export function getEvaluatedCurve(
       // IfcSegmentedReferenceCurve(Segments, SelfIntersect, BaseCurve, EndPoint)
       // Carries cant/roll orientation layered on top of BaseCurve (usually IfcGradientCurve).
       const base = getEvaluatedCurve(file, ent.args[2], scale, cache, depth + 1);
-      if (base) {
-        result = base;
-      }
+      if (!base || ent.args[3]?.kind !== "null" || !stationProfile(file, ent, scale, "marker")) return null;
+      result = base;
       break;
     }
 
