@@ -213,3 +213,9 @@ it("does not grant lap credit for arc chords or sub-millimetre tails at the seam
     expect(findings.some(f => f.rule === RC_LINT.lapLength)).toBe(true);
   }
 }));
+
+it("rejects a partial record that has a mark and diameter but no usable bar frame", () => {
+  const bar = rebarSetRecord(spec);
+  expect(decodeRebarSet({ ...bar, rcRebar: { ...spec, frame: undefined } })).toBeNull();
+  expect(decodeRebarSet({ ...bar, rcRebar: { ...spec, diameterMm: Infinity } })).toBeNull();
+});

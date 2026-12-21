@@ -1,5 +1,4 @@
-import { geometryAt } from "@permitzip/bim-kernel";
-import type { RunPoint } from "@permitzip/bim-kernel";
+import { geometryAt, type RunPoint } from "@permitzip/bim-kernel";
 import { sweptDiskPathLengthMm, type SweptDiskPath } from "@permitzip/bim-pack/runtime";
 
 /**
@@ -381,7 +380,7 @@ function stepLetter(index: number): string {
   const letters = "abcdefghijklmnopqrstuvwxyz";
   let suffix = "";
   for (let n = index + 1; n > 0; n = Math.floor((n - 1) / letters.length)) {
-    suffix = geometryAt(letters, (n - 1) % letters.length) + suffix;
+    suffix = letters.charAt((n - 1) % letters.length) + suffix;
   }
   return suffix;
 }
