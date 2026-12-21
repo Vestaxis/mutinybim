@@ -1,5 +1,4 @@
-import { geometryAt } from "@permitzip/bim-kernel";
-import { MESH_FILE_LIMITS, MESH_GEOMETRY, OUTLINE_WITH_HOLES, faceTriangles, polygonAreaAndCentroid, sweptDiskArcs, sweptDiskBends, sweptDiskBoundsMm, validSweptDiskRadii, type ImportExtrusion, type ImportIndexedMesh, type ImportMesh, type ImportPoint, type ImportSweptDisk, type SweptDiskArc } from "@permitzip/bim-kernel";
+import { geometryAt, MESH_FILE_LIMITS, MESH_GEOMETRY, OUTLINE_WITH_HOLES, faceTriangles, polygonAreaAndCentroid, sweptDiskArcs, sweptDiskBends, sweptDiskBoundsMm, validSweptDiskRadii, type ImportExtrusion, type ImportIndexedMesh, type ImportMesh, type ImportPoint, type ImportSweptDisk, type SweptDiskArc } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { indexedLinePath, indexedRun } from "./indexed-path";
 import { closedMesh, mergeCoplanar, overLimit, type MeshFace } from "./mesh-faces";

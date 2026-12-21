@@ -106,14 +106,17 @@ export function batchMeshSolids(
       const p = mesh.positions;
       for (let i = 0; i < p.length; i += 3) {
         const x = p[i], y = p[i + 1], z = p[i + 2];
-        if (x === undefined || y === undefined || z === undefined) throw new RangeError("Incomplete mesh position");
+        if (x === undefined || y === undefined || z === undefined) throw new RangeError("Incomplete mesh vertex");
         positions[v * 3 + i] = x + dx;
         positions[v * 3 + i + 1] = y + dy;
         positions[v * 3 + i + 2] = z + dz;
       }
       const idx = mesh.indices;
-      let dst = t * 3;
-      for (const index of idx) indices[dst++] = index + v;
+      for (let i = 0; i < idx.length; i++) {
+        const index = idx[i];
+        if (index === undefined) throw new RangeError("Incomplete mesh triangle");
+        indices[t * 3 + i] = index + v;
+      }
       for (let k = 0; k < idx.length / 3; k++) triangleOwner[t + k] = owner;
       v += p.length / 3;
       t += idx.length / 3;
