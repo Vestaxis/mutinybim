@@ -51,8 +51,10 @@ function cross(a: Vec2, b: Vec2, c: Vec2): number {
 
 function signedArea2d(loop: readonly Vec2[]): number {
   // Use differences before multiplying, especially at large survey coordinates.
+  const first = loop[0];
+  if (!first) return 0;
   let area2 = 0;
-  for (let i = 1; i + 1 < loop.length; i++) area2 += cross(geometryAt(loop, 0), geometryAt(loop, i), geometryAt(loop, i + 1));
+  for (let i = 1; i + 1 < loop.length; i++) area2 += cross(first, geometryAt(loop, i), geometryAt(loop, i + 1));
   return area2 * 0.5;
 }
 
@@ -120,6 +122,33 @@ function correspondingRings(loops: Vec2[][]): Vec2[][] | null {
 }
 
 type SectionProfile = Pick<SectionedStation, "outer" | "holes">;
+
+/** Blend corresponding vertices only after matching rings across all sections. */
+export function interpolateSectionProfile(a: SectionProfile, b: SectionProfile, t: number): { outer: Vec2[]; holes: Vec2[][] } | null {
+  if (!Number.isFinite(t) || t < 0 || t > 1) return null;
+  const blend = (u: readonly Vec2[], v: readonly Vec2[]): Vec2[] | null => {
+    if (u.length !== v.length) return null;
+    const ring: Vec2[] = [];
+    for (let i = 0; i < u.length; i++) {
+      const p = u[i], q = v[i];
+      if (!p || !q) return null;
+      ring.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+    }
+    return ring;
+  };
+  const outer = blend(a.outer, b.outer);
+  const left = a.holes ?? [], right = b.holes ?? [];
+  if (!outer || left.length !== right.length) return null;
+  const holes: Vec2[][] = [];
+  for (let i = 0; i < left.length; i++) {
+    const u = left[i], v = right[i];
+    if (!u || !v) return null;
+    const ring = blend(u, v);
+    if (!ring) return null;
+    holes.push(ring);
+  }
+  return { outer, holes };
+}
 
 /** Establish one correspondence before interpolating or lofting. A disappearing
  * void needs an explicit transition, never silently fill it with material. */
@@ -311,15 +340,13 @@ export function triangulateProfileLoops(
   }
   if (!Number.isFinite(target) || Math.abs(covered - target) > 1e-8 * target) return null;
   if (area < 0) triangles.reverse();
-  const indices: number[] = [];
-  for (const i of triangles) {
-    const point = poly[i];
-    if (!point) return null;
+  for (let i = 0; i < triangles.length; i++) {
+    const point = geometryAt(poly, geometryAt(triangles, i));
     const id = ids.get(point.x + "," + point.y);
     if (id === undefined) return null;
-    indices.push(id);
+    triangles[i] = id;
   }
-  return indices;
+  return triangles;
 }
 
 function toWorld(frame: SectionFrame3d, p: Vec2, shift?: Vec3Mm): Vec3Mm {
@@ -362,29 +389,37 @@ export function closedTriangleMeshVolumeM3(positionsMm: ArrayLike<number>, indic
     return true;
   };
   for (let i = 0; i < indices.length; i += 3) {
-    const a = ids[geometryAt(indices, i)], b = ids[geometryAt(indices, i + 1)], c = ids[geometryAt(indices, i + 2)];
+    const ia = indices[i], ib = indices[i + 1], ic = indices[i + 2];
+    if (ia === undefined || ib === undefined || ic === undefined ||
+        !Number.isInteger(ia) || !Number.isInteger(ib) || !Number.isInteger(ic)) return undefined;
+    const a = ids[ia], b = ids[ib], c = ids[ic];
     if (a === undefined || b === undefined || c === undefined) return undefined;
     if (!addEdge(a, b) || !addEdge(b, c) || !addEdge(c, a)) return undefined;
   }
   for (const balance of edges.values()) if (balance !== 0) return undefined;
-  const volume = volumeOfCheckedTriangles(positionsMm, indices);
+  const volume = Math.abs(signedVolumeOfCheckedTriangles(positionsMm, indices));
   return Number.isFinite(volume) && volume > 0 ? volume : undefined;
 }
 
 /** Absolute volume in cubic metres for an already closed triangle mesh (world mm). */
 export function computeTriangleMeshVolumeM3(positionsMm: ArrayLike<number>, indices: ArrayLike<number>): number {
+  return Math.abs(signedTriangleMeshVolumeM3(positionsMm, indices));
+}
+
+/** Signed cubic metres for closed triangle meshes in world mm. Outward winding is positive. */
+export function signedTriangleMeshVolumeM3(positionsMm: ArrayLike<number>, indices: ArrayLike<number>): number {
   if (positionsMm.length % 3 || indices.length % 3) throw new RangeError("Expected complete XYZ and triangle triples");
   for (let i = 0; i < positionsMm.length; i++) {
     if (!Number.isFinite(positionsMm[i])) throw new RangeError("Triangle coordinates must be finite");
   }
   for (let i = 0; i < indices.length; i++) {
-    const index = geometryAt(indices, i);
-    if (!Number.isInteger(index) || index < 0 || index >= positionsMm.length / 3) throw new RangeError("Invalid triangle vertex index");
+    const index = indices[i];
+    if (index === undefined || !Number.isInteger(index) || index < 0 || index >= positionsMm.length / 3) throw new RangeError("Invalid triangle vertex index");
   }
-  return indices.length ? volumeOfCheckedTriangles(positionsMm, indices) : 0;
+  return indices.length ? signedVolumeOfCheckedTriangles(positionsMm, indices) : 0;
 }
 
-function volumeOfCheckedTriangles(positionsMm: ArrayLike<number>, indices: ArrayLike<number>): number {
+function signedVolumeOfCheckedTriangles(positionsMm: ArrayLike<number>, indices: ArrayLike<number>): number {
   // Subtract a local origin before taking triple products at survey coordinates.
   const origin = geometryAt(indices, 0) * 3;
   const ox = geometryAt(positionsMm, origin);
@@ -406,7 +441,7 @@ function volumeOfCheckedTriangles(positionsMm: ArrayLike<number>, indices: Array
     const cz = geometryAt(positionsMm, i2 + 2) - oz;
     vol6Mm3 += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
   }
-  return Math.abs(vol6Mm3) / 6e9;
+  return vol6Mm3 / 6e9;
 }
 
 /**
@@ -509,9 +544,7 @@ export function sweepSectionAlongAlignment(
     const b = geometryAt(sorted, i + 1);
     const span = b.distanceAlongMm - a.distanceAlongMm;
     if (!Number.isFinite(span) || span <= 1e-6 || !Number.isFinite(stepMm)) return null;
-    const { outer: rOuterA, holes: rHolesA } = geometryAt(profiles, i);
-    const { outer: rOuterB, holes: rHolesB } = geometryAt(profiles, i + 1);
-    const nHoles = rHolesA.length;
+    const left = geometryAt(profiles, i), right = geometryAt(profiles, i + 1);
     const subSteps = Math.max(1, Math.ceil(span / stepMm));
     if (stations.length + subSteps > 100_000) return null;
     const startK = i === 0 ? 0 : 1;
@@ -526,19 +559,9 @@ export function sweepSectionAlongAlignment(
         cantMode,
       });
       const original = k === 0 ? a : k === subSteps ? b : undefined;
-      const outer = original ? original.outer : rOuterA.map((p, idx) => ({
-        x: p.x + (geometryAt(rOuterB, idx).x - p.x) * t,
-        y: p.y + (geometryAt(rOuterB, idx).y - p.y) * t,
-      }));
-      const holes = original ? original.holes :
-        nHoles > 0
-          ? rHolesA.map((ha, hIdx) =>
-              ha.map((p, idx) => ({
-                x: p.x + (geometryAt(geometryAt(rHolesB, hIdx), idx).x - p.x) * t,
-                y: p.y + (geometryAt(geometryAt(rHolesB, hIdx), idx).y - p.y) * t,
-              })),
-            )
-          : undefined;
+      const profile = original ?? interpolateSectionProfile(left, right, t);
+      if (!profile) return null;
+      const { outer, holes } = profile;
       stations.push({
         frame: {
           origin: f.origin,

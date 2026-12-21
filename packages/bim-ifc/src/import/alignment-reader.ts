@@ -1,5 +1,5 @@
-import { geometryAt } from "@permitzip/bim-kernel";
 import {
+  geometryAt,
   alignment3dLengthMm,
   evaluateHorizontalSegment,
   sampleAlignment3d,
@@ -262,25 +262,21 @@ function sampleCurveSegment(
 }
 
 function buildEvaluatedCurveFromPoints(points: readonly ImportPoint[], spans?: ReadonlyMap<ImportPoint, CurvedSpan>): EvaluatedCurve | null {
-  if (points.length === 0 || !points.every(finitePoint)) return null;
-  if (points.length === 1) {
-    return {
-      totalLengthMm: 0,
-      samples: [{ s: 0, p: geometryAt(points, 0), t: { x: 1, y: 0, z: 0 }, up: { x: 0, y: 0, z: 1 } }],
-    };
-  }
-  const deduped: ImportPoint[] = [geometryAt(points, 0)];
-  for (let i = 1; i < points.length; i++) {
-    const prev = geometryAt(deduped, deduped.length - 1);
-    const cur = geometryAt(points, i);
-    if (Math.hypot(cur.x - prev.x, cur.y - prev.y, cur.z - prev.z) > 1e-4) {
-      deduped.push(cur);
+  const first = points[0];
+  if (!first) return null;
+  const deduped: ImportPoint[] = [];
+  let previous: ImportPoint | undefined;
+  for (const point of points) {
+    if (!point || !finitePoint(point)) return null;
+    if (!previous || Math.hypot(point.x - previous.x, point.y - previous.y, point.z - previous.z) > 1e-4) {
+      deduped.push(point);
+      previous = point;
     }
   }
   if (deduped.length === 1) {
     return {
       totalLengthMm: 0,
-      samples: [{ s: 0, p: geometryAt(deduped, 0), t: { x: 1, y: 0, z: 0 }, up: { x: 0, y: 0, z: 1 } }],
+      samples: [{ s: 0, p: first, t: { x: 1, y: 0, z: 0 }, up: { x: 0, y: 0, z: 1 } }],
     };
   }
 
@@ -307,9 +303,9 @@ function buildEvaluatedCurveFromPoints(points: readonly ImportPoint[], spans?: R
 /** Evaluates position, tangent, and up vector at distance `distMm` along a cached `EvaluatedCurve`. */
 export function evaluateCurveAtDistance(curve: EvaluatedCurve, distMm: number): { readonly p: ImportPoint; readonly t: ImportPoint; readonly up: ImportPoint } {
   const samples = curve.samples;
-  if (samples.length === 1) return { p: geometryAt(samples, 0).p, t: geometryAt(samples, 0).t, up: geometryAt(samples, 0).up };
+  const first = geometryAt(samples, 0);
+  if (samples.length === 1) return { p: first.p, t: first.t, up: first.up };
   if (distMm <= 0) {
-    const first = geometryAt(samples, 0);
     return { p: add3(first.p, mul3(first.t, distMm)), t: first.t, up: first.up };
   }
   if (distMm >= curve.totalLengthMm) {
@@ -413,10 +409,11 @@ export function getEvaluatedCurve(
         vPts.push(...samples);
       }
       // A vertical profile in station/elevation space is never an XY alignment.
-      if (!base || vPts.length < 2 || !vPts.every(finitePoint)) return null;
+      const first = vPts[0], last = vPts.at(-1);
+      if (!base || !first || !last || vPts.length < 2 || !vPts.every(finitePoint)) return null;
       // Build vertical elevation lookup z(s) from vPts where x = distanceAlongBase, y = elevation.
       const evalZ = (distMm: number): number => {
-        if (distMm <= geometryAt(vPts, 0).x) return geometryAt(vPts, 0).y;
+        if (distMm <= first.x) return first.y;
         for (let i = 1; i < vPts.length; i++) {
           const a = geometryAt(vPts, i - 1);
           const b = geometryAt(vPts, i);
@@ -427,7 +424,7 @@ export function getEvaluatedCurve(
             return a.y + (b.y - a.y) * f;
           }
         }
-        return geometryAt(vPts, vPts.length - 1).y;
+        return last.y;
       };
       // Merge horizontal sample stations and vertical breakpoints for accurate 3D profile.
       const stations = new Set<number>();
@@ -436,6 +433,7 @@ export function getEvaluatedCurve(
         if (vp.x >= 0 && vp.x <= base.totalLengthMm) stations.add(vp.x);
       }
       const sorted = [...stations].sort((a, b) => a - b);
+      if (sorted.length < 2) return null;
       // Preserve horizontal `BaseCurve` distance `s` per IFC 4.3 (DistanceAlong is measured horizontally on IfcGradientCurve).
       const samples3d: CurveSample[] = [];
       for (let i = 0; i < sorted.length; i++) {
@@ -840,9 +838,11 @@ export function readSemanticAlignment(
   const totalHLen = alignment3dLengthMm({ horizontal });
   let startStationMm: number | undefined;
   const vFirst = vertical[0]?.startDistMm;
-  const vLastEnd = vertical.length > 0 ? geometryAt(vertical, vertical.length - 1).startDistMm + geometryAt(vertical, vertical.length - 1).horizontalLengthMm : 0;
+  const vLast = vertical.at(-1);
+  const vLastEnd = vLast ? vLast.startDistMm + vLast.horizontalLengthMm : 0;
   const cFirst = cant[0]?.startDistMm;
-  const cLastEnd = cant.length > 0 ? geometryAt(cant, cant.length - 1).startDistMm + geometryAt(cant, cant.length - 1).horizontalLengthMm : 0;
+  const cLast = cant.at(-1);
+  const cLastEnd = cLast ? cLast.startDistMm + cLast.horizontalLengthMm : 0;
 
   if (vFirst !== undefined && vFirst > 1000 && vLastEnd > totalHLen + 1000) {
     // Prefer the layout whose total span matches horizontal length closest (handles slight vertical overshoot).
