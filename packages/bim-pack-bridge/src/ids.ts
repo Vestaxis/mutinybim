@@ -6,7 +6,7 @@ export const BRIDGE_MANIFEST: PackManifest = {
   id: BRIDGE_PACK_ID,
   name: "Bridges & Viaducts",
   version: "0.2.0",
-  kernel: "^1.14.0",
+  kernel: "^1.15.0",
   description:
     "IFC 4.3 bridges and viaducts: 3D alignments, hollow/haunched box-girder and composite decks, skewed/battered substructure, deep piles, bearings, PT tendons, and geotechnical strata (opt-in).",
 };

@@ -1,5 +1,5 @@
 import { measureIn } from "@permitzip/bim-units";
-import { asElementId, polygonAreaAndCentroid, type ElementId, type KindSolidShape, type Level, type Vec2 } from "@permitzip/bim-kernel";
+import { geometryAt, asElementId, polygonAreaAndCentroid, type ModelElementBase, type KindSolidShape, type Level, type Vec2 } from "@permitzip/bim-kernel";
 import {
   alignment3dLengthMm,
   closedTriangleMeshVolumeM3,
@@ -29,6 +29,23 @@ import {
 } from "@permitzip/bim-pack/runtime";
 import { BRIDGE_CLASS, BRIDGE_KIND, BRIDGE_PARAM } from "./ids";
 
+// Keep opt-in kinds out of the closed built-in kind union. Commands must
+// construct a complete pack record before handing it to model storage.
+type BridgeRecord =
+  | BridgeAlignmentRecord
+  | BridgeDeckSegmentRecord
+  | BridgeSubstructureRecord
+  | BridgePileRecord
+  | BridgeBearingRecord
+  | BridgeTendonRecord
+  | BridgeAccessoryRecord
+  | BridgeGeotechStratumRecord;
+
+export function storedBridgeElement(record: BridgeRecord): BimElement {
+  const stored: ModelElementBase & { readonly kind: string } = record;
+  return stored as BimElement;
+}
+
 type Elements = Readonly<Record<string, BimElement>>;
 
 export interface BridgeAssetMetadata {
@@ -48,11 +65,8 @@ export interface BridgeStoredMesh {
   readonly indices: ArrayLike<number>;
 }
 
-export interface BridgeAlignmentRecord {
-  readonly id: ElementId;
+export interface BridgeAlignmentRecord extends ModelElementBase {
   readonly kind: typeof BRIDGE_KIND.alignment;
-  readonly version: number;
-  readonly authoredRev: Readonly<Record<string, number>>;
   readonly levelId: string;
   readonly classId: typeof BRIDGE_CLASS.alignment;
   readonly values: Readonly<Record<string, number | string | boolean>>;
@@ -90,11 +104,8 @@ export interface BridgeDeckSegmentSpec {
   readonly meta?: BridgeAssetMetadata;
 }
 
-export interface BridgeDeckSegmentRecord {
-  readonly id: ElementId;
+export interface BridgeDeckSegmentRecord extends ModelElementBase {
   readonly kind: typeof BRIDGE_KIND.deckSegment;
-  readonly version: number;
-  readonly authoredRev: Readonly<Record<string, number>>;
   readonly levelId: string;
   readonly classId: string;
   readonly values: Readonly<Record<string, number | string | boolean>>;
@@ -115,11 +126,8 @@ export interface BridgeSubstructureSpec {
   readonly meta?: BridgeAssetMetadata;
 }
 
-export interface BridgeSubstructureRecord {
-  readonly id: ElementId;
+export interface BridgeSubstructureRecord extends ModelElementBase {
   readonly kind: typeof BRIDGE_KIND.substructure;
-  readonly version: number;
-  readonly authoredRev: Readonly<Record<string, number>>;
   readonly levelId: string;
   readonly classId: typeof BRIDGE_CLASS.substructure;
   readonly values: Readonly<Record<string, number | string | boolean>>;
@@ -165,11 +173,8 @@ export function pileValues(p: BridgePileSpec): Record<string, string | number> {
   };
 }
 
-export interface BridgePileRecord {
-  readonly id: ElementId;
+export interface BridgePileRecord extends ModelElementBase {
   readonly kind: typeof BRIDGE_KIND.pile;
-  readonly version: number;
-  readonly authoredRev: Readonly<Record<string, number>>;
   readonly levelId: string;
   readonly classId: typeof BRIDGE_CLASS.pile;
   readonly values: Readonly<Record<string, number | string | boolean>>;
@@ -220,11 +225,8 @@ function bridgeQuantity(product: ImportProduct, key: string, unit: "mm" | "kN") 
   return stated?.kind === (unit === "mm" ? "length" : "force") ? measureIn(stated, unit) : null;
 }
 
-export interface BridgeBearingRecord {
-  readonly id: ElementId;
+export interface BridgeBearingRecord extends ModelElementBase {
   readonly kind: typeof BRIDGE_KIND.bearing;
-  readonly version: number;
-  readonly authoredRev: Readonly<Record<string, number>>;
   readonly levelId: string;
   readonly classId: typeof BRIDGE_CLASS.bearing;
   readonly values: Readonly<Record<string, number | string | boolean>>;
@@ -247,11 +249,8 @@ export interface BridgeTendonSpec {
   readonly meta?: BridgeAssetMetadata;
 }
 
-export interface BridgeTendonRecord {
-  readonly id: ElementId;
+export interface BridgeTendonRecord extends ModelElementBase {
   readonly kind: typeof BRIDGE_KIND.tendon;
-  readonly version: number;
-  readonly authoredRev: Readonly<Record<string, number>>;
   readonly levelId: string;
   readonly classId: typeof BRIDGE_CLASS.tendon;
   readonly values: Readonly<Record<string, number | string | boolean>>;
@@ -272,11 +271,8 @@ export interface BridgeAccessorySpec {
   readonly meta?: BridgeAssetMetadata;
 }
 
-export interface BridgeAccessoryRecord {
-  readonly id: ElementId;
+export interface BridgeAccessoryRecord extends ModelElementBase {
   readonly kind: typeof BRIDGE_KIND.accessory;
-  readonly version: number;
-  readonly authoredRev: Readonly<Record<string, number>>;
   readonly levelId: string;
   readonly classId: string;
   readonly values: Readonly<Record<string, number | string | boolean>>;
@@ -291,11 +287,8 @@ export interface BridgeGeotechStratumSpec {
   readonly meta?: BridgeAssetMetadata;
 }
 
-export interface BridgeGeotechStratumRecord {
-  readonly id: ElementId;
+export interface BridgeGeotechStratumRecord extends ModelElementBase {
   readonly kind: typeof BRIDGE_KIND.geotechStratum;
-  readonly version: number;
-  readonly authoredRev: Readonly<Record<string, number>>;
   readonly levelId: string;
   readonly classId: typeof BRIDGE_CLASS.geotechStratum;
   readonly values: Readonly<Record<string, number | string | boolean>>;
@@ -304,43 +297,43 @@ export interface BridgeGeotechStratumRecord {
 
 const STEEL_DENSITY_KG_PER_MM3 = 7.85e-6;
 
-export function decodeBridgeAlignment(el: BimElement | undefined): BridgeAlignmentRecord | null {
-  const r = el as unknown as Partial<BridgeAlignmentRecord> | undefined;
+export function decodeBridgeAlignment(el: object | undefined): BridgeAlignmentRecord | null {
+  const r = el as Partial<BridgeAlignmentRecord> | undefined;
   return r && r.kind === BRIDGE_KIND.alignment && r.alignmentSpec ? (r as BridgeAlignmentRecord) : null;
 }
 
-export function decodeBridgeDeckSegment(el: BimElement | undefined): BridgeDeckSegmentRecord | null {
-  const r = el as unknown as Partial<BridgeDeckSegmentRecord> | undefined;
+export function decodeBridgeDeckSegment(el: object | undefined): BridgeDeckSegmentRecord | null {
+  const r = el as Partial<BridgeDeckSegmentRecord> | undefined;
   return r && r.kind === BRIDGE_KIND.deckSegment && r.bridgeDeck ? (r as BridgeDeckSegmentRecord) : null;
 }
 
-export function decodeBridgeSubstructure(el: BimElement | undefined): BridgeSubstructureRecord | null {
-  const r = el as unknown as Partial<BridgeSubstructureRecord> | undefined;
+export function decodeBridgeSubstructure(el: object | undefined): BridgeSubstructureRecord | null {
+  const r = el as Partial<BridgeSubstructureRecord> | undefined;
   return r && r.kind === BRIDGE_KIND.substructure && r.bridgeSubstructure ? (r as BridgeSubstructureRecord) : null;
 }
 
-export function decodeBridgePile(el: BimElement | undefined): BridgePileRecord | null {
-  const r = el as unknown as Partial<BridgePileRecord> | undefined;
+export function decodeBridgePile(el: object | undefined): BridgePileRecord | null {
+  const r = el as Partial<BridgePileRecord> | undefined;
   return r && r.kind === BRIDGE_KIND.pile && r.bridgePile ? (r as BridgePileRecord) : null;
 }
 
-export function decodeBridgeBearing(el: BimElement | undefined): BridgeBearingRecord | null {
-  const r = el as unknown as Partial<BridgeBearingRecord> | undefined;
+export function decodeBridgeBearing(el: object | undefined): BridgeBearingRecord | null {
+  const r = el as Partial<BridgeBearingRecord> | undefined;
   return r && r.kind === BRIDGE_KIND.bearing && r.bridgeBearing ? (r as BridgeBearingRecord) : null;
 }
 
-export function decodeBridgeTendon(el: BimElement | undefined): BridgeTendonRecord | null {
-  const r = el as unknown as Partial<BridgeTendonRecord> | undefined;
+export function decodeBridgeTendon(el: object | undefined): BridgeTendonRecord | null {
+  const r = el as Partial<BridgeTendonRecord> | undefined;
   return r && r.kind === BRIDGE_KIND.tendon && r.bridgeTendon ? (r as BridgeTendonRecord) : null;
 }
 
-export function decodeBridgeAccessory(el: BimElement | undefined): BridgeAccessoryRecord | null {
-  const r = el as unknown as Partial<BridgeAccessoryRecord> | undefined;
+export function decodeBridgeAccessory(el: object | undefined): BridgeAccessoryRecord | null {
+  const r = el as Partial<BridgeAccessoryRecord> | undefined;
   return r && r.kind === BRIDGE_KIND.accessory && r.bridgeAccessory ? (r as BridgeAccessoryRecord) : null;
 }
 
-export function decodeBridgeGeotechStratum(el: BimElement | undefined): BridgeGeotechStratumRecord | null {
-  const r = el as unknown as Partial<BridgeGeotechStratumRecord> | undefined;
+export function decodeBridgeGeotechStratum(el: object | undefined): BridgeGeotechStratumRecord | null {
+  const r = el as Partial<BridgeGeotechStratumRecord> | undefined;
   return r && r.kind === BRIDGE_KIND.geotechStratum && r.bridgeStratum ? (r as BridgeGeotechStratumRecord) : null;
 }
 
@@ -828,8 +821,8 @@ function bridgeConcreteVolumeM3(product: ImportProduct, mesh: BridgeStoredMesh |
 
   // Both import rules require singlePrismMesh before reaching this
   // non-mesh case. It already rejects cut, mixed and non-planar bodies.
-  const prism = extrusions[0]!;
-  if (prism.base.some(pt => pt.z !== prism.base[0]!.z)) return undefined;
+  const prism = geometryAt(extrusions, 0);
+  if (prism.base.some(pt => pt.z !== geometryAt(prism.base, 0).z)) return undefined;
   const gross = polygonAreaAndCentroid(prism.base).areaMm2 * Math.abs(prism.along.z) / 1e9;
   // placeSubstructure publishes the prism volume to 0.001 m³. Only accept
   // an upward rounding when the subtotal exactly matches that published value.
@@ -838,8 +831,8 @@ function bridgeConcreteVolumeM3(product: ImportProduct, mesh: BridgeStoredMesh |
   return authored <= gross || roundedPier ? authored : undefined;
 }
 
-function importedElement(record: object, product: ImportProduct, ctx: ImportRuleContext, level: Level): BimElement {
-  return { ...record, partition: ctx.partition(level), provenance: ctx.provenance(product) } as BimElement;
+function importedElement(record: BridgeRecord, product: ImportProduct, ctx: ImportRuleContext, level: Level): BimElement {
+  return { ...storedBridgeElement(record), partition: ctx.partition(level), provenance: ctx.provenance(product) } as BimElement;
 }
 
 // Neither a placement nor points recovered from a rejected shell establish a body.
@@ -1097,7 +1090,7 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
         }
       } else if (!mesh && (!prism || prism.circle || prism.base.length < 3 ||
           Math.hypot(prism.along.x, prism.along.y) > 1e-6 ||
-          prism.base.some(p => Math.abs(p.z - prism.base[0]!.z) > 1e-6))) {
+          prism.base.some(p => Math.abs(p.z - geometryAt(prism.base, 0).z) > 1e-6))) {
         return { ok: false, reason: "the bearing is not a complete upright prism or cylinder" };
       }
       const widthMm = cylinder?.diameter ?? bounds.max.x - bounds.min.x;
@@ -1250,8 +1243,8 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       if (!mesh) return { ok: false, reason: "no readable substructure mesh or complete perpendicular extrusion" };
       let baseZMm = Infinity, topZMm = -Infinity;
       for (let i = 2; i < mesh.positionsMm.length; i += 3) {
-        baseZMm = Math.min(baseZMm, mesh.positionsMm[i]!);
-        topZMm = Math.max(topZMm, mesh.positionsMm[i]!);
+        baseZMm = Math.min(baseZMm, geometryAt(mesh.positionsMm, i));
+        topZMm = Math.max(topZMm, geometryAt(mesh.positionsMm, i));
       }
       const prism = product.geometry.extrusions[0];
       const upright = !sourceMesh && prism && prism.along.x === 0 && prism.along.y === 0;
