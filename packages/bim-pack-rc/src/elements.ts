@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { lengthText, asElementId, type ElementId, type KindSolidShape, type RunPoint, type Vec2 } from "@permitzip/bim-kernel";
 import {
-  completeSolidSweeps, sweptDiskPathLengthMm,
+  completeSolidSweeps, solidCylinder, sweptDiskPathLengthMm,
   sampleSweptDiskCenterline,
   type BimElement,
   type ClassSolidPart,
@@ -325,8 +325,8 @@ export function rebarSetRecord(
       [RC_PARAM.barMark]: spec.barMark,
       [RC_PARAM.shapeCode]: spec.shapeCode,
       [RC_PARAM.diameterMm]: spec.diameterMm,
-      [RC_PARAM.steelGrade]: spec.steelGrade,
-      [RC_PARAM.barSurface]: spec.barSurface,
+      ...(spec.steelGrade ? { [RC_PARAM.steelGrade]: spec.steelGrade } : {}),
+      ...(spec.barSurface ? { [RC_PARAM.barSurface]: spec.barSurface } : {}),
       ...(uniformCutLengthMm !== null ? { [RC_PARAM.cutLengthMm]: uniformCutLengthMm } : {}),
       [RC_PARAM.barCount]: barCount,
       [RC_PARAM.spacingMm]: spec.spacingMm,
@@ -819,8 +819,8 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
       return {
         NominalDiameter: dec.spec.diameterMm,
         ...(uniformCutLengthMm !== null ? { BarLength: uniformCutLengthMm } : {}),
-        SteelGrade: dec.spec.steelGrade,
-        BarSurface: dec.spec.barSurface,
+        ...(dec.spec.steelGrade ? { SteelGrade: dec.spec.steelGrade } : {}),
+        ...(dec.spec.barSurface ? { BarSurface: dec.spec.barSurface } : {}),
       };
     },
     shape: {
@@ -910,15 +910,33 @@ function inferLayer(val: unknown): RebarLayer {
   return "NF1";
 }
 
-/** IFC import rule: converts external `IfcReinforcingBar` / `IfcReinforcingMesh` with swept-disk geometry natively into `rc.rebar_set`. */
+/** Structural mats export one straight circular extrusion per bar. Preserve the
+ * world-space centreline so edits and scheduling use the same path as sweeps. */
+function reinforcementPaths(p: ImportProduct): readonly SweptDiskPath[] | null {
+  const sweeps = completeSolidSweeps(p);
+  if (sweeps) return sweeps;
+  if (p.entity !== "IfcReinforcingBar" || p.openings || p.geometry.extrusions.length !== 1) return null;
+  const cylinder = solidCylinder(p.geometry);
+  if (!cylinder) return null;
+  const { start, end, diameter } = cylinder;
+  const length = Math.hypot(end.x - start.x, end.y - start.y, end.z - start.z);
+  const stated = p.properties.IfcReinforcingBar?.BarLength;
+  if (!Number.isFinite(length) || length <= 1e-3) return null;
+  // Allow STEP decimal rounding, but never schedule a conflicting cut length.
+  if (stated !== undefined && (typeof stated !== "number" || !Number.isFinite(stated) ||
+      stated <= 0 || Math.abs(stated - length) > 0.01)) return null;
+  return [{ pointsMm: [start, end], radiusMm: diameter / 2 }];
+}
+
 export const RC_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
   {
     id: RC_CLASS.rebarSet,
     label: "Reinforcing bar sets",
     forKinds: [RC_KIND.rebarSet],
     convert(p: ImportProduct, ctx: ImportRuleContext) {
-      const disks = completeSolidSweeps(p);
-      if (!disks) {
+      const disks = reinforcementPaths(p);
+      const firstDisk = disks?.[0];
+      if (!disks || !firstDisk) {
         return { ok: false, reason: p.openings
           ? "the file cuts openings in the bars that the bar schedule cannot represent"
           : "the bar schedule requires a complete set of solid circular sweeps" };
@@ -926,7 +944,6 @@ export const RC_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       const level = ctx.level(p);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
       const reinf = p.properties.IfcReinforcingBar ?? p.properties.IfcReinforcingMesh ?? {};
-      const firstDisk = disks[0]!;
       // One mark and lap check use one diameter, while mass comes from each
       // actual sweep. Never silently schedule a different size or a mixed set.
       const diameterMm = reinf.NominalDiameter ?? firstDisk.radiusMm * 2;
@@ -934,8 +951,8 @@ export const RC_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
           !disks.every(disk => Math.abs(disk.radiusMm * 2 - diameterMm) <= 1e-6)) {
         return { ok: false, reason: "the swept bars and their stated size do not agree on one diameter for this mark" };
       }
-      const steelGrade = typeof reinf.SteelGrade === "string" && reinf.SteelGrade.trim() ? reinf.SteelGrade.trim() : "B500B";
-      const barSurface = reinf.BarSurface === "PLAIN" ? "PLAIN" : "TEXTURED";
+      const steelGrade = typeof reinf.SteelGrade === "string" && reinf.SteelGrade.trim() ? reinf.SteelGrade.trim() : undefined;
+      const barSurface = reinf.BarSurface === "PLAIN" || reinf.BarSurface === "TEXTURED" ? reinf.BarSurface : undefined;
       const barMark = p.tag?.trim() || p.name?.trim() || p.sourceId.slice(0, 12);
       const params = p.properties.MutinyBIM_Parameters ?? {};
       const count = params[RC_PARAM.barCount];
@@ -974,8 +991,8 @@ export const RC_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
         inverted: inverted === true,
         shapeCode: inferShapeCode(reinf.BendingShapeCode ?? params[RC_PARAM.shapeCode]),
         diameterMm,
-        steelGrade,
-        barSurface,
+        ...(steelGrade ? { steelGrade } : {}),
+        ...(barSurface ? { barSurface } : {}),
         layer: inferLayer(params[RC_PARAM.layer] ?? p.properties.MutinyBIM_Element?.Layer),
         ...(typeof regionId === "string" && regionId ? { regionId } : {}),
         ...(typeof markRange === "string" && markRange ? { markRange } : {}),

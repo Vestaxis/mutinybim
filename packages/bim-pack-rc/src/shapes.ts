@@ -119,8 +119,9 @@ export interface RebarSetSpec {
   /** Nominal bar diameter in millimetres (e.g. 12, 16, 20, 25). */
   readonly diameterMm: number;
   /** Steel grade designation (default "B500B"). */
-  readonly steelGrade: string;
-  readonly barSurface: RebarSurface;
+  /** Imported bars can omit material attributes. Never assign a grade from geometry. */
+  readonly steelGrade?: string;
+  readonly barSurface?: RebarSurface;
   readonly layer: RebarLayer;
   /** Required concrete cover to outer bar surface in millimetres (e.g. 55, 65, 70). */
   readonly coverMm: number;
