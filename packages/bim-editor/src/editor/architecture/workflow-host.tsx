@@ -58,12 +58,12 @@ export function wallDrawHeight(level: { readonly wallHeightMm: number; readonly 
   return { heightMm: level.wallHeightMm, topLevelId: tied ? level.upToId : null }
 }
 
-/** The sill the next door or window gets: its type's sill, else 0 for a door and 900 mm for a window (the model's defaults). */
+/** The next opening uses its type sill, otherwise passages and doors start on the floor. */
 export function openingToolSillMm(model: ModelState, typeId: string | null, kind: string): number {
   const type = typeId ? model.elements[typeId] : undefined
   const v = type?.kind === 'element_type' ? type.values?.[OPENING_SILL_KEY] : undefined
   if (typeof v === 'number' && Number.isFinite(v) && v >= 0) return v
-  return kind === 'door' ? 0 : 900
+  return kind === 'door' || kind === 'opening' ? 0 : 900
 }
 
 function faceFor(model: ModelState, levelId: string, p: Vec2, room: boolean): FaceAt {
@@ -297,7 +297,7 @@ export function WorkflowHost({ services, outlet }: WorkflowHostProps): ReactNode
     properties: <ArchitectureProperties model={model} selectedIds={services.selectedIds} submit={submit} editBlocked={editBlocked} notify={notify} tiesStored={tiesStored} surfacesStored={surfacesStored} />,
   })
 
-  const sillWords = model && draft && (draft.tool.kind === 'window' || draft.tool.kind === 'door') ? `sill ${feetInches(openingToolSillMm(model, toolType?.typeId ?? null, draft.tool.kind), unitSystemOf(model))} (change it in Properties after placing)` : null
+  const sillWords = model && draft && (draft.tool.kind === 'window' || draft.tool.kind === 'door' || draft.tool.kind === 'opening') ? `sill ${feetInches(openingToolSillMm(model, toolType?.typeId ?? null, draft.tool.kind), unitSystemOf(model))} (change it in Properties after placing)` : null
   const where = drawLevel ? `${drawLevel.name}${toolType ? ` · ${toolType.name}` : ''}${draft?.tool.mode === 'chain' || draft?.tool.mode === 'rectangle' ? ` · ${wallTopWords(drawLevel, wallsTied, typedHeightMm, unitSystemOf(model))}` : ''}${sillWords ? ` · ${sillWords}` : ''}` : null
   const refused = (draft?.aim && !draft.aim.ok) || (draft?.tool.mode === 'room' && draft.face && !draft.face.ok)
   const linkedWords = linkedReferenceWords(linkedReference)

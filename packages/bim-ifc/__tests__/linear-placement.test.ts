@@ -191,6 +191,43 @@ describe("alignment placement evidence", () => {
     expect(column.geometry.unread).toMatch(/placement/i);
   });
 
+  it("never interpolates across missing, overlapping, reversed or stepped profile spans", () => {
+    const original = "#35=IFCCURVESEGMENT(.CONTINUOUS.,#32,IFCLENGTHMEASURE(0.),IFCLENGTHMEASURE(100.),#34);\n#36=IFCGRADIENTCURVE((#35),.F.,#26,$);";
+    const profile = (x: number, z: number, length: number) => pier(original, `#35=IFCCURVESEGMENT(.CONTINUOUS.,#22,IFCLENGTHMEASURE(0.),IFCLENGTHMEASURE(40.),#24);
+#36=IFCGRADIENTCURVE((#35,#39),.F.,#26,$);
+#37=IFCCARTESIANPOINT((${x}.,${z}.));
+#38=IFCAXIS2PLACEMENT2D(#37,#21);
+#39=IFCCURVESEGMENT(.DISCONTINUOUS.,#38,IFCLENGTHMEASURE(0.),IFCLENGTHMEASURE(${length}.),#24);`);
+    for (const column of [profile(60, 2, 40), profile(30, 0, 70), profile(40, 2, 60), profile(40, 0, -20)]) {
+      expect(column.placement).toBeNull();
+      expect(column.geometry.bounds).toBeNull();
+      expect(column.geometry.unread).toMatch(/placement/i);
+    }
+    expect(profile(40, 0, 60).placement?.origin).toEqual({ x: 50000, y: 2000, z: -1000 });
+  });
+
+  it("refuses a missing cant segment or an unhandled roll instead of substituting the base frame", () => {
+    const marker = (refs: string) => pier("#40=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(50.),2.,-1.,0.,#36);",
+      `#37=IFCSEGMENTEDREFERENCECURVE((${refs}),.F.,#36,$);
+#40=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(50.),2.,-1.,0.,#37);`);
+    for (const refs of ["#999", "#25,#999", "#999,#25", "#34", "#35", "#25,#25"]) {
+      const column = marker(refs);
+      expect(column.placement).toBeNull();
+      expect(column.geometry.bounds).toBeNull();
+      expect(column.geometry.unread).toMatch(/placement/i);
+    }
+    expect(marker("#25").placement).toEqual(pier("#8,#41,$", "#8,#41,$").placement);
+  });
+
+  it("rejects a gap between consecutive geometric plan segments", () => {
+    const column = pier("#26=IFCCOMPOSITECURVE((#25),.F.);", `#26=IFCCOMPOSITECURVE((#25,#29),.F.);
+#27=IFCCARTESIANPOINT((130.,0.));
+#28=IFCAXIS2PLACEMENT2D(#27,#21);
+#29=IFCCURVESEGMENT(.DISCONTINUOUS.,#28,IFCLENGTHMEASURE(0.),IFCLENGTHMEASURE(10.),#24);`);
+    expect(column.placement).toBeNull();
+    expect(column.geometry.bounds).toBeNull();
+  });
+
   it("keeps a valid local placement under a resolved linear placement", () => {
     const direct = pier("#8,#41,$", "#8,#41,$");
     const child = pier("#42=IFCLINEARPLACEMENT(#8,#41,$);", "#42=IFCLOCALPLACEMENT(#43,#4);\n#43=IFCLINEARPLACEMENT(#8,#41,$);");
