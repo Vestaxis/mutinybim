@@ -246,6 +246,7 @@ import { FOOTING_BODIES_GROUP, showcaseFootingBodies, showcaseFootingBodiesSheet
 import { showcaseSlabEdges, showcaseSlabEdgesSheet } from "./showcase-slab-edges";
 import { FOUNDATION_ANCHORS_GROUP, showcaseFoundationAnchors, showcaseFoundationAnchorsSheet } from "./showcase-foundation-anchors";
 import { showcaseSectionOutlines, showcaseSectionOutlinesSheet } from "./showcase-section-outlines";
+import { showcaseBeamEndStretch, showcaseBeamEndStretchMembers, showcaseBeamEndStretchSheet } from "./showcase-beam-end-stretch";
 import { showcaseColumnResection, showcaseColumnResectionMembers, showcaseColumnResectionSheet } from "./showcase-column-resection";
 import { POST_ON_BEAM_GROUP, showcasePostOnBeam } from "./showcase-post-on-beam";
 import { STRUCTURAL_ANNOTATION_GROUP, showcaseStructuralAnnotationMembers, showcaseStructuralAnnotationSheet } from "./showcase-structural-annotation";
@@ -7395,6 +7396,7 @@ function buildShowcase(modelId: string): ModelState {
         { runs: [{ text: "AUTHOR PDF REVIEW  •  THIS SHEET IS NOT AN AUTHOR PLOT", bold: true }] },
         { runs: [{ text: "" }] },
         { runs: [{ text: "RECEIVED PLOT SCALE & METADATA CHECKLIST", bold: true }] },
+        { runs: [{ text: "Run print-proof on a demo copy. Compare scene hashes with documents.pageRevisionSet and verify the issued files separately." }] },
         { runs: [{ text: "• Compare the received page itself: A1 is 841 × 594 mm in landscape. A paper that opens is not necessarily to scale." }] },
         { runs: [{ text: "• At 1:100 the 10 m control interval is 100 mm on paper. A 90 mm interval needs review even when the page is A1." }] },
         { runs: [{ text: "• Check sheet number, title and revision in the selected title block. Pin the original PDF bytes and keep the result separate from native sheet receipts." }] },
@@ -8263,6 +8265,10 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseColumnResectionMembers());
   m = runCmds(m, showcaseColumnResection());
   m = runCmds(m, showcaseColumnResectionSheet(m));
+  // S-522: beams stretched and shortened from one end, as dragging the end grips (building.moveBeamEnd) does.
+  m = runCmds(m, showcaseBeamEndStretchMembers());
+  m = runCmds(m, showcaseBeamEndStretch(m));
+  m = runCmds(m, showcaseBeamEndStretchSheet(m));
   // S-508 (#1513): a post standing on a beam, named in a warning, beside posts on posts and on footings.
   m = runCmds(m, showcasePostOnBeam());
   // S-509: the compact structural annotation (beam keys, reference TOS, moment ends, column and footing annotations).
