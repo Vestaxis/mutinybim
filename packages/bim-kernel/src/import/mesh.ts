@@ -34,7 +34,9 @@ export function mergeImportMeshes(meshes: readonly ImportIndexedMesh[] | undefin
     }
   }
   if (meshes.length === 1) {
-    const { positionsMm, indices } = geometryAt(meshes, 0);
+    const only = meshes[0];
+    if (!only) return undefined;
+    const { positionsMm, indices } = only;
     return storage === "record"
       ? { positionsMm: Array.from(positionsMm), indices: Array.from(indices) }
       : { positionsMm, indices };
@@ -58,16 +60,17 @@ export function mergeImportMeshes(meshes: readonly ImportIndexedMesh[] | undefin
  * Oblique, cut, hollow and approximate profiles must stay linked. */
 export function singlePrismMesh({ geometry, openings }: ImportProduct): ImportIndexedMesh | undefined {
   if (openings || geometry.unread !== null || geometry.meshes?.length || geometry.sweptDisks?.length || geometry.extrusions.length !== 1) return;
-  const e = geometryAt(geometry.extrusions, 0);
-  if (e.circle || e.outerBound || e.holes?.length || e.topCuts?.length || e.footCuts?.length || e.base.length < 3) return;
-  const origin = geometryAt(e.base, 0);
+  const e = geometry.extrusions[0];
+  if (!e || e.circle || e.outerBound || e.holes?.length || e.topCuts?.length || e.footCuts?.length || e.base.length < 3) return;
+  const [origin, second] = e.base;
+  if (!origin || !second) return;
   const local = (p: ImportPoint) => ({ x: p.x - origin.x, y: p.y - origin.y, z: p.z - origin.z });
   const unit = ({ x, y, z }: ImportPoint) => {
     const length = Math.hypot(x, y, z);
     return Number.isFinite(length) && length > 1e-6 ? { x: x / length, y: y / length, z: z / length } : undefined;
   };
   const n = unit(e.along);
-  const u = unit(local(geometryAt(e.base, 1)));
+  const u = unit(local(second));
   if (!n || !u) return;
   const v = unit({ x: n.y * u.z - n.z * u.y, y: n.z * u.x - n.x * u.z, z: n.x * u.y - n.y * u.x });
   if (!v) return;
