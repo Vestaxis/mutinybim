@@ -335,16 +335,25 @@ function diskPieces(paths: readonly SweptDiskPath[], out: Convex[], wall?: WallB
   const samples = paths.map(path => sampleSweptDiskCenterline(path, 2));
   if (samples.some(pts => pts.length < 2)) return;
   for (const [index, path] of paths.entries()) {
-    const pts = samples[index]!;
+    const pts = samples[index];
+    if (!pts) return;
     const size: RunSize = { shape: "round", diameter: path.radiusMm * 2 };
     // Test the full section of each track independently, as for a straight run.
-    if (wall && pts.every((p, i) => i === 0 || runWithinWall(pts[i - 1]!, p, size, wall))) continue;
-    for (let i = 1; i < pts.length; i++) {
-      const a = pts[i - 1]!, b = pts[i]!;
-      const along = sub3(b, a);
-      // The centreline sampler already removes coincident stations.
-      if (wall) runOutsideWall(a, b, size, wall, out);
-      else out.push(loftConvex(ring(a, along, size), ring(b, along, size)));
+    if (wall && pts.every((p, i) => {
+      const previous = pts[i - 1];
+      return !previous || runWithinWall(previous, p, size, wall);
+    })) continue;
+    let a: RunPoint | undefined;
+    for (const b of pts) {
+      if (a) {
+        // The centreline sampler already removes coincident stations.
+        if (wall) runOutsideWall(a, b, size, wall, out);
+        else {
+          const along = sub3(b, a);
+          out.push(loftConvex(ring(a, along, size), ring(b, along, size)));
+        }
+      }
+      a = b;
     }
   }
 }

@@ -1,4 +1,5 @@
 import type { RunPoint } from "../types";
+import { geometryAt } from "./geometry-index";
 
 /** Circular span over equally spaced samples. Indices include both endpoints.
  * On a closed path the last span can end at pointsMm.length, the first point again.
@@ -89,8 +90,8 @@ function normalized(a: RunPoint): RunPoint {
   return scale(a, 1 / len(a));
 }
 
-function finiteStation(p: RunPoint): boolean {
-  return Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z);
+function finiteStation(p: RunPoint | undefined): boolean {
+  return !!p && Number.isFinite(p.x) && Number.isFinite(p.y) && Number.isFinite(p.z);
 }
 
 function unit(a: RunPoint): RunPoint | null {
@@ -113,9 +114,9 @@ function circularSpan(points: readonly RunPoint[], arc: SweptDiskArc) {
   const step = sweepRad / count;
   const offset = count >= 5 ? 1 : 0;
   const stride = Math.floor((count - offset * 2) / 3);
-  const origin = points[start + offset]!;
-  const middle = points[start + offset + stride]!;
-  const next = points[start + offset + 2 * stride]!;
+  const origin = geometryAt(points, start + offset);
+  const middle = geometryAt(points, start + offset + stride);
+  const next = geometryAt(points, start + offset + 2 * stride);
   const u = unit(sub(middle, origin));
   if (!u) return null;
   const axis = cross(u, sub(next, middle));
@@ -132,7 +133,7 @@ function circularSpan(points: readonly RunPoint[], arc: SweptDiskArc) {
     return add(origin, add(scale(u, d * Math.cos(a - half)), scale(v, d * Math.sin(a - half))));
   };
   for (let i = 0; i <= count; i++) {
-    const p = points[(start + i) % points.length]!;
+    const p = geometryAt(points, (start + i) % points.length);
     if (!(dist(p, at(i * step)) <= 0.010001)) return null;
   }
   const phase = offset * step + half;
@@ -158,7 +159,9 @@ function circularSpan(points: readonly RunPoint[], arc: SweptDiskArc) {
 /** Ignore stale span metadata after a non-circular edit. Never infer curves from a polyline. */
 export function sweptDiskArcs(path: SweptDiskPath) {
   const spans: NonNullable<ReturnType<typeof circularSpan>>[] = [];
-  if (!path.arcs?.length || (path.filletRadiusMm ?? 0) > 0 || !path.pointsMm.every(finiteStation)) return spans;
+  if (!path.arcs?.length || (path.filletRadiusMm ?? 0) > 0) return spans;
+  // Iteration also visits holes in a sparse array, unlike Array.every.
+  for (const p of path.pointsMm) if (!finiteStation(p)) return spans;
   let previous = 0;
   const last = path.pointsMm.length - (path.closed ? 0 : 1);
   for (const arc of path.arcs) {
@@ -184,22 +187,21 @@ function cleanVertices(points: readonly RunPoint[], closed: boolean): RunPoint[]
     if (!prev || gap > DEDUP_MM) out.push(p);
   }
   if (closed && out.length > 2) {
-    const first = out[0]!;
-    const last = out[out.length - 1]!;
-    if (dist(first, last) <= DEDUP_MM) out.pop();
+    const first = out[0];
+    const last = out.at(-1);
+    if (first && last && dist(first, last) <= DEDUP_MM) out.pop();
   }
   // Remove redundant interior collinear points so fillets only act on real bends.
   if (out.length <= 2) return closed ? [] : out;
   const simplified: RunPoint[] = [];
   const n = out.length;
-  for (let i = 0; i < n; i++) {
+  for (const [i, curr] of out.entries()) {
     if (!closed && (i === 0 || i === n - 1)) {
-      simplified.push(out[i]!);
+      simplified.push(curr);
       continue;
     }
-    const prev = out[(i - 1 + n) % n]!;
-    const curr = out[i]!;
-    const next = out[(i + 1) % n]!;
+    const prev = geometryAt(out, (i - 1 + n) % n);
+    const next = geometryAt(out, (i + 1) % n);
     const u1 = unit(sub(curr, prev));
     const u2 = unit(sub(next, curr));
     if (!u1 || !u2) return [];
@@ -264,23 +266,25 @@ export function sweptDiskBends(path: SweptDiskPath) {
   const turns = new Array<ReturnType<typeof cornerTurn>>(n);
   const trims = new Array<number>(n).fill(0);
   for (let i = closed ? 0 : 1; i < (closed ? n : n - 1); i++) {
-    const turn = cornerTurn(verts[(i - 1 + n) % n]!, verts[i]!, verts[(i + 1) % n]!);
+    const turn = cornerTurn(geometryAt(verts, (i - 1 + n) % n), geometryAt(verts, i), geometryAt(verts, (i + 1) % n));
     turns[i] = turn;
     if (turn) trims[i] = radius * Math.tan(turn.theta / 2);
   }
-  const available = (i: number, j: number): number => {
-    const length = dist(verts[i]!, verts[j]!);
-    if (trims[i]! + trims[j]! <= length + EPS) return trims[i]!;
+  const available = (vertex: RunPoint, trim: number, j: number): number => {
+    const length = dist(vertex, geometryAt(verts, j));
+    const other = geometryAt(trims, j);
+    if (trim + other <= length + EPS) return trim;
     // Retain a small straight piece for oversized native paths.
-    return length * (trims[j] ? 0.49 : 0.98);
+    return length * (other ? 0.49 : 0.98);
   };
   const filletAt = (i: number): CornerFillet | null => {
     const turn = turns[i];
     if (!turn) return null;
     const prev = (i - 1 + n) % n;
     const next = (i + 1) % n;
-    const trim = Math.min(trims[i]!, available(i, prev), available(i, next));
-    return computeCornerFillet(verts[i]!, turn, trim);
+    const vertex = geometryAt(verts, i);
+    const trim = geometryAt(trims, i);
+    return computeCornerFillet(vertex, turn, Math.min(trim, available(vertex, trim, prev), available(vertex, trim, next)));
   };
   return { verts, closed, filleted, filletAt };
 }
@@ -314,7 +318,7 @@ function sampleCenterline(path: SweptDiskPath, arcSegmentsPerQuarter: number, sp
     };
     let i = 0;
     for (const arc of arcs) {
-      while (i < arc.start) append(points[i++]!);
+      while (i < arc.start) append(geometryAt(points, i++));
       const step = arc.sweepRad / (arc.end - arc.start);
       // Target a sagitta below 5% of the tube radius or 0.5 mm, subject to budget.
       // Invert h = 2R sin²(theta/4) to avoid cancellation on shallow arcs.
@@ -322,29 +326,32 @@ function sampleCenterline(path: SweptDiskPath, arcSegmentsPerQuarter: number, sp
       const angle = 4 * Math.asin(Math.sqrt(Math.min(1, h / (2 * arc.radiusMm))));
       const splits = Math.min(splitLimit, Math.ceil(step / angle));
       for (; i < arc.end; i++) {
-        append(points[i]!);
+        append(geometryAt(points, i));
         for (let j = 1; j < splits; j++) append(arc.at((i - arc.start + j / splits) * step));
       }
     }
-    while (i < points.length) append(points[i++]!);
-    if (path.closed && samples.length > 1) append(samples[0]!);
+    while (i < points.length) append(geometryAt(points, i++));
+    const first = samples[0];
+    if (path.closed && first && samples.length > 1) append(first);
     return samples;
   }
 
   const { verts, closed, filleted, filletAt } = sweptDiskBends(path);
-  if (verts.length < 2) return verts;
-  if (!filleted) return closed ? [...verts, verts[0]!] : verts;
+  const first = verts[0];
+  if (!first || verts.length < 2) return verts;
+  if (!filleted) {
+    // cleanVertices owns this buffer. Close it without copying the path.
+    if (closed) verts.push(first);
+    return verts;
+  }
   const segPerQ = Math.max(1, Math.min(16, Math.round(arcSegmentsPerQuarter)));
-  const n = verts.length;
-
   const out: RunPoint[] = [];
   const push = (p: RunPoint): void => {
     const last = out[out.length - 1];
     if (!last || dist(last, p) > DEDUP_MM) out.push(p);
   };
 
-  for (let i = 0; i < n; i++) {
-    const curr = verts[i]!;
+  for (const [i, curr] of verts.entries()) {
     const fillet = filletAt(i);
     if (!fillet) {
       push(curr);
@@ -364,9 +371,9 @@ function sampleCenterline(path: SweptDiskPath, arcSegmentsPerQuarter: number, sp
     }
   }
   if (closed && out.length >= 2) {
-    const first = out[0]!;
-    const last = out[out.length - 1]!;
-    if (dist(first, last) > DEDUP_MM) out.push(first);
+    const start = out[0];
+    const last = out.at(-1);
+    if (start && last && dist(start, last) > DEDUP_MM) out.push(start);
   }
   return out;
 }
@@ -389,7 +396,7 @@ export function sweptDiskPathLengthMm(path: SweptDiskPath): number {
         i = arc.end;
         index++;
       } else {
-        length += dist(points[i]!, points[(i + 1) % points.length]!);
+        length += dist(geometryAt(points, i), geometryAt(points, (i + 1) % points.length));
         i++;
       }
     }
@@ -399,9 +406,14 @@ export function sweptDiskPathLengthMm(path: SweptDiskPath): number {
   if (verts.length < 2) return 0;
 
   const n = verts.length;
-  const edgeCount = closed ? n : n - 1;
   let total = 0;
-  for (let i = 0; i < edgeCount; i++) total += dist(verts[i]!, verts[(i + 1) % n]!);
+  let previous: RunPoint | undefined;
+  for (const vertex of verts) {
+    if (previous) total += dist(previous, vertex);
+    previous = vertex;
+  }
+  const first = verts[0];
+  if (closed && previous && first) total += dist(previous, first);
 
   if (!filleted) return total;
 
@@ -445,10 +457,10 @@ export function sweptDiskBoundsMm(paths: readonly SweptDiskPath[]): { readonly m
     }
     const { verts, filletAt } = sweptDiskBends(path);
     if (verts.length < 2) return null;
-    for (let i = 0; i < verts.length; i++) {
+    for (const [i, vertex] of verts.entries()) {
       const bend = filletAt(i);
       if (!bend) {
-        include(verts[i]!);
+        include(vertex);
         continue;
       }
       include(bend.tIn);
@@ -529,39 +541,40 @@ export function tessellateSweptDisk(paths: readonly SweptDiskPath[], options: Sw
   for (const path of paths) {
     const tangents: RunPoint[] = [];
     const pts = sampleCenterline(path, arcPerQ, splitLimit, tangents);
-    if (pts.length < 2) return { positionsMm: new Float64Array(), indices: new Uint32Array(), boundsMm: null };
+    const firstPoint = pts[0], lastPoint = pts.at(-1);
+    if (!firstPoint || !lastPoint || pts.length < 2) return { positionsMm: new Float64Array(), indices: new Uint32Array(), boundsMm: null };
 
     const bore = path.innerRadiusMm;
-    const closed = Boolean(path.closed) && pts.length >= 4 && dist(pts[0]!, pts[pts.length - 1]!) <= DEDUP_MM * 2;
+    const closed = Boolean(path.closed) && pts.length >= 4 && dist(firstPoint, lastPoint) <= DEDUP_MM * 2;
     const ringCount = closed ? pts.length - 1 : pts.length;
-
-    // Compute per-station unit tangents (averaged at interior corners for miter-free smooth rings).
+    // Every station emits a fixed number of vertices. The ring indices need no side table.
+    const firstBase = pos.length / 3;
+    const stride = bore === undefined ? radial : radial * 2;
+    const lastBase = firstBase + (ringCount - 1) * stride;
+    let prior: RunPoint | undefined;
+    let normal: RunPoint | undefined;
     for (let i = 0; i < ringCount; i++) {
-      if (tangents[i]) continue;
-      // Consecutive samples are distinct by construction. At a reversal
-      // the bisector vanishes, so use the outgoing direction.
-      const here = pts[i]!;
-      if (!closed && i === 0) tangents[i] = normalized(sub(pts[1]!, here));
-      else if (!closed && i === ringCount - 1) tangents[i] = normalized(sub(here, pts[i - 1]!));
-      else {
-        const incoming = normalized(sub(here, pts[(i - 1 + ringCount) % ringCount]!));
-        const outgoing = normalized(sub(pts[(i + 1) % ringCount]!, here));
-        tangents[i] = unit(add(incoming, outgoing)) ?? outgoing;
+      const center = geometryAt(pts, i);
+      let t = tangents[i];
+      if (!t) {
+        // Keep exact bend tangents. Else average adjacent directions, taking
+        // the outgoing direction when the bisector vanishes at a reversal.
+        const prev = i > 0 ? pts[i - 1] : closed ? pts[ringCount - 1] : undefined;
+        const next = i + 1 < ringCount ? pts[i + 1] : closed ? firstPoint : undefined;
+        if (prev && next) {
+          const incoming = normalized(sub(center, prev));
+          const outgoing = normalized(sub(next, center));
+          t = unit(add(incoming, outgoing)) ?? outgoing;
+        } else if (prev) t = normalized(sub(center, prev));
+        else t = normalized(sub(geometryAt(pts, i + 1), center));
       }
-    }
-
-    const ringBaseIndices: number[] = [];
-    let normal = initialNormal(tangents[0]!);
-    for (let i = 0; i < ringCount; i++) {
-      const t = tangents[i]!;
-      if (i > 0) normal = transportNormal(normal, tangents[i - 1]!, t);
+      normal = prior && normal ? transportNormal(normal, prior, t) : initialNormal(t);
+      prior = t;
       const binormal = normalized(cross(t, normal));
-      const center = pts[i]!;
-      const baseV = pos.length / 3;
-      ringBaseIndices.push(baseV);
       // For a hollow section the inner ring follows its outer ring in the same frame.
-      for (let shell = 0; shell < (bore === undefined ? 1 : 2); shell++) {
-        const r = shell === 0 ? path.radiusMm : bore!;
+      for (let shell = 0; shell < 2; shell++) {
+        const r = shell === 0 ? path.radiusMm : bore;
+        if (r === undefined) break;
         for (let k = 0; k < radial; k++) {
           const a = (2 * Math.PI * k) / radial;
           const offset = add(scale(normal, Math.cos(a) * r), scale(binormal, Math.sin(a) * r));
@@ -572,8 +585,8 @@ export function tessellateSweptDisk(paths: readonly SweptDiskPath[], options: Sw
 
     const tubeSegments = closed ? ringCount : ringCount - 1;
     for (let i = 0; i < tubeSegments; i++) {
-      const aBase = ringBaseIndices[i]!;
-      const bBase = ringBaseIndices[(i + 1) % ringCount]!;
+      const aBase = firstBase + i * stride;
+      const bBase = i + 1 === ringCount ? firstBase : aBase + stride;
       for (let k = 0; k < radial; k++) {
         const kNext = (k + 1) % radial;
         const a0 = aBase + k;
@@ -590,26 +603,22 @@ export function tessellateSweptDisk(paths: readonly SweptDiskPath[], options: Sw
 
     if (!closed && bore !== undefined) {
       // Close the material between the rings, leaving both ends of the bore open.
-      const first = ringBaseIndices[0]!;
-      const last = ringBaseIndices[ringCount - 1]!;
       for (let k = 0; k < radial; k++) {
         const next = (k + 1) % radial;
-        const a = first + k, b = first + next;
-        const c = last + k, d = last + next;
+        const a = firstBase + k, b = firstBase + next;
+        const c = lastBase + k, d = lastBase + next;
         idx.push(a, a + radial, b, b, a + radial, b + radial);
         idx.push(c, d, c + radial, d, d + radial, c + radial);
       }
     } else if (!closed) {
       // Start cap: normal points along -t[0] => reverse winding (center, a1, a0).
-      const startCenter = pushVertex(pts[0]!);
-      const firstBase = ringBaseIndices[0]!;
+      const startCenter = pushVertex(firstPoint);
       for (let k = 0; k < radial; k++) {
         const kNext = (k + 1) % radial;
         idx.push(startCenter, firstBase + kNext, firstBase + k);
       }
       // End cap: normal points along +t[last] => forward winding (center, b0, b1).
-      const endCenter = pushVertex(pts[ringCount - 1]!);
-      const lastBase = ringBaseIndices[ringCount - 1]!;
+      const endCenter = pushVertex(lastPoint);
       for (let k = 0; k < radial; k++) {
         const kNext = (k + 1) % radial;
         idx.push(endCenter, lastBase + k, lastBase + kNext);
