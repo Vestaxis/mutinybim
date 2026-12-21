@@ -1,3 +1,4 @@
+import { geometryAt } from "../math/geometry-index";
 import { formatter, PROFILE_METRIC_MM } from "@permitzip/bim-units";
 import { lengthText, type UnitSystem } from "../display-units";
 import type { ProfileBandRow } from "../documents";
@@ -130,11 +131,11 @@ function intersectTriangleWithPlane(
   checkEdge(cx, cy, cz, dc, ax, ay, az, da);
 
   if (hits.length < 2) return null;
-  const p0 = hits[0]!;
-  let best = hits[1]!;
+  const p0 = geometryAt(hits, 0);
+  let best = geometryAt(hits, 1);
   let bestDist2 = -1;
   for (let i = 1; i < hits.length; i++) {
-    const h = hits[i]!;
+    const h = geometryAt(hits, i);
     const d2 = (h[0] - p0[0]) ** 2 + (h[1] - p0[1]) ** 2 + (h[2] - p0[2]) ** 2;
     if (d2 > bestDist2) {
       bestDist2 = d2;
@@ -169,9 +170,9 @@ export function sliceCorridorCrossSections(
     let maxY = -Infinity;
     let maxZ = -Infinity;
     for (let i = 0; i + 2 < p.length; i += 3) {
-      const x = p[i]!;
-      const y = p[i + 1]!;
-      const z = p[i + 2]!;
+      const x = geometryAt(p, i);
+      const y = geometryAt(p, i + 1);
+      const z = geometryAt(p, i + 2);
       if (![x, y, z].every(Number.isFinite)) return { m, minX, minY, minZ, maxX, maxY, maxZ, valid: false };
       if (x < minX) minX = x;
       if (x > maxX) maxX = x;
@@ -216,20 +217,20 @@ export function sliceCorridorCrossSections(
       const p = m.positionsMm;
       const idx = m.indices;
       for (let i = 0; i + 2 < idx.length; i += 3) {
-        const i0 = idx[i]! * 3;
-        const i1 = idx[i + 1]! * 3;
-        const i2 = idx[i + 2]! * 3;
+        const i0 = geometryAt(idx, i) * 3;
+        const i1 = geometryAt(idx, i + 1) * 3;
+        const i2 = geometryAt(idx, i + 2) * 3;
         if (![i0, i1, i2].every(k => Number.isInteger(k / 3) && k >= 0 && k + 2 < p.length)) continue;
         const hit = intersectTriangleWithPlane(
-          p[i0]!,
-          p[i0 + 1]!,
-          p[i0 + 2]!,
-          p[i1]!,
-          p[i1 + 1]!,
-          p[i1 + 2]!,
-          p[i2]!,
-          p[i2 + 1]!,
-          p[i2 + 2]!,
+          geometryAt(p, i0),
+          geometryAt(p, i0 + 1),
+          geometryAt(p, i0 + 2),
+          geometryAt(p, i1),
+          geometryAt(p, i1 + 1),
+          geometryAt(p, i1 + 2),
+          geometryAt(p, i2),
+          geometryAt(p, i2 + 1),
+          geometryAt(p, i2 + 2),
           ox,
           oy,
           oz,
@@ -316,7 +317,7 @@ export function projectDevelopedElevation(
   const cellMm = Math.max(25_000, sampleStepMm * 4);
   const grid = new Map<string, number[]>();
   for (let i = 0; i < samples.length; i++) {
-    const sp = samples[i]!;
+    const sp = geometryAt(samples, i);
     const gx = Math.floor(sp.x / cellMm);
     const gy = Math.floor(sp.y / cellMm);
     const key = `${gx},${gy}`;
@@ -338,7 +339,7 @@ export function projectDevelopedElevation(
         const bucket = grid.get(`${gx + dx},${gy + dy}`);
         if (!bucket) continue;
         for (const i of bucket) {
-          const sp = samples[i]!;
+          const sp = geometryAt(samples, i);
           const d2 = (x - sp.x) ** 2 + (y - sp.y) ** 2;
           if (d2 < bestD2) {
             bestD2 = d2;
@@ -349,7 +350,7 @@ export function projectDevelopedElevation(
     }
     if (bestIdx < 0) {
       for (let i = 0; i < samples.length; i++) {
-        const sp = samples[i]!;
+        const sp = geometryAt(samples, i);
         const d2 = (x - sp.x) ** 2 + (y - sp.y) ** 2;
         if (d2 < bestD2) {
           bestD2 = d2;
@@ -358,7 +359,7 @@ export function projectDevelopedElevation(
       }
     }
     if (bestIdx < 0) return NaN;
-    const sp = samples[bestIdx]!;
+    const sp = geometryAt(samples, bestIdx);
     const along = (x - sp.x) * sp.tx + (y - sp.y) * sp.ty;
     return Math.max(0, Math.min(totalLen, sp.s + along));
   };
@@ -374,8 +375,8 @@ export function projectDevelopedElevation(
     const binsMap = new Map<number, { minZ: number; maxZ: number }>();
 
     for (let i = 0; i + 2 < p.length; i += 3) {
-      const s = projectXYToStation(p[i]!, p[i + 1]!);
-      const z = p[i + 2]!;
+      const s = projectXYToStation(geometryAt(p, i), geometryAt(p, i + 1));
+      const z = geometryAt(p, i + 2);
       if (!Number.isFinite(s) || !Number.isFinite(z)) {
         minS = NaN;
         break;
@@ -512,7 +513,7 @@ export function filterElementsByChainage<T extends ChainageFilterableElement>(
     } else {
       continue;
     }
-    let best = samples[0]!;
+    let best = geometryAt(samples, 0);
     let bestD2 = Infinity;
     for (const sp of samples) {
       const d2 = (cx - sp.x) ** 2 + (cy - sp.y) ** 2;

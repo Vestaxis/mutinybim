@@ -1,3 +1,4 @@
+import { geometryAt } from "@permitzip/bim-kernel";
 import { triangulateProfileLoops, type ImportIndexedMesh, type ImportPoint } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { frameDeterminant, type Frame } from "./frame";
@@ -24,8 +25,8 @@ function reflectedIndices(mesh: CachedLocalMesh): Uint32Array {
   if (mesh.reflectedIndices) return mesh.reflectedIndices;
   const indices = mesh.indices.slice();
   for (let i = 0; i < indices.length; i += 3) {
-    const b = indices[i + 1]!;
-    indices[i + 1] = indices[i + 2]!;
+    const b = geometryAt(indices, i + 1);
+    indices[i + 1] = geometryAt(indices, i + 2);
     indices[i + 2] = b;
   }
   mesh.reflectedIndices = indices;
@@ -72,9 +73,9 @@ function buildCachedLocalMesh(
   // Validate each triangle, including after PnIndex remapping. Counting unique
   // vertices across the whole mesh misses a collapsed face beside a valid one.
   for (let i = 0; i < indices.length; i += 3) {
-    const a = 3 * indices[i]!, b = 3 * indices[i + 1]!, c = 3 * indices[i + 2]!;
-    const ux = positionsMm[b]! - positionsMm[a]!, uy = positionsMm[b + 1]! - positionsMm[a + 1]!, uz = positionsMm[b + 2]! - positionsMm[a + 2]!;
-    const vx = positionsMm[c]! - positionsMm[a]!, vy = positionsMm[c + 1]! - positionsMm[a + 1]!, vz = positionsMm[c + 2]! - positionsMm[a + 2]!;
+    const a = 3 * geometryAt(indices, i), b = 3 * geometryAt(indices, i + 1), c = 3 * geometryAt(indices, i + 2);
+    const ux = geometryAt(positionsMm, b) - geometryAt(positionsMm, a), uy = geometryAt(positionsMm, b + 1) - geometryAt(positionsMm, a + 1), uz = geometryAt(positionsMm, b + 2) - geometryAt(positionsMm, a + 2);
+    const vx = geometryAt(positionsMm, c) - geometryAt(positionsMm, a), vy = geometryAt(positionsMm, c + 1) - geometryAt(positionsMm, a + 1), vz = geometryAt(positionsMm, c + 2) - geometryAt(positionsMm, a + 2);
     const area2 = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
     if (!Number.isFinite(area2) || area2 === 0) return null;
   }
@@ -97,10 +98,10 @@ function buildCachedLocalMesh(
     for (let i = 0; i < remap.length; i++) {
       if (!remap[i]) continue;
       remap[i] = next;
-      for (let axis = 0; axis < 3; axis++) vertices[3 * next + axis] = positionsMm[3 * i + axis]!;
+      for (let axis = 0; axis < 3; axis++) vertices[3 * next + axis] = geometryAt(positionsMm, 3 * i + axis);
       next++;
     }
-    for (let i = 0; i < indices.length; i++) indices[i] = remap[indices[i]!]!;
+    for (let i = 0; i < indices.length; i++) indices[i] = geometryAt(remap, geometryAt(indices, i));
   }
   return { positionsMm: vertices, indices, ...(closed !== undefined ? { closed } : {}) };
 }
@@ -123,9 +124,9 @@ function instantiateCachedMesh(
   let wMaxY = -Infinity;
   let wMaxZ = -Infinity;
   for (let i = 0; i < src.length; i += 3) {
-    const lx = src[i]!;
-    const ly = src[i + 1]!;
-    const lz = src[i + 2]!;
+    const lx = geometryAt(src, i);
+    const ly = geometryAt(src, i + 1);
+    const lz = geometryAt(src, i + 2);
     const wx = fo.x + fx.x * lx + fy.x * ly + fz.x * lz;
     const wy = fo.y + fx.y * lx + fy.y * ly + fz.y * lz;
     const wz = fo.z + fx.z * lx + fy.z * ly + fz.z * lz;
@@ -193,18 +194,18 @@ function triangulatePolygonRing(
   const n = ring.length;
   if (n < 3) return false;
   if (n === 3 && !holes.length) {
-    outIndices.push(ring[0]!, ring[1]!, ring[2]!);
+    outIndices.push(geometryAt(ring, 0), geometryAt(ring, 1), geometryAt(ring, 2));
     return true;
   }
   if (n === 4 && !holes.length) {
     // A planar quad's diagonal lies outside the polygon if the two triangle
     // normals oppose. Check AB × AC against AC × AD without allocating a projection.
-    const a = ring[0]!, b = ring[1]!, c = ring[2]!, d = ring[3]!;
+    const a = geometryAt(ring, 0), b = geometryAt(ring, 1), c = geometryAt(ring, 2), d = geometryAt(ring, 3);
     const p = positionsMm;
-    const x = p[3 * a]!, y = p[3 * a + 1]!, z = p[3 * a + 2]!;
-    const bx = p[3 * b]! - x, by = p[3 * b + 1]! - y, bz = p[3 * b + 2]! - z;
-    const cx = p[3 * c]! - x, cy = p[3 * c + 1]! - y, cz = p[3 * c + 2]! - z;
-    const dx = p[3 * d]! - x, dy = p[3 * d + 1]! - y, dz = p[3 * d + 2]! - z;
+    const x = geometryAt(p, 3 * a), y = geometryAt(p, 3 * a + 1), z = geometryAt(p, 3 * a + 2);
+    const bx = geometryAt(p, 3 * b) - x, by = geometryAt(p, 3 * b + 1) - y, bz = geometryAt(p, 3 * b + 2) - z;
+    const cx = geometryAt(p, 3 * c) - x, cy = geometryAt(p, 3 * c + 1) - y, cz = geometryAt(p, 3 * c + 2) - z;
+    const dx = geometryAt(p, 3 * d) - x, dy = geometryAt(p, 3 * d + 1) - y, dz = geometryAt(p, 3 * d + 2) - z;
     const alignment = (by * cz - bz * cy) * (cy * dz - cz * dy)
       + (bz * cx - bx * cz) * (cz * dx - cx * dz)
       + (bx * cy - by * cx) * (cx * dy - cy * dx);
@@ -215,13 +216,13 @@ function triangulatePolygonRing(
 
   // Compute the normal relative to one corner, so survey offsets do not
   // dominate the cross products. Projected vertices retain their source ids.
-  const origin = 3 * ring[0]!;
-  const x = positionsMm[origin]!, y = positionsMm[origin + 1]!, z = positionsMm[origin + 2]!;
+  const origin = 3 * geometryAt(ring, 0);
+  const x = geometryAt(positionsMm, origin), y = geometryAt(positionsMm, origin + 1), z = geometryAt(positionsMm, origin + 2);
   let nx = 0, ny = 0, nz = 0;
   for (let i = 1; i + 1 < n; i++) {
-    const a = 3 * ring[i]!, b = 3 * ring[i + 1]!;
-    const ax = positionsMm[a]! - x, ay = positionsMm[a + 1]! - y, az = positionsMm[a + 2]! - z;
-    const bx = positionsMm[b]! - x, by = positionsMm[b + 1]! - y, bz = positionsMm[b + 2]! - z;
+    const a = 3 * geometryAt(ring, i), b = 3 * geometryAt(ring, i + 1);
+    const ax = geometryAt(positionsMm, a) - x, ay = geometryAt(positionsMm, a + 1) - y, az = geometryAt(positionsMm, a + 2) - z;
+    const bx = geometryAt(positionsMm, b) - x, by = geometryAt(positionsMm, b + 1) - y, bz = geometryAt(positionsMm, b + 2) - z;
     nx += ay * bz - az * by;
     ny += az * bx - ax * bz;
     nz += ax * by - ay * bx;
@@ -231,7 +232,7 @@ function triangulatePolygonRing(
   const u = dropAxis === 0 ? 1 : 0;
   const v = dropAxis === 2 ? 1 : 2;
   const project = (loop: readonly number[]) => loop.map((id) => ({
-    x: positionsMm[3 * id + u]!, y: positionsMm[3 * id + v]!, id,
+    x: geometryAt(positionsMm, 3 * id + u), y: geometryAt(positionsMm, 3 * id + v), id,
   }));
   const triangles = triangulateProfileLoops(project(ring), holes.map(project));
   if (!triangles) return false;

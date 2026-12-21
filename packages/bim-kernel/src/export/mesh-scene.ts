@@ -1194,15 +1194,15 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
 
   const getMaterialIndex = (el: BimElement, ref?: Surface): number => {
     const translucent = ref === TRANSLUCENT;
-    const mat = (typeof ref === "string" ? materialIn(model.elements, ref) : null) ?? resolveElementSurfaceMaterial(model, el) ?? partTypeMaterial(model, el);
-    const fallback = mat ? undefined : fallbackMaterial(model, el);
-    const baseId = mat ? `mat:${mat.id}` : fallback!.id;
+    const mat = (typeof ref === "string" ? materialIn(model.elements, ref) : null)
+      ?? resolveElementSurfaceMaterial(model, el) ?? partTypeMaterial(model, el) ?? fallbackMaterial(model, el);
+    const baseId = "baseColorFactor" in mat ? mat.id : `mat:${mat.id}`;
     const id = translucent ? `translucent:${baseId}` : baseId;
     const existing = materialMap.get(id);
     if (existing !== undefined) return existing;
     const idx = materials.length;
     materialMap.set(id, idx);
-    if (mat) {
+    if (!("baseColorFactor" in mat)) {
       const alpha = Math.min(translucent ? 0.32 : 1, clamp01(mat.opacity ?? 1, 1));
       materials.push({
         id, name: mat.name, hexColor: mat.color,
@@ -1214,10 +1214,10 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
         ...emissionOf(mat),
       });
     } else if (translucent) {
-      const [r, g, b] = fallback!.baseColorFactor;
-      materials.push({ ...fallback!, id, baseColorFactor: [r, g, b, 0.32], doubleSided: true, alphaMode: "BLEND" });
+      const [r, g, b] = mat.baseColorFactor;
+      materials.push({ ...mat, id, baseColorFactor: [r, g, b, 0.32], doubleSided: true, alphaMode: "BLEND" });
     } else {
-      materials.push(fallback!);
+      materials.push(mat);
     }
     return idx;
   };

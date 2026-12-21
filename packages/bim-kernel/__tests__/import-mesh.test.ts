@@ -12,6 +12,7 @@ describe("import mesh assembly", () => {
 
   const broken: ImportIndexedMesh[] = [
     { ...triangle, indices: [] },
+    { ...triangle, indices: new Array<number>(3) },
     { ...triangle, indices: [0, 1, 2, 0] },
     { ...triangle, indices: [0, 1, 3] },
     { ...triangle, indices: [-1, 1, 2] },

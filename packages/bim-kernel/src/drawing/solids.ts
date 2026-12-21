@@ -390,7 +390,11 @@ export function solidOfShape(owner: string, shape: KindSolidShape): ElementSolid
     for (const p of shape.paths) {
       if (p.radiusMm * 2 > maxDia) maxDia = p.radiusMm * 2;
       const pts = sampleSweptDiskCenterline(p, 3);
-      for (let i = 0; i + 1 < pts.length; i++) centerline.push([pts[i]!, pts[i + 1]!]);
+      let previous: RunPoint | undefined;
+      for (const point of pts) {
+        if (previous) centerline.push([previous, point]);
+        previous = point;
+      }
     }
     return {
       owner,
@@ -409,7 +413,7 @@ export function solidOfShape(owner: string, shape: KindSolidShape): ElementSolid
 
 /** Merge several world meshes into one WorldMesh for multi-part class bodies. */
 function mergeWorldMeshes(meshes: readonly WorldMesh[]): WorldMesh {
-  if (meshes.length === 1) return meshes[0]!;
+  if (meshes.length === 1 && meshes[0]) return meshes[0];
   let totalPos = 0;
   let totalIdx = 0;
   for (const m of meshes) {
@@ -423,9 +427,8 @@ function mergeWorldMeshes(meshes: readonly WorldMesh[]): WorldMesh {
   let vOff = 0;
   for (const m of meshes) {
     positions.set(m.positions, pOff);
-    for (let k = 0; k < m.indices.length; k++) indices[iOff + k] = m.indices[k]! + vOff;
+    for (const index of m.indices) indices[iOff++] = index + vOff;
     pOff += m.positions.length;
-    iOff += m.indices.length;
     vOff += Math.floor(m.positions.length / 3);
   }
   return { positions, indices, edges: meshEdges(positions, indices) };
