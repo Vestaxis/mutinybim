@@ -1,5 +1,6 @@
+import { signedTriangleMeshVolumeM3 } from "@permitzip/bim-pack/runtime";
 import { exteriorDistance } from "./exterior";
-import { geometryAt, signedTriangleMeshVolumeM3, triangulateProfileLoops, type RunPoint, type Vec2 } from "@permitzip/bim-kernel";
+import { geometryAt, triangulateProfileLoops, type RunPoint, type Vec2 } from "@permitzip/bim-kernel";
 
 /**
  * Pure-TypeScript parametric cast-in-place reinforced concrete geometry engine.
@@ -112,6 +113,17 @@ export interface RcPenetrationSpec {
   readonly note?: string;
 }
 
+/** The same dimensions govern opening cuts, annotations and host intersection tests. */
+export type SizedPenetration = RcPenetrationSpec & (
+  | { readonly shape: "circle"; readonly diameterMm: number }
+  | { readonly shape: "rectangle"; readonly widthMm: number; readonly heightMm: number }
+);
+
+export function hasOpeningSize(p: RcPenetrationSpec): p is SizedPenetration {
+  const positive = (n: number | undefined) => n !== undefined && Number.isFinite(n) && n > 0;
+  return p.shape === "circle" ? positive(p.diameterMm) : p.shape === "rectangle" && positive(p.widthMm) && positive(p.heightMm);
+}
+
 export interface ConcreteMesh {
   readonly positionsMm: Float64Array;
   readonly indices: Uint32Array;
@@ -145,14 +157,12 @@ export function regionVolumeM3(r: ConcreteRegion): number {
 /** Exact analytical void volume (m³) removed by a penetration through its host region. */
 export function penetrationVolumeM3(pen: RcPenetrationSpec, hostRegion: ConcreteRegion): number {
   const thickness = pen.throughAxis === "x" ? Math.max(0, hostRegion.maxXMm - hostRegion.minXMm) : Math.max(0, hostRegion.maxYMm - hostRegion.minYMm);
-  if (!(thickness > EPS)) return 0;
+  if (!(thickness > EPS) || !hasOpeningSize(pen)) return 0;
   if (pen.shape === "circle") {
-    const d = Math.max(0, pen.diameterMm ?? 0);
+    const d = pen.diameterMm;
     return (Math.PI * (d / 2) * (d / 2) * thickness) / 1e9;
   }
-  const w = Math.max(0, pen.widthMm ?? 0);
-  const h = Math.max(0, pen.heightMm ?? 0);
-  return (w * h * thickness) / 1e9;
+  return (pen.widthMm * pen.heightMm * thickness) / 1e9;
 }
 
 /** Normalized area of a rectangle or circular segment below a horizontal cut. */
@@ -243,7 +253,7 @@ export function computeConcreteVolumeSummary(
  */
 function appendRegionMesh(
   region: ConcreteRegion,
-  pens: readonly RcPenetrationSpec[],
+  pens: readonly SizedPenetration[],
   pos: number[],
   idx: number[],
 ): boolean {
@@ -307,7 +317,8 @@ function appendRegionMesh(
     const [back, front] = ends;
     if (!back || !front) return false;
     for (const [k, ring] of back.entries()) {
-      const opposite = geometryAt(front, k);
+      const opposite = front[k];
+      if (!opposite || opposite.length !== ring.length) return false;
       for (let i = 0; i < ring.length; i++) {
         const j = (i + 1) % ring.length;
         const a = geometryAt(ring, i).id, b = geometryAt(ring, j).id, c = geometryAt(opposite, j).id, d = geometryAt(opposite, i).id;
@@ -319,20 +330,13 @@ function appendRegionMesh(
   return true;
 }
 
-/** Read a required size only after validating the opening for its shape. */
-export function openingDimension(value: number | undefined): number {
-  if (value === undefined || !Number.isFinite(value) || value <= 0) throw new RangeError("Invalid opening dimension");
-  return value;
-}
-
-/** Called only after penetrationVolumeM3 validates the dimensions for this shape. */
-function openingLoop(p: RcPenetrationSpec): Vec2[] {
+function openingLoop(p: SizedPenetration): Vec2[] {
   const x = p.centerUMm, y = p.centerZMm;
   if (p.shape === "rectangle") {
-    const w = openingDimension(p.widthMm) / 2, h = openingDimension(p.heightMm) / 2;
+    const w = p.widthMm / 2, h = p.heightMm / 2;
     return [{ x: x - w, y: y - h }, { x: x + w, y: y - h }, { x: x + w, y: y + h }, { x: x - w, y: y + h }];
   }
-  const r = openingDimension(p.diameterMm) / 2;
+  const r = p.diameterMm / 2;
   const count = 96;
   return Array.from({ length: count }, (_, i) => {
     const angle = 2 * Math.PI * i / count;
@@ -347,7 +351,12 @@ export function buildConcreteStructureMesh(
 ): ConcreteMesh {
   const pos: number[] = [];
   const idx: number[] = [];
-  const hostedPens = penetrations.filter((p) => p.hostId === spec.id);
+  const hostedPens: SizedPenetration[] = [];
+  for (const pen of penetrations) {
+    if (pen.hostId !== spec.id) continue;
+    if (!hasOpeningSize(pen)) return { positionsMm: new Float64Array(), indices: new Uint32Array(), boundsMm: null };
+    hostedPens.push(pen);
+  }
   for (const region of spec.regions) {
     if (hostedPens.some(p => p.regionId === region.id && !(penetrationVolumeM3(p, region) > 0)) ||
         !appendRegionMesh(region, hostedPens, pos, idx)) {

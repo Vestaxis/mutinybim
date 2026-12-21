@@ -1,5 +1,7 @@
+import { DEFAULT_PARTITION } from "@permitzip/bim-kernel";
+
 import {
-  buildConcreteStructureMesh, computeConcreteVolumeSummary, concretePointCover, concreteStructurePlanOutline,
+  concreteStructureRecord, buildConcreteStructureMesh, computeConcreteVolumeSummary, concretePointCover, concreteStructurePlanOutline,
   penetrationClearanceMm, penetrationVolumeM3, regionSignedDepthMm, regionTopZAt, signedMeshVolumeM3,
   type ConcreteRegion, type ConcreteStructureSpec, type RcPenetrationSpec,
 } from "../src";
@@ -93,4 +95,14 @@ it("reports an out-of-bounds opening and uses local depth if a damaged neighbour
   expect(concretePointCover({ ...host, regions: [block, malformed] }, [], { x: 100, y: 200, z: 300 })).toMatchObject({
     inside: true, coverToSurfaceMm: 100,
   });
+});
+
+it("creates a complete partition and retains signed orientation in shared mesh measurements", () => {
+  expect(concreteStructureRecord(host, "Roof").partition).toEqual({ ...DEFAULT_PARTITION, level: "Roof", discipline: "structure" });
+  const body = buildConcreteStructureMesh(host, [pen]);
+  const mirrored = body.positionsMm.map((v, i) => i % 3 === 0 ? -v : v);
+  expect(signedMeshVolumeM3({ ...body, positionsMm: mirrored })).toBeCloseTo(-7.6, 9);
+  const invalid = { ...pen, heightMm: Infinity };
+  expect(buildConcreteStructureMesh(host, [invalid]).boundsMm).toBeNull();
+  expect(penetrationVolumeM3(invalid, web)).toBe(0);
 });
