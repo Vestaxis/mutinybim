@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { canonicalJson } from "../canonical";
-import { finish, guard, refuse, type ExecuteResult } from "../command-core";
+import { finish, guard, refuse, type AuthoredWrite, type ExecuteResult } from "../command-core";
 import { fineLengthText, lengthText, unitSystemOf } from "../display-units";
 import { roundVec } from "../geometry";
 import { activeClassRegistry } from "../registry";
@@ -21,24 +21,26 @@ import "./class-refresh";
 import "../routing/pipe/materials";
 import { ELEMENT_ID_MAX_LENGTH, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "../ids";
 import { TrackedReader, requireKind } from "../model";
-import type { GeometricPlacement } from "../placement/geometric";
+import { PLACEMENT_MAX_HOLES, PLACEMENT_MAX_OFFSET_MM, PLACEMENT_MAX_POINTS, type GeometricPlacement } from "../placement/geometric";
 import { areaOf, lineCentreline, pathEnd } from "../placement/geometric-math";
 import { areaHolesProblem } from "../placement/area-holes";
 import { tiedHeightMm, topTieOf, topTieRow, withTiedHeight } from "../placement/top-tie";
 import { surfaceBindingWords, surfaceBoundPlacement } from "../placement/surface-bind";
 import "../placement/surface-follow";
 import { elementTypeSize, starterElementType, starterTypeRecord } from "./starter-types";
-import { WALLS_END_ATTACHMENT_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
+import { SLABS_EDGE_THICKENING_FEATURE, WALLS_END_ATTACHMENT_FEATURE, WALLS_TOP_CONSTRAINT_FEATURE } from "../contract-features";
+import { EDGE_THICKENINGS_MAX, edgeThickeningDimensionProblem, readSlabEdgeThickenings, rebindEdgeThickenings, runFromStoredEdges } from "../placement/slab-edge-thickening";
 import { executeLineEndCommand, isLineEndCommand, lineEndCommandSchemas } from "../joins/end-commands";
 import { currentSchemaVersion } from "../schema-version/registry";
 import { draftElements, elementsOfKind } from "../store";
 import { strictCommands } from "../strict-commands";
 import { GLOBAL_PARTITION } from "../partition";
-import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingWallFit } from "../hosting/rows";
+import { voidAboveWallTop } from "../hosting/voids";
+import { OPENING_CUT_KEYS, OPENING_SHAPE_KEY, OPENING_SILL_KEY, OPENING_VOID_ROW, hasOpeningCut, hostLineOf, openingCutValuesProblem, openingHoleProblem, openingHoleSpan, openingSillMm, openingWallFit, roundOpening } from "../hosting/rows";
 import { hostedIds } from "../qto/hosted";
-import { asElementId, KNOWN_LOCK_STATES, type BimElement, type Component, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type Vec2 } from "../types";
+import { asElementId, KNOWN_LOCK_STATES, type BimElement, type Component, type ElementId, type ElementTypeElement, type ElementTypeSize, type ModelState, type Opening, type ParamValue, type PartInstance, type SlabEdgeThickening, type Vec2 } from "../types";
 import { coreElementName, ELEMENT_CORE_KINDS, ELEMENT_TYPES_FEATURE, elementCoreWritable, elementName, peerReads, isClassifiedElement, isCoreElement, type ClassifiedElement, type CoreElement, type ElementCoreKind } from "./feature";
-import { CREATE_COMMAND_TYPES, checkedKindPlacement, checkSurfaceBindings, createCommandSchemas, executeCreateCommand, isCreateCommand, surfaceBindingSchema, toBinding } from "./create";
+import { checkedKindPlacement, checkSurfaceBindings, createCommandSchemas, executeCreateCommand, isCreateCommand, surfaceBindingSchema, toBinding } from "./create";
 import { withLockChange } from "./lock";
 import { upgradeToElementCore } from "./upgrade";
 import { sectionParameterFor } from "./section-parameter-point";
@@ -60,11 +62,11 @@ const paramValue = z.union([z.number().finite(), z.string().max(PARAM_TEXT_LONG_
 /** One element edit (`set_element_values`, `set_element_type`, locks) names at most this many elements; a caller with more sends several. */
 export const MAX_ELEMENT_IDS_PER_EDIT = 500;
 const MAX_IDS = MAX_ELEMENT_IDS_PER_EDIT;
-const MAX_POINTS = 2000;
+const MAX_POINTS = PLACEMENT_MAX_POINTS;
 
 const lateral = z.enum(["left", "center", "right"]);
 const vertical = z.enum(["top", "center", "bottom"]);
-const offset = z.number().finite().min(-1_000_000).max(1_000_000);
+const offset = z.number().finite().min(-PLACEMENT_MAX_OFFSET_MM).max(PLACEMENT_MAX_OFFSET_MM);
 
 export const geometricPlacementSchema = z.discriminatedUnion("kind", [
   z
@@ -117,7 +119,7 @@ export const geometricPlacementSchema = z.discriminatedUnion("kind", [
       kind: z.literal("area"),
       levelId: idSchema,
       outline: z.array(vec2Schema).min(3).max(MAX_POINTS),
-      holes: z.array(z.array(vec2Schema).min(3).max(MAX_POINTS)).max(200).optional(),
+      holes: z.array(z.array(vec2Schema).min(3).max(MAX_POINTS)).max(PLACEMENT_MAX_HOLES).optional(),
       offsetMm: offset,
       vertical,
       spanDirectionDeg: z.number().finite().min(-360).max(360).optional(),
@@ -163,10 +165,42 @@ export const elementCommandSchemas = strictCommands([
     target: z.object({ wallId: idSchema, part: z.enum(["start", "end", "face"]) }).strict().nullable(),
   }),
   z.object({
+    type: z.literal("set_slab_edge_thickening"),
+    slabId: idSchema,
+    /** Names the thickening within the slab: setting an id it already has changes that one; a new id adds one. */
+    thickeningId: z.string().regex(/^[A-Za-z0-9_.-]{1,40}$/, "a thickening id of letters, digits, _ . - (at most 40)"),
+    /** Null removes it. Neither the slab's outline nor its thickness changes. */
+    thickening: z
+      .object({
+        /** The first outline edge it follows (edge i runs from outline point i to the next, as the outline is stored). Left out on a thickening that exists: it keeps its edges. */
+        edge: z.number().int().min(0).max(MAX_POINTS).optional(),
+        /** Contiguous edges from `edge`; default 1. */
+        edgeCount: z.number().int().min(1).max(MAX_POINTS).optional(),
+        /** How far it reaches inward from the slab's edge, mm. */
+        widthMm: z.number().finite(),
+        /** How far it hangs below the slab's underside, mm. */
+        depthMm: z.number().finite(),
+        profile: z.enum(["rectangular", "tapered"]).optional(),
+        /** Tapered only: its width at the bottom, mm. */
+        bottomWidthMm: z.number().finite().optional(),
+      })
+      .strict()
+      .nullable(),
+  }),
+  z.object({
     type: z.literal("set_element_thickness"),
     /** Floors (slabs) and walls. A floor's top stays on its level and its underside moves; what runs to that underside follows. */
     elementIds: z.array(idSchema).min(1).max(MAX_IDS),
     thicknessMm: z.number().positive().max(10_000),
+  }),
+  z.object({
+    type: z.literal("set_opening_size"),
+    /** Doors, windows and plain openings, resized in place: id, host, centre, sill, type and values stay. */
+    elementIds: z.array(idSchema).min(1).max(MAX_IDS),
+    /** New width, mm, about the same centre. Absent: unchanged. */
+    widthMm: z.number().positive().max(100_000).optional(),
+    /** New height, mm, up from the same sill. Absent: unchanged. */
+    heightMm: z.number().positive().max(100_000).optional(),
   }),
   z.object({
     type: z.literal("lock_elements"),
@@ -222,7 +256,7 @@ export const elementCommandSchemas = strictCommands([
 
 export type ElementCommand = z.infer<(typeof elementCommandSchemas)[number]>;
 
-const TYPES: ReadonlySet<string> = new Set(["set_element_class", "set_element_type", "set_element_values", "set_element_placement", "set_element_thickness", "set_wall_end_attachment", "lock_elements", "unlock_elements", "create_element_type", ...CREATE_COMMAND_TYPES, "move_line_end", "set_element_linked_copy"]);
+const TYPES: ReadonlySet<string> = new Set(elementCommandSchemas.map(schema => schema.shape.type.value));
 
 export function isElementCommand(command: { readonly type: string }): command is ElementCommand {
   return TYPES.has(command.type);
@@ -343,8 +377,8 @@ function geometryValueRefusal(el: BimElement, incoming: Readonly<Record<string, 
   const keys = Object.keys(incoming);
   if (el.kind === "opening") {
     for (const k of keys) {
-      if (OPENING_WIDTH_KEYS.has(k)) return `${k} is a geometry field on an opening, not a stored value — set_element_values will not resize it; recreate the opening with the new width`;
-      if (OPENING_HEIGHT_KEYS.has(k)) return `${k} is a geometry field on an opening, not a stored value — set_element_values will not resize it; recreate the opening with the new height`;
+      if (OPENING_WIDTH_KEYS.has(k)) return `${k} is a geometry field on an opening, not a stored value — set_element_values will not resize it; use set_opening_size with widthMm`;
+      if (OPENING_HEIGHT_KEYS.has(k)) return `${k} is a geometry field on an opening, not a stored value — set_element_values will not resize it; use set_opening_size with heightMm`;
       if (OPENING_OFFSET_KEYS.has(k)) return `${k} is a geometry field on an opening, not a stored value — set_element_values will not move it; recreate the opening at the new position`;
     }
     return null;
@@ -573,8 +607,10 @@ function checkResizedOpening(opening: Opening, nextWidth: number, nextHeight: nu
  * hole is the opening's own size unless its values give it a reach past the opening (`OPENING_CUT_KEYS`). With
  * `onlyReach`, for an edit that didn't check its neighbours before, a pair where neither hole reaches past its
  * opening is left alone, so such edits are as before for every opening without a reach.
+ * An in-place resize checks the final batch against the original wall and its original openings.
  */
-function checkOpeningHole(opening: Opening, working: Readonly<Record<string, BimElement>>, model: ModelState, size: { readonly width?: number; readonly height?: number; readonly sillMm?: number } = {}, onlyReach = false): void {
+function checkOpeningHole(opening: Opening, working: Readonly<Record<string, BimElement>>, model: ModelState, size: { readonly width?: number; readonly height?: number; readonly sillMm?: number } = {}, options: { readonly onlyReach?: boolean; readonly resize?: TrackedReader } = {}): void {
+  const { onlyReach, resize } = options;
   const host = working[opening.hostId];
   const line = host ? hostLineOf(host, working) : null;
   if (!host || !line) return;
@@ -587,16 +623,37 @@ function checkOpeningHole(opening: Opening, working: Readonly<Record<string, Bim
     const why = openingHoleProblem(what, hole, len, units);
     if (why) refuse("invalid_value", why, [opening.id, host.id]);
   }
-  for (const siblingId of hostedIds(working, host.id)) {
+  if (resize && host.kind === "wall") {
+    const cut = OPENING_VOID_ROW.voidOf(opening, host, working);
+    if (cut && voidAboveWallTop(host, cut))
+      refuse("invalid_value", `The hole around the ${what} would reach above the top of ${elementName(host)}; shorten the opening or reduce the gap above it`, [opening.id, host.id]);
+  }
+  // Resizing cannot rehost an opening. Use the existing wall index, but read sizes from the completed draft.
+  for (const siblingId of hostedIds(resize ? model.elements : working, host.id)) {
     if (siblingId === opening.id) continue;
     const other = working[siblingId];
     if (other?.kind !== "opening") continue;
     // `onlyReach`: an edit that never checked neighbours before checks them only where a hole reaches past its opening.
     if (onlyReach && !own && !hasOpeningCut(other, working)) continue;
+    if (resize) {
+      resize.find(other.id);
+      if (other.typeId) resize.find(other.typeId);
+    }
     const o = openingHoleSpan(other, working);
     const horizOverlap = hole.a < o.b && o.a < hole.b;
     const vertOverlap = hole.lo < o.hi && o.lo < hole.hi;
     if (horizOverlap && vertOverlap) {
+      if (resize && !own && !hasOpeningCut(other, working)) {
+        // A pre-existing overlap between ordinary openings remains a model check.
+        const was = model.elements[opening.id];
+        const otherWas = model.elements[other.id];
+        if (was?.kind === "opening" && otherWas?.kind === "opening") {
+          const a = openingHoleSpan(was, model.elements);
+          const b = openingHoleSpan(otherWas, model.elements);
+          if (a.a < b.b && b.a < a.b && a.lo < b.hi && b.lo < a.hi) continue;
+        }
+        refuse("invalid_value", `At ${lengthText(opening.width, units)} wide the ${what}${opening.mark ? ` ${opening.mark}` : ""} would overlap the ${other.openingType.replace(/_/g, " ")}${other.mark ? ` ${other.mark}` : ""} beside it; move one along the wall first or make it narrower`, [opening.id, other.id]);
+      }
       refuse("invalid_value", `The ${what} would overlap ${other.mark ? `${other.openingType.replace(/_/g, " ")} ${other.mark}` : `the ${other.openingType.replace(/_/g, " ")} next to it`} in this wall; move one of them or pick a narrower type`, [opening.id, other.id]);
     }
   }
@@ -735,8 +792,12 @@ function placed(el: CoreElement, p: GeometricPlacement): CoreElement {
     }
     case "column":
       return { ...el, placement: p, position: r(p.kind === "point" ? p.position : p.kind === "line" ? p.start : el.position) };
-    case "slab":
-      return p.kind === "area" ? { ...el, placement: p, outline: p.outline.map(r) } : el;
+    case "slab": {
+      if (p.kind !== "area") return el;
+      const outline = p.outline.map(r);
+      // Turned-down edges follow the outline: the end points they are bound to move with it (placement/slab-edge-thickening.ts).
+      return { ...el, placement: p, outline, ...(el.edgeThickenings?.length ? { edgeThickenings: rebindEdgeThickenings(el.outline, outline, el.edgeThickenings) } : {}) };
+    }
     case "room": {
       if (p.kind !== "area") return el;
       const area = areaOf(p).planAreaMm2;
@@ -907,6 +968,56 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         ? `Set the intended ${command.end} join of wall ${wall.id} to the ${command.target.part} of wall ${command.target.wallId}`
         : `Cleared the intended ${command.end} join of wall ${wall.id}`;
       const edit = { elementId: wall.id, field: `endAttachments.${command.end}`, value: canonicalJson(attachments[command.end] ?? null) };
+      return finish(reader, working, touched, [edit], () => [{ kind: "field_equals", ...edit }], { summary: [summary] });
+    }
+    if (command.type === "set_slab_edge_thickening") {
+      const slab = requireKind(reader.get(asElementId(command.slabId)), "slab");
+      writable(slab);
+      if (!peerReads(SLABS_EDGE_THICKENING_FEATURE)) refuse("invalid_value", "This model server does not support turned-down slab edges yet.", [slab.id]);
+      const base = current(slab);
+      const units = unitSystemOf(model);
+      const list = [...(base.edgeThickenings ?? [])];
+      const at = list.findIndex((t) => t.id === command.thickeningId);
+      const name = coreElementName(slab);
+      let next: SlabEdgeThickening | null = null;
+      if (command.thickening === null) {
+        if (at < 0) refuse("invalid_value", `${name} has no edge thickening ${command.thickeningId} to remove`, [slab.id]);
+        list.splice(at, 1);
+      } else {
+        const spec = command.thickening;
+        const profile = spec.profile ?? "rectangular";
+        const dims = { widthMm: roundDim(spec.widthMm), depthMm: roundDim(spec.depthMm), profile, ...(spec.bottomWidthMm !== undefined ? { bottomWidthMm: roundDim(spec.bottomWidthMm) } : {}) } as const;
+        const problem = edgeThickeningDimensionProblem(dims, units);
+        if (problem) refuse("invalid_value", `${name}'s edge thickening ${command.thickeningId}: ${problem}`, [slab.id]);
+        let run = at >= 0 ? list[at]!.run : null;
+        if (spec.edge !== undefined) {
+          const bound = runFromStoredEdges(base.outline, spec.edge, spec.edgeCount ?? 1);
+          if (typeof bound === "string") refuse("invalid_value", `${name}'s edge thickening ${command.thickeningId}: ${bound}`, [slab.id]);
+          run = bound;
+        }
+        if (!run) refuse("invalid_value", `${name}'s edge thickening ${command.thickeningId} is new: say which edge it follows with edge`, [slab.id]);
+        next = { id: command.thickeningId, run, ...dims };
+        if (at >= 0) list[at] = next;
+        else if (list.length >= EDGE_THICKENINGS_MAX) refuse("invalid_value", `${name} already has ${EDGE_THICKENINGS_MAX} edge thickenings`, [slab.id]);
+        else list.push(next);
+        // It must fit: dormant at once means its edge is gone, it is too wide, or it overlaps another band.
+        const after = readSlabEdgeThickenings({ ...base, edgeThickenings: list }, units);
+        const bad = after.dormant.find((d) => d.thickening.id === next!.id);
+        if (bad) refuse("invalid_value", `${name}'s edge thickening ${next.id} can't be drawn: ${bad.reason}`, [slab.id]);
+      }
+      // Whatever worked before still must: an edit may not quietly switch another thickening off.
+      const was = readSlabEdgeThickenings(base, units).resolved;
+      const now = readSlabEdgeThickenings({ ...base, edgeThickenings: list }, units);
+      const lost = was.find((r) => now.dormant.some((d) => d.thickening.id === r.thickening.id));
+      if (lost) refuse("invalid_value", `${name}'s edge thickening ${lost.thickening.id} would stop fitting after this change: ${now.dormant.find((d) => d.thickening.id === lost.thickening.id)!.reason}`, [slab.id]);
+      const out: Record<string, unknown> = { ...base };
+      if (list.length > 0) out.edgeThickenings = list;
+      else delete out.edgeThickenings;
+      write(slab, out as unknown as typeof base);
+      const summary = next
+        ? `${at >= 0 ? "Changed" : "Added"} the ${next.profile} edge thickening ${next.id} on ${name}: ${fineLengthText(next.widthMm, unitSystemOf(model))} wide, ${fineLengthText(next.depthMm, unitSystemOf(model))} below its underside`
+        : `Removed the edge thickening ${command.thickeningId} from ${name}`;
+      const edit = { elementId: slab.id, field: `edgeThickenings.${command.thickeningId}`, value: canonicalJson(next) };
       return finish(reader, working, touched, [edit], () => [{ kind: "field_equals", ...edit }], { summary: [summary] });
     }
     if (command.type === "set_element_linked_copy") {
@@ -1182,7 +1293,7 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
           if (problem) refuse("invalid_value", problem, [opening.id]);
           // Its hole moves with it: still inside its wall (not below its base), and clear of any hole reaching past its opening.
           const now = working[opening.id];
-          if (now?.kind === "opening") checkOpeningHole(now, working, model, {}, true);
+          if (now?.kind === "opening") checkOpeningHole(now, working, model, {}, { onlyReach: true });
         }
         // A hole that now reaches further must still fit its wall and stay clear of the other openings in it.
         for (const opening of openingCutEdits.values()) {
@@ -1230,6 +1341,42 @@ export function executeElementCommand(model: ModelState, command: ElementCommand
         }
         summary = `Set ${plural(targets.length, "element")} to ${fineLengthText(t, unitSystemOf(model))} thick`;
         break;
+      }
+      case "set_opening_size": {
+        if (command.widthMm === undefined && command.heightMm === undefined) refuse("invalid_value", "Give the new width, the new height, or both");
+        const units = unitSystemOf(model);
+        const len = (mm: number): string => lengthText(mm, units);
+        const targets = core();
+        const authored: AuthoredWrite[] = [];
+        for (const el of targets) {
+          const base = current(el);
+          if (base.kind !== "opening") refuse("wrong_kind", `${coreElementName(el)} isn't a door, window or opening; set_opening_size only resizes those`, [el.id]);
+          const what = `${base.openingType.replace(/_/g, " ")}${base.mark ? ` ${base.mark}` : ""}`;
+          const width = command.widthMm ?? base.width;
+          const height = command.heightMm ?? base.height;
+          if (base.typeId) reader.find(base.typeId);
+          if (roundOpening(base, working) && (command.widthMm === undefined || command.heightMm === undefined || width !== height))
+            refuse("invalid_value", "For a round opening, set both width and height to the new diameter", [el.id]);
+          const host = reader.find(asElementId(base.hostId));
+          const line = host ? hostLineOf(host, working) : null;
+          if (!host || !line) refuse(host ? "wrong_kind" : "element_not_found", `The ${what} needs a wall before it can be resized`, [el.id]);
+          const hostName = isCoreElement(host) || isClassifiedElement(host) ? elementName(host) : "its wall";
+          const wallLength = Math.hypot(line.end.x - line.start.x, line.end.y - line.start.y);
+          if (base.offset - width / 2 < -0.5 || base.offset + width / 2 > wallLength + 0.5) refuse("invalid_value", `The ${what} would be ${len(width)} wide, which runs past the end of ${hostName} (${len(wallLength)} long). Move it along the wall first or make it narrower`, [el.id]);
+          const { problem } = openingWallFit(base, working, { what, heightMm: height, hostName, hostHeightMm: host.kind === "wall" ? host.height : null, units });
+          if (problem) refuse("invalid_value", problem, [el.id]);
+          if (command.widthMm !== undefined) authored.push({ elementId: el.id, field: "width", value: width });
+          if (command.heightMm !== undefined) authored.push({ elementId: el.id, field: "height", value: height });
+          write(el, { ...base, width, height });
+        }
+        for (const id of ids) {
+          const now = working[id];
+          if (now?.kind === "opening") checkOpeningHole(now, working, model, {}, { resize: reader });
+        }
+        const first = targets[0];
+        const size = [command.widthMm !== undefined ? `${len(command.widthMm)} wide` : "", command.heightMm !== undefined ? `${len(command.heightMm)} tall` : ""].filter(Boolean).join(" and ");
+        summary = targets.length === 1 && first ? `${coreElementName(first)} is now ${size}` : `Made ${plural(targets.length, "opening")} ${size}`;
+        return finish(reader, working, touched, authored, () => authored.map((edit) => ({ kind: "field_equals" as const, ...edit })), { summary: [summary] });
       }
       case "lock_elements":
       case "unlock_elements": {

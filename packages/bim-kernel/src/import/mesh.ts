@@ -1,6 +1,6 @@
 import { tessellateSectionedSolid } from "../math/sectioned-solid";
 import type { Vec2 } from "../types";
-import { MESH_GEOMETRY, type ImportMesh, type ImportPoint, type ImportProduct } from "./types";
+import { MESH_GEOMETRY, type ImportIndexedMesh, type ImportPoint, type ImportProduct } from "./types";
 
 /** False when even a valid mesh would account for only part of the product.
  * Callers showing a partial surface can still use mergeImportMeshes for display. */
@@ -14,7 +14,7 @@ export function isMeshOnlyBody({ geometry, openings }: Pick<ImportProduct, "geom
  * A concatenation does not prove closure, volume or complete source coverage.
  * Use record storage before adding the mesh to a model. Typed arrays turn
  * into objects without a length when a snapshot crosses a JSON boundary. */
-export function mergeImportMeshes(meshes: readonly ImportMesh[] | undefined, storage: "buffer" | "record" = "buffer"): ImportMesh | undefined {
+export function mergeImportMeshes(meshes: readonly ImportIndexedMesh[] | undefined, storage: "buffer" | "record" = "buffer"): ImportIndexedMesh | undefined {
   if (!meshes?.length) return undefined;
   let coordinates = 0;
   let indices = 0;
@@ -55,7 +55,7 @@ export function mergeImportMeshes(meshes: readonly ImportMesh[] | undefined, sto
 /** Mapped members can lie on tilted planes far from the origin. Construct
  * the section in its own plane and retain the world-space extrusion vector.
  * Oblique, cut, hollow and approximate profiles must stay linked. */
-export function singlePrismMesh({ geometry, openings }: ImportProduct): ImportMesh | undefined {
+export function singlePrismMesh({ geometry, openings }: ImportProduct): ImportIndexedMesh | undefined {
   if (openings || geometry.unread !== null || geometry.meshes?.length || geometry.sweptDisks?.length || geometry.extrusions.length !== 1) return;
   const e = geometry.extrusions[0]!;
   if (e.circle || e.outerBound || e.holes?.length || e.topCuts?.length || e.footCuts?.length || e.base.length < 3) return;

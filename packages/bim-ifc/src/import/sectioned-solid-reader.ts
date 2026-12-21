@@ -1,5 +1,5 @@
 import { indexedRun } from "./indexed-path";
-import { correspondingSectionProfiles, tessellateSectionedSolid, type ImportMesh, type ImportPoint, type SectionedStation, type Vec2 } from "@permitzip/bim-kernel";
+import { correspondingSectionProfiles, tessellateSectionedSolid, type ImportIndexedMesh, type ImportPoint, type SectionedStation, type Vec2 } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { curveFrameAtDistance, evaluateCurveAtDistance, getEvaluatedCurve, lengthValue, resolveLinearStation, type AlignmentCurveCache } from "./alignment-reader";
 import { apply, compose, rotate, type Frame } from "./frame";
@@ -172,7 +172,7 @@ function frameToStation(worldFrame: Frame, profile: ReadProfile2d): SectionedSta
   };
 }
 
-function appendMeshPoints(mesh: ImportMesh, outPoints: ImportPoint[]): void {
+function appendMeshPoints(mesh: ImportIndexedMesh, outPoints: ImportPoint[]): void {
   const p = mesh.positionsMm;
   // tessellateSectionedSolid only returns non-empty, finite meshes.
   let minX = Infinity;
@@ -199,14 +199,14 @@ function appendMeshPoints(mesh: ImportMesh, outPoints: ImportPoint[]): void {
 
 /**
  * Reads `IfcSectionedSolidHorizontal(Directrix, CrossSections, CrossSectionPositions)`
- * into an exact world-mm `ImportMesh`.
+ * into an exact world-mm `ImportIndexedMesh`.
  */
 export function readSectionedSolidHorizontal(
   host: SectionedSolidReaderHost,
   entity: ReadEntity,
   worldFrame: Frame,
   outPoints: ImportPoint[],
-): ImportMesh | null {
+): ImportIndexedMesh | null {
   const sectionsTok = entity.args[1];
   const positionsTok = entity.args[2];
   if (sectionsTok?.kind !== "list" || positionsTok?.kind !== "list") return null;
@@ -290,7 +290,7 @@ export function readSectionedSolidHorizontal(
 
   const tess = tessellateSectionedSolid(stations, { capEnds: true });
   if (!tess) return null;
-  const mesh: ImportMesh = { positionsMm: tess.positionsMm, indices: tess.indices, closed: true };
+  const mesh: ImportIndexedMesh = { positionsMm: tess.positionsMm, indices: tess.indices, closed: true };
   appendMeshPoints(mesh, outPoints);
   return mesh;
 }
@@ -304,7 +304,7 @@ export function readDirectrixSweptAreaSolid(
   entity: ReadEntity,
   worldFrame: Frame,
   outPoints: ImportPoint[],
-): ImportMesh | null {
+): ImportIndexedMesh | null {
   const prof = resolveProfile2d(host, entity.args[0]);
   if (!prof || prof.points.length < 3) return null;
 
@@ -350,7 +350,7 @@ export function readDirectrixSweptAreaSolid(
 
   const tess = tessellateSectionedSolid(stations, { capEnds: true });
   if (!tess) return null;
-  const mesh: ImportMesh = { positionsMm: tess.positionsMm, indices: tess.indices, closed: true };
+  const mesh: ImportIndexedMesh = { positionsMm: tess.positionsMm, indices: tess.indices, closed: true };
   appendMeshPoints(mesh, outPoints);
   return mesh;
 }

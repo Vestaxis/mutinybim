@@ -1,4 +1,4 @@
-import { asElementId, hostedOpenings, hostVoidsOf, keptProperty, keptSetsCurrent, keptSetsOf, type IfcKeptSet, type IfcKeptValue } from "@permitzip/bim-kernel";
+import { asElementId, hostedOpenings, hostVoidsOf, keptProperty, keptSetsCurrent, keptSetsOf, meshFileBodies, meshFileBodyOf, meshFileInfoOf, roomBody, type IfcKeptSet, type IfcKeptValue, type MeshFileBounds } from "@permitzip/bim-kernel";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { onWorking, sliceOf } from "./working";
@@ -21,6 +21,30 @@ export interface IfcKeptSetsRead {
    */
   readonly quantitiesCurrent: boolean;
   readonly sets: readonly IfcKeptSet[];
+}
+
+/** A part whose shape is a mesh kept from its IFC file, as `ifc.mesh` reads it. */
+export interface IfcMeshRead {
+  readonly elementId: string;
+  /** The part type that names the mesh file (the part's type, or the type itself when read by its id). */
+  readonly typeId: string;
+  /** The `mesh_file` record's id, and the file's content digest (`sha384:<hex>`): the file is kept beside the model under it. */
+  readonly fileId: string;
+  readonly digest: string;
+  readonly format: "mbmesh";
+  readonly bytes: number;
+  readonly vertices: number;
+  readonly triangles: number;
+  /** In the part's own frame, millimetres. */
+  readonly unit: "mm";
+  readonly bounds: MeshFileBounds;
+  /** Measured from the mesh: what it encloses (mm³) and its surface (mm²). */
+  readonly volumeMm3: number;
+  readonly areaMm2: number;
+  /** Whether this host has the file loaded, so the part draws; a part whose file isn't loaded draws nothing. */
+  readonly loaded: boolean;
+  /** Always false: the part can be moved, copied, deleted and scheduled, but its shape can't be edited. */
+  readonly shapeEditable: false;
 }
 
 /** One hole an imported wall or slab came in with, as `ifc.holes` reads it. */
@@ -53,6 +77,18 @@ const globalIdOf = (el: object): string | null => {
   return typeof id === "string" ? id : null;
 };
 
+/** A room's body as `ifc.roomBody` reads it: what an IFC export sweeps its IfcSpace to. */
+export interface IfcRoomBodyRead {
+  readonly roomId: string;
+  /** Its floor above (negative: below) its level, mm. 0 when it sits on its level. */
+  readonly floorOffsetMm: number;
+  /**
+   * Floor to ceiling, mm, as the room states it (a room brought in from an IFC file keeps its body's). Null: not
+   * stated; an IFC export then sweeps it to the next storey, or to a display height it names in its report.
+   */
+  readonly heightMm: number | null;
+}
+
 function elementOf(ctx: ScriptContext, helper: string, elementId: string) {
   if (typeof elementId !== "string" || !elementId) throw new ScriptRunError(`${helper} needs an element id.`);
   return onWorking(ctx, helper, (model) => {
@@ -77,6 +113,28 @@ export const ifc = {
     if (typeof set !== "string" || typeof name !== "string") throw new ScriptRunError("ifc.keptValue needs a set name and a property name: ifc.keptValue(ctx, id, \"Pset_WallCommon\", \"FireRating\").");
     const el = elementOf(ctx, "ifc.keptValue", elementId);
     return keptProperty(onWorking(ctx, "ifc.keptValue", (model) => keptSetsOf(el, model.elements)), set, name)?.value ?? null;
+  },
+
+  /**
+   * The mesh file a part (or part type) takes its shape from, when it came in from an IFC file as a free-form mesh:
+   * its digest, counts, box, volume and area, and whether it is loaded here. Null for any other element. Reads the
+   * model only.
+   */
+  mesh(ctx: ScriptContext, elementId: string): IfcMeshRead | null {
+    const el = elementOf(ctx, "ifc.mesh", elementId);
+    return onWorking(ctx, "ifc.mesh", (model) => {
+      const type = el.kind === "part_type" ? el : el.kind === "part" ? model.elements[el.typeId] : undefined;
+      if (!type || type.kind !== "part_type") return null;
+      const body = meshFileBodyOf(type.definition);
+      if (!body) return null;
+      const info = meshFileInfoOf(model.elements[body.fileId]);
+      if (!info || info.digest !== body.contentHash) return null;
+      return {
+        elementId, typeId: type.id, fileId: body.fileId, digest: info.digest, format: info.format, bytes: info.bytes,
+        vertices: info.vertices, triangles: info.triangles, unit: info.unit, bounds: info.bounds,
+        volumeMm3: info.volumeMm3, areaMm2: info.areaMm2, loaded: meshFileBodies.has(info.digest), shapeEditable: false,
+      };
+    });
   },
 
   /**
@@ -106,5 +164,13 @@ export const ifc = {
       });
       return { hostId, kind: "wall", ifcGlobalId: globalIdOf(el), holes: holes.sort((a, b) => (a.from ?? 0) - (b.from ?? 0)) };
     });
+  },
+
+  /** A room's floor offset from its level and its stated height: the body an IFC export writes for it. Reads the model only. */
+  roomBody(ctx: ScriptContext, roomId: string): IfcRoomBodyRead {
+    const el = elementOf(ctx, "ifc.roomBody", roomId);
+    if (el.kind !== "room") throw new ScriptRunError(`ifc.roomBody reads a room; ${roomId} is a ${el.kind}.`);
+    const body = roomBody(el);
+    return { roomId, floorOffsetMm: body.floorOffsetMm, heightMm: body.heightMm };
   },
 };

@@ -69,9 +69,10 @@ import type { Point3Spec } from "./kit-documents";
 import type { ScriptContext } from "./context";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { ScriptReadError, sliceAsModel, sliceHoldsAll, type ModelSlice } from "./slice";
-import { ScriptBuildError, onCompleteWorking, onWorking, onWorkingWithTouched, sliceOf } from "./working";
+import { ScriptBuildError, comparingResults, onCompleteWorking, onWorking, onWorkingWithTouched, reportKeys, sliceOf } from "./working";
 import { floorFinishCoverage } from "./floor-finish-coverage";
 import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
+import { whichChanged, type WhichChangedReport, type WhichChangedSpec } from "./which-changed";
 import { evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeSpec } from "./kit-building-code";
 import { evaluateGroupedLint, type GroupedLintOptions, type GroupedLintReport } from "./grouped-lint";
 export type { GroupedLintOptions, GroupedLintReport, LintFindingGroup, LintFindingSample, LintRuleCheck } from "./grouped-lint";
@@ -773,9 +774,6 @@ export function compactClashFinding(f: Finding): CompactClashFinding {
 }
 
 const PARTIAL_CLASH_WARNING = "Clashes with omitted elements can be missed. To check the whole model, use reads: { all: true } without a level or zone filter.";
-const warnedContexts = new WeakSet<ScriptContext>();
-// A later check can cover other rules or a setting changed earlier in this script.
-const offReported = new WeakMap<ScriptContext, Set<string>>();
 
 /** Formats clash findings into a summary, compact, or full report for scripts and `bim_run_script`. */
 export function evaluateClashReport(
@@ -1191,20 +1189,22 @@ export const checks = {
       const slice = sliceOf(ctx);
       const reach = touchedScopeOf(model, raw, touchedIds);
       const all = evaluateScopedClashes(model, raw, reach?.ids ?? touchedIds, slice);
-      const cut = touchedScopeWarning(reach);
-      if (cut) ctx.report("Clash check scope cut short", cut);
-      if (slice && !slice.complete && !warnedContexts.has(ctx)) {
-        ctx.report("Clash check scope", PARTIAL_CLASH_WARNING);
-        warnedContexts.add(ctx);
-      }
-      const turnedOff = clashRulesTurnedOff(model, raw);
-      if (turnedOff.length > 0) {
-        const seen = offReported.get(ctx) ?? new Set<string>();
-        const added = turnedOff.filter((entry) => !seen.has(JSON.stringify(entry)));
-        if (added.length > 0) {
-          ctx.report("Rules the stored settings turned off", added);
-          for (const entry of added) seen.add(JSON.stringify(entry));
-          offReported.set(ctx, seen);
+      if (!comparingResults(ctx)) {
+        const cut = touchedScopeWarning(reach);
+        if (cut) ctx.report("Clash check scope cut short", cut);
+        const seen = reportKeys(ctx);
+        if (slice && !slice.complete && !seen.has("partial-clashes")) {
+          ctx.report("Clash check scope", PARTIAL_CLASH_WARNING);
+          seen.add("partial-clashes");
+        }
+        const turnedOff = clashRulesTurnedOff(model, raw);
+        if (turnedOff.length > 0) {
+          // A later check can cover other rules or a setting changed earlier in this script.
+          const added = turnedOff.filter((entry) => !seen.has(JSON.stringify(entry)));
+          if (added.length > 0) {
+            ctx.report("Rules the stored settings turned off", added);
+            for (const entry of added) seen.add(JSON.stringify(entry));
+          }
         }
       }
       return spec.maxFindings !== undefined ? all.slice(0, clashFindingCap(spec.maxFindings)) : all;
@@ -1363,6 +1363,15 @@ export const checks = {
   /** Build a deterministic Git-style branch, commit & version DAG (`lanes`, `nodes`, `edges` incl. fork & merge curves, ahead/behind counts) from Main + branch history. */
   historyGraph(_ctx: ScriptContext, spec: BuildHistoryGraphInput): HistoryGraph {
     return buildHistoryGraph(spec);
+  },
+  /**
+   * Which group of elements changed a result: works `result(ctx)` out on the
+   * model as it is, then with each group taken out in memory (nothing is
+   * saved), and names the groups whose removal changes it (`changedBy`) or,
+   * given `before`, gives the earlier answer back (`restoredBy`).
+   */
+  whichChanged<T>(ctx: ScriptContext, spec: WhichChangedSpec<T>): WhichChangedReport<T> {
+    return whichChanged(ctx, spec);
   },
   /** Bounded findings grouped by rule and level, with actual rule coverage on the native model the script read. */
   groupedClashReport(ctx: ScriptContext, spec: GroupedLintOptions = {}): GroupedLintReport {

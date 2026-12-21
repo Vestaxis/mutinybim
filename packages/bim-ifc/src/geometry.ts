@@ -211,24 +211,24 @@ export class GeometryWriter {
 
   /** Keep separate rigid pieces, validating the entire body before adding
    * STEP entities. A truncated part must not leave a plausible partial solid. */
-  meshes(parts: ReadonlyArray<{ readonly positions: ArrayLike<number>; readonly indices: ArrayLike<number> }>, closed: boolean): StepRef | null {
+  meshes(parts: ReadonlyArray<{ readonly positions: ArrayLike<number>; readonly indices: ArrayLike<number> }>, closed: boolean, exact = false): StepRef | null {
     if (!parts.length) return null;
     for (const { positions, indices } of parts) {
       if (indices.length < 3 || positions.length < 9 || positions.length % 3 || indices.length % 3) return null;
       for (let i = 0; i < positions.length; i++) {
-        if (!Number.isFinite(positions[i]! * 100)) return null;
+        if (!Number.isFinite(positions[i]! * (exact ? 1 : 100))) return null;
       }
       for (let i = 0; i < indices.length; i++) {
         const index = indices[i]!;
         if (!Number.isInteger(index) || index < 0 || index >= positions.length / 3) return null;
       }
     }
-    return this.tessellated(...parts.map(p => this.faceSet(p.positions, p.indices, closed)));
+    return this.tessellated(...parts.map(p => this.faceSet(p.positions, p.indices, closed, exact)));
   }
 
-  /** One `IfcTriangulatedFaceSet`: corners (local mm, rounded to 0.01 mm) and zero-based triangle indices. */
-  private faceSet(positions: ArrayLike<number>, indices: ArrayLike<number>, closed: boolean): StepRef {
-    const r = (n: number) => stepReal(Math.round(n * 100) / 100);
+  /** One `IfcTriangulatedFaceSet`: corners (local mm, rounded to 0.01 mm unless preserving original file coordinates) and zero-based triangle indices. */
+  private faceSet(positions: ArrayLike<number>, indices: ArrayLike<number>, closed: boolean, exact = false): StepRef {
+    const r = (n: number) => exact ? stepReal(n, true) : stepReal(Math.round(n * 100) / 100);
     const coordParts: string[] = [];
     for (let i = 0; i + 2 < positions.length; i += 3) {
       coordParts.push(`(${r(positions[i]!)},${r(positions[i + 1]!)},${r(positions[i + 2]!)})`);
@@ -406,6 +406,34 @@ export class GeometryWriter {
     const pos = this.g.add("IFCAXIS2PLACEMENT2D", [this.point2({ x: base.x, y: base.y }), $]);
     const profile = this.g.add("IFCCIRCLEPROFILEDEF", [en("AREA"), $, pos, real(radius)]);
     return this.shape(this.extrude(profile, this.axis({ x: 0, y: 0, z: base.z }), height));
+  }
+
+  /** Upright class bodies are in storey coordinates. Transform every profile into
+   * the product's own frame so placement and rotation are applied exactly once.
+   * A partial assembly would misrepresent the model, so reject it as a whole. */
+  classPrisms(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number): StepRef | null {
+    const a = angleDeg * Math.PI / 180;
+    const c = Math.cos(a), s = Math.sin(a);
+    const solids: StepRef[] = [];
+    for (const { shape } of parts) {
+      if (shape.form !== "prism" && shape.form !== "prisms") return null;
+      const blocks: readonly Block[] = shape.form === "prism" ? [shape] : shape.blocks;
+      if (!blocks.length) return null;
+      for (const block of blocks) {
+        const depth = block.z1 - block.z0;
+        if (block.tilt0 || block.tilt1 || !(depth > EPS)) return null;
+        const ring = this.ring(block.outline.map(({ x, y }) => ({
+          x: (x - origin.x) * c + (y - origin.y) * s,
+          y: (y - origin.y) * c - (x - origin.x) * s,
+        })));
+        const first = ring?.[0];
+        if (!ring || !first) return null;
+        const item = this.uprightPrism(ring, first, block.z0 - origin.z, depth, { x: 0, y: 0 });
+        if (!item) return null;
+        solids.push(item);
+      }
+    }
+    return solids.length ? this.shape(...solids) : null;
   }
 
   /** Registered rectangular frame and glass parts in the opening's local coordinates. */
