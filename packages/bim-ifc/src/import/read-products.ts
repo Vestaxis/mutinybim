@@ -706,7 +706,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     // A box: one prism of four corners. An arched or shaped hole isn't one the model can cut, so it isn't passed on.
     const [solid] = shape.extrusions;
     const corners = solid ? solid.base.length - (solid.base.length > 1 && samePoint(solid.base[0]!, solid.base[solid.base.length - 1]!) ? 1 : 0) : 0;
-    const box = shape.unread === null && shape.sweptDisks.length === 0 && shape.extrusions.length === 1 && corners === 4 && !solid!.outerBound;
+    const box = shape.unread === null && shape.sweptDisks.length === 0 && shape.extrusions.length === 1 && solid && corners === 4 && !solid.outerBound;
     return box ? { points: shape.points } : undefined;
   };
   for (const [opening, host] of voidHost) {
@@ -1593,6 +1593,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     // An alignment can omit its placement, but a broken reference must not turn into the world origin.
     const unresolved = placementRef?.kind !== "null" && !geo.resolvedPlacement(placementRef);
     const frame = world(placementRef);
+    const positioningAlignmentId = positioning.get(e.id);
     const positioningStation = unresolved ? undefined : stationOf(e, placement);
     // A wall, column, slab or ceiling drawn as a brep that is a straight upright prism reads as that prism (a wall's, thin slots and all; hollow tubes/walls stay linked as "an outline with holes"); a beam, as a prism along its length.
     const column = entity === "IfcColumn" || entity === "IfcColumnStandardCase" || general.includes("IfcColumn");
@@ -1825,7 +1826,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       },
       ...(semanticAlignment ? { alignment: semanticAlignment } : {}),
       ...(positioningStation ? { positioningStation } : {}),
-      ...(positioning.get(e.id) ? { positioningAlignmentId: positioning.get(e.id)! } : {}),
+      ...(positioningAlignmentId ? { positioningAlignmentId } : {}),
       placement: !unresolved ? { origin: frame.o, xAxis: frame.x, zAxis: frame.z, bounds: boundsIn(frame, shape.points, shape.sweptDisks, shape.meshes) } : null,
       ...(lineFace ? { lineFace } : {}),
       ...(axisOnly ? { memberAxis: axis ? {

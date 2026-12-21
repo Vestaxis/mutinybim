@@ -1,4 +1,5 @@
 import {
+  geometryAt,
   alignment3dLengthMm,
   evaluateHorizontalSegment,
   sampleAlignment3d,
@@ -261,43 +262,39 @@ function sampleCurveSegment(
 }
 
 function buildEvaluatedCurveFromPoints(points: readonly ImportPoint[], spans?: ReadonlyMap<ImportPoint, CurvedSpan>): EvaluatedCurve | null {
-  if (points.length === 0 || !points.every(finitePoint)) return null;
-  if (points.length === 1) {
-    return {
-      totalLengthMm: 0,
-      samples: [{ s: 0, p: points[0]!, t: { x: 1, y: 0, z: 0 }, up: { x: 0, y: 0, z: 1 } }],
-    };
-  }
-  const deduped: ImportPoint[] = [points[0]!];
-  for (let i = 1; i < points.length; i++) {
-    const prev = deduped[deduped.length - 1]!;
-    const cur = points[i]!;
-    if (Math.hypot(cur.x - prev.x, cur.y - prev.y, cur.z - prev.z) > 1e-4) {
-      deduped.push(cur);
+  const first = points[0];
+  if (!first) return null;
+  const deduped: ImportPoint[] = [];
+  let previous: ImportPoint | undefined;
+  for (const point of points) {
+    if (!point || !finitePoint(point)) return null;
+    if (!previous || Math.hypot(point.x - previous.x, point.y - previous.y, point.z - previous.z) > 1e-4) {
+      deduped.push(point);
+      previous = point;
     }
   }
   if (deduped.length === 1) {
     return {
       totalLengthMm: 0,
-      samples: [{ s: 0, p: deduped[0]!, t: { x: 1, y: 0, z: 0 }, up: { x: 0, y: 0, z: 1 } }],
+      samples: [{ s: 0, p: first, t: { x: 1, y: 0, z: 0 }, up: { x: 0, y: 0, z: 1 } }],
     };
   }
 
   const samples: CurveSample[] = [];
   let s = 0;
   for (let i = 0; i < deduped.length; i++) {
-    const cur = deduped[i]!;
+    const cur = geometryAt(deduped, i);
     const incoming = spans?.get(cur);
     const next = deduped[i + 1];
     const outgoing = next && spans?.get(next);
     if (i > 0) {
-      const prev = deduped[i - 1]!;
+      const prev = geometryAt(deduped, i - 1);
       s += incoming?.lengthMm ?? Math.hypot(cur.x - prev.x, cur.y - prev.y, cur.z - prev.z);
     }
     const t = outgoing ? pointOnSpan(outgoing, 0).t
       : next ? norm3(sub3(next, cur))
       : incoming ? pointOnSpan(incoming, incoming.lengthMm).t
-      : norm3(sub3(cur, deduped[i - 1]!));
+      : norm3(sub3(cur, geometryAt(deduped, i - 1)));
     samples.push({ s, p: cur, t, up: { x: 0, y: 0, z: 1 }, ...(incoming ? { incoming } : {}) });
   }
   return { totalLengthMm: s, samples };
@@ -306,13 +303,13 @@ function buildEvaluatedCurveFromPoints(points: readonly ImportPoint[], spans?: R
 /** Evaluates position, tangent, and up vector at distance `distMm` along a cached `EvaluatedCurve`. */
 export function evaluateCurveAtDistance(curve: EvaluatedCurve, distMm: number): { readonly p: ImportPoint; readonly t: ImportPoint; readonly up: ImportPoint } {
   const samples = curve.samples;
-  if (samples.length === 1) return { p: samples[0]!.p, t: samples[0]!.t, up: samples[0]!.up };
+  const first = geometryAt(samples, 0);
+  if (samples.length === 1) return { p: first.p, t: first.t, up: first.up };
   if (distMm <= 0) {
-    const first = samples[0]!;
     return { p: add3(first.p, mul3(first.t, distMm)), t: first.t, up: first.up };
   }
   if (distMm >= curve.totalLengthMm) {
-    const last = samples[samples.length - 1]!;
+    const last = geometryAt(samples, samples.length - 1);
     return { p: add3(last.p, mul3(last.t, distMm - curve.totalLengthMm)), t: last.t, up: last.up };
   }
 
@@ -321,11 +318,11 @@ export function evaluateCurveAtDistance(curve: EvaluatedCurve, distMm: number): 
   let hi = samples.length - 1;
   while (lo + 1 < hi) {
     const mid = (lo + hi) >> 1;
-    if (samples[mid]!.s <= distMm) lo = mid;
+    if (geometryAt(samples, mid).s <= distMm) lo = mid;
     else hi = mid;
   }
-  const a = samples[lo]!;
-  const b = samples[hi]!;
+  const a = geometryAt(samples, lo);
+  const b = geometryAt(samples, hi);
   const span = Math.max(1e-9, b.s - a.s);
   const f = (distMm - a.s) / span;
   if (b.incoming) return { ...pointOnSpan(b.incoming, distMm - a.s), up: a.up };
@@ -412,13 +409,14 @@ export function getEvaluatedCurve(
         vPts.push(...samples);
       }
       // A vertical profile in station/elevation space is never an XY alignment.
-      if (!base || vPts.length < 2 || !vPts.every(finitePoint)) return null;
+      const first = vPts[0], last = vPts.at(-1);
+      if (!base || !first || !last || vPts.length < 2 || !vPts.every(finitePoint)) return null;
       // Build vertical elevation lookup z(s) from vPts where x = distanceAlongBase, y = elevation.
       const evalZ = (distMm: number): number => {
-        if (distMm <= vPts[0]!.x) return vPts[0]!.y;
+        if (distMm <= first.x) return first.y;
         for (let i = 1; i < vPts.length; i++) {
-          const a = vPts[i - 1]!;
-          const b = vPts[i]!;
+          const a = geometryAt(vPts, i - 1);
+          const b = geometryAt(vPts, i);
           if (distMm <= b.x) {
             const dx = b.x - a.x;
             // Search reached b only when a.x < distMm <= b.x, so dx is positive.
@@ -426,7 +424,7 @@ export function getEvaluatedCurve(
             return a.y + (b.y - a.y) * f;
           }
         }
-        return vPts[vPts.length - 1]!.y;
+        return last.y;
       };
       // Merge horizontal sample stations and vertical breakpoints for accurate 3D profile.
       const stations = new Set<number>();
@@ -435,14 +433,15 @@ export function getEvaluatedCurve(
         if (vp.x >= 0 && vp.x <= base.totalLengthMm) stations.add(vp.x);
       }
       const sorted = [...stations].sort((a, b) => a - b);
+      if (sorted.length < 2) return null;
       // Preserve horizontal `BaseCurve` distance `s` per IFC 4.3 (DistanceAlong is measured horizontally on IfcGradientCurve).
       const samples3d: CurveSample[] = [];
       for (let i = 0; i < sorted.length; i++) {
-        const d = sorted[i]!;
+        const d = geometryAt(sorted, i);
         const h = evaluateCurveAtDistance(base, d);
         const cur: ImportPoint = { x: h.p.x, y: h.p.y, z: evalZ(d) };
         // The positive-length base always supplies two distinct endpoint stations.
-        const other = sorted[i + 1] ?? sorted[i - 1]!;
+        const other = sorted[i + 1] ?? geometryAt(sorted, i - 1);
         const t = norm3({ ...h.t, z: (evalZ(other) - cur.z) / (other - d) });
         samples3d.push({ s: d, p: cur, t, up: { x: 0, y: 0, z: 1 } });
       }
@@ -489,7 +488,7 @@ export function getEvaluatedCurve(
       else {
         const path = segments?.kind === "list" ? indexedLinePath(segments.items, pts.length) : null;
         if (!path) return null;
-        result = buildEvaluatedCurveFromPoints(path.map(index => pts[index - 1]!));
+        result = buildEvaluatedCurveFromPoints(path.map(index => geometryAt(pts, index - 1)));
       }
       break;
     }
@@ -805,8 +804,8 @@ export function readSemanticAlignment(
         if (!curve || curve.samples.length < 2) continue;
         let acc = 0;
         for (let i = 1; i < curve.samples.length; i++) {
-          const a = apply(frame, curve.samples[i - 1]!.p);
-          const b = apply(frame, curve.samples[i]!.p);
+          const a = apply(frame, geometryAt(curve.samples, i - 1).p);
+          const b = apply(frame, geometryAt(curve.samples, i).p);
           const dx = b.x - a.x;
           const dy = b.y - a.y;
           const hLen = Math.hypot(dx, dy);
@@ -839,9 +838,11 @@ export function readSemanticAlignment(
   const totalHLen = alignment3dLengthMm({ horizontal });
   let startStationMm: number | undefined;
   const vFirst = vertical[0]?.startDistMm;
-  const vLastEnd = vertical.length > 0 ? vertical[vertical.length - 1]!.startDistMm + vertical[vertical.length - 1]!.horizontalLengthMm : 0;
+  const vLast = vertical.at(-1);
+  const vLastEnd = vLast ? vLast.startDistMm + vLast.horizontalLengthMm : 0;
   const cFirst = cant[0]?.startDistMm;
-  const cLastEnd = cant.length > 0 ? cant[cant.length - 1]!.startDistMm + cant[cant.length - 1]!.horizontalLengthMm : 0;
+  const cLast = cant.at(-1);
+  const cLastEnd = cLast ? cLast.startDistMm + cLast.horizontalLengthMm : 0;
 
   if (vFirst !== undefined && vFirst > 1000 && vLastEnd > totalHLen + 1000) {
     // Prefer the layout whose total span matches horizontal length closest (handles slight vertical overshoot).

@@ -273,7 +273,9 @@ export function facilityLevelWriter(g: StepGraph, spec: IfcFacilityExportSpec | 
     return [level.id, { usage, ...classification(entity, part, fallback) }] as const;
   }));
   return (level: Level, guid: string, name: StepValue, placement: StepRef) => {
-    const { type, object, usage } = parts.get(level.id)!;
+    const part = parts.get(level.id);
+    if (!part) throw new Error(`Unknown facility level: ${level.id}`);
+    const { type, object, usage } = part;
     return g.add(entity, [str(guid), $, name, $, object, placement, $, $, en("ELEMENT"), en(usage), type]);
   };
 }

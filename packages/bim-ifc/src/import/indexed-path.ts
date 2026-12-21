@@ -23,7 +23,11 @@ export function indexedLinePath(segments: readonly StepToken[], count: number): 
     const run = indexedRun(segment, count);
     if (!run) return null;
     if (path.length && run[0] !== path[path.length - 1]) return null;
-    for (let i = path.length ? 1 : 0; i < run.length; i++) path.push(run[i]!);
+    for (let i = path.length ? 1 : 0; i < run.length; i++) {
+      const index = run[i];
+      if (index === undefined) return null;
+      path.push(index);
+    }
   }
   return path.length ? path : null;
 }
