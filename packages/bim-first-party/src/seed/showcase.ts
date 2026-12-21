@@ -3667,7 +3667,7 @@ function buildShowcase(modelId: string): ModelState {
       ],
     },
     {
-      type: "create_text_note", itemId: "note-a103-rating-durations", ownerId: "sheet-a103", at: { x: 347, y: 400 }, width: 100, textSize: 2.5,
+      type: "create_text_note", itemId: "note-a103-rating-durations", ownerId: "sheet-a103", at: { x: 376, y: 110 }, width: 100, textSize: 2.5,
       paragraphs: [
         { runs: [{ text: "FIRE RATINGS AS DURATIONS", bold: true }] },
         ...["60 min", "1 h", "1-hour", "90"].map(source => {
