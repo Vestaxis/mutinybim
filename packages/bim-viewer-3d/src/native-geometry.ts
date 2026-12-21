@@ -1035,7 +1035,7 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
       if (ownSolid) return [{ ...ownSolid, planFootprint: { halfLength: (planLen / 2) * MM, halfWidth: (width / 2) * MM, yaw } }];
       const rolled = rolledBeamMesh(el, { elements: model?.elements ?? {}, floorMm: floor });
       if (rolled) {
-        const solid = kindMeshSolid(el, { form: "mesh", ...rolled, category: "structure", role: "architecture" }, "structure");
+        const solid = kindMeshSolid(el, rolled, "structure");
         if (!solid) return [];
         // Pick around the mesh centre. A sloping axis can move the corners
         // beyond the nominal ends as well as beyond the original width.

@@ -51,12 +51,17 @@ END-ISO-10303-21;`;
 
 describe("IFC 4.3 IfcLinearPlacement & alignment curve resolution", () => {
   it("reads an unplaced alignment axis without accepting a missing column placement", () => {
-    const text = LINEAR_PLACEMENT_IFC.replace("ENDSEC;\nEND-ISO", `#60=IFCSHAPEREPRESENTATION(#2,'Axis','Curve3D',(#36));
+    const partial = LINEAR_PLACEMENT_IFC.replace("ENDSEC;\nEND-ISO", `#60=IFCSHAPEREPRESENTATION(#2,'Axis','Curve3D',(#36));
 #61=IFCPRODUCTDEFINITIONSHAPE($,$,(#60));
 #62=IFCALIGNMENT('0000000000000000000062',$,'Axis',$,$,$,#61,$,.NOTDEFINED.);
 #63=IFCCOLUMN('0000000000000000000063',$,'Unplaced',$,$,$,#54,$,.PIERSTEM.);
 ENDSEC;
 END-ISO`);
+    // A 100 m inclined line at 5% ends 125 mm short of the plan endpoint.
+    // Never promote that partial profile to a complete native alignment.
+    const short = readIfcSource(partial, { sourceId: "short", label: "Short", disciplines: ["structural"] });
+    expect(short.products.find(p => p.entity === "IfcAlignment")?.alignment).toBeUndefined();
+    const text = partial.replace("IFCLENGTHMEASURE(100.),#34", `IFCLENGTHMEASURE(${Math.hypot(100, 5)}),#34`);
     const src = readIfcSource(text, { sourceId: "axis", label: "Axis", disciplines: ["structural"] });
     const axis = src.products.find((p) => p.entity === "IfcAlignment");
     expect(axis?.alignment?.horizontal.reduce((sum, segment) => sum + segment.lengthMm, 0)).toBeCloseTo(100_000, -1);
@@ -226,6 +231,42 @@ describe("alignment placement evidence", () => {
 #29=IFCCURVESEGMENT(.DISCONTINUOUS.,#28,IFCLENGTHMEASURE(0.),IFCLENGTHMEASURE(10.),#24);`);
     expect(column.placement).toBeNull();
     expect(column.geometry.bounds).toBeNull();
+  });
+
+  it("places a pier only within the shared grade and cant range, preserving the end tangent", () => {
+    // The grade rises from 1 to 2 m over stations 10–20 m of a longer plan.
+    const partial = LINEAR_PLACEMENT_IFC
+      .replace("POINT((0.,10.))", "POINT((10.,1.))")
+      .replace("DIRECTION((1.,0.05))", "DIRECTION((1.,0.1))")
+      .replace("IFCLENGTHMEASURE(100.),#34", `IFCLENGTHMEASURE(${Math.hypot(10, 1)}),#34`);
+    function column(station: number, markers = false, cartesian = false) {
+      const text = partial
+        .replace("#40=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(50.),2.,-1.,0.,#36);",
+          `#27=IFCCARTESIANPOINT((12.,0.));
+#28=IFCAXIS2PLACEMENT2D(#27,#21);
+#29=IFCCURVESEGMENT(.DISCONTINUOUS.,#28,IFCLENGTHMEASURE(0.),IFCLENGTHMEASURE(20.),#24);
+#37=IFCSEGMENTEDREFERENCECURVE((#29),.F.,#36,$);
+#40=IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(${station}.),$,$,$,${markers ? "#37" : "#36"});`)
+        .replace("#8,#41,$", cartesian ? "#8,#41,#4" : "#8,#41,$");
+      return readIfcSource(text, { sourceId: "partial", label: "Partial", disciplines: ["structural"] })
+        .products.find(p => p.entity === "IfcColumn")!;
+    }
+    for (const station of [5, 25]) {
+      expect(column(station).placement).toBeNull();
+      expect(column(station).geometry.bounds).toBeNull();
+    }
+    for (const station of [10, 15, 20]) {
+      const frame = column(station).placement;
+      expect(frame?.origin.x).toBeCloseTo(station * 1000, 6);
+      expect(frame?.origin.z).toBeCloseTo(station * 100, 6);
+      expect(frame?.xAxis.z).toBeCloseTo(0.1 / Math.hypot(1, 0.1), 8);
+    }
+    // A marker from 12 to 32 m covers just 12–20 m of this profile.
+    expect(column(11, true).placement).toBeNull();
+    expect(column(21, true).placement).toBeNull();
+    expect(column(12, true).placement?.origin.z).toBeCloseTo(1200, 6);
+    expect(column(20, true).placement?.origin.z).toBeCloseTo(2000, 6);
+    expect(column(25, true, true).placement?.origin).toEqual({ x: 0, y: 0, z: 0 });
   });
 
   it("keeps a valid local placement under a resolved linear placement", () => {
