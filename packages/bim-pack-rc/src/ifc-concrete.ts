@@ -25,7 +25,7 @@ export const concreteImport: ImportRuleDef = {
     const level = ctx.level(p);
     const mesh = p.geometry.meshes?.[0];
     if (!level || p.entity !== "IfcCivilElement" || p.objectType !== "CONCRETE_STRUCTURE" ||
-        !params?.["mutiny.host_key"] || !mesh || p.geometry.meshes!.length !== 1 ||
+        !params?.["mutiny.host_key"] || !mesh || p.geometry.meshes?.length !== 1 ||
         p.geometry.extrusions.length || p.geometry.sweptDisks?.length || p.geometry.unread !== MESH_GEOMETRY || p.hostedFeatures === null) {
       return { ok: false, reason: "a native concrete host requires one complete body and unambiguous hosted features on a mapped level" };
     }
@@ -35,7 +35,8 @@ export const concreteImport: ImportRuleDef = {
     const ids = new Set([id]);
     const pens: RcPenetrationSpec[] = [];
     const add = (record: BimElement, sourceId: string) => {
-      records.push({ ...record, partition: ctx.partition(level), provenance: { ...ctx.provenance(p), ifcGlobalId: sourceId } } as BimElement);
+      const imported = { ...record, partition: ctx.partition(level), provenance: { ...ctx.provenance(p), ifcGlobalId: sourceId } };
+      records.push(imported);
     };
     try {
       const { type: _type, ...host } = createConcreteStructureSchema.parse({
@@ -77,7 +78,10 @@ export const concreteImport: ImportRuleDef = {
       if ((p.openings ?? 0) !== pens.length || (p.features?.length ?? 0) !== pens.length ||
           mesh.positionsMm.length !== body.positionsMm.length || mesh.indices.length !== body.indices.length ||
           !body.indices.every((v, i) => v === mesh.indices[i]) ||
-          !body.positionsMm.every((v, i) => Math.abs(v - mesh.positionsMm[i]!) <= 0.005001)) {
+          !body.positionsMm.every((v, i) => {
+            const imported = mesh.positionsMm[i];
+            return imported !== undefined && Math.abs(v - imported) <= 0.005001;
+          })) {
         return { ok: false, reason: "the concrete parameters do not reproduce the IFC body and cuts" };
       }
       add(concreteStructureRecord(host, level.name, 0), p.sourceId);

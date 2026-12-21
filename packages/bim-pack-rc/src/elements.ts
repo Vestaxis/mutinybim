@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { lengthText, asElementId, type ElementId, type KindSolidShape, type RunPoint, type Vec2 } from "@permitzip/bim-kernel";
+import { DEFAULT_PARTITION, type ModelElementBase, geometryAt, packElementRecord, lengthText, asElementId, type ElementId, type KindSolidShape, type RunPoint, type Vec2 } from "@permitzip/bim-kernel";
 import {
   completeSolidSweeps, sweptDiskPathLengthMm,
   sampleSweptDiskCenterline,
@@ -19,6 +19,7 @@ import {
 } from "@permitzip/bim-pack/runtime";
 import {
   buildConcreteStructureMesh,
+  hasOpeningSize,
   computeConcreteVolumeSummary,
   concreteStructurePlanOutline,
   regionTopZAt,
@@ -43,96 +44,76 @@ import {
 type Elements = Readonly<Record<string, BimElement>>;
 
 /** Stored record for an `rc.concrete_structure`. */
-export interface ConcreteStructureRecord {
-  readonly id: ElementId;
+export interface ConcreteStructureRecord extends ModelElementBase {
   readonly kind: typeof RC_KIND.concreteStructure;
-  readonly version: number;
-  readonly authoredRev: Readonly<Record<string, number>>;
   readonly levelId: string;
   readonly classId: typeof RC_CLASS.concreteStructure;
-  readonly partition?: { readonly level: string; readonly discipline: string };
   readonly values: Readonly<Record<string, number | string | boolean>>;
   readonly rcSpec: ConcreteStructureSpec;
 }
 
 /** Stored record for an `rc.construction_joint` (kicker / pour break). */
-export interface ConstructionJointRecord {
-  readonly id: ElementId;
+export interface ConstructionJointRecord extends ModelElementBase {
   readonly kind: typeof RC_KIND.constructionJoint;
-  readonly version: number;
-  readonly authoredRev: Readonly<Record<string, number>>;
   readonly levelId: string;
   readonly classId: typeof RC_CLASS.constructionJoint;
-  readonly partition?: { readonly level: string; readonly discipline: string };
   readonly values: Readonly<Record<string, number | string | boolean>>;
   readonly rcJoint: RcConstructionJointSpec;
 }
 
 /** Stored record for an `rc.penetration` (spigot / pipe opening). */
-export interface PenetrationRecord {
-  readonly id: ElementId;
+export interface PenetrationRecord extends ModelElementBase {
   readonly kind: typeof RC_KIND.penetration;
-  readonly version: number;
-  readonly authoredRev: Readonly<Record<string, number>>;
   readonly levelId: string;
   readonly classId: typeof RC_CLASS.penetration;
-  readonly partition?: { readonly level: string; readonly discipline: string };
   readonly values: Readonly<Record<string, number | string | boolean>>;
   readonly rcPenetration: RcPenetrationSpec;
 }
 
 /** Stored record for an `rc.rebar_set`. */
-export interface RebarSetRecord {
-  readonly id: ElementId;
+export interface RebarSetRecord extends ModelElementBase {
   readonly kind: typeof RC_KIND.rebarSet;
-  readonly version: number;
-  readonly authoredRev: Readonly<Record<string, number>>;
   readonly levelId: string;
   readonly classId: typeof RC_CLASS.rebarSet;
-  readonly partition?: { readonly level: string; readonly discipline: string };
   readonly values: Readonly<Record<string, number | string | boolean>>;
   readonly rcRebar: RebarSetSpec;
   /** Optional explicit swept-disk paths preserved verbatim on external IFC imports (e.g. multi-bar Allplan groups). */
   readonly importedPaths?: readonly SweptDiskPath[];
 }
 
-export function isConcreteStructureRecord(el: BimElement | undefined): el is BimElement & ConcreteStructureRecord {
-  const raw = el as unknown as Partial<ConcreteStructureRecord> | undefined;
-  return Boolean(raw && raw.kind === RC_KIND.concreteStructure && typeof raw.rcSpec === "object" && raw.rcSpec !== null);
+export function isConcreteStructureRecord(el: object | undefined): el is ConcreteStructureRecord {
+  return !!el && "kind" in el && el.kind === RC_KIND.concreteStructure && "rcSpec" in el && typeof el.rcSpec === "object" && el.rcSpec !== null;
 }
 
-export function isConstructionJointRecord(el: BimElement | undefined): el is BimElement & ConstructionJointRecord {
-  const raw = el as unknown as Partial<ConstructionJointRecord> | undefined;
-  return Boolean(raw && raw.kind === RC_KIND.constructionJoint && typeof raw.rcJoint === "object" && raw.rcJoint !== null);
+export function isConstructionJointRecord(el: object | undefined): el is ConstructionJointRecord {
+  return !!el && "kind" in el && el.kind === RC_KIND.constructionJoint && "rcJoint" in el && typeof el.rcJoint === "object" && el.rcJoint !== null;
 }
 
-export function isPenetrationRecord(el: BimElement | undefined): el is BimElement & PenetrationRecord {
-  const raw = el as unknown as Partial<PenetrationRecord> | undefined;
-  return Boolean(raw && raw.kind === RC_KIND.penetration && typeof raw.rcPenetration === "object" && raw.rcPenetration !== null);
+export function isPenetrationRecord(el: object | undefined): el is PenetrationRecord {
+  return !!el && "kind" in el && el.kind === RC_KIND.penetration && "rcPenetration" in el && typeof el.rcPenetration === "object" && el.rcPenetration !== null;
 }
 
-export function isRebarSetRecord(el: BimElement | undefined): el is BimElement & RebarSetRecord {
-  const raw = el as unknown as Partial<RebarSetRecord> | undefined;
-  return Boolean(raw && raw.kind === RC_KIND.rebarSet && typeof raw.rcRebar === "object" && raw.rcRebar !== null);
+export function isRebarSetRecord(el: object | undefined): el is RebarSetRecord {
+  return !!el && "kind" in el && el.kind === RC_KIND.rebarSet && "rcRebar" in el && typeof el.rcRebar === "object" && el.rcRebar !== null;
 }
 
-export function decodeConcreteStructure(el: BimElement | undefined): ConcreteStructureSpec | null {
+export function decodeConcreteStructure(el: object | undefined): ConcreteStructureSpec | null {
   if (!isConcreteStructureRecord(el)) return null;
-  const s = (el as unknown as ConcreteStructureRecord).rcSpec;
+  const s = el.rcSpec;
   if (!s || typeof s.name !== "string" || !Array.isArray(s.regions) || s.regions.length === 0) return null;
   return s;
 }
 
-export function decodeConstructionJoint(el: BimElement | undefined): RcConstructionJointSpec | null {
+export function decodeConstructionJoint(el: object | undefined): RcConstructionJointSpec | null {
   if (!isConstructionJointRecord(el)) return null;
-  const j = (el as unknown as ConstructionJointRecord).rcJoint;
+  const j = el.rcJoint;
   if (!j || typeof j.hostId !== "string" || !Number.isFinite(j.elevationMm)) return null;
   return j;
 }
 
-export function decodePenetration(el: BimElement | undefined): RcPenetrationSpec | null {
+export function decodePenetration(el: object | undefined): RcPenetrationSpec | null {
   if (!isPenetrationRecord(el)) return null;
-  const p = (el as unknown as PenetrationRecord).rcPenetration;
+  const p = el.rcPenetration;
   if (!p || typeof p.hostId !== "string" || typeof p.regionId !== "string") return null;
   return p;
 }
@@ -140,18 +121,16 @@ export function decodePenetration(el: BimElement | undefined): RcPenetrationSpec
 function drawableOpening(el: BimElement) {
   const p = decodePenetration(el);
   if (!p) return null;
-  const positive = (n: number | undefined) => Number.isFinite(n) && n! > 0;
-  // Do not turn a damaged opening into a zero-size annotation or a pair of ghost section lines.
-  if (p.shape === "circle" ? !positive(p.diameterMm) : !(p.shape === "rectangle" && positive(p.widthMm) && positive(p.heightMm))) return null;
-  return p;
+  // Damaged openings have no usable dimensions for plan or section.
+  return hasOpeningSize(p) ? p : null;
 }
 
-export function decodeRebarSet(el: BimElement | undefined): { readonly spec: RebarSetSpec; readonly importedPaths?: readonly SweptDiskPath[] } | null {
+export function decodeRebarSet(el: object | undefined): { readonly spec: RebarSetSpec; readonly importedPaths?: readonly SweptDiskPath[] } | null {
   if (!isRebarSetRecord(el)) return null;
-  const rec = el as unknown as RebarSetRecord;
-  const r = rec.rcRebar;
-  if (!r || typeof r.barMark !== "string" || !(r.diameterMm > 0)) return null;
-  return { spec: r, ...(rec.importedPaths ? { importedPaths: rec.importedPaths } : {}) };
+  const r = el.rcRebar;
+  if (typeof r.barMark !== "string" || !Number.isFinite(r.diameterMm) || !(r.diameterMm > 0) ||
+      !r.frame?.originMm || !r.frame.uAxis || !r.frame.vAxis || !r.dims || !Number.isSafeInteger(r.count) || r.count < 0) return null;
+  return { spec: r, ...(el.importedPaths ? { importedPaths: el.importedPaths } : {}) };
 }
 
 /** Resolve all penetrations hosted on a concrete structure id. */
@@ -199,14 +178,14 @@ export function concreteStructureRecord(
   version = 1,
 ): BimElement {
   const vol = computeConcreteVolumeSummary(spec);
-  return {
+  return packElementRecord<ConcreteStructureRecord>(RC_ELEMENT_KINDS, {
     id: asElementId(spec.id),
     kind: RC_KIND.concreteStructure,
     version,
     authoredRev: {},
     levelId: spec.levelId,
     classId: RC_CLASS.concreteStructure,
-    partition: { level: levelName, discipline: "structure" },
+    partition: { ...DEFAULT_PARTITION, level: levelName, discipline: "structure" },
     values: {
       name: spec.name,
       "mutiny.host_key": spec.id,
@@ -218,7 +197,7 @@ export function concreteStructureRecord(
       gross_volume_m3: Math.round(vol.grossVolumeM3 * 1000) / 1000,
     },
     rcSpec: spec,
-  } as unknown as BimElement;
+  });
 }
 
 /** Create a canonical stored `ConstructionJointRecord`. */
@@ -228,14 +207,14 @@ export function constructionJointRecord(
   version = 1,
 ): BimElement {
   const kickerMm = joint.elevationMm - joint.baseSlabTopZMm;
-  return {
+  return packElementRecord<ConstructionJointRecord>(RC_ELEMENT_KINDS, {
     id: asElementId(joint.id),
     kind: RC_KIND.constructionJoint,
     version,
     authoredRev: {},
     levelId: joint.levelId,
     classId: RC_CLASS.constructionJoint,
-    partition: { level: levelName, discipline: "structure" },
+    partition: { ...DEFAULT_PARTITION, level: levelName, discipline: "structure" },
     values: {
       label: joint.label,
       "rc.base_slab_top_z_mm": joint.baseSlabTopZMm,
@@ -246,7 +225,7 @@ export function constructionJointRecord(
       [RC_PARAM.kickerHeightMm]: kickerMm,
     },
     rcJoint: joint,
-  } as unknown as BimElement;
+  });
 }
 
 /** Create a canonical stored `PenetrationRecord`. */
@@ -255,14 +234,14 @@ export function penetrationRecord(
   levelName = "L1",
   version = 1,
 ): BimElement {
-  return {
+  return packElementRecord<PenetrationRecord>(RC_ELEMENT_KINDS, {
     id: asElementId(pen.id),
     kind: RC_KIND.penetration,
     version,
     authoredRev: {},
     levelId: pen.levelId,
     classId: RC_CLASS.penetration,
-    partition: { level: levelName, discipline: "structure" },
+    partition: { ...DEFAULT_PARTITION, level: levelName, discipline: "structure" },
     values: {
       name: pen.name,
       host_id: pen.hostId,
@@ -277,7 +256,7 @@ export function penetrationRecord(
       ...(pen.heightMm !== undefined ? { height_mm: pen.heightMm } : {}),
     },
     rcPenetration: pen,
-  } as unknown as BimElement;
+  });
 }
 
 // A stepped suffix or a layer override belongs to one cut. Preserve the
@@ -289,7 +268,7 @@ function readCutLayout(value: unknown, paths: readonly SweptDiskPath[]) {
   try {
     const cuts = cutLayout.parse(JSON.parse(value));
     return cuts.length === paths.length &&
-      cuts.every((cut, i) => Math.abs(cut[2] - sweptDiskPathLengthMm(paths[i]!)) <= 0.01) ? cuts : null;
+      cuts.every((cut, i) => Math.abs(cut[2] - sweptDiskPathLengthMm(geometryAt(paths, i))) <= 0.01) ? cuts : null;
   } catch {
     return null;
   }
@@ -310,6 +289,10 @@ export function rebarSetRecord(
   version = 1,
   importedPaths?: readonly SweptDiskPath[],
 ): BimElement {
+  return packElementRecord(RC_ELEMENT_KINDS, rebarSetData(spec, levelName, version, importedPaths));
+}
+
+export function rebarSetData(spec: RebarSetSpec, levelName = "L1", version = 1, importedPaths?: readonly SweptDiskPath[]): RebarSetRecord {
   const { barCount, totalMassKg, uniformCutLengthMm } = summarizeRebarSet(spec, importedPaths);
   const layout = scheduleLayout(spec);
   return {
@@ -319,7 +302,7 @@ export function rebarSetRecord(
     authoredRev: {},
     levelId: spec.levelId,
     classId: RC_CLASS.rebarSet,
-    partition: { level: levelName, discipline: "structure" },
+    partition: { ...DEFAULT_PARTITION, level: levelName, discipline: "structure" },
     values: {
       mark: spec.barMark,
       [RC_PARAM.barMark]: spec.barMark,
@@ -343,7 +326,7 @@ export function rebarSetRecord(
     },
     rcRebar: spec,
     ...(importedPaths && importedPaths.length > 0 ? { importedPaths } : {}),
-  } as unknown as BimElement;
+  };
 }
 
 function projectToSection(pt: RunPoint, ctx: SectionGraphicsContext): { readonly u: number; readonly z: number; readonly depth: number } {
@@ -361,7 +344,8 @@ function concreteAnchor(el: BimElement): Vec2 | null {
   if (!spec) return null;
   const outline = concreteStructurePlanOutline(spec);
   if (!outline || outline.length < 4) return null;
-  return { x: (outline[0]!.x + outline[2]!.x) / 2, y: (outline[0]!.y + outline[2]!.y) / 2 };
+  const [min, , max] = outline;
+  return min && max ? { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2 } : null;
 }
 
 function concretePlanGraphics(el: BimElement): readonly PlanGraphic[] | null {
@@ -440,7 +424,8 @@ function constructionJointSectionGraphics(el: BimElement, ctx: SectionGraphicsCo
   if (!j) return null;
   const host = decodeConcreteStructure(ctx.elements[j.hostId]);
   if (!host) return null;
-  const targetRegions = j.regionIds && j.regionIds.length > 0 ? host.regions.filter((r) => j.regionIds!.includes(r.id)) : host.regions;
+  const ids = j.regionIds;
+  const targetRegions = ids?.length ? host.regions.filter((r) => ids.includes(r.id)) : host.regions;
   const us: number[] = [];
   let depth = Infinity;
   for (const r of targetRegions) {
@@ -495,7 +480,7 @@ function penetrationSectionGraphics(el: BimElement, ctx: SectionGraphicsContext)
   const c = projectToSection(centerWorld, ctx);
   // Project the whole tunnel, including its width. Its centre may be well
   // outside a shallow view even when a long opening crosses the cut plane.
-  const halfWidth = (pen.shape === "circle" ? pen.diameterMm! : pen.widthMm!) / 2;
+  const halfWidth = (pen.shape === "circle" ? pen.diameterMm : pen.widthMm) / 2;
   const halfDepth = pen.throughAxis === "x"
     ? Math.abs(ctx.look.x) * (reg.maxXMm - reg.minXMm) / 2 + Math.abs(ctx.look.y) * halfWidth
     : Math.abs(ctx.look.y) * (reg.maxYMm - reg.minYMm) / 2 + Math.abs(ctx.look.x) * halfWidth;
@@ -510,7 +495,7 @@ function penetrationSectionGraphics(el: BimElement, ctx: SectionGraphicsContext)
           graphic: {
             form: "arc",
             center: { x: c.u, y: c.z },
-            radiusMm: pen.diameterMm! / 2,
+            radiusMm: pen.diameterMm / 2,
             startDeg: 0,
             sweepDeg: 360,
             pen: "cut",
@@ -522,12 +507,12 @@ function penetrationSectionGraphics(el: BimElement, ctx: SectionGraphicsContext)
       depthMm: Math.max(0, c.depth - halfDepth),
       graphic: {
         form: "rect", center: { x: c.u, y: c.z },
-        size: { x: pen.widthMm!, y: pen.heightMm! }, pen: "cut",
+        size: { x: pen.widthMm, y: pen.heightMm }, pen: "cut",
       },
     }];
   }
   // Cut perpendicular to opening: show dashed tunnel top & bottom lines across wall thickness.
-  const halfH = pen.shape === "circle" ? pen.diameterMm! / 2 : pen.heightMm! / 2;
+  const halfH = pen.shape === "circle" ? pen.diameterMm / 2 : pen.heightMm / 2;
   const tStart: RunPoint = pen.throughAxis === "x" ? { x: reg.minXMm, y: pen.centerUMm, z: pen.centerZMm } : { x: pen.centerUMm, y: reg.minYMm, z: pen.centerZMm };
   const tEnd: RunPoint = pen.throughAxis === "x" ? { x: reg.maxXMm, y: pen.centerUMm, z: pen.centerZMm } : { x: pen.centerUMm, y: reg.maxYMm, z: pen.centerZMm };
   const p0 = projectToSection(tStart, ctx);
@@ -541,7 +526,7 @@ function penetrationSectionGraphics(el: BimElement, ctx: SectionGraphicsContext)
 function penetrationPlanGraphics(el: BimElement): readonly PlanGraphic[] | null {
   const pen = drawableOpening(el);
   if (!pen || !pen.bounds2d) return null;
-  const halfSpan = pen.shape === "circle" ? pen.diameterMm! / 2 : pen.widthMm! / 2;
+  const halfSpan = pen.shape === "circle" ? pen.diameterMm / 2 : pen.widthMm / 2;
   const b = pen.bounds2d;
   if (pen.throughAxis === "x") {
     return [
@@ -590,8 +575,8 @@ function rebarSectionGraphics(el: BimElement, ctx: SectionGraphicsContext): read
     // Check if the bar crosses the cut plane (depth = 0) roughly perpendicular -> draw cut-bar circle!
     let drewCutDot = false;
     for (let i = 0; i + 1 < proj.length; i++) {
-      const a = proj[i]!;
-      const b = proj[i + 1]!;
+      const a = geometryAt(proj, i);
+      const b = geometryAt(proj, i + 1);
       if ((a.depth <= 0 && b.depth >= 0) || (a.depth >= 0 && b.depth <= 0)) {
         const denom = b.depth - a.depth;
         const t = Math.abs(denom) > 1e-6 ? -a.depth / denom : 0.5;
@@ -698,14 +683,14 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
         { name: "levelId", form: "text", authored: true },
         { name: "rcSpec", form: "rc.concrete_structure_spec", authored: true },
       ],
-      accepts: (record) => decodeConcreteStructure(record as unknown as BimElement) !== null,
+      accepts: (record) => decodeConcreteStructure(record) !== null,
       points: (el) => {
         const s = decodeConcreteStructure(el);
         return s ? [...(concreteStructurePlanOutline(s) ?? [])] : [];
       },
     },
     anchor: concreteAnchor,
-    read: (record) => (decodeConcreteStructure(record as unknown as BimElement) ? { ok: true } : { ok: false, reason: "Invalid rc.concrete_structure record" }),
+    read: (record) => (decodeConcreteStructure(record) ? { ok: true } : { ok: false, reason: "Invalid rc.concrete_structure record" }),
     tagText: (el) => {
       const s = decodeConcreteStructure(el);
       return s ? `${s.name} (${s.concreteGrade})` : null;
@@ -744,7 +729,7 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
         { name: "levelId", form: "text", authored: true },
         { name: "rcJoint", form: "rc.construction_joint_spec", authored: true },
       ],
-      accepts: (record) => decodeConstructionJoint(record as unknown as BimElement) !== null,
+      accepts: (record) => decodeConstructionJoint(record) !== null,
       points: (el) => {
         const j = decodeConstructionJoint(el);
         return j?.bounds2d ? boxCorners2d(j.bounds2d) : [];
@@ -754,7 +739,7 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
       const j = decodeConstructionJoint(el);
       return j?.bounds2d ? { x: (j.bounds2d.minXMm + j.bounds2d.maxXMm) / 2, y: (j.bounds2d.minYMm + j.bounds2d.maxYMm) / 2 } : null;
     },
-    read: (record) => (decodeConstructionJoint(record as unknown as BimElement) ? { ok: true } : { ok: false, reason: "Invalid rc.construction_joint record" }),
+    read: (record) => (decodeConstructionJoint(record) ? { ok: true } : { ok: false, reason: "Invalid rc.construction_joint record" }),
     tagText: (el) => {
       const j = decodeConstructionJoint(el);
       return j ? `${j.label} (${lengthText(j.elevationMm - j.baseSlabTopZMm, "metric")} kicker)` : null;
@@ -773,7 +758,7 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
         { name: "levelId", form: "text", authored: true },
         { name: "rcPenetration", form: "rc.penetration_spec", authored: true },
       ],
-      accepts: (record) => decodePenetration(record as unknown as BimElement) !== null,
+      accepts: (record) => decodePenetration(record) !== null,
       points: (el) => {
         const p = drawableOpening(el);
         if (!p) return [];
@@ -791,11 +776,11 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
       }
       return p.throughAxis === "x" ? { x: 0, y: p.centerUMm } : { x: p.centerUMm, y: 0 };
     },
-    read: (record) => (decodePenetration(record as unknown as BimElement) ? { ok: true } : { ok: false, reason: "Invalid rc.penetration record" }),
+    read: (record) => (decodePenetration(record) ? { ok: true } : { ok: false, reason: "Invalid rc.penetration record" }),
     tagText: (el) => {
       const p = drawableOpening(el);
       if (!p) return null;
-      return p.shape === "circle" ? `${p.name} Ø${Math.round(p.diameterMm!)}` : `${p.name} ${Math.round(p.widthMm!)}×${Math.round(p.heightMm!)}`;
+      return p.shape === "circle" ? `${p.name} Ø${Math.round(p.diameterMm)}` : `${p.name} ${Math.round(p.widthMm)}×${Math.round(p.heightMm)}`;
     },
     planGraphics: (el) => penetrationPlanGraphics(el),
     sectionGraphics: (el, ctx) => penetrationSectionGraphics(el, ctx),
@@ -829,7 +814,7 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
         { name: "rcRebar", form: "rc.rebar_set_spec", authored: true },
         { name: "importedPaths", form: "rc.swept_disk_paths", optional: true, authored: true },
       ],
-      accepts: (record) => decodeRebarSet(record as unknown as BimElement) !== null,
+      accepts: (record) => decodeRebarSet(record) !== null,
       points: (el) => {
         const dec = decodeRebarSet(el);
         if (!dec) return [];
@@ -847,7 +832,7 @@ export const RC_ELEMENT_KINDS: readonly ElementKindItem[] = [
       },
     },
     anchor: rebarAnchor,
-    read: (record) => (decodeRebarSet(record as unknown as BimElement) ? { ok: true } : { ok: false, reason: "Invalid rc.rebar_set record" }),
+    read: (record) => (decodeRebarSet(record) ? { ok: true } : { ok: false, reason: "Invalid rc.rebar_set record" }),
     tagText: (el) => {
       const dec = decodeRebarSet(el);
       if (!dec) return null;
@@ -926,7 +911,8 @@ export const RC_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
       const level = ctx.level(p);
       if (!level) return { ok: false, reason: "it isn't on a storey this model has a level for" };
       const reinf = p.properties.IfcReinforcingBar ?? p.properties.IfcReinforcingMesh ?? {};
-      const firstDisk = disks[0]!;
+      const firstDisk = disks[0];
+      if (!firstDisk) return { ok: false, reason: "a bar set requires at least one solid circular sweep" };
       // One mark and lap check use one diameter, while mass comes from each
       // actual sweep. Never silently schedule a different size or a mixed set.
       const diameterMm = reinf.NominalDiameter ?? firstDisk.radiusMm * 2;
@@ -997,7 +983,7 @@ export const RC_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
         ...el,
         partition: ctx.partition(level),
         provenance: ctx.provenance(p),
-      } as BimElement;
+      };
       return { ok: true, records: [withProv] };
     },
   },
