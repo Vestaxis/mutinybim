@@ -1,3 +1,4 @@
+import { geometryAt } from "@permitzip/bim-kernel";
 import type { RunPoint } from "@permitzip/bim-kernel";
 import type { ConcreteRegion } from "./concrete";
 
@@ -18,10 +19,10 @@ function facesOf(r: ConcreteRegion): Face[] {
     : r.topZMm }));
   const sides = low.map((p, i) => {
     const j = (i + 1) % 4;
-    return [p, low[j]!, high[j]!, high[i]!];
+    return [p, geometryAt(low, j), geometryAt(high, j), geometryAt(high, i)];
   });
   return [low.slice().reverse(), high, ...sides].map(corners => {
-    const n = cross(sub(corners[1]!, corners[0]!), sub(corners[2]!, corners[0]!));
+    const n = cross(sub(geometryAt(corners, 1), geometryAt(corners, 0)), sub(geometryAt(corners, 2), geometryAt(corners, 0)));
     const len = Math.hypot(n.x, n.y, n.z);
     return { corners, normal: { x: n.x / len, y: n.y / len, z: n.z / len } };
   });
@@ -32,15 +33,15 @@ function facesOf(r: ConcreteRegion): Face[] {
 function exposed(face: Face, neighbour: Face): Face[] {
   const { normal, corners } = neighbour;
   if (dot(normal, face.normal) > -1 + 1e-12 ||
-      face.corners.some(p => Math.abs(dot(normal, sub(p, corners[0]!))) > tolerance)) return [face];
+      face.corners.some(p => Math.abs(dot(normal, sub(p, geometryAt(corners, 0)))) > tolerance)) return [face];
   const result: Face[] = [];
   let remaining = face.corners;
   for (let i = 0; i < corners.length; i++) {
-    const origin = corners[i]!;
-    const inward = cross(normal, sub(corners[(i + 1) % corners.length]!, origin));
+    const origin = geometryAt(corners, i);
+    const inward = cross(normal, sub(geometryAt(corners, (i + 1) % corners.length), origin));
     const inside: RunPoint[] = [], outside: RunPoint[] = [];
     for (let j = 0; j < remaining.length; j++) {
-      const a = remaining[j]!, b = remaining[(j + 1) % remaining.length]!;
+      const a = geometryAt(remaining, j), b = geometryAt(remaining, (j + 1) % remaining.length);
       const da = dot(inward, sub(a, origin)), db = dot(inward, sub(b, origin));
       if (da >= 0) inside.push(a);
       if (da <= 0) outside.push(a);
@@ -60,14 +61,14 @@ function exposed(face: Face, neighbour: Face): Face[] {
 function distanceSquared(p: RunPoint, { normal, corners }: Face): number {
   let within = true, best = Infinity;
   for (let i = 0; i < corners.length; i++) {
-    const a = corners[i]!, edge = sub(corners[(i + 1) % corners.length]!, a);
+    const a = geometryAt(corners, i), edge = sub(geometryAt(corners, (i + 1) % corners.length), a);
     const v = sub(p, a);
     if (dot(normal, cross(edge, v)) < 0) within = false;
     const t = Math.max(0, Math.min(1, dot(edge, v) / dot(edge, edge)));
     const residual = sub(v, { x: edge.x * t, y: edge.y * t, z: edge.z * t });
     best = Math.min(best, dot(residual, residual));
   }
-  return within ? dot(normal, sub(p, corners[0]!)) ** 2 : best;
+  return within ? dot(normal, sub(p, geometryAt(corners, 0))) ** 2 : best;
 }
 
 // Region arrays are immutable model values. A host edit replaces the array.

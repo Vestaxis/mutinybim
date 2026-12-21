@@ -1,5 +1,5 @@
 import { exteriorDistance } from "./exterior";
-import { triangulateProfileLoops, type RunPoint, type Vec2 } from "@permitzip/bim-kernel";
+import { geometryAt, triangulateProfileLoops, type RunPoint, type Vec2 } from "@permitzip/bim-kernel";
 
 /**
  * Pure-TypeScript parametric cast-in-place reinforced concrete geometry engine.
@@ -288,7 +288,7 @@ function appendRegionMesh(
       const t = throughX ? (end ? x1 : x0) : (end ? y1 : y0);
       const outer = corners.map(i => {
         const id = base + i;
-        return { id, x: pos[id * 3 + (throughX ? 1 : 0)]!, y: pos[id * 3 + 2]! };
+        return { id, x: geometryAt(pos, id * 3 + (throughX ? 1 : 0)), y: geometryAt(pos, id * 3 + 2) };
       });
       const rings = holes.map(loop => loop.map(({ x, y }) => {
         const id = pos.length / 3;
@@ -307,10 +307,10 @@ function appendRegionMesh(
     const [back, front] = ends;
     if (!back || !front) return false;
     for (const [k, ring] of back.entries()) {
-      const opposite = front[k]!;
+      const opposite = geometryAt(front, k);
       for (let i = 0; i < ring.length; i++) {
         const j = (i + 1) % ring.length;
-        const a = ring[i]!.id, b = ring[j]!.id, c = opposite[j]!.id, d = opposite[i]!.id;
+        const a = geometryAt(ring, i).id, b = geometryAt(ring, j).id, c = geometryAt(opposite, j).id, d = geometryAt(opposite, i).id;
         if (throughX) idx.push(a, d, c, a, c, b);
         else idx.push(a, b, c, a, c, d);
       }
@@ -319,14 +319,20 @@ function appendRegionMesh(
   return true;
 }
 
+/** Read a required size only after validating the opening for its shape. */
+export function openingDimension(value: number | undefined): number {
+  if (value === undefined || !Number.isFinite(value) || value <= 0) throw new RangeError("Invalid opening dimension");
+  return value;
+}
+
 /** Called only after penetrationVolumeM3 validates the dimensions for this shape. */
 function openingLoop(p: RcPenetrationSpec): Vec2[] {
   const x = p.centerUMm, y = p.centerZMm;
   if (p.shape === "rectangle") {
-    const w = p.widthMm! / 2, h = p.heightMm! / 2;
+    const w = openingDimension(p.widthMm) / 2, h = openingDimension(p.heightMm) / 2;
     return [{ x: x - w, y: y - h }, { x: x + w, y: y - h }, { x: x + w, y: y + h }, { x: x - w, y: y + h }];
   }
-  const r = p.diameterMm! / 2;
+  const r = openingDimension(p.diameterMm) / 2;
   const count = 96;
   return Array.from({ length: count }, (_, i) => {
     const angle = 2 * Math.PI * i / count;
@@ -353,9 +359,9 @@ export function buildConcreteStructureMesh(
   let minX = Infinity, minY = Infinity, minZ = Infinity;
   let maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
   for (let i = 0; i + 2 < positionsMm.length; i += 3) {
-    const x = positionsMm[i]!;
-    const y = positionsMm[i + 1]!;
-    const z = positionsMm[i + 2]!;
+    const x = geometryAt(positionsMm, i);
+    const y = geometryAt(positionsMm, i + 1);
+    const z = geometryAt(positionsMm, i + 2);
     if (x < minX) minX = x;
     if (y < minY) minY = y;
     if (z < minZ) minZ = z;
@@ -378,14 +384,15 @@ export function signedMeshVolumeM3(mesh: ConcreteMesh): number {
   if (idx.length % 3 || p.length % 3 || idx.some(i => i >= p.length / 3) || !p.every(Number.isFinite)) {
     throw new RangeError("Concrete volume requires complete triangles with finite coordinates and valid indices.");
   }
-  const ox = p[0]!, oy = p[1]!, oz = p[2]!;
+  if (idx.length === 0) return 0;
+  const ox = geometryAt(p, 0), oy = geometryAt(p, 1), oz = geometryAt(p, 2);
   for (let i = 0; i + 2 < idx.length; i += 3) {
-    const i0 = idx[i]! * 3;
-    const i1 = idx[i + 1]! * 3;
-    const i2 = idx[i + 2]! * 3;
-    const x0 = p[i0]! - ox, y0 = p[i0 + 1]! - oy, z0 = p[i0 + 2]! - oz;
-    const x1 = p[i1]! - ox, y1 = p[i1 + 1]! - oy, z1 = p[i1 + 2]! - oz;
-    const x2 = p[i2]! - ox, y2 = p[i2 + 1]! - oy, z2 = p[i2 + 2]! - oz;
+    const i0 = geometryAt(idx, i) * 3;
+    const i1 = geometryAt(idx, i + 1) * 3;
+    const i2 = geometryAt(idx, i + 2) * 3;
+    const x0 = geometryAt(p, i0) - ox, y0 = geometryAt(p, i0 + 1) - oy, z0 = geometryAt(p, i0 + 2) - oz;
+    const x1 = geometryAt(p, i1) - ox, y1 = geometryAt(p, i1 + 1) - oy, z1 = geometryAt(p, i1 + 2) - oz;
+    const x2 = geometryAt(p, i2) - ox, y2 = geometryAt(p, i2 + 1) - oy, z2 = geometryAt(p, i2 + 2) - oz;
     vol6 += x0 * (y1 * z2 - z1 * y2) - y0 * (x1 * z2 - z1 * x2) + z0 * (x1 * y2 - y1 * x2);
   }
   return vol6 / 6 / 1e9;

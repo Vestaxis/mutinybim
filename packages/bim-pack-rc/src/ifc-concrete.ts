@@ -1,4 +1,4 @@
-import { MESH_GEOMETRY } from "@permitzip/bim-kernel";
+import { geometryAt, MESH_GEOMETRY } from "@permitzip/bim-kernel";
 import type { BimElement, ImportRuleDef } from "@permitzip/bim-pack/runtime";
 import {
   createConcreteStructureSchema, placeConstructionJointSchema, placePenetrationSchema, planBounds,
@@ -25,7 +25,7 @@ export const concreteImport: ImportRuleDef = {
     const level = ctx.level(p);
     const mesh = p.geometry.meshes?.[0];
     if (!level || p.entity !== "IfcCivilElement" || p.objectType !== "CONCRETE_STRUCTURE" ||
-        !params?.["mutiny.host_key"] || !mesh || p.geometry.meshes!.length !== 1 ||
+        !params?.["mutiny.host_key"] || !mesh || p.geometry.meshes?.length !== 1 ||
         p.geometry.extrusions.length || p.geometry.sweptDisks?.length || p.geometry.unread !== MESH_GEOMETRY || p.hostedFeatures === null) {
       return { ok: false, reason: "a native concrete host requires one complete body and unambiguous hosted features on a mapped level" };
     }
@@ -77,7 +77,7 @@ export const concreteImport: ImportRuleDef = {
       if ((p.openings ?? 0) !== pens.length || (p.features?.length ?? 0) !== pens.length ||
           mesh.positionsMm.length !== body.positionsMm.length || mesh.indices.length !== body.indices.length ||
           !body.indices.every((v, i) => v === mesh.indices[i]) ||
-          !body.positionsMm.every((v, i) => Math.abs(v - mesh.positionsMm[i]!) <= 0.005001)) {
+          !body.positionsMm.every((v, i) => Math.abs(v - geometryAt(mesh.positionsMm, i)) <= 0.005001)) {
         return { ok: false, reason: "the concrete parameters do not reproduce the IFC body and cuts" };
       }
       add(concreteStructureRecord(host, level.name, 0), p.sourceId);

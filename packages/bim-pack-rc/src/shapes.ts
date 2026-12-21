@@ -1,3 +1,4 @@
+import { geometryAt } from "@permitzip/bim-kernel";
 import type { RunPoint } from "@permitzip/bim-kernel";
 import { sweptDiskPathLengthMm, type SweptDiskPath } from "@permitzip/bim-pack/runtime";
 
@@ -380,7 +381,7 @@ function stepLetter(index: number): string {
   const letters = "abcdefghijklmnopqrstuvwxyz";
   let suffix = "";
   for (let n = index + 1; n > 0; n = Math.floor((n - 1) / letters.length)) {
-    suffix = letters[(n - 1) % letters.length]! + suffix;
+    suffix = geometryAt(letters, (n - 1) % letters.length) + suffix;
   }
   return suffix;
 }
@@ -526,9 +527,9 @@ export function summarizeRebarSet(spec: RebarSetSpec, importedPaths?: readonly S
       representative.set(length, first);
     }
     importedPaths.forEach((path, i) => {
-      const length = lengths[i]!;
+      const length = geometryAt(lengths, i);
       const cut = spec.importedCuts?.[i];
-      add(spec.barMark + (cut?.[0] ?? ""), cut?.[1] ?? spec.layer, representative.get(length)!, computeBarMassKg(path.radiusMm * 2, length));
+      add(spec.barMark + (cut?.[0] ?? ""), cut?.[1] ?? spec.layer, representative.get(length) ?? length, computeBarMassKg(path.radiusMm * 2, length));
     });
   } else {
     for (const bar of expandRebarSetBars(spec)) add(bar.label, bar.layer, bar.cutLengthMm, bar.massKg);
