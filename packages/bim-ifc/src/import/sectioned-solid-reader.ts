@@ -1,6 +1,5 @@
-import { geometryAt } from "@permitzip/bim-kernel";
 import { indexedRun } from "./indexed-path";
-import { correspondingSectionProfiles, tessellateSectionedSolid, type ImportIndexedMesh, type ImportPoint, type SectionedStation, type Vec2 } from "@permitzip/bim-kernel";
+import { geometryAt, correspondingSectionProfiles, interpolateSectionProfile, tessellateSectionedSolid, type ImportIndexedMesh, type ImportPoint, type SectionedStation, type Vec2 } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { curveFrameAtDistance, evaluateCurveAtDistance, getEvaluatedCurve, lengthValue, resolveLinearStation, type AlignmentCurveCache } from "./alignment-reader";
 import { apply, compose, rotate, type Frame } from "./frame";
@@ -85,10 +84,10 @@ function sectionLoop(host: SectionedSolidReaderHost, ref: StepToken | undefined)
       let last: number | undefined;
       for (const seg of segments.items) {
         const run = indexedRun(seg, raw.length);
-        if (!run) return null;
+        if (!run || run[0] === undefined) return null;
         if (last !== undefined && last !== run[0]) {
           // Some RC3 rail exports duplicate the shared endpoint. Never bridge a gap.
-          const prev = geometryAt(raw, last - 1), next = geometryAt(raw, geometryAt(run, 0) - 1);
+          const prev = geometryAt(raw, last - 1), next = geometryAt(raw, run[0] - 1);
           if (!host.file.schemas.includes("IFC4X3_RC3") || prev.x !== next.x || prev.y !== next.y) return null;
         }
         last = run[run.length - 1];
@@ -100,7 +99,7 @@ function sectionLoop(host: SectionedSolidReaderHost, ref: StepToken | undefined)
     }
   }
   if (points.length < 4) return null;
-  const first = points[0], last = points.pop();
+  const last = points.pop(), first = points[0];
   return first && last && last.x === first.x && last.y === first.y ? points : null;
 }
 
@@ -273,16 +272,9 @@ export function readSectionedSolidHorizontal(
         });
         if (!mid) return null;
         const midWorld = compose(worldFrame, mid);
-        const left = geometryAt(profiles, i), right = geometryAt(profiles, i + 1);
-        const blend = (u: Vec2[], v: Vec2[]) => u.map((p, j) => ({
-          x: p.x + (geometryAt(v, j).x - p.x) * f,
-          y: p.y + (geometryAt(v, j).y - p.y) * f,
-        }));
-        const midProf = {
-          points: blend(left.outer, right.outer),
-          holes: left.holes.map((h, j) => blend(h, geometryAt(right.holes, j))),
-        };
-        stations.push(frameToStation(midWorld, midProf));
+        const profile = interpolateSectionProfile(geometryAt(profiles, i), geometryAt(profiles, i + 1), f);
+        if (!profile) return null;
+        stations.push(frameToStation(midWorld, { points: profile.outer, holes: profile.holes }));
       }
     }
 

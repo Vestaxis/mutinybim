@@ -130,9 +130,9 @@ function intersectTriangleWithPlane(
   checkEdge(bx, by, bz, db, cx, cy, cz, dc);
   checkEdge(cx, cy, cz, dc, ax, ay, az, da);
 
-  if (hits.length < 2) return null;
-  const p0 = geometryAt(hits, 0);
-  let best = geometryAt(hits, 1);
+  const p0 = hits[0];
+  let best = hits[1];
+  if (!p0 || !best) return null;
   let bestDist2 = -1;
   for (let i = 1; i < hits.length; i++) {
     const h = geometryAt(hits, i);
@@ -170,10 +170,9 @@ export function sliceCorridorCrossSections(
     let maxY = -Infinity;
     let maxZ = -Infinity;
     for (let i = 0; i + 2 < p.length; i += 3) {
-      const x = geometryAt(p, i);
-      const y = geometryAt(p, i + 1);
-      const z = geometryAt(p, i + 2);
-      if (![x, y, z].every(Number.isFinite)) return { m, minX, minY, minZ, maxX, maxY, maxZ, valid: false };
+      const x = p[i], y = p[i + 1], z = p[i + 2];
+      if (x === undefined || y === undefined || z === undefined ||
+          !Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return { m, minX, minY, minZ, maxX, maxY, maxZ, valid: false };
       if (x < minX) minX = x;
       if (x > maxX) maxX = x;
       if (y < minY) minY = y;
@@ -217,10 +216,11 @@ export function sliceCorridorCrossSections(
       const p = m.positionsMm;
       const idx = m.indices;
       for (let i = 0; i + 2 < idx.length; i += 3) {
-        const i0 = geometryAt(idx, i) * 3;
-        const i1 = geometryAt(idx, i + 1) * 3;
-        const i2 = geometryAt(idx, i + 2) * 3;
-        if (![i0, i1, i2].every(k => Number.isInteger(k / 3) && k >= 0 && k + 2 < p.length)) continue;
+        const a = idx[i], b = idx[i + 1], c = idx[i + 2];
+        if (a === undefined || b === undefined || c === undefined ||
+            !Number.isInteger(a) || !Number.isInteger(b) || !Number.isInteger(c) ||
+            a < 0 || b < 0 || c < 0 || Math.max(a, b, c) * 3 + 2 >= p.length) continue;
+        const i0 = a * 3, i1 = b * 3, i2 = c * 3;
         const hit = intersectTriangleWithPlane(
           geometryAt(p, i0),
           geometryAt(p, i0 + 1),
@@ -375,9 +375,9 @@ export function projectDevelopedElevation(
     const binsMap = new Map<number, { minZ: number; maxZ: number }>();
 
     for (let i = 0; i + 2 < p.length; i += 3) {
-      const s = projectXYToStation(geometryAt(p, i), geometryAt(p, i + 1));
-      const z = geometryAt(p, i + 2);
-      if (!Number.isFinite(s) || !Number.isFinite(z)) {
+      const x = p[i], y = p[i + 1], z = p[i + 2];
+      const s = x === undefined || y === undefined ? NaN : projectXYToStation(x, y);
+      if (!Number.isFinite(s) || z === undefined || !Number.isFinite(z)) {
         minS = NaN;
         break;
       }

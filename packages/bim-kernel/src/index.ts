@@ -359,8 +359,8 @@ export {
 // Multi-loop variable-section loft & alignment sweep solids (hollow box girders, decks, parapets).
 export {
   type SectionFrame3d, type SectionedStation, type SectionedSolidMesh, type AlignmentProfileStation,
-  correspondingSectionProfiles, triangulateProfileLoops, closedTriangleMeshVolumeM3,
-  computeTriangleMeshVolumeM3, tessellateSectionedSolid, sweepSectionAlongAlignment,
+  correspondingSectionProfiles, interpolateSectionProfile, triangulateProfileLoops, closedTriangleMeshVolumeM3,
+  computeTriangleMeshVolumeM3, signedTriangleMeshVolumeM3, tessellateSectionedSolid, sweepSectionAlongAlignment,
 } from "./math/sectioned-solid";
 export * from "./drawing/reviewed-title-block";
 export * from "./drawing/audience-issue";
