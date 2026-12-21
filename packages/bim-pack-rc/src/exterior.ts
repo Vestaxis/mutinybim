@@ -1,5 +1,4 @@
-import { geometryAt } from "@permitzip/bim-kernel";
-import type { RunPoint } from "@permitzip/bim-kernel";
+import { geometryAt, type RunPoint } from "@permitzip/bim-kernel";
 import type { ConcreteRegion } from "./concrete";
 
 type Face = { corners: RunPoint[]; normal: RunPoint };

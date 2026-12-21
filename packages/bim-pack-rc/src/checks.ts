@@ -534,7 +534,7 @@ export const RC_LAP_LENGTH_RULE: RuleDef = {
             const proj = zMax - j.elevationMm;
             if (proj < minProjectionAboveJoint) {
               minProjectionAboveJoint = proj;
-              worstAt = { x: geometryAt(p.pointsMm, 0).x, y: geometryAt(p.pointsMm, 0).y, z: j.elevationMm };
+              worstAt = { ...geometryAt(p.pointsMm, 0), z: j.elevationMm };
             }
           }
         }
@@ -557,7 +557,8 @@ export const RC_LAP_LENGTH_RULE: RuleDef = {
       const targetSets = rebarSetsInModel(ctx.model.elements, dec.spec.hostId).filter(
         (r) => r.id !== el.id && r.spec.barMark === dec.spec.lapWithMark,
       );
-      if (targetSets.length === 0) {
+      const target = targetSets[0];
+      if (!target) {
         emitAt(
           ctx,
           el,
@@ -591,7 +592,7 @@ export const RC_LAP_LENGTH_RULE: RuleDef = {
           el,
           RC_LINT.lapLength,
           "error",
-          [el.id, geometryAt(targetSets, 0).id],
+          [el.id, target.id],
           dec.spec.frame.originMm,
           `Bar mark ${dec.spec.barMark} laps with ${dec.spec.lapWithMark} by only ${lapText(bestOverlapMm, units)}, below the lap screening threshold of ${lapText(reqLapMm, units)}. Verify the design lap.`,
         );
