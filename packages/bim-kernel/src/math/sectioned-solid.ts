@@ -353,29 +353,37 @@ export function closedTriangleMeshVolumeM3(positionsMm: ArrayLike<number>, indic
     return true;
   };
   for (let i = 0; i < indices.length; i += 3) {
-    const a = ids[indices[i]!], b = ids[indices[i + 1]!], c = ids[indices[i + 2]!];
+    const ia = indices[i], ib = indices[i + 1], ic = indices[i + 2];
+    if (ia === undefined || ib === undefined || ic === undefined ||
+        !Number.isInteger(ia) || !Number.isInteger(ib) || !Number.isInteger(ic)) return undefined;
+    const a = ids[ia], b = ids[ib], c = ids[ic];
     if (a === undefined || b === undefined || c === undefined) return undefined;
     if (!addEdge(a, b) || !addEdge(b, c) || !addEdge(c, a)) return undefined;
   }
   for (const balance of edges.values()) if (balance !== 0) return undefined;
-  const volume = volumeOfCheckedTriangles(positionsMm, indices);
+  const volume = Math.abs(signedVolumeOfCheckedTriangles(positionsMm, indices));
   return Number.isFinite(volume) && volume > 0 ? volume : undefined;
 }
 
 /** Absolute volume in cubic metres for an already closed triangle mesh (world mm). */
 export function computeTriangleMeshVolumeM3(positionsMm: ArrayLike<number>, indices: ArrayLike<number>): number {
+  return Math.abs(signedTriangleMeshVolumeM3(positionsMm, indices));
+}
+
+/** Signed cubic metres for closed triangle meshes in world mm. Outward winding is positive. */
+export function signedTriangleMeshVolumeM3(positionsMm: ArrayLike<number>, indices: ArrayLike<number>): number {
   if (positionsMm.length % 3 || indices.length % 3) throw new RangeError("Expected complete XYZ and triangle triples");
   for (let i = 0; i < positionsMm.length; i++) {
     if (!Number.isFinite(positionsMm[i])) throw new RangeError("Triangle coordinates must be finite");
   }
   for (let i = 0; i < indices.length; i++) {
-    const index = indices[i]!;
-    if (!Number.isInteger(index) || index < 0 || index >= positionsMm.length / 3) throw new RangeError("Invalid triangle vertex index");
+    const index = indices[i];
+    if (index === undefined || !Number.isInteger(index) || index < 0 || index >= positionsMm.length / 3) throw new RangeError("Invalid triangle vertex index");
   }
-  return indices.length ? volumeOfCheckedTriangles(positionsMm, indices) : 0;
+  return indices.length ? signedVolumeOfCheckedTriangles(positionsMm, indices) : 0;
 }
 
-function volumeOfCheckedTriangles(positionsMm: ArrayLike<number>, indices: ArrayLike<number>): number {
+function signedVolumeOfCheckedTriangles(positionsMm: ArrayLike<number>, indices: ArrayLike<number>): number {
   // Subtract a local origin before taking triple products at survey coordinates.
   const origin = indices[0]! * 3;
   const ox = positionsMm[origin]!;
@@ -397,7 +405,7 @@ function volumeOfCheckedTriangles(positionsMm: ArrayLike<number>, indices: Array
     const cz = positionsMm[i2 + 2]! - oz;
     vol6Mm3 += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
   }
-  return Math.abs(vol6Mm3) / 6e9;
+  return vol6Mm3 / 6e9;
 }
 
 /**

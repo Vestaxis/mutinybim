@@ -1,4 +1,4 @@
-import { computeTriangleMeshVolumeM3, correspondingSectionProfiles, triangulateProfileLoops, closedTriangleMeshVolumeM3, sweepSectionAlongAlignment, tessellateSectionedSolid, type SectionedStation } from "../math/sectioned-solid";
+import { computeTriangleMeshVolumeM3, signedTriangleMeshVolumeM3, correspondingSectionProfiles, triangulateProfileLoops, closedTriangleMeshVolumeM3, sweepSectionAlongAlignment, tessellateSectionedSolid, type SectionedStation } from "../math/sectioned-solid";
 import type { Alignment3dSpec } from "../math/alignment-3d";
 
 describe("Multi-loop variable-section loft & alignment sweep solids", () => {
@@ -194,6 +194,15 @@ describe("concrete volume and topology boundaries", () => {
     const points = [0, 0, 0, 1000, 0, 0, 0, 1000, 0, 0, 0, 1000];
     expect(closedTriangleMeshVolumeM3(points, tetra)).toBeCloseTo(1 / 6, 9);
     expect(computeTriangleMeshVolumeM3(points, tetra)).toBeCloseTo(1 / 6, 9);
+    expect(signedTriangleMeshVolumeM3(points, tetra)).toBeCloseTo(1 / 6, 9);
+    const insideOut = [...tetra].reverse();
+    expect(signedTriangleMeshVolumeM3(points, insideOut)).toBeCloseTo(-1 / 6, 9);
+    expect(computeTriangleMeshVolumeM3(points, insideOut)).toBeCloseTo(1 / 6, 9);
+    expect(closedTriangleMeshVolumeM3(points, insideOut)).toBeCloseTo(1 / 6, 9);
+    const sparse = tetra.slice();
+    delete sparse[2];
+    expect(closedTriangleMeshVolumeM3(points, sparse)).toBeUndefined();
+    expect(() => signedTriangleMeshVolumeM3(points, sparse)).toThrow(RangeError);
     expect(closedTriangleMeshVolumeM3([...points.slice(0, 9), 20, 20, 0], tetra)).toBeUndefined();
     expect(closedTriangleMeshVolumeM3(points, [0, 0, ...tetra.slice(2)])).toBeUndefined();
     for (const [pos, idx] of [[[NaN, ...points.slice(1)], tetra], [points, [...tetra, 0]], [points.slice(1), tetra],
