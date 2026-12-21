@@ -216,8 +216,8 @@ export class GeometryWriter {
     for (const { positions, indices } of parts) {
       if (indices.length < 3 || positions.length < 9 || positions.length % 3 || indices.length % 3) return null;
       for (let i = 0; i < positions.length; i++) {
-        const value = positions[i];
-        if (value === undefined || !Number.isFinite(value * (exact ? 1 : 100))) return null;
+        const coordinate = positions[i];
+        if (coordinate === undefined || !Number.isFinite(coordinate * (exact ? 1 : 100))) return null;
       }
       for (let i = 0; i < indices.length; i++) {
         const index = indices[i];
@@ -236,7 +236,7 @@ export class GeometryWriter {
     }
     const triParts: string[] = [];
     for (let t = 0; t + 2 < indices.length; t += 3) {
-      triParts.push(`(${geometryAt(indices, t) + 1},${geometryAt(indices, t + 1) + 1},${geometryAt(indices, t + 2) + 1})`);
+      triParts.push(`(${(geometryAt(indices, t)) + 1},${(geometryAt(indices, t + 1)) + 1},${(geometryAt(indices, t + 2)) + 1})`);
     }
     const pts = this.g.add("IFCCARTESIANPOINTLIST3D", [raw(`(${coordParts.join(",")})`), $]);
     return this.g.add("IFCTRIANGULATEDFACESET", [pts, $, bool(closed), raw(`(${triParts.join(",")})`), $]);

@@ -1,3 +1,4 @@
+import { geometryAt } from "@permitzip/bim-kernel";
 import type { StepToken } from "../read";
 
 /** One complete, 1-based segment. Never skip an unreadable index and join its neighbours. */
@@ -23,11 +24,7 @@ export function indexedLinePath(segments: readonly StepToken[], count: number): 
     const run = indexedRun(segment, count);
     if (!run) return null;
     if (path.length && run[0] !== path[path.length - 1]) return null;
-    for (let i = path.length ? 1 : 0; i < run.length; i++) {
-      const index = run[i];
-      if (index === undefined) return null;
-      path.push(index);
-    }
+    for (let i = path.length ? 1 : 0; i < run.length; i++) path.push(geometryAt(run, i));
   }
   return path.length ? path : null;
 }

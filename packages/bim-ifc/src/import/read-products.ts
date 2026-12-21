@@ -1593,7 +1593,6 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     // An alignment can omit its placement, but a broken reference must not turn into the world origin.
     const unresolved = placementRef?.kind !== "null" && !geo.resolvedPlacement(placementRef);
     const frame = world(placementRef);
-    const positioningAlignmentId = positioning.get(e.id);
     const positioningStation = unresolved ? undefined : stationOf(e, placement);
     // A wall, column, slab or ceiling drawn as a brep that is a straight upright prism reads as that prism (a wall's, thin slots and all; hollow tubes/walls stay linked as "an outline with holes"); a beam, as a prism along its length.
     const column = entity === "IfcColumn" || entity === "IfcColumnStandardCase" || general.includes("IfcColumn");
@@ -1785,6 +1784,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       : undefined;
     const partExportClass = (evidence || pieces || mesh) && boxSchema && !uncertainType.has(e.id) ? partClassOf(e, entity, type, boxSchema) : undefined;
     const typeFamily = type?.type.endsWith("TYPE") ? str(type.args[TYPE_OWN_START - 1])?.trim() : null;
+    const positioningAlignmentId = positioning.get(e.id);
     products.push({
       sourceId,
       entity,

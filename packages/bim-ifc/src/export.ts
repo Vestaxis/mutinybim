@@ -1,3 +1,4 @@
+import { geometryAt } from "@permitzip/bim-kernel";
 import {
   BUILDING_FALLBACK_CLASS_ID,
   MATERIAL_ID_KEY,
@@ -1750,7 +1751,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       let dimensions: Readonly<Record<string, number>> | undefined;
       let alignDirectrixRef: StepRef | null = null;
       // placementLevelOf only selects levels with a finite elevation.
-      const floorMm = placementLevelId ? levelElevations.get(placementLevelId) ?? 0 : 0;
+      const floorMm = placementLevelId ? levelElevations.get(placementLevelId) : 0;
+      if (floorMm === undefined) throw new Error(`Missing elevation for level ${placementLevelId}`);
       if (alignSpec) {
         const writtenAlign = writeAlignmentCurveRepresentation(
           { g, context, derivedGuid: (k) => guids.derived(k), relGuid: (e, ends) => guids.rel(e, ends) },
@@ -1773,9 +1775,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
           else if (shape?.form === "mesh") {
             const shifted = new Float64Array(shape.positionsMm.length);
             for (let i = 0; i < shifted.length; i += 3) {
-              const x = shape.positionsMm[i], y = shape.positionsMm[i + 1], z = shape.positionsMm[i + 2];
-              if (x === undefined || y === undefined || z === undefined) throw new Error("Mesh position is missing a coordinate.");
-              const local = down({ x, y, z });
+              const local = down({ x: geometryAt(shape.positionsMm, i), y: geometryAt(shape.positionsMm, i + 1), z: geometryAt(shape.positionsMm, i + 2) });
               shifted[i] = local.x;
               shifted[i + 1] = local.y;
               shifted[i + 2] = local.z;

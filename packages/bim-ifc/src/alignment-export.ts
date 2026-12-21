@@ -1,3 +1,4 @@
+import { geometryAt } from "@permitzip/bim-kernel";
 import type { Alignment3dSpec, AlignmentProfileStation, ElementKindItem, CantAlignmentSegment, HorizontalAlignmentSegment, Vec2, VerticalAlignmentSegment } from "@permitzip/bim-kernel";
 import { $, bool, en, list, real, str, typed, type StepGraph, type StepRef } from "./step";
 
@@ -285,8 +286,7 @@ export function writeAlignmentSemanticDecomposition(
 
 function closedPolyline2d(g: StepGraph, pts: readonly Vec2[]): StepRef {
   const refs = pts.map((p) => pt2(g, p.x, p.y));
-  const first = refs[0];
-  if (first) refs.push(first);
+  if (refs.length > 0) refs.push(geometryAt(refs, 0));
   return g.add("IFCPOLYLINE", [list(refs)]);
 }
 
