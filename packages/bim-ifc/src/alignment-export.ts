@@ -145,17 +145,17 @@ export function writeAlignmentCurveRepresentation(
   let directrixRef = horizCurve;
 
   if (spec.vertical && spec.vertical.length > 0) {
-    const vSegs = spec.vertical.map((s, i) => writeVerticalSegmentCurve(g, s, floorMm, i === spec.vertical!.length - 1));
+    const vSegs = spec.vertical.map((s, i, segments) => writeVerticalSegmentCurve(g, s, floorMm, i === segments.length - 1));
     directrixRef = g.add("IFCGRADIENTCURVE", [list(vSegs), bool(false), horizCurve, $]);
   }
 
   if (spec.cant && spec.cant.length > 0) {
     // Emit a segmented reference curve referencing the vertical/horizontal base curve with cant segment markers.
-    const cSegs = spec.cant.map((c, i) => {
+    const cSegs = spec.cant.map((c, i, segments) => {
       const placement = axis2d(g, c.startDistMm, 0, 0);
       const line = g.add("IFCLINE", [pt2(g, 0, 0), g.add("IFCVECTOR", [dir2(g, 1, 0), real(1)])]);
       return g.add("IFCCURVESEGMENT", [
-        en(i === spec.cant!.length - 1 ? "DISCONTINUOUS" : "CONTSAMEGRADIENT"),
+        en(i === segments.length - 1 ? "DISCONTINUOUS" : "CONTSAMEGRADIENT"),
         placement,
         typed("IFCLENGTHMEASURE", real(0)),
         typed("IFCLENGTHMEASURE", real(c.horizontalLengthMm)),
@@ -285,7 +285,8 @@ export function writeAlignmentSemanticDecomposition(
 
 function closedPolyline2d(g: StepGraph, pts: readonly Vec2[]): StepRef {
   const refs = pts.map((p) => pt2(g, p.x, p.y));
-  if (refs.length > 0) refs.push(refs[0]!);
+  const first = refs[0];
+  if (first) refs.push(first);
   return g.add("IFCPOLYLINE", [list(refs)]);
 }
 

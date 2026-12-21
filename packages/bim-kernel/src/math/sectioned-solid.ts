@@ -1,3 +1,4 @@
+import { geometryAt } from "./geometry-index";
 import { areaRingsProblem } from "../placement/area-holes";
 import type { Vec2 } from "../types";
 import { evaluateAlignmentFrame, type Alignment3dSpec, type CantReferenceMode, type Vec3Mm } from "./alignment-3d";
@@ -50,8 +51,10 @@ function cross(a: Vec2, b: Vec2, c: Vec2): number {
 
 function signedArea2d(loop: readonly Vec2[]): number {
   // Use differences before multiplying, especially at large survey coordinates.
+  const first = loop[0];
+  if (!first) return 0;
   let area2 = 0;
-  for (let i = 1; i + 1 < loop.length; i++) area2 += cross(loop[0]!, loop[i]!, loop[i + 1]!);
+  for (let i = 1; i + 1 < loop.length; i++) area2 += cross(first, geometryAt(loop, i), geometryAt(loop, i + 1));
   return area2 * 0.5;
 }
 
@@ -64,8 +67,8 @@ function cleanLoop(loop: readonly Vec2[]): Vec2[] {
     }
   }
   if (out.length > 1) {
-    const first = out[0]!;
-    const last = out[out.length - 1]!;
+    const first = geometryAt(out, 0);
+    const last = geometryAt(out, out.length - 1);
     if (Math.hypot(first.x - last.x, first.y - last.y) <= 1e-6) out.pop();
   }
   return out;
@@ -84,7 +87,7 @@ function orientLoop(loop: readonly Vec2[], ccw: boolean): Vec2[] {
 function nearest(points: Vec2[], to: Vec2): number {
   let index = 0, best = Infinity;
   for (let i = 0; i < points.length; i++) {
-    const p = points[i]!;
+    const p = geometryAt(points, i);
     const d = Math.hypot(p.x - to.x, p.y - to.y);
     if (d < best) { index = i; best = d; }
   }
@@ -100,25 +103,52 @@ function correspondingRings(loops: Vec2[][]): Vec2[][] | null {
   const rings: Vec2[][] = [];
   for (const loop of loops) {
     if (loop.length === reference.length) {
-      const first = nearest(loop, reference[0]!);
+      const first = nearest(loop, geometryAt(reference, 0));
       rings.push(loop.slice(first).concat(loop.slice(0, first)));
       continue;
     }
     const match = reference.map(p => nearest(loop, p));
     let steps = 0;
     for (let i = 0; i < match.length; i++) {
-      const a = match[i]!, b = match[(i + 1) % match.length]!;
+      const a = geometryAt(match, i), b = geometryAt(match, (i + 1) % match.length);
       if (a === b) continue;
       if ((a + 1) % loop.length !== b) return null;
       steps++;
     }
     if (steps !== loop.length) return null;
-    rings.push(match.map(i => loop[i]!));
+    rings.push(match.map(i => geometryAt(loop, i)));
   }
   return rings;
 }
 
 type SectionProfile = Pick<SectionedStation, "outer" | "holes">;
+
+/** Blend corresponding vertices only after matching rings across all sections. */
+export function interpolateSectionProfile(a: SectionProfile, b: SectionProfile, t: number): { outer: Vec2[]; holes: Vec2[][] } | null {
+  if (!Number.isFinite(t) || t < 0 || t > 1) return null;
+  const blend = (u: readonly Vec2[], v: readonly Vec2[]): Vec2[] | null => {
+    if (u.length !== v.length) return null;
+    const ring: Vec2[] = [];
+    for (let i = 0; i < u.length; i++) {
+      const p = u[i], q = v[i];
+      if (!p || !q) return null;
+      ring.push({ x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t });
+    }
+    return ring;
+  };
+  const outer = blend(a.outer, b.outer);
+  const left = a.holes ?? [], right = b.holes ?? [];
+  if (!outer || left.length !== right.length) return null;
+  const holes: Vec2[][] = [];
+  for (let i = 0; i < left.length; i++) {
+    const u = left[i], v = right[i];
+    if (!u || !v) return null;
+    const ring = blend(u, v);
+    if (!ring) return null;
+    holes.push(ring);
+  }
+  return { outer, holes };
+}
 
 /** Establish one correspondence before interpolating or lofting. A disappearing
  * void needs an explicit transition, never silently fill it with material. */
@@ -128,8 +158,8 @@ export function correspondingSectionProfiles(profiles: readonly SectionProfile[]
   const compare = (a: Vec2, b: Vec2) => a.x - b.x || a.y - b.y;
   const normalize = (loop: readonly Vec2[], ccw: boolean) => {
     const ring = orientLoop(loop, ccw);
-    const corners = ring.filter((p, i) => cross(ring[(i + ring.length - 1) % ring.length]!, p, ring[(i + 1) % ring.length]!) !== 0);
-    const first = corners.reduce((best, p, i) => compare(p, corners[best]!) < 0 ? i : best, 0);
+    const corners = ring.filter((p, i) => cross(geometryAt(ring, (i + ring.length - 1) % ring.length), p, geometryAt(ring, (i + 1) % ring.length)) !== 0);
+    const first = corners.reduce((best, p, i) => compare(p, geometryAt(corners, best)) < 0 ? i : best, 0);
     return corners.slice(first).concat(corners.slice(0, first));
   };
   const boundaries = profiles.map(p => normalize(p.outer, true));
@@ -146,22 +176,22 @@ export function correspondingSectionProfiles(profiles: readonly SectionProfile[]
       for (const p of ring) { x += p.x; y += p.y; }
       return { x: x / ring.length, y: y / ring.length };
     };
-    voids[0]!.sort((a, b) => compare(a[0]!, b[0]!));
+    geometryAt(voids, 0).sort((a, b) => compare(geometryAt(a, 0), geometryAt(b, 0)));
     for (let i = 1; i < voids.length; i++) {
-      const row = voids[i]!;
+      const row = geometryAt(voids, i);
       const centres = row.map(centre);
-      const order = voids[i - 1]!.map(h => nearest(centres, centre(h)));
+      const order = geometryAt(voids, i - 1).map(h => nearest(centres, centre(h)));
       if (new Set(order).size !== cells) return null;
-      voids[i] = order.map(j => row[j]!);
+      voids[i] = order.map(j => geometryAt(row, j));
     }
   }
   const holes: Vec2[][][] = [];
   for (let c = 0; c < cells; c++) {
-    const cell = correspondingRings(voids.map(row => row[c]!));
+    const cell = correspondingRings(voids.map(row => geometryAt(row, c)));
     if (!cell) return null;
     holes.push(cell);
   }
-  return outer.map((ring, i) => ({ outer: ring, holes: holes.map(cell => cell[i]!) }));
+  return outer.map((ring, i) => ({ outer: ring, holes: holes.map(cell => geometryAt(cell, i)) }));
 }
 
 /**
@@ -178,23 +208,23 @@ function bridgeHolesIntoPolygon(outerCcw: readonly Vec2[], holesCw: readonly (re
     .map((h) => {
       let maxIdx = 0;
       for (let i = 1; i < h.length; i++) {
-        if (h[i]!.x > h[maxIdx]!.x) maxIdx = i;
+        if (geometryAt(h, i).x > geometryAt(h, maxIdx).x) maxIdx = i;
       }
-      return { hole: h, maxIdx, maxX: h[maxIdx]!.x };
+      return { hole: h, maxIdx, maxX: geometryAt(h, maxIdx).x };
     })
     .sort((a, b) => b.maxX - a.maxX);
 
   for (const { hole, maxIdx } of sortedHoles) {
     if (hole.length < 3) return [];
-    const m = hole[maxIdx]!;
+    const m = geometryAt(hole, maxIdx);
     // Find nearest outer vertex to `m` (preferring vertices with x >= m.x).
     let bestIdx = 0;
     let bestScore = Infinity;
     for (let i = 0; i < poly.length; i++) {
-      const v = poly[i]!;
+      const v = geometryAt(poly, i);
       // A prior bridge duplicates its endpoints. Only join the occurrence
       // whose interior angle contains the new edge, or clipping can stall.
-      const prev = poly[(i + poly.length - 1) % poly.length]!, next = poly[(i + 1) % poly.length]!;
+      const prev = geometryAt(poly, (i + poly.length - 1) % poly.length), next = geometryAt(poly, (i + 1) % poly.length);
       const incoming = cross(prev, v, m), outgoing = cross(v, next, m);
       if (cross(prev, v, next) >= 0 ? Math.min(incoming, outgoing) < 0 : Math.max(incoming, outgoing) <= 0) continue;
       const dist = Math.hypot(v.x - m.x, v.y - m.y);
@@ -208,14 +238,14 @@ function bridgeHolesIntoPolygon(outerCcw: readonly Vec2[], holesCw: readonly (re
     if (!Number.isFinite(bestScore)) return [];
     const orderedHole: Vec2[] = [];
     for (let k = 0; k < hole.length; k++) {
-      orderedHole.push({ ...hole[(maxIdx + k) % hole.length]! });
+      orderedHole.push({ ...geometryAt(hole, (maxIdx + k) % hole.length) });
     }
     // Splice: poly[0..bestIdx], m..hole..m, poly[bestIdx..end]
     poly = [
       ...poly.slice(0, bestIdx + 1),
       ...orderedHole,
-      { ...orderedHole[0]! },
-      { ...poly[bestIdx]! },
+      { ...geometryAt(orderedHole, 0) },
+      { ...geometryAt(poly, bestIdx) },
       ...poly.slice(bestIdx + 1),
     ];
   }
@@ -234,13 +264,13 @@ function earClip2d(poly: readonly Vec2[]): number[] {
   // hiding any edge or a doubled hole bridge must go through ear clipping.
   let pivot = 0;
   for (let i = 1; i < n; i++) {
-    const p = poly[i]!, q = poly[pivot]!;
+    const p = geometryAt(poly, i), q = geometryAt(poly, pivot);
     if (p.x < q.x || (p.x === q.x && p.y < q.y)) pivot = i;
   }
   const fan: number[] = [];
   for (let i = 1; i + 1 < n; i++) {
     const b = (pivot + i) % n, c = (b + 1) % n;
-    if (cross(poly[pivot]!, poly[b]!, poly[c]!) <= 0) break;
+    if (cross(geometryAt(poly, pivot), geometryAt(poly, b), geometryAt(poly, c)) <= 0) break;
     fan.push(pivot, b, c);
   }
   if (fan.length === 3 * (n - 2)) return fan;
@@ -253,20 +283,20 @@ function earClip2d(poly: readonly Vec2[]): number[] {
   while (left.length > 3 && guard-- > 0) {
     let clipped = false;
     for (let k = 0; k < left.length; k++) {
-      const ia = left[(k + left.length - 1) % left.length]!;
-      const ib = left[k]!;
-      const ic = left[(k + 1) % left.length]!;
-      const a = poly[ia]!;
-      const b = poly[ib]!;
-      const c = poly[ic]!;
+      const ia = geometryAt(left, (k + left.length - 1) % left.length);
+      const ib = geometryAt(left, k);
+      const ic = geometryAt(left, (k + 1) % left.length);
+      const a = geometryAt(poly, ia);
+      const b = geometryAt(poly, ib);
+      const c = geometryAt(poly, ic);
       if (cross(a, b, c) <= 1e-9) continue;
       const xmin = Math.min(a.x, b.x, c.x), xmax = Math.max(a.x, b.x, c.x);
       const ymin = Math.min(a.y, b.y, c.y), ymax = Math.max(a.y, b.y, c.y);
       let inside = false;
       for (let m = 0; m < left.length; m++) {
-        const ip = left[m]!;
+        const ip = geometryAt(left, m);
         if (ip === ia || ip === ib || ip === ic) continue;
-        const p = poly[ip]!;
+        const p = geometryAt(poly, ip);
         if (p.x < xmin || p.x > xmax || p.y < ymin || p.y > ymax) continue;
         // Skip duplicate bridge vertices coinciding with triangle corners.
         if (
@@ -289,7 +319,7 @@ function earClip2d(poly: readonly Vec2[]): number[] {
     }
     if (!clipped) break;
   }
-  if (left.length === 3) out.push(left[0]!, left[1]!, left[2]!);
+  if (left.length === 3) out.push(geometryAt(left, 0), geometryAt(left, 1), geometryAt(left, 2));
   return out;
 }
 
@@ -306,11 +336,17 @@ export function triangulateProfileLoops(
   const triangles = earClip2d(poly);
   let covered = 0;
   for (let i = 0; i < triangles.length; i += 3) {
-    covered += Math.abs(cross(poly[triangles[i]!]!, poly[triangles[i + 1]!]!, poly[triangles[i + 2]!]!)) / 2;
+    covered += Math.abs(cross(geometryAt(poly, geometryAt(triangles, i)), geometryAt(poly, geometryAt(triangles, i + 1)), geometryAt(poly, geometryAt(triangles, i + 2)))) / 2;
   }
   if (!Number.isFinite(target) || Math.abs(covered - target) > 1e-8 * target) return null;
   if (area < 0) triangles.reverse();
-  return triangles.map((i) => ids.get(poly[i]!.x + "," + poly[i]!.y)!);
+  for (let i = 0; i < triangles.length; i++) {
+    const point = geometryAt(poly, geometryAt(triangles, i));
+    const id = ids.get(point.x + "," + point.y);
+    if (id === undefined) return null;
+    triangles[i] = id;
+  }
+  return triangles;
 }
 
 function toWorld(frame: SectionFrame3d, p: Vec2, shift?: Vec3Mm): Vec3Mm {
@@ -385,24 +421,24 @@ export function signedTriangleMeshVolumeM3(positionsMm: ArrayLike<number>, indic
 
 function signedVolumeOfCheckedTriangles(positionsMm: ArrayLike<number>, indices: ArrayLike<number>): number {
   // Subtract a local origin before taking triple products at survey coordinates.
-  const origin = indices[0]! * 3;
-  const ox = positionsMm[origin]!;
-  const oy = positionsMm[origin + 1]!;
-  const oz = positionsMm[origin + 2]!;
+  const origin = geometryAt(indices, 0) * 3;
+  const ox = geometryAt(positionsMm, origin);
+  const oy = geometryAt(positionsMm, origin + 1);
+  const oz = geometryAt(positionsMm, origin + 2);
   let vol6Mm3 = 0;
   for (let i = 0; i < indices.length; i += 3) {
-    const i0 = indices[i]! * 3;
-    const i1 = indices[i + 1]! * 3;
-    const i2 = indices[i + 2]! * 3;
-    const ax = positionsMm[i0]! - ox;
-    const ay = positionsMm[i0 + 1]! - oy;
-    const az = positionsMm[i0 + 2]! - oz;
-    const bx = positionsMm[i1]! - ox;
-    const by = positionsMm[i1 + 1]! - oy;
-    const bz = positionsMm[i1 + 2]! - oz;
-    const cx = positionsMm[i2]! - ox;
-    const cy = positionsMm[i2 + 1]! - oy;
-    const cz = positionsMm[i2 + 2]! - oz;
+    const i0 = geometryAt(indices, i) * 3;
+    const i1 = geometryAt(indices, i + 1) * 3;
+    const i2 = geometryAt(indices, i + 2) * 3;
+    const ax = geometryAt(positionsMm, i0) - ox;
+    const ay = geometryAt(positionsMm, i0 + 1) - oy;
+    const az = geometryAt(positionsMm, i0 + 2) - oz;
+    const bx = geometryAt(positionsMm, i1) - ox;
+    const by = geometryAt(positionsMm, i1 + 1) - oy;
+    const bz = geometryAt(positionsMm, i1 + 2) - oz;
+    const cx = geometryAt(positionsMm, i2) - ox;
+    const cy = geometryAt(positionsMm, i2 + 1) - oy;
+    const cz = geometryAt(positionsMm, i2 + 2) - oz;
     vol6Mm3 += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
   }
   return vol6Mm3 / 6e9;
@@ -424,7 +460,7 @@ export function tessellateSectionedSolid(
   const profiles = correspondingSectionProfiles(stations);
   if (!profiles) return null;
   const outerRings = profiles.map(p => p.outer);
-  const holeRingsByCell = profiles[0]!.holes.map((_, c) => profiles.map(p => p.holes[c]!));
+  const holeRingsByCell = geometryAt(profiles, 0).holes.map((_, c) => profiles.map(p => geometryAt(p.holes, c)));
 
   const positionsMm: number[] = [];
   const indices: number[] = [];
@@ -443,18 +479,18 @@ export function tessellateSectionedSolid(
       return ring.map(p => {
         let id = index.get(p);
         if (id === undefined) {
-          id = pushPt(toWorld(stations[s]!.frame, p, shift));
+          id = pushPt(toWorld(geometryAt(stations, s).frame, p, shift));
           index.set(p, id);
         }
         return id;
       });
     });
     for (let s = 1; s < ids.length; s++) {
-      const a = ids[s - 1]!, b = ids[s]!;
+      const a = geometryAt(ids, s - 1), b = geometryAt(ids, s);
       for (let i = 0; i < a.length; i++) {
         const j = (i + 1) % a.length;
-        if (a[i] !== a[j]) indices.push(a[i]!, a[j]!, b[j]!);
-        if (b[i] !== b[j]) indices.push(a[i]!, b[j]!, b[i]!);
+        if (a[i] !== a[j]) indices.push(geometryAt(a, i), geometryAt(a, j), geometryAt(b, j));
+        if (b[i] !== b[j]) indices.push(geometryAt(a, i), geometryAt(b, j), geometryAt(b, i));
       }
     }
     return ids;
@@ -466,9 +502,9 @@ export function tessellateSectionedSolid(
   // volume before dropping the temporary cap triangles for an open view.
   const skinLength = indices.length;
   for (const s of [0, stations.length - 1]) {
-    const indexed = (loop: Vec2[], ids: number[]) => loop.map((p, i) => ({ ...p, id: ids[i]! }));
-    const tris = triangulateProfileLoops(indexed(outerRings[s]!, outerIdx[s]!),
-      holeRingsByCell.map((cell, c) => indexed(cell[s]!, holesIdx[c]![s]!)));
+    const indexed = (loop: Vec2[], ids: number[]) => loop.map((p, i) => ({ ...p, id: geometryAt(ids, i) }));
+    const tris = triangulateProfileLoops(indexed(geometryAt(outerRings, s), geometryAt(outerIdx, s)),
+      holeRingsByCell.map((cell, c) => indexed(geometryAt(cell, s), geometryAt(geometryAt(holesIdx, c), s))));
     if (!tris) return null;
     if (s === 0) tris.reverse();
     for (const id of tris) indices.push(id);
@@ -504,13 +540,11 @@ export function sweepSectionAlongAlignment(
 
   const stations: SectionedStation[] = [];
   for (let i = 0; i < sorted.length - 1; i++) {
-    const a = sorted[i]!;
-    const b = sorted[i + 1]!;
+    const a = geometryAt(sorted, i);
+    const b = geometryAt(sorted, i + 1);
     const span = b.distanceAlongMm - a.distanceAlongMm;
     if (!Number.isFinite(span) || span <= 1e-6 || !Number.isFinite(stepMm)) return null;
-    const { outer: rOuterA, holes: rHolesA } = profiles[i]!;
-    const { outer: rOuterB, holes: rHolesB } = profiles[i + 1]!;
-    const nHoles = rHolesA.length;
+    const left = geometryAt(profiles, i), right = geometryAt(profiles, i + 1);
     const subSteps = Math.max(1, Math.ceil(span / stepMm));
     if (stations.length + subSteps > 100_000) return null;
     const startK = i === 0 ? 0 : 1;
@@ -525,19 +559,9 @@ export function sweepSectionAlongAlignment(
         cantMode,
       });
       const original = k === 0 ? a : k === subSteps ? b : undefined;
-      const outer = original ? original.outer : rOuterA.map((p, idx) => ({
-        x: p.x + (rOuterB[idx]!.x - p.x) * t,
-        y: p.y + (rOuterB[idx]!.y - p.y) * t,
-      }));
-      const holes = original ? original.holes :
-        nHoles > 0
-          ? rHolesA.map((ha, hIdx) =>
-              ha.map((p, idx) => ({
-                x: p.x + (rHolesB[hIdx]![idx]!.x - p.x) * t,
-                y: p.y + (rHolesB[hIdx]![idx]!.y - p.y) * t,
-              })),
-            )
-          : undefined;
+      const profile = original ?? interpolateSectionProfile(left, right, t);
+      if (!profile) return null;
+      const { outer, holes } = profile;
       stations.push({
         frame: {
           origin: f.origin,

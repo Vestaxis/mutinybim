@@ -1,3 +1,4 @@
+import { geometryAt } from "./geometry-index";
 import type { ElementId, Vec2 } from "../types";
 
 /**
@@ -232,11 +233,11 @@ export function evaluateHorizontalSegment(seg: HorizontalAlignmentSegment, sMm: 
   for (let i = 0; i < subIntervals; i++) {
     const a = i * ds;
     for (let q = 0; q < 8; q++) {
-      const sq = a + GL8_T[q]! * ds;
+      const sq = a + geometryAt(GL8_T, q) * ds;
       const u = sq / L;
       const { integral } = transitionShape(seg.kind, u);
       const theta = theta0 + k0 * sq + dk * L * integral;
-      const w = GL8_W[q]! * ds;
+      const w = geometryAt(GL8_W, q) * ds;
       dx += w * Math.cos(theta);
       dy += w * Math.sin(theta);
     }
@@ -265,12 +266,12 @@ export function evaluateHorizontal2d(segments: readonly HorizontalAlignmentSegme
   }
   let acc = 0, i = 0;
   while (i + 1 < segments.length) {
-    const next = acc + Math.max(0, segments[i]!.lengthMm);
+    const next = acc + Math.max(0, geometryAt(segments, i).lengthMm);
     if (distanceAlongMm <= next) break;
     acc = next;
     i++;
   }
-  const seg = segments[i]!;
+  const seg = geometryAt(segments, i);
   const len = Math.max(0, seg.lengthMm);
   const local = distanceAlongMm - acc;
   if (local < 0 && i === 0) {
@@ -300,7 +301,7 @@ export function evaluateVertical(segments: readonly VerticalAlignmentSegment[] |
   if (!segments || segments.length === 0) {
     return { elevationMm: 0, gradient: 0 };
   }
-  const seg = segments.find(row => distanceAlongMm <= row.startDistMm + Math.max(0, row.horizontalLengthMm)) ?? segments[segments.length - 1]!;
+  const seg = segments.find(row => distanceAlongMm <= row.startDistMm + Math.max(0, row.horizontalLengthMm)) ?? geometryAt(segments, segments.length - 1);
   const L = Math.max(0, seg.horizontalLengthMm);
   const u = Math.max(0, Math.min(L, distanceAlongMm - seg.startDistMm));
   const g0 = seg.startGradient;
@@ -343,7 +344,7 @@ export function evaluateCant(
 ): EvaluatedCant {
   if (!segments || segments.length === 0) return { cantMm: 0, rollRad: 0 };
   const gauge = Math.max(1, railHeadDistanceMm);
-  const seg = segments.find(row => distanceAlongMm <= row.startDistMm + Math.max(0, row.horizontalLengthMm)) ?? segments[segments.length - 1]!;
+  const seg = segments.find(row => distanceAlongMm <= row.startDistMm + Math.max(0, row.horizontalLengthMm)) ?? geometryAt(segments, segments.length - 1);
   const L = Math.max(0, seg.horizontalLengthMm);
   const u = L > 1e-9 ? Math.max(0, Math.min(1, (distanceAlongMm - seg.startDistMm) / L)) : 0;
   const c0 = seg.startCantLeftMm - seg.startCantRightMm;
@@ -496,7 +497,7 @@ export function alignmentSampleDistances(
   const boundaries = [...edges].sort((a, b) => a - b);
   const distances = [start];
   for (let i = 1; i < boundaries.length; i++) {
-    const a = boundaries[i - 1]!, b = boundaries[i]!;
+    const a = geometryAt(boundaries, i - 1), b = geometryAt(boundaries, i);
     const count = Math.max(boundaries.length > 2 ? 2 : 1, Math.ceil((b - a) / step));
     if (distances.length + count > 0xffffffff) throw new RangeError("Alignment sample count exceeds the array limit");
     for (let j = 1; j < count; j++) distances.push(a + (b - a) * (j / count));

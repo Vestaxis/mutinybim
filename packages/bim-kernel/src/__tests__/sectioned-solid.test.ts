@@ -1,7 +1,19 @@
-import { computeTriangleMeshVolumeM3, signedTriangleMeshVolumeM3, correspondingSectionProfiles, triangulateProfileLoops, closedTriangleMeshVolumeM3, sweepSectionAlongAlignment, tessellateSectionedSolid, type SectionedStation } from "../math/sectioned-solid";
+import { computeTriangleMeshVolumeM3, signedTriangleMeshVolumeM3, correspondingSectionProfiles, interpolateSectionProfile, triangulateProfileLoops, closedTriangleMeshVolumeM3, sweepSectionAlongAlignment, tessellateSectionedSolid, type SectionedStation } from "../math/sectioned-solid";
 import type { Alignment3dSpec } from "../math/alignment-3d";
 
 describe("Multi-loop variable-section loft & alignment sweep solids", () => {
+  it("interpolates matching boundaries and cells without bridging absent vertices", () => {
+    const outer = [{ x: 0, y: 0 }, { x: 0, y: 8 }, { x: 8, y: 0 }];
+    const hole = [{ x: 1, y: 1 }, { x: 1, y: 2 }, { x: 2, y: 1 }];
+    const scaled = (ring: typeof outer, scale: number) => ring.map(({ x, y }) => ({ x: x * scale, y: y * scale }));
+    const a = { outer, holes: [hole] };
+    const b = { outer: scaled(outer, 3), holes: [scaled(hole, 3)] };
+    expect(interpolateSectionProfile(a, b, 0.5)).toEqual({ outer: scaled(outer, 2), holes: [scaled(hole, 2)] });
+    expect(interpolateSectionProfile(a, { outer }, 0.5)).toBeNull();
+    expect(interpolateSectionProfile(a, { outer, holes: [hole.slice(1)] }, 0.5)).toBeNull();
+    expect(interpolateSectionProfile(a, b, 1.01)).toBeNull();
+  });
+
   it("tessellates a hollow concrete box girder with exact analytical volume parity", () => {
     // 20m straight hollow box girder: 6m x 2m outer, 4m x 1m inner cell -> cross-section area = 12 - 4 = 8 m^2 -> V = 160 m^3
     const outer = [

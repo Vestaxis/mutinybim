@@ -1,3 +1,4 @@
+import { geometryAt } from "../math/geometry-index";
 import { tessellateSectionedSolid } from "../math/sectioned-solid";
 import type { Vec2 } from "../types";
 import { MESH_GEOMETRY, type ImportIndexedMesh, type ImportPoint, type ImportProduct } from "./types";
@@ -28,12 +29,14 @@ export function mergeImportMeshes(meshes: readonly ImportIndexedMesh[] | undefin
     if (coordinates >= 2 ** 32 || indices >= 2 ** 32) return undefined;
     for (let i = 0; i < n; i++) if (!Number.isFinite(m.positionsMm[i])) return undefined;
     for (let i = 0; i < count; i++) {
-      const index = m.indices[i]!;
-      if (!Number.isInteger(index) || index < 0 || index >= n / 3) return undefined;
+      const index = m.indices[i];
+      if (index === undefined || !Number.isInteger(index) || index < 0 || index >= n / 3) return undefined;
     }
   }
   if (meshes.length === 1) {
-    const { positionsMm, indices } = meshes[0]!;
+    const only = meshes[0];
+    if (!only) return undefined;
+    const { positionsMm, indices } = only;
     return storage === "record"
       ? { positionsMm: Array.from(positionsMm), indices: Array.from(indices) }
       : { positionsMm, indices };
@@ -44,9 +47,9 @@ export function mergeImportMeshes(meshes: readonly ImportIndexedMesh[] | undefin
   let next = 0;
   for (const mesh of meshes) {
     if (positionsMm instanceof Float64Array) positionsMm.set(mesh.positionsMm, position);
-    else for (let i = 0; i < mesh.positionsMm.length; i++) positionsMm[position + i] = mesh.positionsMm[i]!;
+    else for (let i = 0; i < mesh.positionsMm.length; i++) positionsMm[position + i] = geometryAt(mesh.positionsMm, i);
     const offset = position / 3;
-    for (let i = 0; i < mesh.indices.length; i++) triangles[next++] = mesh.indices[i]! + offset;
+    for (let i = 0; i < mesh.indices.length; i++) triangles[next++] = geometryAt(mesh.indices, i) + offset;
     position += mesh.positionsMm.length;
   }
   return { positionsMm, indices: triangles };
@@ -57,16 +60,17 @@ export function mergeImportMeshes(meshes: readonly ImportIndexedMesh[] | undefin
  * Oblique, cut, hollow and approximate profiles must stay linked. */
 export function singlePrismMesh({ geometry, openings }: ImportProduct): ImportIndexedMesh | undefined {
   if (openings || geometry.unread !== null || geometry.meshes?.length || geometry.sweptDisks?.length || geometry.extrusions.length !== 1) return;
-  const e = geometry.extrusions[0]!;
-  if (e.circle || e.outerBound || e.holes?.length || e.topCuts?.length || e.footCuts?.length || e.base.length < 3) return;
-  const origin = e.base[0]!;
+  const e = geometry.extrusions[0];
+  if (!e || e.circle || e.outerBound || e.holes?.length || e.topCuts?.length || e.footCuts?.length || e.base.length < 3) return;
+  const [origin, second] = e.base;
+  if (!origin || !second) return;
   const local = (p: ImportPoint) => ({ x: p.x - origin.x, y: p.y - origin.y, z: p.z - origin.z });
   const unit = ({ x, y, z }: ImportPoint) => {
     const length = Math.hypot(x, y, z);
     return Number.isFinite(length) && length > 1e-6 ? { x: x / length, y: y / length, z: z / length } : undefined;
   };
   const n = unit(e.along);
-  const u = unit(local(e.base[1]!));
+  const u = unit(local(second));
   if (!n || !u) return;
   const v = unit({ x: n.y * u.z - n.z * u.y, y: n.z * u.x - n.x * u.z, z: n.x * u.y - n.y * u.x });
   if (!v) return;
