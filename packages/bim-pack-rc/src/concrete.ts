@@ -1,5 +1,5 @@
 import { exteriorDistance } from "./exterior";
-import { geometryAt, triangulateProfileLoops, type RunPoint, type Vec2 } from "@permitzip/bim-kernel";
+import { geometryAt, signedTriangleMeshVolumeM3, triangulateProfileLoops, type RunPoint, type Vec2 } from "@permitzip/bim-kernel";
 
 /**
  * Pure-TypeScript parametric cast-in-place reinforced concrete geometry engine.
@@ -378,24 +378,7 @@ export function buildConcreteStructureMesh(
 
 /** Signed volume (m³) of a closed outward-oriented triangle mesh (for differential verification). */
 export function signedMeshVolumeM3(mesh: ConcreteMesh): number {
-  let vol6 = 0;
-  const p = mesh.positionsMm;
-  const idx = mesh.indices;
-  if (idx.length % 3 || p.length % 3 || idx.some(i => i >= p.length / 3) || !p.every(Number.isFinite)) {
-    throw new RangeError("Concrete volume requires complete triangles with finite coordinates and valid indices.");
-  }
-  if (idx.length === 0) return 0;
-  const ox = geometryAt(p, 0), oy = geometryAt(p, 1), oz = geometryAt(p, 2);
-  for (let i = 0; i + 2 < idx.length; i += 3) {
-    const i0 = geometryAt(idx, i) * 3;
-    const i1 = geometryAt(idx, i + 1) * 3;
-    const i2 = geometryAt(idx, i + 2) * 3;
-    const x0 = geometryAt(p, i0) - ox, y0 = geometryAt(p, i0 + 1) - oy, z0 = geometryAt(p, i0 + 2) - oz;
-    const x1 = geometryAt(p, i1) - ox, y1 = geometryAt(p, i1 + 1) - oy, z1 = geometryAt(p, i1 + 2) - oz;
-    const x2 = geometryAt(p, i2) - ox, y2 = geometryAt(p, i2 + 1) - oy, z2 = geometryAt(p, i2 + 2) - oz;
-    vol6 += x0 * (y1 * z2 - z1 * y2) - y0 * (x1 * z2 - z1 * x2) + z0 * (x1 * y2 - y1 * x2);
-  }
-  return vol6 / 6 / 1e9;
+  return signedTriangleMeshVolumeM3(mesh.positionsMm, mesh.indices);
 }
 
 /**
