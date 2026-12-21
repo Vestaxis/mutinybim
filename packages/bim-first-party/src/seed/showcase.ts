@@ -7532,7 +7532,7 @@ function buildShowcase(modelId: string): ModelState {
     paragraphs: [
       { runs: [{ text: "CHECK A SAVED SCRIPT EDIT", bold: true }] },
       { runs: [{ text: "Preview verify-saved-edit on a disposable copy. It adds one draft note below and a Storybook entry. After approval, compare the response’s saved and read revisions, inspect any differences and reopen this sheet to check the note." }] },
-      { runs: [{ text: "If code tries to create an ID already in the model, the check leaves the model unchanged. Read that ID before deciding whether to reuse, edit or replace it." }] },
+      { runs: [{ text: "If code tries to create an ID already in the model, the check leaves the model unchanged. Read that ID before deciding whether to reuse, edit or replace it. Run refusal-repair-hints to see the suggested action and the revision it read." }] },
     ],
   }]);
   m = runCmds(m, [{
