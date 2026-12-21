@@ -6,7 +6,7 @@ export const RC_MANIFEST: PackManifest = {
   id: RC_PACK_ID,
   name: "Reinforced Concrete",
   version: "0.2.0",
-  kernel: "^1.14.0",
+  kernel: "^1.15.0",
   description:
     "Cast-in-place reinforced concrete structures, construction joints, penetrations, BS 8666 / ISO 3766 rebar sets, cover/clash/lap lint checks, and BBS takeoff (opt-in).",
 };

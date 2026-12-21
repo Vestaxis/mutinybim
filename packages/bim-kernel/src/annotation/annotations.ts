@@ -18,8 +18,8 @@ import type { BimElement, ElementId, ModelSettings, ModelState, Vec2, ViewElemen
 import { DEFAULT_UNIT_SYSTEM, lengthText, quantityText, unitSystemOf, type UnitSystem } from "../display-units";
 import { querySurfaceElevation } from "../placement/terrain-query";
 import { organizationOf, resolveTextStyle, type TagLeaderEnd, type TagStyleBox, type TagStyleCategory, type TagStyleUnits } from "../organization/model";
-import { fieldPaths, fieldText, isRelationshipField } from "../fields/resolver";
-import { fillTemplate, parseFieldTemplate } from "../fields/template";
+import { fieldPaths, fieldText, isListedFieldPath, isRelationshipField, isResolvableFieldPath } from "../fields/resolver";
+import { fillTemplate, parseFieldTemplate, type TemplatePart } from "../fields/template";
 import { elbowLeaderPath, elbowLeaderSegments } from "./elbow-leader";
 import { kindFieldValue } from "../kinds";
 import { openingSillMm } from "../hosting/rows";
@@ -27,7 +27,8 @@ import { localBounds, paramNamed, partToWorld } from "../parts";
 import { placedGeometry } from "../part-placed";
 import { drawingHull, outlineRim } from "../view-mapping/outline";
 import { addOnAnnotationPoint, addOnRun, addOnTagCategory, addOnTagText, isAddOnRecord } from "./addon-kinds";
-import { tagFieldAliases } from "./tag-types";
+import { keepFallbackLine, tagFieldAliases } from "./tag-types";
+import { memberCategoryOf } from "./members";
 import { outlineAreaMm2, spaceAreaM2, spaceOutlines } from "../spaces/space-geometry";
 import { designOccupants } from "../spaces/space-use";
 import { ceilingHeightAtPoint, ceilingRole, isOpenToStructure } from "../ceilings/read";
@@ -38,6 +39,7 @@ import { verticalRunDirection } from "../routing/run-direction";
 import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
 import { linkedAnchorInSection, linkedAnchorItem, linkedAnchorPoint, missingLinkedAnchorWords } from "../reference-geometry/linked-anchors";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
+import { AXES_3D, anchor3dInView, anchor3dPointSchema, anchor3dSchema, dimension3d, tagTargetInView3d, type Anchor3d, type Axis3d } from "./view3d-anchors";
 
 /**
  * Associative annotation: dimensions, tags and leaders that live in a view (or
@@ -53,7 +55,13 @@ import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
 // ── Specs (stored on drawing items) ──────────────────────────────────────────
 
-export const ANCHORS = ["start", "end", "mid", "center", "insertion", "edge_left", "edge_right"] as const;
+/**
+ * `edge_minx`, `edge_maxx`, `edge_miny`, `edge_maxy`: the middle of one side of a point-placed element's plan box
+ * (a footing, a pedestal, a column), in the element's own turned axes. A dimension to one follows the footing when it
+ * moves, resizes or turns. Elements with no plan box (and lines) have none and read as orphaned.
+ */
+export const BOX_EDGE_ANCHORS = ["edge_minx", "edge_maxx", "edge_miny", "edge_maxy"] as const;
+export const ANCHORS = ["start", "end", "mid", "center", "insertion", "edge_left", "edge_right", ...BOX_EDGE_ANCHORS] as const;
 export type AnchorName = (typeof ANCHORS)[number];
 
 /** A point on an element (or on another drawing item in the same view), resolved at draw time. */
@@ -98,6 +106,15 @@ export interface DimSpec {
   readonly prefix?: string;
   readonly suffix?: string;
   readonly style?: Partial<DimensionStyle>;
+  /**
+   * On a locked 3D view: the two model points measured between
+   * (`view3d-anchors.ts`). The dimension prints their true distance in the
+   * model, never the foreshortened length on paper; its stored points are only
+   * where the two last drew.
+   */
+  readonly anchors3d?: readonly Anchor3d[];
+  /** With `anchors3d`: measure only along this model axis (east, north or up) instead of the straight distance. */
+  readonly axis3d?: Axis3d;
 }
 
 export const TAG_TEMPLATES = ["auto", "duct_size", "duct_size_insulation", "pipe_size", "pipe_size_insulation", "mark", "air_terminal", "equipment", "fixture", "fields", "gas_pipe", "name_number"] as const;
@@ -131,6 +148,12 @@ export interface TagSpec {
   readonly showDetailRef?: boolean;
   /** Optional explicit linked detail view id when the host links to more than one detail view. */
   readonly detailViewId?: string;
+  /**
+   * On a locked 3D view: where on the element the leader lands, as fractions
+   * of its body box (`view3d-anchors.ts`). Absent: the edge of the drawn body
+   * facing the tag.
+   */
+  readonly anchor3d?: { readonly x: number; readonly y: number; readonly z: number };
 }
 
 export const LEADER_ARROWS = ["arrow", "filled_arrow", "dot", "filled_dot", "tick", "none"] as const;
@@ -161,6 +184,8 @@ export const dimSpecSchema = z
     prefix: z.string().max(20).optional(),
     suffix: z.string().max(20).optional(),
     style: dimensionStyleSchema.optional(),
+    anchors3d: z.array(anchor3dSchema).length(2).readonly().optional(),
+    axis3d: z.enum(AXES_3D).optional(),
   })
   .strict();
 export const tagSpecSchema = z
@@ -178,6 +203,7 @@ export const tagSpecSchema = z
     anchorPoint: vec2.optional(),
     showDetailRef: z.boolean().optional(),
     detailViewId: z.string().min(1).max(ELEMENT_ID_MAX_LENGTH).optional(),
+    anchor3d: anchor3dPointSchema.optional(),
   })
   .strict();
 
@@ -458,10 +484,24 @@ function pointOf(model: Pick<ModelState, "elements">, el: BimElement): Point3 | 
   }
 }
 
+/** The middle of one side of a point-placed element's plan box, or null when it has none. */
+function boxEdgeAnchor(model: Pick<ModelState, "elements">, el: BimElement, anchor: AnchorName): Point3 | null {
+  if (el.kind !== "component" && el.kind !== "column") return null;
+  const centre = pointOf(model, el);
+  if (!centre) return null;
+  const turn = ((el.kind === "component" ? el.rotationDeg : el.placement?.kind === "point" ? el.placement.rotationDeg : 0) * Math.PI) / 180;
+  const half = anchor === "edge_minx" || anchor === "edge_maxx" ? el.size.x / 2 : el.size.y / 2;
+  const local = anchor === "edge_minx" ? { x: -half, y: 0 } : anchor === "edge_maxx" ? { x: half, y: 0 } : anchor === "edge_miny" ? { x: 0, y: -half } : { x: 0, y: half };
+  const c = Math.cos(turn);
+  const s = Math.sin(turn);
+  return { x: centre.x + local.x * c - local.y * s, y: centre.y + local.x * s + local.y * c, z: centre.z };
+}
+
 /** A 3D anchor on a model element, or null when the element is gone or has no such point. */
 export function modelAnchor(model: Pick<ModelState, "elements">, ref: AnchorRef): Point3 | null {
   const el = model.elements[ref.elementId];
   if (!el || ("deleted" in el && el.deleted)) return null;
+  if ((BOX_EDGE_ANCHORS as readonly string[]).includes(ref.anchor)) return boxEdgeAnchor(model, el, ref.anchor);
   const line = lineOf(model, el);
   if (line) {
     const [a, b] = line;
@@ -526,6 +566,14 @@ export function anchorInView(model: Pick<ModelState, "elements">, view: ViewElem
     const q = sectionProjector(cut.start, cut.end, cut.direction, cut.depthMm).project(p);
     return { x: q.u, y: q.v };
   }
+  if (view?.viewType === "three_d" && view.props?.camera3d) {
+    // A saved 3D view's frame is its camera's picture plane. An element's middle is its body's centre there.
+    if (!el || ("deleted" in el && el.deleted)) return null;
+    const body = ref.anchor === "mid" || ref.anchor === "center" || ref.anchor === "insertion" ? anchor3dInView(model as ModelState, view, { elementId: ref.elementId, point: { x: 0.5, y: 0.5, z: 0.5 } }) : null;
+    if (body) return body;
+    const at = modelAnchor(model, ref);
+    return at ? anchor3dInView(model as ModelState, view, { point: at }) : null;
+  }
   const p = modelAnchor(model, ref);
   if (!p) return null;
   return { x: p.x, y: p.y };
@@ -533,6 +581,13 @@ export function anchorInView(model: Pick<ModelState, "elements">, view: ViewElem
 
 /** A dimension's points in the view frame: each reference where it resolves, else the stored point. Also which are orphaned. */
 export function dimensionPoints(model: Pick<ModelState, "elements">, view: ViewElement | null, item: DrawingItem): { points: Vec2[]; orphaned: number[]; missingLinked?: { readonly index: number; readonly sourceLabel: string }[] } {
+  if (item.dim?.anchors3d) {
+    // On a 3D view the two ends are model points seen through the camera; a lost one keeps where it last drew.
+    const now = dimension3d(model as ModelState, view, item);
+    if (now) return { points: [...now.points], orphaned: [] };
+    const lost = item.dim.anchors3d.flatMap((a, i) => (anchor3dInView(model as ModelState, view, a) ? [] : [i]));
+    return { points: [...item.points], orphaned: lost };
+  }
   const refs = item.dim?.refs ?? [];
   const orphaned: number[] = [];
   const missingLinked: { index: number; sourceLabel: string }[] = [];
@@ -704,7 +759,7 @@ function dimText(spec: DimSpec, value: string): string {
 }
 
 /** One linear or aligned dimension line between two paper points; returns its text box. */
-function linearSegment(ctx: AnnotationDrawContext, itemId: string, pa: Vec2, pb: Vec2, axis: Vec2, offset: number, base: Vec2, label: string, style: DimensionStyle): AnnotationBox {
+function linearSegment(ctx: AnnotationDrawContext, itemId: string, pa: Vec2, pb: Vec2, axis: Vec2, offset: number, base: Vec2, label: string, style: DimensionStyle, textAlong = false): AnnotationBox {
   const n = { x: -axis.y, y: axis.x };
   // The dimension line runs along `axis` through base + n * offset.
   const lineAt = (p: Vec2) => add(base, add(mul(axis, (p.x - base.x) * axis.x + (p.y - base.y) * axis.y), mul(n, offset)));
@@ -729,6 +784,17 @@ function linearSegment(ctx: AnnotationDrawContext, itemId: string, pa: Vec2, pb:
   const mid = mul(add(a2, b2), 0.5);
   // Unidirectional text (always horizontal): above a horizontal or sloped line, beside a vertical one.
   const vertical = Math.abs(axis.x) < 0.3;
+  if (textAlong && !vertical && Math.abs(axis.y) > 0.1) {
+    // A 3D picture's dimension lines run at a slant, where level text would sit across the line:
+    // the text runs along the line instead, above it, read from the bottom of the sheet.
+    const d = axis.x >= 0 ? axis : mul(axis, -1);
+    const up = { x: d.y, y: -d.x };
+    const at = add(mid, mul(up, 1.2));
+    ctx.prims.push({ kind: "text", at, text: label, size: style.textSizeMm, anchor: "middle", rotate: (Math.atan2(d.y, d.x) * 180) / Math.PI });
+    const half = mul(d, paperTextWidth(label, style.textSizeMm) / 2);
+    const corners = [sub(at, half), add(at, half), add(add(at, half), mul(up, style.textSizeMm)), add(sub(at, half), mul(up, style.textSizeMm))];
+    return { itemId, min: { x: Math.min(...corners.map((c) => c.x)), y: Math.min(...corners.map((c) => c.y)) }, max: { x: Math.max(...corners.map((c) => c.x)), y: Math.max(...corners.map((c) => c.y)) } };
+  }
   const side = n.x * (offset >= 0 ? 1 : -1) >= 0 ? 1 : -1;
   const textAt = vertical ? { x: mid.x + side * 1.5, y: mid.y + style.textSizeMm / 2 } : { x: mid.x, y: mid.y - 1.2 };
   const anchor: "start" | "middle" | "end" = vertical ? (side > 0 ? "start" : "end") : "middle";
@@ -748,6 +814,11 @@ function arcPoints(center: Vec2, r: number, a0: number, a1: number): Vec2[] {
 export function dimensionValues(model: Pick<ModelState, "elements">, view: ViewElement | null, item: DrawingItem): number[] {
   const spec = item.dim;
   if (!spec) return [];
+  if (spec.anchors3d) {
+    // True length in the model, whatever the camera makes of it on paper.
+    const now = dimension3d(model as ModelState, view, item);
+    return now ? [now.valueMm] : [];
+  }
   const { points } = dimensionPoints(model, view, item);
   const [p0, p1, p2] = points;
   if (!p0 || !p1) return [];
@@ -859,7 +930,10 @@ export function drawDimension(ctx: AnnotationDrawContext, item: DrawingItem): An
       const axis = spec.kind === "aligned" ? unit(sub(p1, p0)) : spec.direction === "vertical" ? { x: 0, y: 1 } : { x: 1, y: 0 };
       const along = (p: Vec2) => p.x * axis.x + p.y * axis.y;
       if (!spec.chain) {
-        boxes.push(linearSegment(ctx, item.id, p0, p1, axis, spec.offsetMm, p0, labels[0] ?? "", style));
+        boxes.push(linearSegment(ctx, item.id, p0, p1, axis, spec.offsetMm, p0, labels[0] ?? "", style, !!spec.anchors3d));
+        // Measured along one model axis: a thin line ties the second point to the end it was measured to.
+        const witness = spec.anchors3d ? dimension3d(ctx.model as ModelState, ctx.view, item)?.witness : undefined;
+        if (witness) ctx.prims.push({ kind: "line", a: ctx.toPaper(witness[0]), b: ctx.toPaper(witness[1]), pen: "thin", dash: [1.5, 1] });
         break;
       }
       const sorted = [...paper].sort((a, b) => along(a) - along(b));
@@ -1030,7 +1104,8 @@ export function tagFieldValue(model: Pick<ModelState, "elements"> & { readonly s
   if (isRelationshipField(name)) {
     // A style's units are the model's system (a style from the other system reads as its pair), so shared fields follow the model.
     const resolved = fieldText(model.elements, el.id, name, { unitSystem: system });
-    if (resolved || el.kind === "part" || el.kind === "service_link") return resolved;
+    // A path a pack lists is that pack's to answer: when it has no value, print nothing rather than a raw stored value of the same name (a camber stored in millimetres).
+    if (resolved || el.kind === "part" || el.kind === "service_link" || isListedFieldPath(name)) return resolved;
   }
   const mark = elementMarkText(el);
   if (el.kind === "part") {
@@ -1150,10 +1225,11 @@ export function renderTagStyleLines(model: Pick<ModelState, "elements"> & { read
   const out: string[] = [];
   for (const line of lines) {
     // The shared template language: {field.path} and [optional groups] that drop when a field inside is empty.
-    const parsed = parseFieldTemplate(line);
+    const kept = keepFallbackLine(line);
+    const parsed = parseFieldTemplate(kept.template);
     if (parsed.ok) {
       const filled = fillTemplate(parsed.parts, (path) => tagFieldValue(model, el, path, opts));
-      if (filled.any && filled.text.trim()) out.push(filled.text.trim());
+      if ((filled.any || kept.keep) && filled.text.trim()) out.push(filled.text.trim());
       continue;
     }
     const fields = tagTemplateFields(line);
@@ -1182,7 +1258,49 @@ export function tagStyleCategoryOf(model: Pick<ModelState, "elements">, el: BimE
     if (cat === "mechanical_equipment" || cat === "electrical_equipment") return "equipment";
     return "part";
   }
+  // Beams, columns and footings: a style names them only when someone made one, so a model with none draws as before.
+  const member = memberCategoryOf(el);
+  if (member === "beam" || member === "column" || member === "footing") return member;
   return addOnTagCategory(el);
+}
+
+/**
+ * What a style's lines leave unsaid for one element. `omitted` fields have no value and print nothing
+ * (their group or line drops, with no gap); `flagged` fields have no value but print their `{path|text}`
+ * fallback, so a missing value that matters to review shows on the sheet; `unknown` fields name something
+ * no resolver, parameter or value on this model answers, so they can only ever be omitted or flagged.
+ */
+export interface TagStyleResolution {
+  readonly omitted: readonly string[];
+  readonly flagged: readonly string[];
+  readonly unknown: readonly string[];
+}
+
+export function tagStyleResolution(model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> }, el: BimElement, lines: readonly string[], opts: TagFieldOptions = {}): TagStyleResolution {
+  const omitted = new Set<string>();
+  const flagged = new Set<string>();
+  const unknown = new Set<string>();
+  let known: ReadonlySet<string> | null = null;
+  const values = "values" in el ? (el.values as Readonly<Record<string, unknown>> | undefined) : undefined;
+  const isKnown = (path: string): boolean => {
+    if (path.includes(".")) return isResolvableFieldPath(path);
+    known ??= new Set(tagFieldNames(model));
+    return known.has(path) || (values !== undefined && path in values);
+  };
+  const visit = (parts: readonly TemplatePart[]): void => {
+    for (const p of parts) {
+      if (p.kind === "group") visit(p.parts);
+      if (p.kind !== "field") continue;
+      if (!isKnown(p.path)) unknown.add(p.path);
+      if (tagFieldValue(model, el, p.path, opts)) continue;
+      (p.fallback !== undefined ? flagged : omitted).add(p.path);
+    }
+  };
+  for (const line of lines) {
+    const parsed = parseFieldTemplate(keepFallbackLine(line).template);
+    if (parsed.ok) visit(parsed.parts);
+  }
+  return { omitted: [...omitted], flagged: [...flagged], unknown: [...unknown] };
 }
 
 /** The style new tags on this element take (the default for its kind), if one is set. */
@@ -1688,6 +1806,9 @@ export function tagLeaderTarget(model: Pick<ModelState, "elements">, view: ViewE
   if (!base) return null;
   const el = model.elements[spec.elementId];
   if (!el || ("deleted" in el && el.deleted)) return base;
+
+  // A saved 3D view: the point the tag names on the body, else the drawn body's edge facing the tag.
+  if (view?.viewType === "three_d" && view.props?.camera3d) return tagTargetInView3d(model as ModelState, view, el.id, spec.anchor3d, towardModel) ?? base;
 
   if (el.kind === "run_segment" && !el.flex) {
     const a = anchorInView(model, view, { elementId: el.id, anchor: "start" });

@@ -4,10 +4,13 @@ import {
   beamSectionPieces,
   columnSectionPieces,
   classSolidsOf,
+  clipPolygonToConvex,
   columnVerticalSpan,
+  elementViewCategory,
   fittingBody,
   kindRowOf,
   slabTop,
+  surfaceFaceRow,
   wallBaseAtMm,
   flexPoints,
   flexRings,
@@ -76,7 +79,7 @@ const DEFAULT_WALL_HEIGHT_MM = 10 * 304.8;
 /** A run or part whose level is missing is read at project zero (validation reports the missing level). */
 const ASSUMED_FLOOR_FALLBACK = 0;
 
-export type BodyRole = "mep" | "equipment" | "architecture" | "structure";
+export type BodyRole = "mep" | "equipment" | "architecture" | "structure" | "roof";
 
 export interface ElementShape {
   readonly role: BodyRole;
@@ -185,11 +188,10 @@ function lineBox(a: RunPoint, b: RunPoint, half: number): Aabb {
   };
 }
 
-/** A placed part's primitives as convex pieces. With `mount`, `drawn` is as the type draws it and each is mounted here. */
-function partPieces(el: PartInstance, drawn: readonly ResolvedPrimitive[], z: number, mount?: PartInstance["mount"]): Convex[] {
+/** A placed part's primitives, already mounted in its local frame, as world convex pieces. */
+export function partPieces(el: PartInstance, prims: readonly ResolvedPrimitive[], z: number): Convex[] {
   const world = (x: number, y: number) => partToWorld(el, { x, y });
   const pieces: Convex[] = [];
-  const prims = mountedGeometry(drawn, mount);
   for (const prim of prims) {
     if (prim.kind === "box") {
       const [cx, cy, cz] = prim.center;
@@ -229,7 +231,7 @@ function partPieces(el: PartInstance, drawn: readonly ResolvedPrimitive[], z: nu
   return pieces;
 }
 
-/** A modeled part's solid as placed convex pieces, plus its hoods, louvers and screens. Throws when the part doesn't resolve (callers report it). */
+/** A modeled part's solid as placed convex pieces, before connector accessories. Throws when the part doesn't resolve (callers report it). */
 function modeledPartPieces(type: PartTypeElement, el: PartInstance, z: number): Convex[] {
   const out: Convex[] = [];
   // Medium detail: the body sheets draw, without fine-only grooves and louvres (which only take material away).
@@ -242,14 +244,17 @@ function modeledPartPieces(type: PartTypeElement, el: PartInstance, z: number): 
     }
     out.push(hullConvex(pts, piece.indices));
   }
-  out.push(...partPieces(el, placedIntakePrimitives(type, el), z));
   return out;
 }
 
 /** Mark only a fallback actually used by the narrow phase, for reporting. */
-const approximations = new WeakMap<readonly Convex[], string>();
+const approximations = new WeakMap<readonly Convex[], "mesh" | "features">();
+export function usesMeshHulls(pieces: readonly Convex[]): boolean {
+  return approximations.get(pieces) === "mesh";
+}
 export function partApproximation(pieces: readonly Convex[]): string | undefined {
-  return approximations.get(pieces);
+  const source = approximations.get(pieces);
+  return source === "mesh" ? "mesh hulls" : source === "features" ? "feature boxes" : undefined;
 }
 
 /** Narrow phase metadata shares the lifetime of the spatial index's cached pieces.
@@ -300,10 +305,14 @@ export function convexHull2(points: ReadonlyArray<{ readonly x: number; readonly
   return [...lower.slice(0, -1), ...upper.slice(0, -1)];
 }
 
-/** A part's resolved feature primitives, or the reason they don't resolve. */
-export function partPrimitives(type: PartTypeElement, part: PartInstance): { prims: ResolvedPrimitive[] } | { error: string } {
+/** A part's mounted feature primitives, or the reason they don't resolve. */
+export function partPrimitives(type: PartTypeElement, part: PartInstance): { prims: ResolvedPrimitive[]; extras: ResolvedPrimitive[] } | { error: string } {
   try {
-    return { prims: resolveGeometry(type.definition, part.values) };
+    const prims = mountedGeometry(resolveGeometry(type.definition, part.values), part.mount);
+    // Connector accessories follow their mounted connector. Resolve them once,
+    // including instance overrides, for the spatial index and every narrow phase.
+    const extras = part.intakes || type.definition.connectors.some(c => c.intake) ? placedIntakePrimitives(type, part) : [];
+    return { prims, extras };
   } catch (err) {
     return { error: err instanceof Error ? err.message : String(err) };
   }
@@ -326,16 +335,25 @@ function diskPieces(paths: readonly SweptDiskPath[], out: Convex[], wall?: WallB
   const samples = paths.map(path => sampleSweptDiskCenterline(path, 2));
   if (samples.some(pts => pts.length < 2)) return;
   for (const [index, path] of paths.entries()) {
-    const pts = samples[index]!;
+    const pts = samples[index];
+    if (!pts) return;
     const size: RunSize = { shape: "round", diameter: path.radiusMm * 2 };
     // Test the full section of each track independently, as for a straight run.
-    if (wall && pts.every((p, i) => i === 0 || runWithinWall(pts[i - 1]!, p, size, wall))) continue;
-    for (let i = 1; i < pts.length; i++) {
-      const a = pts[i - 1]!, b = pts[i]!;
-      const along = sub3(b, a);
-      // The centreline sampler already removes coincident stations.
-      if (wall) runOutsideWall(a, b, size, wall, out);
-      else out.push(loftConvex(ring(a, along, size), ring(b, along, size)));
+    if (wall && pts.every((p, i) => {
+      const previous = pts[i - 1];
+      return !previous || runWithinWall(previous, p, size, wall);
+    })) continue;
+    let a: RunPoint | undefined;
+    for (const b of pts) {
+      if (a) {
+        // The centreline sampler already removes coincident stations.
+        if (wall) runOutsideWall(a, b, size, wall, out);
+        else {
+          const along = sub3(b, a);
+          out.push(loftConvex(ring(a, along, size), ring(b, along, size)));
+        }
+      }
+      a = b;
     }
   }
 }
@@ -348,7 +366,7 @@ function sectionPieceConvexes(pieces: readonly ConvexLoft[]): Convex[] {
   return pieces.filter((piece) => piece.r0.length >= 3 && piece.r0.length === piece.r1.length).map((piece) => loftConvex(piece.r0.map((q) => p3(q.x, q.y, q.z)), piece.r1.map((q) => p3(q.x, q.y, q.z))));
 }
 
-function classSolidConvexes(parts: readonly ClassSolidPart[]): Convex[] {
+export function classSolidConvexes(parts: readonly ClassSolidPart[]): Convex[] {
   const out: Convex[] = [];
   for (const part of parts) {
     const s = part.shape;
@@ -591,6 +609,26 @@ function classSolidConvexesOutsideWall(parts: readonly ClassSolidPart[], w: Wall
   return out;
 }
 
+/**
+ * A placed part's role in coordination. A part that is building structure (a
+ * frame column, a base or cap plate, a brace rod, a purlin drawn as part
+ * types) is an obstacle, as a native column or beam is: services and equipment
+ * are tested against it, and it starts no clash of its own, so standing in a
+ * wall or bolting to the next frame piece is not a services clash.
+ *
+ * It is structure exactly when the kernel draws it under the structure
+ * category (`elementViewCategory`: its own class, set with
+ * `set_element_class`, or its type's stored category, is a class of the
+ * structure discipline). One rule for the view category, the class a schedule
+ * lists it under and this role; nothing here is a clash-only flag. Every
+ * other part keeps the role of its type's category.
+ */
+export function partBodyRole(elements: Elements, part: PartInstance, type: PartTypeElement): BodyRole {
+  if (elementViewCategory(elements, part) === "structure") return "structure";
+  const category = type.definition.category;
+  return category === "mechanical_equipment" || category === "electrical_equipment" || category === "plumbing_fixture" ? "equipment" : "mep";
+}
+
 /** Use the active pack's standard OD for a physical contact check. Neither
  * a nominal trade width nor an upper bound establishes a bearing surface. */
 export function clashSize(size: RunSize, insulation: Parameters<typeof runOuterSize>[1]): RunSize {
@@ -628,6 +666,36 @@ export function openingVoidBox(elements: Elements, el: BimElement, levelElevatio
     for (const side of [-1, 1]) for (const z of [base + y0, base + y1]) points.push(p3(at.x + side * n.x, at.y + side * n.y, z));
   }
   return aabbOfPoints(points);
+}
+
+/** Build the material between the roof's underside and top at each planar facet. */
+function roofShape(elements: Elements, el: BimElement): ElementShape | null {
+  const row = surfaceFaceRow(el.kind);
+  if (row?.role !== "roof") return null;
+  const outer = row.footprint(el, elements);
+  const facets = row.planarFacets?.(el, elements);
+  if (!outer || !facets?.length) return null;
+  const holes = hostVoidsOf(elements, el.id).map(v => v.profile);
+  const footprint = areaConvexPieces(outer, holes);
+  // Split only at changes of roof plane. A gable ridge can be higher than
+  // every perimeter corner. Clipping also preserves cutouts and concavities.
+  const regions = facets.length === 1 && facets[0] === outer ? footprint :
+    facets.flatMap(facet => areaConvexPieces(facet).flatMap(plane =>
+      footprint.map(piece => convexHull2(clipPolygonToConvex(piece, plane)))));
+  const pieces: Convex[] = [];
+  for (const region of regions) {
+    if (region.length < 3) continue;
+    const lower: P3[] = [];
+    const upper: P3[] = [];
+    for (const q of region) {
+      const face = row.faceAt(el, elements, q);
+      if (!face) return null;
+      lower.push(p3(q.x, q.y, face.underside));
+      upper.push(p3(q.x, q.y, face.top));
+    }
+    pieces.push(loftConvex(lower, upper));
+  }
+  return pieces.length ? { role: "roof", box: aabbOfPoints(pieces.flatMap(p => p.points)), pieces: () => pieces } : null;
 }
 
 /** The element as a body, or null when it has no body the lint tests (annotations, documents, systems). */
@@ -704,28 +772,28 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const z = levelElevation(elements, el.levelId) + el.offsetMm;
       const resolved = partPrimitives(type, el);
       if ("error" in resolved) return null;
-      const prims = mountedGeometry(resolved.prims, el.mount);
+      const { prims, extras } = resolved;
+      prims.push(...extras);
       const box = primsBox(el, prims, z);
       if (!box) return null;
-      const category = type.definition.category;
-      const role: BodyRole = category === "mechanical_equipment" || category === "electrical_equipment" || category === "plumbing_fixture" ? "equipment" : "mep";
+      const role = partBodyRole(elements, el, type);
       return { role, box, pieces: () => {
         if (type.definition.model) {
           const prisms = partClashPrisms(type.definition, el.values);
           if (prisms?.length) {
             const pieces = placePrisms(prisms, el, z);
-            const extras = placedIntakePrimitives(type, el);
             const bores = partThroughRings(prisms);
             if (bores.length && extras.length === 0) hollowBodies.set(pieces, bores.map(([entry]) => entry.map(prismPlacement(el, z))));
             else pieces.push(...partPieces(el, extras, z));
             return pieces;
           }
           const mesh = partGeometryReady();
-          const approximate = mesh ? modeledPartPieces(type, el, z) : partPieces(el, resolved.prims, z, el.mount);
-          approximations.set(approximate, mesh ? "mesh hulls" : "feature boxes");
+          const approximate = mesh ? modeledPartPieces(type, el, z) : partPieces(el, prims, z);
+          if (mesh && extras.length) approximate.push(...partPieces(el, extras, z));
+          approximations.set(approximate, mesh ? "mesh" : "features");
           return approximate;
         }
-        return partPieces(el, resolved.prims, z, el.mount);
+        return partPieces(el, prims, z);
       } };
     }
     case "duct_segment": {
@@ -894,7 +962,8 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       };
     }
     default:
-      return addOnKindShape(elements, el, levelElevationByName);
+      if (typeof el.kind !== "string" || !el.kind.includes(".")) return null;
+      return roofShape(elements, el) ?? addOnKindShape(elements, el, levelElevationByName);
   }
 }
 

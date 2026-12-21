@@ -1,7 +1,8 @@
-import { MESH_GEOMETRY, OUTLINE_WITH_HOLES, polygonAreaAndCentroid, sweptDiskArcs, sweptDiskBends, sweptDiskBoundsMm, validSweptDiskRadii, type ImportExtrusion, type ImportMesh, type ImportPoint, type ImportSweptDisk, type SweptDiskArc } from "@permitzip/bim-kernel";
+import { geometryAt } from "@permitzip/bim-kernel";
+import { MESH_FILE_LIMITS, MESH_GEOMETRY, OUTLINE_WITH_HOLES, faceTriangles, polygonAreaAndCentroid, sweptDiskArcs, sweptDiskBends, sweptDiskBoundsMm, validSweptDiskRadii, type ImportExtrusion, type ImportIndexedMesh, type ImportMesh, type ImportPoint, type ImportSweptDisk, type SweptDiskArc } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { indexedLinePath, indexedRun } from "./indexed-path";
-import { closedMesh, mergeCoplanar, type MeshFace } from "./mesh-faces";
+import { closedMesh, mergeCoplanar, overLimit, type MeshFace } from "./mesh-faces";
 import { ROOM_SEPARATE_SOLIDS, closedRoomFaces, roomFacesWhy, roomPrismProblem } from "./room-faces";
 import { notchedPrismFromFaces, type NotchedPrismFace } from "./notched-prism";
 import { trimmedBox } from "./box-trims";
@@ -96,6 +97,18 @@ const MESH_PRISM_MM = 0.5;
 const MESH_PRISM_MAX_FACES = 256;
 /** Meshes with more faces than this (before coplanar ones are put together) aren't read as faces at all. */
 const MESH_MAX_PIECES = 20000;
+/**
+ * Triangles of free-form meshes one import reads in all (`readMesh`), each distinct mesh counted once however many
+ * products place it: about 110 MB of corners. Past it, a mesh-shaped product stays linked and says so.
+ */
+export const MESH_IMPORT_TRIANGLES = 1_500_000;
+
+/**
+ * Corners one face of a mesh may have (its outer loop and holes together). Splitting a face into triangles costs about
+ * the square of its corners, and meshes from modelling tools give triangles or small polygons, so a face past this
+ * keeps the product linked, quickly, rather than slowing the whole import.
+ */
+export const MESH_FACE_CORNERS = 1_000;
 /** `ShapeReading.unread` for a mesh written as several solids (face sets), none of them the whole product. */
 export const SEPARATE_SOLIDS = "a mesh of several separate solids";
 /** Why a product stays linked when reading one of its items threw. */
@@ -129,7 +142,7 @@ export interface ShapeReading {
   incompleteDisks?: boolean;
   /** Held apart from points so each coordinate frame can bound the analytic bends. */
   readonly sweptDisks: ImportSweptDisk[];
-  readonly meshes: ImportMesh[];
+  readonly meshes: ImportIndexedMesh[];
   /** These diagonal endpoints are extrema only in world axes, not vertices of the mesh. */
   readonly meshWorldCorners: ImportPoint[];
   readonly points: ImportPoint[];
@@ -159,6 +172,12 @@ function diskSense(token: StepToken | undefined): boolean | null {
 
 function diskGap(a: ImportPoint, b: ImportPoint): number {
   return Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
+/** A seam needs two actual endpoints and at least three distinct stations. */
+function diskCloses(points: readonly ImportPoint[], tolerance = CURVE_CLOSE_MM): boolean {
+  const first = points[0], last = points.at(-1);
+  return points.length >= 4 && !!first && !!last && diskGap(first, last) <= tolerance;
 }
 
 interface DiskCurve {
@@ -298,7 +317,7 @@ export class GeometryReader {
       if (at?.kind === "null") break;
     }
     for (let i = chain.length - 1; i >= 0; i--) {
-      const e = chain[i]!;
+      const e = geometryAt(chain, i);
       const relative = this.entity(e.args[1]);
       let local: Frame | null = null;
       if (e.type === "IFCLOCALPLACEMENT") {
@@ -330,6 +349,90 @@ export class GeometryReader {
       return r?.args[3]?.kind === "list" ? r.args[3].items : [];
     });
     return items.length === 1 ? this.itemVolume(items[0], frame, 0) : null;
+  }
+
+  /**
+   * A body that is one free-form mesh as triangles in `frame` (`ImportGeometry.mesh`): one item, or one item mapped
+   * once, that is a triangulated or polygonal face set, a faceted brep or a surface model of one set of faces. Null
+   * when the body isn't one such item (several solids, a sweep, a cut). Faces are split into triangles exactly
+   * (`faceTriangles`); no corner is moved. Whether they close round one solid is the kernel's to check.
+   */
+  readMesh(representation: StepToken | undefined, frame: Frame): ImportMesh | null {
+    const shape = this.entity(representation);
+    const reps = shape?.args[2]?.kind === "list" ? this.bodyFirst(shape.args[2].items) : [];
+    const items = reps.flatMap((rep) => {
+      const r = this.entity(rep);
+      return r?.args[3]?.kind === "list" ? r.args[3].items : [];
+    });
+    return items.length === 1 ? this.meshItem(items[0], frame, 0) : null;
+  }
+
+  /** `readMesh` of a type's representation map placed at `frame` (a product with no body of its own). */
+  readMappedMesh(rep: StepToken | undefined, frame: Frame): ImportMesh | null {
+    const r = this.entity(rep);
+    const items = r?.args[3]?.kind === "list" ? r.args[3].items : [];
+    return items.length === 1 ? this.meshItem(items[0], frame, 0) : null;
+  }
+
+  private meshItem(t: StepToken | undefined, frame: Frame, depth: number): ImportMesh | null {
+    const e = this.entity(t);
+    if (!e || depth > 8) return null;
+    let faces: MeshFace[] | string;
+    switch (e.type) {
+      case "IFCMAPPEDITEM": {
+        const map = this.entity(e.args[0]);
+        const rep = this.entity(map?.args[1]);
+        const items = rep?.args[3]?.kind === "list" ? rep.args[3].items : [];
+        if (!map || items.length !== 1) return null;
+        return this.meshItem(items[0], compose(compose(frame, this.operator(e.args[1])), this.axis2(map.args[0])), depth + 1);
+      }
+      case "IFCTRIANGULATEDFACESET":
+      case "IFCPOLYGONALFACESET":
+        faces = this.faceSetFaces(e, frame, MESH_FILE_LIMITS.triangles, MESH_FILE_LIMITS.triangles * 3);
+        break;
+      case "IFCFACETEDBREP":
+        faces = this.shellFaces(e.args[0], frame, true, MESH_FILE_LIMITS.triangles);
+        break;
+      case "IFCFACEBASEDSURFACEMODEL":
+      case "IFCSHELLBASEDSURFACEMODEL": {
+        const sets = e.args[0]?.kind === "list" ? e.args[0].items : [];
+        if (sets.length !== 1) return null;
+        faces = this.shellFaces(sets[0], frame, true, MESH_FILE_LIMITS.triangles);
+        break;
+      }
+      default:
+        return null;
+    }
+    // The same faces placed the same way (a type's map, placed by many products) are read once and shared.
+    const key = `${e.id}|${[frame.o, frame.x, frame.y, frame.z].map((v) => `${v.x},${v.y},${v.z}`).join(";")}`;
+    const had = this.meshes.get(key);
+    if (had) return had;
+    const read = this.facesToMesh(faces);
+    this.meshes.set(key, read);
+    return read;
+  }
+
+  /** Meshes read, by item and frame (`meshItem`), and the triangles read so far in this file. */
+  private readonly meshes = new Map<string, ImportMesh>();
+  private meshTriangles = 0;
+
+  private facesToMesh(faces: MeshFace[] | string): ImportMesh {
+    if (typeof faces === "string") return { unread: `its faces couldn't be read (${faces})` };
+    if (this.meshTriangles > MESH_IMPORT_TRIANGLES) return { unread: `the file has more mesh than one import reads (${MESH_IMPORT_TRIANGLES.toLocaleString("en-US")} triangles)` };
+    for (const face of faces) {
+      let corners = 0;
+      for (const loop of face.loops) corners += loop.length;
+      if (corners > MESH_FACE_CORNERS) return { unread: `a face of it has more than ${MESH_FACE_CORNERS.toLocaleString("en-US")} corners` };
+    }
+    const triangles: number[] = [];
+    for (const face of faces) {
+      const tris = faceTriangles(face.loops);
+      if (!tris) return { unread: "a face of it couldn't be split into triangles exactly (a crossed or folded face)" };
+      for (const n of tris) triangles.push(n);
+      if (triangles.length > MESH_FILE_LIMITS.triangles * 9) return { unread: `it has more than ${MESH_FILE_LIMITS.triangles.toLocaleString("en-US")} triangles, more than a mesh file holds` };
+    }
+    this.meshTriangles += triangles.length / 9;
+    return { triangles };
   }
 
   private itemVolume(t: StepToken | undefined, frame: Frame, depth: number): number | null {
@@ -859,6 +962,7 @@ export class GeometryReader {
           ...(profile.outerBound ? { outerBound: true as const } : {}),
           // A beam's or column's line: where its solid is placed, which its section is drawn around (maybe off-centre).
           ...(opts.memberSections === true ? { origin: apply(local, { x: 0, y: 0, z: 0 }) } : {}),
+          ...(length < 0 ? { negativeDepth: true as const } : {}),
         };
         out.extrusions.push(extrusion);
         return;
@@ -1130,7 +1234,7 @@ export class GeometryReader {
    */
   static meshPrismOf(input: readonly MeshFace[]): ImportExtrusion | string {
     if (input.length < 5) return "fewer than five faces";
-    if (input.length > MESH_PRISM_MAX_FACES) return "too many faces";
+    if (input.length > MESH_PRISM_MAX_FACES) return overLimit(input.length, "faces", MESH_PRISM_MAX_FACES, "searched for a prism");
     // Each face's corners, its outer loop's and its holes' together.
     const faces = input.map((f) => ({ pts: f.loops.flat(), holed: f.loops.length > 1 }));
     let zMin = Infinity;
@@ -1254,10 +1358,10 @@ export class GeometryReader {
    * flag is honoured (.F. runs its points the other way), and a face with no IfcFaceOuterBound takes its largest loop
    * as its outline, as IFC allows a face whose bounds are all IfcFaceBound, listed in any order.
    */
-  shellFaces(shellRef: StepToken | undefined, frame: Frame, room = false): MeshFace[] | string {
+  shellFaces(shellRef: StepToken | undefined, frame: Frame, room = false, maxFaces = MESH_MAX_PIECES): MeshFace[] | string {
     const shell = this.entity(shellRef);
     const faceRefs = shell?.args[0]?.kind === "list" ? shell.args[0].items : [];
-    if (faceRefs.length > MESH_MAX_PIECES) return "too many faces";
+    if (faceRefs.length > maxFaces) return overLimit(faceRefs.length, "faces", maxFaces, "read as faces");
     const faces: MeshFace[] = [];
     for (const f of faceRefs) {
       const bounds = this.entity(f)?.args[0];
@@ -1293,7 +1397,7 @@ export class GeometryReader {
    * An IfcTriangulatedFaceSet's or IfcPolygonalFaceSet's faces in world space (through its PnIndex when it has one),
    * each its loops with the outer bound first. Else, in words, why not.
    */
-  faceSetFaces(e: ReadEntity, frame: Frame): MeshFace[] | string {
+  faceSetFaces(e: ReadEntity, frame: Frame, maxFaces = MESH_MAX_PIECES, maxCorners = MESH_MAX_CORNERS): MeshFace[] | string {
     const triangles = e.type === "IFCTRIANGULATEDFACESET";
     // Closed is optional. A missing flag still needs the topology check in fitFaces.
     // An explicitly open surface cannot become a solid just because its edges coincide.
@@ -1301,7 +1405,7 @@ export class GeometryReader {
     if (closed?.kind !== "null" && !(closed?.kind === "enum" && closed.value.toUpperCase() === "T")) return "an open or invalid face set";
     const faceRefs = triangles ? (e.args[3]?.kind === "list" ? e.args[3].items : []) : e.args[2]?.kind === "list" ? e.args[2].items : [];
     if (faceRefs.length === 0) return "no faces";
-    if (faceRefs.length > MESH_MAX_PIECES) return "too many faces";
+    if (faceRefs.length > maxFaces) return overLimit(faceRefs.length, "faces", maxFaces, "read as faces");
     const list = this.entity(e.args[0]);
     const coords = list?.args[0]?.kind === "list" ? list.args[0].items : [];
     const points = coords.map((c) => {
@@ -1318,10 +1422,15 @@ export class GeometryReader {
       return typeof at === "number" && Number.isInteger(at) ? (points[at - 1] ?? null) : null;
     };
     let corners = 0;
+    // Stop reading at the configured budget. We only know a lower bound
+    // because later faces and holes have not been visited.
+    const loopProblem = () => corners > maxCorners
+      ? overLimit(corners, "face corners", maxCorners, "read as faces", "minimum")
+      : "a face that couldn't be read";
     const loopOf = (t: StepToken | undefined): ImportPoint[] | null => {
       const items = t?.kind === "list" ? t.items : [];
       corners += items.length;
-      if (corners > MESH_MAX_CORNERS) return null;
+      if (corners > maxCorners) return null;
       const pts = items.map(corner);
       return pts.length >= 3 && pts.every((p): p is ImportPoint => p !== null) ? pts : null;
     };
@@ -1329,21 +1438,21 @@ export class GeometryReader {
     for (const f of faceRefs) {
       if (triangles) {
         const loop = loopOf(f);
-        if (!loop || loop.length !== 3) return "a face that couldn't be read";
+        if (!loop || loop.length !== 3) return loopProblem();
         faces.push({ loops: [loop] });
         continue;
       }
       const face = this.entity(f);
       if (face?.type !== "IFCINDEXEDPOLYGONALFACE" && face?.type !== "IFCINDEXEDPOLYGONALFACEWITHVOIDS") return "a face that couldn't be read";
       const outer = loopOf(face.args[0]);
-      if (!outer) return "a face that couldn't be read";
+      if (!outer) return loopProblem();
       const loops = [outer];
       if (face.type === "IFCINDEXEDPOLYGONALFACEWITHVOIDS") {
         const inner = face.args[1];
         if (inner?.kind !== "list" || inner.items.length === 0) return "a face that couldn't be read";
         for (const hole of inner.items) {
           const loop = loopOf(hole);
-          if (!loop) return "a face that couldn't be read";
+          if (!loop) return loopProblem();
           loops.push(loop);
         }
       }
@@ -1361,7 +1470,8 @@ export class GeometryReader {
   private fitFaces(faces: readonly MeshFace[] | string, opts: ReadShapeOptions, shellCuts?: () => ImportExtrusion | null): ImportExtrusion | string {
     // Return an unreadable face description unchanged.
     if (typeof faces === "string") return faces;
-    if (faces.reduce((n, f) => n + f.loops.reduce((m, loop) => m + loop.length, 0), 0) > MESH_MAX_CORNERS) return "too many faces";
+    const corners = faces.reduce((n, f) => n + f.loops.reduce((m, loop) => m + loop.length, 0), 0);
+    if (corners > MESH_MAX_CORNERS) return overLimit(corners, "face corners", MESH_MAX_CORNERS, "read as one prism");
     // A room's side may be split across or along, its edges meeting in a T: it still closes (`closedRoomFaces`).
     if (!(opts.explainFaces ? closedRoomFaces(faces) : closedMesh(faces))) return "faces that don't close round a solid";
     const fit = (set: readonly MeshFace[]) => (opts.meshPrisms ? GeometryReader.meshPrismOf(set) : meshPrismAlongOf(set));
@@ -1738,9 +1848,11 @@ export class GeometryReader {
   /** A scheduled path must not substitute zero for a missing ordinate. Only planar lists omit Z. */
   private diskStation(coords: StepToken | undefined, dimensions: 2 | 3): ImportPoint | null {
     if (!numberList(coords, dimensions)) return null;
-    const x = coords.items[0]!.value * this.scale;
-    const y = coords.items[1]!.value * this.scale;
-    const z = dimensions === 3 ? coords.items[2]!.value * this.scale : 0;
+    const [a, b, c] = coords.items;
+    if (!a || !b || (dimensions === 3 && !c)) return null;
+    const x = a.value * this.scale;
+    const y = b.value * this.scale;
+    const z = c ? c.value * this.scale : 0;
     return Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) ? { x, y, z } : null;
   }
 
@@ -1779,7 +1891,10 @@ export class GeometryReader {
     const dir = this.direction(vector.args[0], { x: 0, y: 0, z: 0 });
     const distance = (trim: DiskTrim) => {
       if (trim.dimensions && trim.dimensions !== origin.dimensions) return null;
-      const t = trim.param !== undefined ? trim.param * magnitude * this.scale : dot(add(trim.point!, mul(origin.point, -1)), dir);
+      let t: number;
+      if (trim.param !== undefined) t = trim.param * magnitude * this.scale;
+      else if (trim.point) t = dot(add(trim.point, mul(origin.point, -1)), dir);
+      else return null;
       if (!Number.isFinite(t)) return null;
       // A Cartesian trim must lie on the line and agree with its parameter if both are supplied.
       if (trim.point && diskGap(trim.point, add(origin.point, mul(dir, t))) > CURVE_CLOSE_MM) return null;
@@ -1807,22 +1922,26 @@ export class GeometryReader {
       dimensions = station.dimensions;
       stations.push(station.point);
     }
-    const station = (u: number): ImportPoint => {
+    const station = (u: number): ImportPoint | null => {
       const i = Math.floor(u);
-      const a = stations[i]!;
-      return u === i ? a : add(mul(a, 1 - (u - i)), mul(stations[i + 1]!, u - i));
+      const a = stations[i];
+      if (!a) return null;
+      if (u === i) return a;
+      const b = stations[i + 1];
+      return b ? add(mul(a, 1 - (u - i)), mul(b, u - i)) : null;
     };
     const pts: ImportPoint[] = [];
     // Interpolate before removing duplicates so the parameters keep their original indices.
     for (let u: number = start; ; u = Math.min(stop, Math.floor(u) + 1)) {
-      const q = apply(frame, station(u));
+      const p = station(u);
+      if (!p) return null;
+      const q = apply(frame, p);
       const prev = pts.at(-1);
       if (!prev || Math.hypot(q.x - prev.x, q.y - prev.y, q.z - prev.z) > 1e-3) pts.push(q);
       if (u === stop) break;
     }
     if (pts.length < 2) return null;
-    const closed = start === 0 && stop === last && pts.length >= 4
-      && Math.hypot(pts[0]!.x - pts.at(-1)!.x, pts[0]!.y - pts.at(-1)!.y, pts[0]!.z - pts.at(-1)!.z) <= CURVE_CLOSE_MM;
+    const closed = start === 0 && stop === last && diskCloses(pts);
     return { points: closed ? pts.slice(0, -1) : pts, closed };
   }
 
@@ -1854,7 +1973,8 @@ export class GeometryReader {
         const arcs: SweptDiskArc[] = [];
         if (!segments || segments.kind === "null") {
           for (const p of stored) {
-            if (pts.length && diskGap(pts.at(-1)!, p) <= 1e-3) return null;
+            const prior = pts.at(-1);
+            if (prior && diskGap(prior, p) <= 1e-3) return null;
             pts.push(p);
           }
         } else {
@@ -1864,28 +1984,40 @@ export class GeometryReader {
             // An omitted index or disconnected run would add a chord or lose part of the bar.
             const ids = indexedRun(seg, stored.length);
             if (!ids || (previous !== undefined && ids[0] !== previous)) return null;
-            // Adjacent arc controls can be closer than the straight segment tolerance on a short trim.
-            const circular = seg.kind === "typed" && seg.type === "IFCARCINDEX";
-            for (let i = 1; i < ids.length; i++) {
-              if (diskGap(stored[ids[i - 1]! - 1]!, stored[ids[i]! - 1]!) <= (circular ? 0 : 1e-3)) return null;
-            }
+            const firstId = ids[0];
+            if (firstId === undefined) return null;
+            const first = stored[firstId - 1];
+            if (!first) return null;
             previous = ids.at(-1);
             // Only the shared endpoint is repeated. Even a short arc needs all its equally spaced stations.
-            if (!pts.length) pts.push(stored[ids[0]! - 1]!);
-            if (circular) {
-              const arc = sampleArc3Points(stored[ids[0]! - 1]!, stored[ids[1]! - 1]!, stored[ids[2]! - 1]!, 24);
+            if (!pts.length) pts.push(first);
+            if (seg.kind === "typed" && seg.type === "IFCARCINDEX") {
+              const [, middleId, lastId] = ids;
+              if (middleId === undefined || lastId === undefined) return null;
+              const middle = stored[middleId - 1], last = stored[lastId - 1];
+              // Adjacent arc controls can be closer than the straight segment tolerance on a short trim.
+              if (!middle || !last || diskGap(first, middle) <= 0 || diskGap(middle, last) <= 0) return null;
+              const arc = sampleArc3Points(first, middle, last, 24);
               if (!arc) return null;
               const start = pts.length - 1;
-              pts.push(...arc.points.slice(1));
+              for (const [i, p] of arc.points.entries()) if (i !== 0) pts.push(p);
               if (arc.sweepRad) arcs.push({ start, end: pts.length - 1, sweepRad: arc.sweepRad });
             } else {
-              for (let i = 1; i < ids.length; i++) pts.push(stored[ids[i]! - 1]!);
+              let prior = first;
+              for (let i = 1; i < ids.length; i++) {
+                const id = ids[i];
+                if (id === undefined) return null;
+                const point = stored[id - 1];
+                if (!point || diskGap(prior, point) <= 1e-3) return null;
+                pts.push(point);
+                prior = point;
+              }
             }
           }
         }
         // The stored list and every explicit index run have at least two stations.
         // A short arc's two endpoints can lie within the normal polyline seam tolerance.
-        const closed = pts.length >= 4 && diskGap(pts[0]!, pts.at(-1)!) <= (arcs.length ? 0 : CURVE_CLOSE_MM);
+        const closed = diskCloses(pts, arcs.length ? 0 : CURVE_CLOSE_MM);
         return { points: closed ? pts.slice(0, -1) : pts, closed, arcs };
       }
       case "IFCCOMPOSITECURVE": {
@@ -1902,17 +2034,24 @@ export class GeometryReader {
           if (sameSense === null || openEnd || !["DISCONTINUOUS", "CONTINUOUS", "CONTSAMEGRADIENT", "CONTSAMEGRADIENTSAMECURVATURE"].includes(transition)) return null;
           const sub = this.readCurve3d(seg.args[2], frame, depth + 1);
           if (!sub || sub.points.length < 2) return null;
-          const points = sub.closed ? [...sub.points, sub.points[0]!] : sub.points;
-          const ordered = sameSense ? points : [...points].reverse();
-          // Only the first station can duplicate the preceding segment's end.
-          // Filtering inside a short arc can discard its actual endpoint.
-          if (pts.length && diskGap(pts.at(-1)!, ordered[0]!) > CURVE_CLOSE_MM) return null;
-          if (!pts.length) pts.push(ordered[0]!);
+          // Walk in the requested sense without copying or reversing the directrix.
+          const n = sub.points.length;
+          const first = sub.points[sameSense || sub.closed ? 0 : n - 1];
+          const previous = pts.at(-1);
+          if (!first || (previous && diskGap(previous, first) > CURVE_CLOSE_MM)) return null;
+          if (!previous) pts.push(first);
           const start = pts.length - 1;
-          for (let i = 1; i < ordered.length; i++) pts.push(ordered[i]!);
+          for (let i = 1; i < n; i++) {
+            const p = sub.points[sameSense ? i : (sub.closed ? n : n - 1) - i];
+            if (!p) return null;
+            pts.push(p);
+          }
+          if (sub.closed) pts.push(first);
           const end = pts.length - 1;
           if (sub.arcs) {
-            for (const arc of sameSense ? sub.arcs : [...sub.arcs].reverse()) {
+            for (let i = 0; i < sub.arcs.length; i++) {
+              const arc = sub.arcs[sameSense ? i : sub.arcs.length - 1 - i];
+              if (!arc) return null;
               arcs.push(sameSense
                 ? { start: start + arc.start, end: start + arc.end, sweepRad: arc.sweepRad }
                 : { start: end - arc.end, end: end - arc.start, sweepRad: arc.sweepRad });
@@ -1925,7 +2064,7 @@ export class GeometryReader {
           if (segRefs.length === 1 && !sub.closed) return { points: pts, closed: false, arcs };
         }
         if (pts.length < 2) return null;
-        const closed = !openEnd && pts.length >= 4 && Math.hypot(pts[0]!.x - pts[pts.length - 1]!.x, pts[0]!.y - pts[pts.length - 1]!.y, pts[0]!.z - pts[pts.length - 1]!.z) <= CURVE_CLOSE_MM;
+        const closed = !openEnd && diskCloses(pts);
         return { points: closed ? pts.slice(0, -1) : pts, closed, arcs };
       }
       case "IFCTRIMMEDCURVE": {
@@ -2312,7 +2451,7 @@ export function boundsIn(
   frame: Frame,
   points: readonly ImportPoint[],
   disks?: readonly ImportSweptDisk[],
-  meshes?: readonly ImportMesh[],
+  meshes?: readonly ImportIndexedMesh[],
 ): { min: ImportPoint; max: ImportPoint } | null {
   const { o, x: ax, y: ay, z: az } = frame;
   // Rotating opposite corners of a world box can collapse an entire local axis.
@@ -2344,7 +2483,7 @@ export function boundsIn(
   for (const p of points) include(p.x, p.y, p.z);
   if (meshes) {
     for (const { positionsMm: p } of meshes) {
-      for (let i = 0; i + 2 < p.length; i += 3) include(p[i]!, p[i + 1]!, p[i + 2]!);
+      for (let i = 0; i + 2 < p.length; i += 3) include(geometryAt(p, i), geometryAt(p, i + 1), geometryAt(p, i + 2));
     }
   }
   return Number.isFinite(min.x) ? { min, max } : null;

@@ -7,6 +7,7 @@ The builder `parts.part()` returns: boxes, extrusions, sweeps, connectors and pa
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`PartBuilder.mechanism`](#partbuildermechanism): Groups named solid features into rigid bodies and gives them fixed, revolute or prismatic joints.
+- [`PartBuilder.datumFrame`](#partbuilderdatumframe): Adds a unique part-owned point and upright yaw in local axes.
 - [`PartBuilder.position`](#partbuilderposition): Names a parked pose with instance parameter values, or a travel with an instance parameter and its sweep range.
 - [`PartBuilder.planSymbol`](#partbuilderplansymbol): In hidden-line floor plans, paper and minimum-paper symbols on native and linked wall faces print above overhead runs in symbol-only mode.
 - [`PartBuilder.param`](#partbuilderparam): Declare a type parameter.
@@ -15,7 +16,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`PartBuilder.transition`](#partbuildertransition): A taper along x between two rectangular openings: width and height both change (fromHeight / toHeight), and offset moves the outlet.
 - [`PartBuilder.connector`](#partbuilderconnector): Up to 96 physical connectors per type on updated peers (24 on older ones).
 - [`PartBuilder.build`](#partbuilderbuild): The part-type definition, checked with the kernel's schema and part rules (a problem fails here, in the kernel's words).
-- [`PartBuilder.check`](#partbuildercheck): `build` plus the kernel's connector placement warnings (a part with warnings still saves).
+- [`PartBuilder.check`](#partbuildercheck): `build` plus the kernel's connector placement warnings (a part with warnings still saves) and the part's headroom (see PartBuilder.headroom).
+- [`PartBuilder.headroom`](#partbuilderheadroom): How much of each part limit the part uses so far and what is left: sketches and profiles (200 each), features (400), drawing planes (100), the most corners in one parts.polygon (120) and the most edges in one outline (400). tightest names the limit with the smallest fraction remaining.
 - [`PartBuilder.extrude`](#partbuilderextrude): Push a profile (any outline, with holes) straight out of its view between from and to; cut: true removes material instead.
 - [`PartBuilder.cut`](#partbuildercut): Remove material with a profile pushed out of its view: openings, recesses, holes through a casing.
 - [`PartBuilder.revolve`](#partbuilderrevolve): Turn a profile about a line drawn in the same view (default 360 degrees): bells, domes, nozzles, round tanks with heads.
@@ -100,6 +102,35 @@ export default defineScript({
       closures: [{ kind: "on_line", id: "track", name: "Head track", point: { body: "second", at: { x: 1800, y: 0, z: 2100 } }, line: { body: "ground", at: { x: 0, y: 0, z: 2100 }, along: "x" }, solve: { joints: ["hinge"], branch: 1 } }],
     });
     ctx.parts.define("example.folding-door", b.build());
+  },
+});
+```
+
+</details>
+
+## PartBuilder.datumFrame
+
+Adds a unique part-owned point and upright yaw in local axes. This named datum is stored with the part type; it never refers to a mesh face.
+
+```ts
+datumFrame(spec: { name: string; at: readonly [Length, Length, Length]; yawDeg: number }): PartBuilder
+```
+
+Topics: named datum, frame, mate, workcell, slider
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "part",
+  reads: {},
+  parameters: { width: { type: "quantity", kind: "length", unit: "in", label: "Width", default: units.in(24) } },
+  run(ctx, v) {
+    const b = parts.part("Box", { type: "24", category: "generic" });
+    b.box({ length: v.width, width: units.in(12), height: units.in(12) });
+    b.datumFrame({ name: "Shoe", at: [units.mm(0), units.mm(0), units.mm(50)], yawDeg: 0 });
+    ctx.parts.define("acme.box.24", b.build());
   },
 });
 ```
@@ -355,10 +386,10 @@ export default defineScript({
 
 ## PartBuilder.check
 
-`build` plus the kernel's connector placement warnings (a part with warnings still saves).
+`build` plus the kernel's connector placement warnings (a part with warnings still saves) and the part's headroom (see PartBuilder.headroom).
 
 ```ts
-check(): { definition: PartTypeDefinition; warnings: readonly string[] }
+check(): { definition: PartTypeDefinition; warnings: readonly string[]; headroom: PartHeadroom }
 ```
 
 Topics: check, warnings
@@ -376,6 +407,36 @@ export default defineScript({
     b.box({ length: v.width, width: units.in(12), height: units.in(12) });
     const checked = b.check();
     ctx.parts.define("acme.box.24", checked.definition);
+  },
+});
+```
+
+</details>
+
+## PartBuilder.headroom
+
+How much of each part limit the part uses so far and what is left: sketches and profiles (200 each), features (400), drawing planes (100), the most corners in one parts.polygon (120) and the most edges in one outline (400). tightest names the limit with the smallest fraction remaining. Run part-headroom to check the wheel on Showcase E-001. A limit that is hit refuses with the number used and the cap.
+
+```ts
+headroom(): { limits: readonly { limit: PartLimit; used: number; cap: number; left: number }[]; tightest: PartLimit; summary: string }
+```
+
+Topics: headroom, part limits, part size limit, close to a limit, sketch limit, corner limit, polygon corners, feature limit, how many sketches
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "part",
+  reads: {},
+  parameters: { width: { type: "quantity", kind: "length", unit: "in", label: "Width", default: units.in(24) } },
+  run(ctx, v) {
+    const b = parts.part("Box", { type: "24", category: "generic" });
+    b.box({ length: v.width, width: units.in(12), height: units.in(12) });
+    const checked = b.check();
+    ctx.parts.define("acme.box.24", checked.definition);
+    ctx.report("Part headroom", checked.headroom.summary);
   },
 });
 ```

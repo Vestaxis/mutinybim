@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineCalc, type PackReadDef } from "@permitzip/bim-pack/runtime";
-import { unitSystemOf, type BimElement } from "@permitzip/bim-kernel";
+import { geometryAt, unitSystemOf, type BimElement } from "@permitzip/bim-kernel";
 import type { Citation } from "@permitzip/bim-calc";
 import { computeConcreteVolumeSummary } from "./concrete";
 import { constructionJointsForHost, decodeRebarSet, decodeConcreteStructure, penetrationsForHost, rebarSetsInModel } from "./elements";
@@ -59,13 +59,13 @@ export function buildBbsSchedule(elements: Readonly<Record<string, BimElement>>,
       barMark: rec.spec.barMark,
       ...(rec.spec.markRange ? { markRange: rec.spec.markRange } : {}),
       shapeCode: rec.spec.shapeCode,
-      steelGrade: rec.spec.steelGrade,
+      steelGrade: rec.spec.steelGrade ?? "Unspecified",
       diameterMm: rec.spec.diameterMm,
       layer: rec.spec.layer,
       barCount,
       spacingMm: rec.spec.spacingMm,
       exactMeanLengthMm: Math.round(meanCutLengthMm * 10) / 10,
-      bs8666CutLengthMm: uniformCutLengthMm === null ? null : cuts[0]!.bs8666CutLengthMm,
+      bs8666CutLengthMm: uniformCutLengthMm === null ? null : geometryAt(cuts, 0).bs8666CutLengthMm,
       cuts,
       totalLengthM: Math.round(totalLengthMm) / 1000,
       totalMassKg: Math.round(massKg * 1000) / 1000,

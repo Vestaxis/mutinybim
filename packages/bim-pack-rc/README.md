@@ -4,6 +4,12 @@ Enable the RC add-on and import the IFC into an editable MutinyBIM model. Use
 `ctx.read("rc.bbs_schedule", {})` to find the set's `elementId`. A linked
 reference alone has no editable bars.
 
+Straight bars from `building.rebarMat` import as editable paths when the body
+is one solid circular extrusion with consistent dimensions. A cut, hollow,
+incomplete or conflicting body stays linked. Saving an edited path exports a
+swept disk. Missing steel grades appear as **Unspecified** in the schedule
+and missing grade and surface attributes stay unset on export.
+
 Inspect the set using `ctx.read("rc.rebar_geometry", { id, index: 0 })`.
 The index is zero-based. Coordinates and diameters below are in millimetres.
 

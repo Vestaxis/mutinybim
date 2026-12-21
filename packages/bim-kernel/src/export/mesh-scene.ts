@@ -10,7 +10,8 @@ import { kindRowOf } from "../kinds/rows";
 import { loadPointPosition } from "../load-points/model";
 import { instanceMaterial, materialIn, parseHexColor, resolveElementSurfaceMaterial } from "../materials/registry";
 import type { MaterialDef } from "../materials/contract";
-import { partGeometryReady, partMaterialMeshes, partMesh } from "../part-model/engine";
+import { partMaterialMeshes, partMesh, partModelReady } from "../part-model/engine";
+import { meshFileBodyOf, meshFileLoaded } from "../part-model/mesh-file";
 import { withModelPacks } from "../packs/scope";
 import type { DetailLevel } from "../part-model/schema";
 import { mountedPositions } from "../part-mount";
@@ -20,7 +21,7 @@ import { localBounds, partToWorld, resolveGeometry, type ResolvedPrimitive } fro
 import { cleanRing2, mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "../drawing/cap-triangles";
 import { visibleViewLevelElements } from "../drawing/views";
 import { elementFloorMm } from "../view3d";
-import { ceilingBody, slabBody } from "../drawing/layer-bodies";
+import { ceilingBody, slabBody, slabEdgeBodies, type EdgeThickeningBody } from "../drawing/layer-bodies";
 import { wallBodyProfile } from "../placement/surface-bind";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { activeClassRegistry } from "../registry";
@@ -405,6 +406,21 @@ function appendPrism(builder: MeshBuilder, rawOutline: readonly Vec2[], rawHoles
   for (const h of holes) addWallLoop(h);
 }
 
+/** A turned-down edge: per slab edge, the band's two sides, ends and bottom (the top face is the slab's underside, already there). */
+function appendEdgeThickening(builder: MeshBuilder, edge: EdgeThickeningBody): void {
+  const at = (q: Vec2, z: number): RunPoint => p3(q.x, q.y, tiltedZ(z, edge.tilt, q));
+  for (const seg of edge.segments) {
+    const top = [seg.outerA, seg.outerB, seg.innerTopB, seg.innerTopA].map((q) => at(q, edge.underZ));
+    const bot = [seg.outerA, seg.outerB, seg.innerBotB, seg.innerBotA].map((q) => at(q, edge.bottomZ));
+    // The ring runs counter-clockwise with the slab on its left, so each side a -> b has its outward normal to the right.
+    for (let i = 0; i < 4; i++) {
+      const j = (i + 1) % 4;
+      builder.addFlatQuad(bot[i] as RunPoint, bot[j] as RunPoint, top[j] as RunPoint, top[i] as RunPoint);
+    }
+    builder.addFlatQuad(bot[0] as RunPoint, bot[3] as RunPoint, bot[2] as RunPoint, bot[1] as RunPoint);
+  }
+}
+
 function ringOutline(r: Ring, radialSegments: number): RunPoint[] {
   if (r.shape === "rect") return [0, 1, 2, 3].map((k) => ringPoint(r, Math.PI / 4 + (k * Math.PI) / 2));
   const out: RunPoint[] = [];
@@ -722,8 +738,13 @@ function appendPartInstance(
     appendPrism(builder, outline, [], z + b.min[2] - el.curbMm, z + b.min[2]);
   }
 
+  // A part shaped by a mesh file this host hasn't loaded is left out, never written as a box in its place.
+  if (meshFileBodyOf(type.definition) && !meshFileLoaded(type.definition)) {
+    warn(`${el.id}: its mesh file isn't loaded here, so it is left out`);
+    return;
+  }
   const hasModeled = type.definition.model !== undefined;
-  if (hasModeled && partGeometryReady()) {
+  if (hasModeled && partModelReady(type.definition)) {
     const pieces = builder.splitMaterials
       ? partMaterialMeshes(type.definition, el.values, detail)
       : [{ mesh: partMesh(type.definition, el.values, detail), material: undefined }];
@@ -742,7 +763,7 @@ function appendPartInstance(
     return;
   }
 
-  if (hasModeled && !partGeometryReady()) {
+  if (hasModeled && !partModelReady(type.definition)) {
     warn(`${el.id}: the solid geometry engine is not loaded, so "${type.definition.typeName}" was exported from its simplified bounding geometry.`);
   }
   appendResolvedPrimitives(builder, placedGeometry(type, el), radialSegments, toWorld);
@@ -757,7 +778,11 @@ function appendPartTypeDefinition(
   warn: (msg: string) => void,
 ): void {
   const toLocal = (lx: number, ly: number, lz: number): RunPoint => p3(lx, ly, lz);
-  if (el.definition.model !== undefined && partGeometryReady()) {
+  if (meshFileBodyOf(el.definition) && !meshFileLoaded(el.definition)) {
+    warn(`${el.id}: its mesh file isn't loaded here, so it is left out`);
+    return;
+  }
+  if (el.definition.model !== undefined && partModelReady(el.definition)) {
     const pieces = builder.splitMaterials
       ? partMaterialMeshes(el.definition, el.definition.typeValues, detail)
       : [{ mesh: partMesh(el.definition, el.definition.typeValues, detail), material: undefined }];
@@ -766,7 +791,7 @@ function appendPartTypeDefinition(
     }
     return;
   }
-  if (el.definition.model !== undefined && !partGeometryReady()) {
+  if (el.definition.model !== undefined && !partModelReady(el.definition)) {
     warn(`${el.id}: the solid geometry engine is not loaded, so "${el.definition.typeName}" was exported from its simplified bounding geometry.`);
   }
   appendResolvedPrimitives(builder, resolveGeometry(el.definition, el.definition.typeValues), radialSegments, toLocal);
@@ -938,6 +963,8 @@ function appendElementGeometry(
       // The same body printed 3D views draw (`layer-bodies.ts`).
       const body = slabBody(el, elementFloorMm(model, el));
       if (body) appendPrism(builder, body.outline, body.holes, body.z0, body.z1, body.tilt, body.tilt);
+      // Its turned-down edges hang below the underside, so they share no volume with the body above.
+      for (const edge of slabEdgeBodies(el, elementFloorMm(model, el))) appendEdgeThickening(builder, edge);
       return "handled";
     }
     case "ceiling": {
@@ -1167,15 +1194,15 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
 
   const getMaterialIndex = (el: BimElement, ref?: Surface): number => {
     const translucent = ref === TRANSLUCENT;
-    const mat = (typeof ref === "string" ? materialIn(model.elements, ref) : null) ?? resolveElementSurfaceMaterial(model, el) ?? partTypeMaterial(model, el);
-    const fallback = mat ? undefined : fallbackMaterial(model, el);
-    const baseId = mat ? `mat:${mat.id}` : fallback!.id;
+    const mat = (typeof ref === "string" ? materialIn(model.elements, ref) : null)
+      ?? resolveElementSurfaceMaterial(model, el) ?? partTypeMaterial(model, el) ?? fallbackMaterial(model, el);
+    const baseId = "baseColorFactor" in mat ? mat.id : `mat:${mat.id}`;
     const id = translucent ? `translucent:${baseId}` : baseId;
     const existing = materialMap.get(id);
     if (existing !== undefined) return existing;
     const idx = materials.length;
     materialMap.set(id, idx);
-    if (mat) {
+    if (!("baseColorFactor" in mat)) {
       const alpha = Math.min(translucent ? 0.32 : 1, clamp01(mat.opacity ?? 1, 1));
       materials.push({
         id, name: mat.name, hexColor: mat.color,
@@ -1187,10 +1214,10 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
         ...emissionOf(mat),
       });
     } else if (translucent) {
-      const [r, g, b] = fallback!.baseColorFactor;
-      materials.push({ ...fallback!, id, baseColorFactor: [r, g, b, 0.32], doubleSided: true, alphaMode: "BLEND" });
+      const [r, g, b] = mat.baseColorFactor;
+      materials.push({ ...mat, id, baseColorFactor: [r, g, b, 0.32], doubleSided: true, alphaMode: "BLEND" });
     } else {
-      materials.push(fallback!);
+      materials.push(mat);
     }
     return idx;
   };
