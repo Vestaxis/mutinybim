@@ -1745,11 +1745,12 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
             : p
               ? geo.placement(frame, geo.turned({ x: p.x, y: p.y, z: p.z + offsetZ }, rotation))
               : null;
+      const pileLengthMm = el.kind === "component" ? pileLengths.get(el.id) : undefined;
       let body: StepRef | null = null;
       let dimensions: Readonly<Record<string, number>> | undefined;
       let alignDirectrixRef: StepRef | null = null;
       // placementLevelOf only selects levels with a finite elevation.
-      const floorMm = placementLevelId ? levelElevations.get(placementLevelId)! : 0;
+      const floorMm = placementLevelId ? levelElevations.get(placementLevelId) ?? 0 : 0;
       if (alignSpec) {
         const writtenAlign = writeAlignmentCurveRepresentation(
           { g, context, derivedGuid: (k) => guids.derived(k), relGuid: (e, ends) => guids.rel(e, ends) },
@@ -1772,7 +1773,9 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
           else if (shape?.form === "mesh") {
             const shifted = new Float64Array(shape.positionsMm.length);
             for (let i = 0; i < shifted.length; i += 3) {
-              const local = down({ x: shape.positionsMm[i]!, y: shape.positionsMm[i + 1]!, z: shape.positionsMm[i + 2]! });
+              const x = shape.positionsMm[i], y = shape.positionsMm[i + 1], z = shape.positionsMm[i + 2];
+              if (x === undefined || y === undefined || z === undefined) throw new Error("Mesh position is missing a coordinate.");
+              const local = down({ x, y, z });
               shifted[i] = local.x;
               shifted[i + 1] = local.y;
               shifted[i + 2] = local.z;
@@ -1836,9 +1839,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         const { x: length, y: diameter } = el.size;
         body = geo.sweep({ x: -length / 2, y: 0, z: 0 }, { x: length / 2, y: 0, z: 0 }, { diameter });
         dimensions = { NominalDiameter: diameter, BarLength: length };
-      } else if (el.kind === "component" && pileLengths.has(el.id)) {
-        const lengthMm = pileLengths.get(el.id)!;
-        body = geo.sweep({ x: 0, y: 0, z: -lengthMm }, { x: 0, y: 0, z: 0 }, { diameter: el.size.x });
+      } else if (el.kind === "component" && pileLengthMm !== undefined) {
+        body = geo.sweep({ x: 0, y: 0, z: -pileLengthMm }, { x: 0, y: 0, z: 0 }, { diameter: el.size.x });
       } else if (el.kind === "component" && keepsOwnHeight(el.category) && el.size.x > 0 && el.size.y > 0) {
         // Furniture and casework: the box the 3D view draws, so another tool shows it and a re-import keeps its height.
         const height = componentHeightMm(el);
