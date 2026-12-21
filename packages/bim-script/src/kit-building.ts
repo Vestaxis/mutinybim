@@ -2,7 +2,7 @@ import { sprinkleredDecision, type SprinkleredSpec } from "@permitzip/bim-pack-a
 import { readSprinklered } from "./sprinklered";
 export type { SprinklerEvidenceState, SprinkleredReport, SprinkleredSpec } from "@permitzip/bim-pack-architecture";
 import { asRoof, encodeRailingPath, INSULATION_THICKNESS, TRIM_PROFILE_SHAPES, trimProfileSection, type TrimProfileShape, RAFTER_INSULATION_KIND, RAILING_PATH_KEY, RAILING_PATH_MAX_POINTS, railingPathClosed, railingPathForDrawing, railingPlacementEnd, SWEEP_SECTION_MAX_LENGTH } from "@permitzip/bim-pack-architecture";
-import { componentBaseMm, PARAM_TEXT_DEFAULT_MAX, SWEEP_PATH_MAX_POINTS, SWEEP_SECTION_MAX_CORNERS, signedPolygonArea, memberSectionOutline, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop } from "@permitzip/bim-kernel";
+import { componentBaseMm, outlineCcw, readSlabEdgeThickenings, PARAM_TEXT_DEFAULT_MAX, SWEEP_PATH_MAX_POINTS, SWEEP_SECTION_MAX_CORNERS, signedPolygonArea, memberSectionOutline, elementPlacementOf, isBuildingStoryLevel, measuredPlanRings, polygonAreaAndCentroid, roundBore, storedComponentHeightMm, toBinding, withLineBase, withLineTop, type LineBase, type LinePlacement, type LineTop } from "@permitzip/bim-kernel";
 import { storeyWallFacePartCopy } from "./storey-wall-face-part-copy";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
@@ -141,7 +141,7 @@ import {
   DOOR_OPERATION_KEY, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY,
   encodeGlazingDividers, readGlazingDividers, resolveDoorOperation, type GlazingDividers,
 } from "@permitzip/bim-pack-architecture";
-import { BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, precastSectionOf, sectionProblem, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection } from "@permitzip/bim-pack-structural";
+import { straightBarMat, type RebarMatSpec, BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, precastSectionOf, sectionProblem, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection } from "@permitzip/bim-pack-structural";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { resolveSurfaceThermalAssembly } from "@permitzip/bim-pack-thermal";
 import { emergencyModeOnEnable } from "@permitzip/bim-pack-electrical";
@@ -149,7 +149,7 @@ import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
 import { convert, measure, measureIn, to as qtyIn, unitAllowed, type Measure, type UnitCode } from "@permitzip/bim-units";
 import { placeAssetMembers } from "./asset-basis-placement";
 import { ScriptRunError, type ScriptContext } from "./context";
-import { editElementValues } from "./output";
+import { chunkElementIds, editElementValues } from "./output";
 import { reviewSpaceRegionEditCarry, spaceRegionEditBasis, type SpaceRegionEditBasis, type SpaceRegionEditCarry } from "./kit-space-edit-carry";
 export type { SpaceRegionEditBasis, SpaceRegionEditCarry } from "./kit-space-edit-carry";
 import { readCampusDisciplineHandoff } from "./kit-campus-disciplines";
@@ -172,7 +172,7 @@ import { previewSpaceDelete, type SpaceDeletePreview } from "./space-delete-prev
 export type { SpaceImpact } from "./space-impact";
 export type { SpaceDeleteEffect, SpaceDeleteIdList, SpaceDeletePreview, SpaceDeleteReference, SpaceDeleteRelationship } from "./space-delete-preview";
 import { previewSpaceRejoin, type SpaceRejoinReview, type SpaceRejoinSnapshot, type SpaceRejoinSpec } from "./space-rejoin-review";
-import { hasSliceFeature, mayBeScriptContext, onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, sliceOf } from "./working";
+import { hasSliceFeature, mayBeScriptContext, onCompleteWorking, onUneditedInput, onWorking, onWorkingIfAny, reportKeys, sliceOf } from "./working";
 import { partTypeRef } from "./part-type-ref";
 import { prepareHostedFinish, type HostedFinishSpec, type HostedFinishResult } from "./hosted-finish";
 export type { HostedFinishReceipt, HostedFinishResult, HostedFinishSpec } from "./hosted-finish";
@@ -239,6 +239,51 @@ export interface PlanAreaRead {
 export interface PlanPoint {
   readonly x: Measure;
   readonly y: Measure;
+}
+
+/** `building.slabEdge`: a turned-down or thickened edge on a slab. */
+export interface SlabEdgeSpec {
+  /** Names it on the slab (letters, digits, `_ . -`, at most 40). Saying a name the slab already has changes that one. Default: a fresh id. */
+  readonly id?: string;
+  /** The first outline edge it follows, counted from 0 as the outline was drawn (edge i runs from outline point i to the next). Not needed when changing a thickening that exists. */
+  readonly edge?: number;
+  /** How many contiguous edges from `edge`; default 1. A run mitres at each corner it turns, convex or reflex. */
+  readonly edges?: number;
+  /** How far it reaches in from the slab's edge. */
+  readonly width: Measure;
+  /** How far it hangs below the slab's underside. */
+  readonly depth: Measure;
+  /** `rectangular` (default) or `tapered`: narrowing to `bottomWidth` at its bottom. */
+  readonly profile?: "rectangular" | "tapered";
+  readonly bottomWidth?: Measure;
+}
+const SLAB_EDGE_KEYS = knownOptionKeys<SlabEdgeSpec>({ id: true, edge: true, edges: true, width: true, depth: true, profile: true, bottomWidth: true });
+
+/** `building.slabEdges`: one slab's outline edges and the turned-down edges on it. */
+export interface SlabEdgesRead {
+  readonly slabId: string;
+  /** The outline's edges as stored: edge i runs from `from` to `to`. */
+  readonly edges: readonly { readonly edge: number; readonly from: { readonly x: number; readonly y: number }; readonly to: { readonly x: number; readonly y: number }; readonly length: Measure }[];
+  readonly thickenings: readonly {
+    readonly id: string;
+    readonly profile: "rectangular" | "tapered";
+    readonly width: Measure;
+    readonly depth: Measure;
+    readonly bottomWidth?: Measure;
+    /** `bound`: it draws and is measured. `unresolved`: its edge is gone from the outline. `invalid`: it no longer fits (too wide now, or it overlaps another). */
+    readonly state: "bound" | "unresolved" | "invalid";
+    readonly reason?: string;
+    /** Outline edges it follows now, as stored (bound only). */
+    readonly edges: readonly number[];
+    /** Its concrete below the slab's underside (bound only; 0 otherwise). */
+    readonly volume: Measure;
+  }[];
+  /** The slab's own volume: plan area (holes out) × thickness. Never includes a turned-down edge. */
+  readonly slabVolume: Measure;
+  /** The turned-down edges' concrete alone, a share of the element's `qto.volume` (`qto.volume_edge_thickening`). */
+  readonly thickeningVolume: Measure;
+  /** Slab plus turned-down edges, the element's `qto.volume`; the two never overlap, so nothing is counted twice. */
+  readonly totalVolume: Measure;
 }
 
 export type { NativeLevelCoverageRequest, NativeLevelCoverageSelection, NativeLevelCoverage, NativeLevelCoverageRow } from "@permitzip/bim-kernel";
@@ -1224,6 +1269,10 @@ function sweepSectionCorners(section: readonly { readonly x: number; readonly y:
   const last = section[section.length - 1];
   return section.length > 3 && first && last && first.x === last.x && first.y === last.y ? section.length - 1 : section.length;
 }
+const MAT_KEYS = knownOptionKeys<RebarMatSpec & { level: string }>({
+  level: true, at: true, xLength: true, yLength: true, xCount: true, yCount: true, diameter: true, spacing: true,
+  bottomCenter: true, lower: true, clearGap: true, mark: true,
+});
 const SWEEP_OPTIONS = knownOptionKeys<Parameters<typeof building.sweep>[1]>({ level: true, points: true, closed: true, section: true, side: true, base: true, material: true, mark: true, id: true });
 const SWEEP_ALONG_WALL_OPTIONS = knownOptionKeys<Parameters<typeof building.sweepAlongWall>[2]>({ section: true, side: true, height: true, extend: true, material: true, mark: true, id: true });
 const DOOR_OPTIONS = knownOptionKeys<DoorSpec>({
@@ -1248,9 +1297,20 @@ const WALL_OPENING_OPTIONS = knownOptionKeys<WallOpeningSpec>({
   values: true, id: true,
 });
 const PLACE_OPTIONS = knownOptionKeys<PlaceSpec>({
-  level: true, type: true, at: true, height: true, rotationDeg: true, mark: true,
+  level: true, type: true, definition: true, at: true, height: true, rotationDeg: true, mark: true,
   values: true, onSlab: true, onWall: true, mount: true, zone: true, id: true,
 });
+
+/** `equipment.setClass`: the parts (or the part type whose placed parts) take the class; null clears it. */
+export interface SetPartClassSpec {
+  /** Placed parts, by id or as `equipment.place` returned them. */
+  readonly parts?: string | PlacedPart | readonly (string | PlacedPart)[];
+  /** A part type: every part of it placed so far takes the class. */
+  readonly type?: string;
+  /** A class id the model knows (`"struct.framing_part"`: building structure), or null to clear the part's own class. */
+  readonly classId: string | null;
+}
+const SET_PART_CLASS_OPTIONS = knownOptionKeys<SetPartClassSpec>({ parts: true, type: true, classId: true });
 
 /** `equipment.changeLevel`: the parts, the level they go to, what stays the same, and the slab they stand on there. */
 export interface ChangeLevelSpec {
@@ -1718,6 +1778,78 @@ export const building = {
     ctx.edit({ type: "set_element_placement", elementId: floor.id,
       placement: { ...floor.placement, holes: [...(floor.placement.holes ?? []), ring] } });
     return floor.id;
+  },
+  /**
+   * A turned-down or thickened edge on a slab: concrete `width` wide inside its edge, hanging `depth` below its underside
+   * (`profile: "tapered"` narrows it to `bottomWidth` at the bottom). Name the first outline `edge` (and `edges` to follow
+   * more than one, mitred at each corner, convex or reflex); say the same `id` again to change it. The slab's thickness and outline
+   * are untouched, so thermal and structural readers of them see no change; its `qto.volume` gains the edge concrete and
+   * `qto.volume_edge_thickening` reports it alone. Refused: a width or depth of 0 or less (or over 5 m), a taper that isn't
+   * narrower at the bottom, a band too wide for its edge (it would close up, cross the slab's other edges or reach a hole) and
+   * one that overlaps another. Edits to the slab's outline carry it; if its edge is cut away it stays on the slab, unbound and
+   * unmeasured, until the edge returns or `building.removeSlabEdge` removes it. Returns its id.
+   */
+  slabEdge(ctx: ScriptContext, slabId: string, spec: SlabEdgeSpec): string {
+    assertKnownOptions(spec, SLAB_EDGE_KEYS, "slabEdge");
+    const slab = ctx.model.get(slabId);
+    if (slab.kind !== "slab") throw new ScriptRunError(`${slabId} is a ${String(slab.kind)}; building.slabEdge turns down the edges of a slab.`);
+    const id = spec.id ?? ctx.id("slab-edge");
+    ctx.edit({
+      type: "set_slab_edge_thickening",
+      slabId,
+      thickeningId: id,
+      thickening: {
+        ...(spec.edge !== undefined ? { edge: spec.edge } : {}),
+        ...(spec.edges !== undefined ? { edgeCount: spec.edges } : {}),
+        widthMm: mm(spec.width, "Width"),
+        depthMm: mm(spec.depth, "Depth"),
+        ...(spec.profile ? { profile: spec.profile } : {}),
+        ...(spec.bottomWidth ? { bottomWidthMm: mm(spec.bottomWidth, "Bottom width") } : {}),
+      },
+    });
+    return id;
+  },
+  /** Remove one turned-down edge from a slab (an unbound one too). */
+  removeSlabEdge(ctx: ScriptContext, slabId: string, id: string): void {
+    ctx.edit({ type: "set_slab_edge_thickening", slabId, thickeningId: id, thickening: null });
+  },
+  /**
+   * Read only. A slab's outline edges as stored (so `building.slabEdge` can name one), its turned-down edges with
+   * whether each is bound, and the concrete: the slab's own, the edges' alone, and the total the takeoff reads.
+   */
+  slabEdges(ctx: ScriptContext, slabId: string): SlabEdgesRead {
+    const slab = ctx.model.get(slabId);
+    if (slab.kind !== "slab") throw new ScriptRunError(`${slabId} is a ${String(slab.kind)}; building.slabEdges reads a slab.`);
+    const m3 = (v: number): Measure => measure("volume", v, "m3");
+    const len = (v: number): Measure => measure("length", v, "mm");
+    const n = slab.outline.length;
+    const ccw = outlineCcw(slab.outline);
+    const reversed = ccw.length === n && n > 0 && ccw[0] !== slab.outline[0];
+    // A counter-clockwise outline edge as the stored edge it is: a clockwise outline is walked backwards.
+    const stored = (e: number): number => (reversed ? (((n - 2 - e) % n) + n) % n : e);
+    const read = readSlabEdgeThickenings(slab, onWorkingIfAny(ctx, unitSystemOf) ?? "imperial");
+    const rows = slab.outline.map((from, edge) => {
+      const to = slab.outline[(edge + 1) % n]!;
+      return { edge, from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, length: len(Math.hypot(to.x - from.x, to.y - from.y)) };
+    });
+    const rings = measuredPlanRings(slab);
+    const slabVolume = rings ? (rings.netAreaMm2 * slab.thickness) / 1e9 : 0;
+    const thickenings: SlabEdgesRead["thickenings"][number][] = (slab.edgeThickenings ?? []).map((t) => {
+      const bound = read.resolved.find((r) => r.thickening.id === t.id);
+      const dormant = read.dormant.find((d) => d.thickening.id === t.id);
+      return {
+        id: t.id,
+        profile: t.profile,
+        width: len(t.widthMm),
+        depth: len(t.depthMm),
+        ...(t.bottomWidthMm !== undefined ? { bottomWidth: len(t.bottomWidthMm) } : {}),
+        state: bound ? "bound" : dormant?.state ?? "unresolved",
+        ...(dormant ? { reason: dormant.reason } : {}),
+        edges: bound ? bound.edges.map(stored).sort((a, b) => a - b) : [],
+        volume: m3(bound?.volumeM3 ?? 0),
+      };
+    });
+    return { slabId, edges: rows, thickenings, slabVolume: m3(slabVolume), thickeningVolume: m3(read.volumeM3), totalVolume: m3(slabVolume + read.volumeM3) };
   },
   /**
    * Read only. An area element's outline, its holes and its gross, hole and net
@@ -2420,6 +2552,13 @@ export const building = {
       ...(opts.width !== undefined ? { "struct.flange_width": mm(opts.width, "Flange width") } : tee ? {} : { "struct.flange_width": null }),
     });
   },
+  /** Straight reinforcing bars along X and Y, without sizing, cover or development checks. */
+  rebarMat(ctx: ScriptContext, spec: RebarMatSpec & { readonly level: string }): string[] {
+    assertKnownOptions(spec, MAT_KEYS, "rebarMat");
+    const bars = straightBarMat(levelOf(ctx, spec.level), spec, () => ctx.id("rebar"));
+    for (const bar of bars) ctx.edit(bar);
+    return bars.map(bar => bar.elementId);
+  },
   /** A concrete pad footing (`struct.footing_pad`) centered at `at` below `level` (plus optional `baseOffset`); returns its id. */
   footing(
     ctx: ScriptContext,
@@ -2636,6 +2775,14 @@ export const building = {
   /** Compares two proposed edits on the same saved input snapshot without staging either. */
   compareWallAlternatives(ctx: ScriptContext, spec: WallAlternativesSpec): WallAlternativesResult {
     return compareWallAlternatives(ctx, spec);
+  },
+  /** Resize about the existing centre station and sill. Give both dimensions for a round opening. */
+  resizeOpening(ctx: ScriptContext, openingId: string, size: { readonly width?: Measure; readonly height?: Measure }): void {
+    ctx.edit({
+      type: "set_opening_size", elementIds: [openingId],
+      ...(size.width !== undefined ? { widthMm: mm(size.width, "Opening width") } : {}),
+      ...(size.height !== undefined ? { heightMm: mm(size.height, "Opening height") } : {}),
+    });
   },
   /** Slide a hosted door or window along its host wall by a plan delta (without moving the host wall). */
   moveOpening(ctx: ScriptContext, openingId: string, delta: PlanPoint): void {
@@ -3989,15 +4136,13 @@ export interface WallMountSpec {
   readonly offset?: Measure;
 }
 
-const supersededNoted = new WeakMap<ScriptContext, Set<string>>();
-
 /** A script placing an earlier built-in version (kept readable for models that have it) is told, once, which version the library offers now. */
 function noteSupersededType(ctx: ScriptContext, typeId: string): void {
   if (!supersededBuiltinPartTypes().some((t) => t.id === typeId)) return;
-  const seen = supersededNoted.get(ctx) ?? new Set<string>();
-  if (seen.has(typeId)) return;
-  seen.add(typeId);
-  supersededNoted.set(ctx, seen);
+  const seen = reportKeys(ctx);
+  const key = `superseded:${typeId}`;
+  if (seen.has(key)) return;
+  seen.add(key);
   const base = typeId.replace(/@\d+$/, "@");
   const current = builtinPartTypes().find((t) => t.id.startsWith(base));
   ctx.report("Earlier part type version", current
@@ -4015,6 +4160,10 @@ export interface PlaceSpec {
    * definition with it.
    */
   readonly type: string;
+  /** Inline definition for this type ID. The kernel refuses a conflicting existing definition.
+   * For onWall the origin touches the finish face. Keep the body at local Y >= 0,
+   * for example a centred box with y equal to half its width. */
+  readonly definition?: PlacePart["partType"];
   /** Plan position. Required unless `onWall` names a wall with `along` or `toward`. */
   readonly at?: PlanPoint;
   /**
@@ -4162,7 +4311,7 @@ export const equipment = {
       type: "place_part",
       partId: spec.id ?? ctx.id("part"),
       typeId: spec.type,
-      ...(libraryDefinition ? { partType: libraryDefinition } : {}),
+      ...(spec.definition !== undefined ? { partType: spec.definition } : libraryDefinition ? { partType: libraryDefinition } : {}),
       levelId,
       position,
       ...(spec.height ? { offsetMm: mm(spec.height, "Height") } : {}),
@@ -4188,6 +4337,54 @@ export const equipment = {
     if (ids.length === 0) throw new ScriptRunError("equipment.changeType needs at least one part.");
     const command: SetPartType = { type: "set_part_type", partIds: ids, ...partTypeRef(ctx, spec.type, "equipment.changeType") };
     ctx.edit(command);
+  },
+
+  /**
+   * Gives placed parts a class, or clears it with null (`set_element_class`):
+   * the parts named, and every part placed so far of a part type named with
+   * `type`. The class is each part's own, so a part placed later is classed
+   * again. A class of the structure discipline (`"struct.framing_part"`, the
+   * Structural add-on's, for a frame column, base plate, brace rod or purlin
+   * drawn as a part) makes the part building structure everywhere at once: it
+   * draws under Structure, lists under that class, and `checks.clashes` reads
+   * it as an obstacle like a column or beam (a duct through it is still a hard
+   * clash; standing in a wall or bolting to the next frame piece is not).
+   * Include "part" and "part_type" in reads.kinds to class every part of a type.
+   * Returns the ids of the parts it classed.
+   */
+  setClass(ctx: ScriptContext, spec: SetPartClassSpec): readonly string[] {
+    assertKnownOptions(spec, SET_PART_CLASS_OPTIONS, "equipment.setClass");
+    if (spec.classId !== null && typeof spec.classId !== "string") throw new ScriptRunError('equipment.setClass needs `classId`: a class id such as "struct.framing_part", or null to clear the class.');
+    const named = spec.parts === undefined ? [] : typeof spec.parts === "string" || !Array.isArray(spec.parts) ? [spec.parts as string | PlacedPart] : (spec.parts as readonly (string | PlacedPart)[]);
+    if (named.length === 0 && spec.type === undefined) throw new ScriptRunError("equipment.setClass needs `parts` (placed part ids) or `type` (a part type whose placed parts take the class).");
+    const ids = new Set(named.map((p) => (typeof p === "string" ? p : p.id)));
+    onWorking(ctx, "equipment.setClass", (model) => {
+      for (const id of ids) {
+        const el = model.elements[id];
+        if (el?.kind !== "part") {
+          throw new ScriptRunError(`equipment.setClass: "${id}" ${el ? `is a ${el.kind.replace(/_/g, " ")}, not a placed part. Class another kind of element with ctx.edit({ type: "set_element_class", elementIds, classId })` : "isn't in the model"}.`);
+        }
+      }
+      if (spec.type === undefined) return;
+      const slice = sliceOf(ctx);
+      if (slice && !sliceHoldsAll(slice, "part")) {
+        throw new ScriptReadError('To class every part of a type, include "part" in reads.kinds or set reads.all to true. To class only selected parts, pass their IDs in parts.');
+      }
+      if (slice && !model.elements[spec.type] && !sliceHoldsAll(slice, "part_type")) {
+        throw new ScriptReadError('The part type is outside this read or missing. Include "part_type" in reads.kinds or its ID in reads.ids.');
+      }
+      if (model.elements[spec.type]?.kind !== "part_type") throw new ScriptRunError(`equipment.setClass: part type "${spec.type}" isn't in this model. Place a part of it first; the class is each placed part's own.`);
+      let found = false;
+      for (const el of elementsOfKind(model.elements, "part")) {
+        if (el.typeId !== spec.type) continue;
+        ids.add(el.id);
+        found = true;
+      }
+      if (!found) throw new ScriptRunError(`equipment.setClass: no part of type "${spec.type}" is placed yet. Place them first; the class is each placed part's own.`);
+    });
+    const all = [...ids];
+    for (const chunk of chunkElementIds(all)) ctx.edit({ type: "set_element_class", elementIds: chunk, classId: spec.classId });
+    return all;
   },
 
   /**

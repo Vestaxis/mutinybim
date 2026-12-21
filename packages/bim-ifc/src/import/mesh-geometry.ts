@@ -1,4 +1,4 @@
-import { triangulateProfileLoops, type ImportMesh, type ImportPoint } from "@permitzip/bim-kernel";
+import { triangulateProfileLoops, type ImportIndexedMesh, type ImportPoint } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
 import { frameDeterminant, type Frame } from "./frame";
 
@@ -109,7 +109,7 @@ function instantiateCachedMesh(
   cached: CachedLocalMesh,
   frame: Frame,
   outPoints: ImportPoint[],
-): ImportMesh | null {
+): ImportIndexedMesh | null {
   const fx = frame.x;
   const fy = frame.y;
   const fz = frame.z;
@@ -239,14 +239,14 @@ function triangulatePolygonRing(
   return true;
 }
 
-/** Reads `IfcTriangulatedFaceSet` or `IfcTriangulatedIrregularNetwork` into an exact `ImportMesh`. */
+/** Reads `IfcTriangulatedFaceSet` or `IfcTriangulatedIrregularNetwork` into an exact `ImportIndexedMesh`. */
 export function readTriangulatedFaceSet(
   file: StepFile,
   entity: ReadEntity,
   scale: number,
   frame: Frame,
   outPoints: ImportPoint[],
-): ImportMesh | null {
+): ImportIndexedMesh | null {
   const cache = getFileCache(file, scale);
   let cached = cache.get(entity.id);
   if (cached === undefined) {
@@ -279,14 +279,14 @@ export function readTriangulatedFaceSet(
   return cached ? instantiateCachedMesh(cached, frame, outPoints) : null;
 }
 
-/** Reads `IfcPolygonalFaceSet` into an exact triangulated `ImportMesh`. */
+/** Reads `IfcPolygonalFaceSet` into an exact triangulated `ImportIndexedMesh`. */
 export function readPolygonalFaceSet(
   file: StepFile,
   entity: ReadEntity,
   scale: number,
   frame: Frame,
   outPoints: ImportPoint[],
-): ImportMesh | null {
+): ImportIndexedMesh | null {
   const cache = getFileCache(file, scale);
   let cached = cache.get(entity.id);
   if (cached === undefined) {
@@ -372,14 +372,14 @@ function appendFace(
   return !!rings[0] && triangulatePolygonRing(rings[0], positions, indices, rings.slice(1));
 }
 
-/** Reads `IfcFacetedBrep` (closed shell of planar faces) into an exact triangulated `ImportMesh`. */
+/** Reads `IfcFacetedBrep` (closed shell of planar faces) into an exact triangulated `ImportIndexedMesh`. */
 export function readFacetedBrep(
   file: StepFile,
   entity: ReadEntity,
   scale: number,
   frame: Frame,
   outPoints: ImportPoint[],
-): ImportMesh | null {
+): ImportIndexedMesh | null {
   const cache = getFileCache(file, scale);
   let cached = cache.get(entity.id);
   if (cached === undefined) {
@@ -411,7 +411,7 @@ export function readShellBasedSurfaceModel(
   scale: number,
   frame: Frame,
   outPoints: ImportPoint[],
-): ImportMesh | null {
+): ImportIndexedMesh | null {
   const cache = getFileCache(file, scale);
   let cached = cache.get(entity.id);
   if (cached === undefined) {
