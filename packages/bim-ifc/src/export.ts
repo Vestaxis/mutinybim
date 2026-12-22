@@ -127,7 +127,7 @@ import {
   writeSectionedSolidHorizontalBody,
   type ExportedAlignmentInfo,
 } from "./alignment-export";
-import { facilityLevelWriter, writeFacilityRoot, type IfcFacilityExportSpec } from "./facility-tree";
+import { facilityLevelWriter, inferFacility, writeFacilityRoot, type IfcFacilityExportSpec } from "./facility-tree";
 import { sortGridAxes } from "./grid-axes";
 import { derivedIfcGuid, isIfcGuid, isUuid, projectNamespace, relationshipIfcGuid, uuidToIfcGuid } from "./guid";
 import { PROXY, primaryClass, resolveIfcClass, type ResolvedIfcClass } from "./mapping";
@@ -178,7 +178,7 @@ export interface IfcExportOptions {
   readonly parameterHomes?: readonly ParameterHome[];
   /** A zone purpose's IFC home when a pack or firm states one; absent or null: the built-in table, then USERDEFINED. */
   readonly zonePurposeIfc?: (purpose: string) => IfcZoneHome | null;
-  /** Optional IFC 4.3 facility root (`bridge`, `railway`, `road`, `marine`, `facility`). Absent: `building`. */
+  /** Override the IFC 4.3 root and parts. Otherwise use occupied bridge or rail classes, falling back to a building. */
   readonly facility?: IfcFacilityExportSpec;
   /** ISO 8601. The writer never reads a clock. */
   readonly timeStamp: string;
@@ -875,7 +875,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   const siteRef = g.add("IFCSITE", [str(siteGuid), $, str("Site"), $, $, sitePlacement, $, $, en("ELEMENT"), $, $, $, $, $]);
   const buildingGuid = guids.derived("building");
   const buildingPlacement = geo.placement(sitePlacement, geo.axis({ x: 0, y: 0, z: 0 }));
-  const buildingRef = writeFacilityRoot(g, opts.facility, buildingGuid, str255(buildingName), buildingPlacement);
+  const facility = opts.facility ?? (schema === IFC_SCHEMA ? inferFacility(registry, index) : undefined);
+  const buildingRef = writeFacilityRoot(g, facility, buildingGuid, str255(buildingName), buildingPlacement);
   const aggregate = (relating: StepRef, relatingGuid: string, related: readonly StepRef[]) => {
     if (related.length === 0) return;
     g.add("IFCRELAGGREGATES", [str(guids.rel("IfcRelAggregates", [relatingGuid])), $, $, $, relating, list(related)]);
@@ -889,7 +890,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   const levelElevations = new Map<string, number>();
   const levelByName = new Map<string, string>();
   const allLevelByName = new Map<string, string>();
-  const writeLevel = facilityLevelWriter(g, opts.facility, levels);
+  const writeLevel = facilityLevelWriter(g, facility, levels);
   const writeStorey = (lv: Level): void => {
     const guid = guids.record(lv);
     const placement = geo.placement(buildingPlacement, geo.axis({ x: 0, y: 0, z: lv.elevationMm }));

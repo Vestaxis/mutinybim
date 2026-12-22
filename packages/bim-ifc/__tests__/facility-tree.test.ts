@@ -1,4 +1,4 @@
-import { asElementId, asRevision, DEFAULT_SETTINGS, type Level, type ModelState } from "@permitzip/bim-kernel";
+import { activeClassRegistry, asElementId, asRevision, DEFAULT_SETTINGS, type Level, type ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, exportIfc4Architecture, Ifc4ArchitectureRefusal, readIfcSource, readStep } from "../src";
 
 function makeBridgeModel(): ModelState {
@@ -86,6 +86,56 @@ describe("IFC 4.3 facility spatial hierarchy (IfcBridge / IfcBridgePart)", () =>
     expect([...step.entities.values()].filter((e) => e.type === "IFCBUILDING")).toHaveLength(1);
     expect([...step.entities.values()].filter((e) => e.type === "IFCBUILDINGSTOREY")).toHaveLength(2);
     expect([...step.entities.values()].filter((e) => e.type === "IFCBRIDGE")).toHaveLength(0);
+  });
+});
+
+describe("IFC 4.3 automatic facility selection", () => {
+  function write(classes: string[], facility?: "building" | "road") {
+    const registry = activeClassRegistry().extend()
+      .addClass({ id: "sample.pier", label: "Pier", discipline: "structure", source: "library:sample@1", ifc: { entity: "IfcColumn", predefinedType: "PIERSTEM" } })
+      .addClass({ id: "sample.track", label: "Track", discipline: "civil", source: "library:sample@1", ifc: { entity: "IfcRail" } })
+      .addClass({ id: "sample.girder", label: "Girder", discipline: "structure", source: "library:sample@1", ifc: { entity: "IfcBeam", predefinedType: "GIRDER_SEGMENT" } })
+      .addClass({ id: "sample.column", label: "Column", discipline: "structure", source: "library:sample@1", ifc: { entity: "IfcColumn" } })
+      .addClass({ id: "sample.sleeper", label: "Sleeper", discipline: "civil", source: "library:sample@1", ifc: { entity: "IfcTrackElement" } })
+      .addClass({ id: "sample.turnout", label: "Turnout", discipline: "civil", source: "library:sample@1", ifc: { entity: "IfcElementAssembly", predefinedType: "TURNOUTPANEL" } })
+      .addClass({ id: "sample.axis", label: "Axis", discipline: "civil", source: "library:sample@1", ifc: { entity: "IfcAlignment" } })
+      .addClass({ id: "sample.window", label: "Window", discipline: "architecture", source: "library:sample@1", ifc: { entity: "IfcWindow" } })
+      .build();
+    const model = makeBridgeModel();
+    const elements = { ...model.elements };
+    for (const classId of classes) {
+      elements[classId] = {
+        id: asElementId(classId), kind: "component", version: 1, authoredRev: {}, classId,
+        typeName: "Sample", category: "furniture", position: { x: 0, y: 0 }, size: { x: 100, y: 100 }, rotationDeg: 0,
+      };
+    }
+    const result = exportIfc({
+      registry, model: { ...model, elements }, timeStamp: "2026-12-11T09:00:00Z", project: { id: "qc", name: "QC" },
+      ...(facility ? { facility: { kind: facility } } : {}),
+    });
+    return [...readStep(result.text).entities.values()].map(e => e.type);
+  }
+
+  it.each([
+    [["sample.pier"], "IFCBRIDGE", "IFCBRIDGEPART"],
+    [["sample.girder"], "IFCBRIDGE", "IFCBRIDGEPART"],
+    [["sample.column"], "IFCBUILDING", "IFCBUILDINGSTOREY"],
+    [["sample.sleeper"], "IFCRAILWAY", "IFCRAILWAYPART"],
+    [["sample.turnout"], "IFCRAILWAY", "IFCRAILWAYPART"],
+    [["sample.axis", "sample.track"], "IFCRAILWAY", "IFCRAILWAYPART"],
+    [["sample.axis"], "IFCBUILDING", "IFCBUILDINGSTOREY"],
+    [["sample.window", "sample.track"], "IFCBUILDING", "IFCBUILDINGSTOREY"],
+    [["sample.pier", "sample.track"], "IFCFACILITY", "IFCFACILITYPARTCOMMON"],
+    [["sample.track", "sample.pier"], "IFCFACILITY", "IFCFACILITYPARTCOMMON"],
+  ] as const)("uses occupied classes for %j", (classes, root, part) => {
+    const types = write([...classes]);
+    expect(types.filter(t => t === root)).toHaveLength(1);
+    expect(types.filter(t => t === part)).toHaveLength(2);
+  });
+
+  it("preserves explicit facility choices", () => {
+    expect(write(["sample.track"], "building")).toContain("IFCBUILDING");
+    expect(write(["sample.pier"], "road")).toContain("IFCROADPART");
   });
 });
 
