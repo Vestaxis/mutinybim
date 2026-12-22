@@ -38,8 +38,10 @@ function exec(model: ModelState, cmd: Record<string, unknown>): ModelState {
 it("requires the IFC occurrence and section callbacks added in contract 1.15", () => {
   const older = runPackConformance(BRIDGE_PACK, { contractVersion: "1.14.0" });
   expect(older.ok).toBe(false);
-  expect(older.problems).toContainEqual(expect.stringContaining("written for contract ^1.15.0"));
-  expect(runPackConformance(BRIDGE_PACK, { contractVersion: "1.15.0" }).problems).toEqual([]);
+  expect(older.problems).toContainEqual(expect.stringContaining(`pack bridge ${BRIDGE_PACK.manifest.version} was written for contract ^1.15.0`));
+  // First-party packs may require a newer contract than this add-on's minimum.
+  expect(() => PackSet.create([BRIDGE_PACK], { contractVersion: "1.15.0" })).not.toThrow();
+  expect(runPackConformance(BRIDGE_PACK).problems).toEqual([]);
 });
 
 describe("@permitzip/bim-pack-bridge standalone pack", () => {
