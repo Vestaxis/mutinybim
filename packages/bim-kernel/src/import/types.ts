@@ -37,6 +37,8 @@ export interface ImportExtrusion {
   readonly rectangle?: { readonly x: number; readonly y: number };
   /** A transformed rectangle lost its right angles. Keep its polygon and skip approximate rectangle inference. */
   readonly skewedRectangle?: true;
+  /** Both boundaries of this swept section were read without approximating any curves. */
+  readonly polygonalVoid?: true;
   /** Holes cut through the profile, each an outline in world space on the profile's plane. Set only when every hole was read. */
   readonly holes?: readonly (readonly ImportPoint[])[];
   /**
