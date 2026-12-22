@@ -1,3 +1,4 @@
+import * as geometry from "../math/geometry-index";
 import { computeTriangleMeshVolumeM3, signedTriangleMeshVolumeM3, correspondingSectionProfiles, interpolateSectionProfile, triangulateProfileLoops, closedTriangleMeshVolumeM3, sweepSectionAlongAlignment, tessellateSectionedSolid, type SectionedStation } from "../math/sectioned-solid";
 import type { Alignment3dSpec } from "../math/alignment-3d";
 
@@ -251,6 +252,43 @@ describe("concrete volume and topology boundaries", () => {
       [0, 500, 1000].map(distanceAlongMm => ({ outer, distanceAlongMm })))!.volumeM3).toBeCloseTo(1, 9);
     expect(sweepSectionAlongAlignment(route, [{ outer, distanceAlongMm: 0 }, { outer, distanceAlongMm: 1e12 }])).toBeNull();
   });
+  it.each([1, -1])("keeps every straight-edge sample without a quadratic ear search (winding %i)", sign => {
+    const square = Array.from({ length: 256 }, (_, i) => {
+      const t = i % 64;
+      const x = i < 64 ? t : i < 128 ? 64 : i < 192 ? 64 - t : 0;
+      const y = i < 64 ? 0 : i < 128 ? t : i < 192 ? 64 : 64 - t;
+      return { x: 4e9 + x, y: 6e9 + y };
+    });
+    const check = (points: { x: number; y: number }[], expected: number) => {
+      const ring = points.map((p, id) => ({ ...p, id }));
+      // Count checked vertex reads instead of timing a shared CI runner.
+      const reads = jest.spyOn(geometry, "geometryAt");
+      let ids: number[] | null;
+      try {
+        ids = triangulateProfileLoops(sign > 0 ? ring : ring.slice().reverse(), []);
+        expect(reads.mock.calls.length).toBeLessThan(40 * ring.length);
+      } finally {
+        reads.mockRestore();
+      }
+      expect(ids).toHaveLength(3 * (ring.length - 2));
+      if (!ids) throw new Error("Missing face");
+      expect(new Set(ids).size).toBe(ring.length);
+      let area = 0;
+      for (let i = 0; i < ids.length; i += 3) {
+        const a = ring[ids[i]!]!, b = ring[ids[i + 1]!]!, c = ring[ids[i + 2]!]!;
+        const twice = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        expect(twice * sign).toBeGreaterThan(0);
+        area += twice / 2;
+      }
+      expect(area).toBe(sign * expected);
+    };
+    check(square, 64 * 64);
+    // Both subdivided edges can belong to the same triangle.
+    check([...square.slice(0, 65), ...square.slice(192)], 64 * 64 / 2);
+    // A sampled edge can meet a single, unsplit edge at the pivot.
+    check(square.slice(0, 193), 64 * 64);
+  });
+
   it("triangulates a three-point face and refuses an impossible cap", () => {
     const vertices = outer.map((p, id) => ({ ...p, id }));
     expect(triangulateProfileLoops(vertices.slice(0, 3), [])).toEqual([0, 1, 2]);
