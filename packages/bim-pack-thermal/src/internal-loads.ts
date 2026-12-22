@@ -22,6 +22,7 @@ import {
   type SpaceUseRateValue,
 } from "@permitzip/bim-pack/runtime";
 import { convert, to, toSI, unitAllowed } from "@permitzip/bim-units";
+import { LIGHT_MOUNTINGS, PEOPLE_ACTIVITIES, resolveRoomGainInputs, SPACE_GAIN_PARAM, type ResolvedRoomGainInputs } from "./gain-inputs";
 
 type SpaceUseCitation = SpaceUseRateValue["cite"];
 
@@ -56,8 +57,8 @@ export const SPACE_THERMAL_PARAM = {
   coolingSetpointC: "mechanical.cooling_setpoint_c",
   /** Heating design thermostat setpoint on `gen.space`, stored in °C. */
   heatingSetpointC: "mechanical.heating_setpoint_c",
-  /** Share of the room's lighting heat its return air carries off at the lights, percent. Blank: none, all of it is a room load. */
-  lightingToReturnPct: "mechanical.lighting_to_return_pct",
+  /** Share of the room's lighting heat its return air carries off at the lights, percent. Blank: the light mounting's share, else none. */
+  lightingToReturnPct: SPACE_GAIN_PARAM.lightingToReturnPct,
 } as const;
 
 /**
@@ -87,11 +88,27 @@ export function sharedReturnReview(elements: ModelState["elements"], ids: readon
 export const GAIN_SCHEDULE_PARAM = "mechanical.gain_schedule";
 /** The value that keeps a room's people, lights and equipment at full all day, for a server room. */
 export const GAINS_ALWAYS_ON = "always_on";
+export type GainKind = "people" | "lighting" | "equipment";
+/** A schedule for one of the three alone, by key, or `"always_on"`. Blank: `GAIN_SCHEDULE_PARAM`, then the unit. */
+export const GAIN_KIND_SCHEDULE_PARAM: Readonly<Record<GainKind, string>> = {
+  people: "mechanical.people_schedule",
+  lighting: "mechanical.lighting_schedule",
+  equipment: "mechanical.equipment_schedule",
+};
 
 /** How a room under a return plenum returns its air: through the plenum (blank or `"plenum"`), or in duct (`"ducted"`). */
 export const RETURN_AIR_PATH_PARAM = "mechanical.return_air_path";
 export const RETURN_AIR_PATHS = ["plenum", "ducted"] as const;
 export type ReturnAirPath = (typeof RETURN_AIR_PATHS)[number];
+
+const gainShare = (key: string, label: string, description: string, property: string): PackParameterSet["parameters"][number] => ({
+  key, label, description, classes: ["gen.space"], valueType: "quantity", kind: "ratio", unit: "%", group: "Thermal", ifc: { pset: "Pset_SpaceThermalDesign", property },
+});
+const gainSchedule = (kind: GainKind, word: string, property: string): PackParameterSet["parameters"][number] => ({
+  key: GAIN_KIND_SCHEDULE_PARAM[kind], label: `Hours of ${word}`, classes: ["gen.space"], valueType: "text", group: "Thermal",
+  description: `The operating schedule, by key, for the room's ${word} alone, or always_on. Blank follows the room's hours of people, lights and equipment, then the unit.`,
+  ifc: { pset: "Pset_SpaceThermalDesign", property },
+});
 
 /**
  * Pack parameter set contributed on `PARAMETER_SET_POINT` (`kernel.parameter_set`)
@@ -169,7 +186,7 @@ export const MECHANICAL_THERMAL_PARAMETER_SET: PackParameterSet = {
       unit: "%",
       group: "Thermal",
       description:
-        "Share of the lighting heat that recessed lights give to the return air instead of the room. Take it from the light's data. Blank counts all of it in the room. Read by the EnergyPlus model; the design-day calculation counts all of it in the room.",
+        "Share of the lighting heat that recessed lights give to the return air instead of the room. Take it from the light's data. Blank follows the light mounting, else counts all of it in the room. EnergyPlus reads it. The built-in quick estimate has no return air path and counts all of it in the room.",
       ifc: { pset: "Pset_SpaceThermalDesign", property: "LightingHeatToReturnAir" },
     },
     {
@@ -192,6 +209,48 @@ export const MECHANICAL_THERMAL_PARAMETER_SET: PackParameterSet = {
         "The operating schedule, by key, that the room's people, lights and equipment follow. Enter always_on for a room that runs all night, such as a server room. Blank follows the unit that serves the room.",
       ifc: { pset: "Pset_SpaceThermalDesign", property: "InternalGainSchedule" },
     },
+    gainSchedule("people", "people", "OccupancySchedule"),
+    gainSchedule("lighting", "lights", "LightingSchedule"),
+    gainSchedule("equipment", "equipment", "EquipmentSchedule"),
+    {
+      key: SPACE_GAIN_PARAM.peopleActivity,
+      label: "People activity",
+      classes: ["gen.space"],
+      valueType: "choice",
+      choices: Object.keys(PEOPLE_ACTIVITIES),
+      group: "Thermal",
+      description: "What the people do, which sets the heat each gives off. Blank uses the space use's activity, else office work. The rates are for adults.",
+      ifc: { pset: "Pset_SpaceThermalDesign", property: "PeopleActivity" },
+    },
+    {
+      key: SPACE_GAIN_PARAM.peopleHeatW,
+      label: "Heat per person",
+      classes: ["gen.space"],
+      valueType: "quantity",
+      kind: "thermal_power",
+      unit: "W",
+      group: "Thermal",
+      description: "Total heat of one person, sensible and latent. State it for children or a mixed group. Blank uses the activity's rate.",
+      ifc: { pset: "Pset_SpaceThermalDesign", property: "HeatGainPerPerson" },
+    },
+    gainShare(SPACE_GAIN_PARAM.peopleSensiblePct, "People: sensible share", "Sensible share of each person's heat. Blank lets EnergyPlus work it out from the room's temperature.", "PeopleSensibleShare"),
+    gainShare(SPACE_GAIN_PARAM.peopleRadiantPct, "People: radiant share", "Radiant share of people's sensible heat. Blank is 30%, the EnergyPlus default.", "PeopleRadiantShare"),
+    {
+      key: SPACE_GAIN_PARAM.lightMounting,
+      label: "Light mounting",
+      classes: ["gen.space"],
+      valueType: "choice",
+      choices: Object.keys(LIGHT_MOUNTINGS),
+      group: "Thermal",
+      description:
+        "How the room's lights are mounted, which splits their heat between return air, radiant, visible and convective. The splits were measured on fluorescent lights. The recessed ones are for a ceiling return plenum. Shares stated on the room come first.",
+      ifc: { pset: "Pset_SpaceThermalDesign", property: "LightMounting" },
+    },
+    gainShare(SPACE_GAIN_PARAM.lightingRadiantPct, "Lights: radiant share", "Share of the lighting heat given off as long-wave radiation. Blank follows the light mounting.", "LightingRadiantShare"),
+    gainShare(SPACE_GAIN_PARAM.lightingVisiblePct, "Lights: visible share", "Share of the lighting heat given off as light. Blank follows the light mounting.", "LightingVisibleShare"),
+    gainShare(SPACE_GAIN_PARAM.equipmentRadiantPct, "Equipment: radiant share", "Radiant share of the equipment's heat. Blank uses the space use's default. What the other shares leave is convective.", "EquipmentRadiantShare"),
+    gainShare(SPACE_GAIN_PARAM.equipmentLatentPct, "Equipment: latent share", "Share of the equipment's heat given off as moisture, as from cooking. Blank uses the space use's default.", "EquipmentLatentShare"),
+    gainShare(SPACE_GAIN_PARAM.equipmentVentedPct, "Equipment: vented share", "Share of the equipment's heat that leaves by a hood or exhaust and never reaches the room. Blank is none.", "EquipmentVentedShare"),
   ],
 };
 
@@ -476,8 +535,8 @@ export interface ResolvedSpaceInternalLoads {
   readonly totalOutdoorAirM3PerS: number;
   /** Design-day outdoor air infiltration rate (air changes per hour). */
   readonly infiltrationAch: number;
-  /** Share of the lighting heat the return air carries off at the lights, 0 to 1. */
-  readonly lightingToReturnFraction: number;
+  /** What people, lights and equipment give off and how it splits, each with its source. */
+  readonly gains: ResolvedRoomGainInputs;
   /** Optional per-space cooling setpoint override (°C). */
   readonly coolingSetpointC?: number;
   /** Optional per-space heating setpoint override (°C). */
@@ -612,7 +671,7 @@ export function resolveSpaceInternalLoads(
   ]);
   if (authoredHtg !== undefined) heatingSetpointC = roundN(authoredHtg, 2);
 
-  const lightingToReturnPct = Math.max(0, Math.min(100, firstFiniteNumber(vals, [SPACE_THERMAL_PARAM.lightingToReturnPct]) ?? 0));
+  const gains = resolveRoomGainInputs(vals, space.use?.useId);
 
   if (isPlenum) {
     lightingW ??= 0;
@@ -728,7 +787,7 @@ export function resolveSpaceInternalLoads(
     oaPerPersonM3PerS: roundN(oaPerPersonM3PerS, 6),
     oaPerAreaM3PerSM2: roundN(oaPerAreaM3PerSM2, 6),
     totalOutdoorAirM3PerS: roundN(totalOutdoorAirM3PerS, 6),
-    lightingToReturnFraction: roundN(lightingToReturnPct / 100, 4),
+    gains,
     infiltrationAch: infiltrationSource === "run_override" ? finalInfiltrationAch : roundN(finalInfiltrationAch, 3),
     ...(coolingSetpointC !== undefined ? { coolingSetpointC } : {}),
     ...(heatingSetpointC !== undefined ? { heatingSetpointC } : {}),

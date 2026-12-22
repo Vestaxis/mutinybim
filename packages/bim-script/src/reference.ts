@@ -194,7 +194,7 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
   },
   {
     name: "thermal.roomGainSchedule",
-    summary: "Sets when rooms' people, lights and equipment run on a cooling design day and in a weather-file run, for the load calculation and the EnergyPlus export alike. Rooms without a setting follow the operating schedule of the unit their thermal zone names. Pass `\"always_on\"` for a room that runs all night, such as a server room, an operating schedule's key for other hours, or null to follow the unit again. In the editor it is the room's `Hours of people, lights and equipment`.",
+    summary: "Sets when rooms' people, lights and equipment run on a cooling design day and in a weather-file run, for the load calculation and the EnergyPlus export alike. Rooms without a setting follow the operating schedule of the unit their thermal zone names. Pass `\"always_on\"` for a room that runs all night, such as a server room, an operating schedule's key for other hours, or null to follow the unit again. Add `only` to set the hours of the people, the lights or the equipment alone. In the editor these are the room's `Hours of people, lights and equipment`, `Hours of people`, `Hours of lights` and `Hours of equipment`.",
     topics: ["thermal", "energyplus", "internal gains", "occupancy", "schedule", "server room", "24 hours", "always on", "people", "lights", "equipment", "design day", "peak load"],
     searchPhrases: ["keep a room's gains on all day", "server room runs all night", "occupancy hours for a cooling load", "room schedule different from the unit"],
     signature: "roomGainSchedule(ctx: ScriptContext, spec: RoomGainScheduleSpec): void",
@@ -6862,7 +6862,7 @@ export interface LoadCalculationReportSpec {
   readonly heatingSupplyDeltaTF?: number;
 }
 
-/** Room-only peaks exclude ventilation and fan heat. The separate design-day reference includes untreated outdoor air. */
+/** Room-only peaks exclude ventilation and fan heat. A quick estimate: EnergyPlus is the heat balance calculation. */
 export interface LoadReportRoom {
   readonly spaceId: string;
   readonly label: string;
@@ -6872,7 +6872,7 @@ export interface LoadReportRoom {
   /** Room load at its own peak hour, before outdoor air and fan heat. */
   readonly roomCoolingPeak: IncompleteUnitLoad["roomPeak"];
   readonly roomHeatingBtuh: number;
-  /** Design-day reference values with untreated outdoor air, for comparison with saved loads. */
+  /** Quick estimate with untreated outdoor air, for comparison with saved loads. */
   readonly coolingSensibleBtuh: number;
   readonly coolingLatentBtuh: number;
   readonly coolingTotalBtuh: number;
@@ -7015,7 +7015,20 @@ export interface SpaceLoadAssumption extends Readonly<Record<string, unknown>> {
    * A fallback indicates an unusable schedule or a missing cooling day rule. Both use full gains all day.
    */
   readonly gainHours: { readonly scheduleKey: string | null; readonly scheduleName: string | null; readonly source: "room" | "unit" | "none"; readonly inheritedFromSpaceId?: string; readonly fallback?: "unusable_schedule" | "no_cooling_rule"; readonly coolingDay: string };
+  /**
+   * The heat people, lights and equipment give off, how it splits and when each runs. Shares run from 0 to 1.
+   * An input's \`source\` is "authored", "space_use" or "default"; \`basis\` names the document; \`unverified\` marks a default to confirm.
+   */
+  readonly gains: {
+    /** \`heatW\`: total heat of one person, W. \`sensibleW\`: the sensible part at the cooling setpoint. A null \`sensibleFraction\` lets EnergyPlus work it out from the room's temperature. */
+    readonly people: { readonly activity: PeopleActivity | null; readonly heatW: GainInput; readonly sensibleFraction: GainInput<number | null>; readonly radiantFraction: GainInput; readonly sensibleW: number; readonly hours: SpaceLoadAssumption["gainHours"] };
+    readonly lighting: { readonly mounting: LightMounting | null; readonly returnFraction: GainInput; readonly radiantFraction: GainInput; readonly visibleFraction: GainInput; readonly convectiveFraction: number; readonly hours: SpaceLoadAssumption["gainHours"] };
+    readonly equipment: { readonly radiantFraction: GainInput; readonly latentFraction: GainInput; readonly ventedFraction: GainInput; readonly convectiveFraction: number; readonly hours: SpaceLoadAssumption["gainHours"] };
+  };
 }
+export interface GainInput<T = number> { readonly value: T; readonly source: "authored" | "space_use" | "default"; readonly basis: string; readonly unverified: boolean }
+export type PeopleActivity = "seated_quiet" | "light_work" | "standing" | "walking" | "cooking" | "lifting" | "dancing" | "exercise" | "competitive_sport";
+export type LightMounting = "recessed_lens" | "recessed_louver" | "recessed_direct_indirect" | "surface" | "pendant" | "pendant_indirect";
 export interface BuildingEnvelopeScheduleResult {
   readonly ok: boolean;
   readonly grossExtWallFt2: number;
@@ -7045,10 +7058,16 @@ export interface SpaceThermalLoadsSpec {
   readonly infiltration?: Measure | number | null;
   readonly coolingSetpoint?: Measure | null;
   readonly heatingSetpoint?: Measure | null;
+  /** Heat each person gives off, for adults by activity. State \`heatPerPerson\` (thermal_power) for children or a mixed group. Percents run from 0 to 100; null clears. */
+  readonly people?: { readonly activity?: PeopleActivity | null; readonly heatPerPerson?: Measure | null; readonly sensiblePct?: number | null; readonly radiantPct?: number | null };
+  /** Where the lights' heat goes. The rest is convective. */
+  readonly lights?: { readonly mounting?: LightMounting | null; readonly toReturnPct?: number | null; readonly radiantPct?: number | null; readonly visiblePct?: number | null };
+  /** Where the equipment's heat goes. \`ventedPct\` leaves by a hood and never reaches the room. The rest is convective. */
+  readonly equipment?: { readonly radiantPct?: number | null; readonly latentPct?: number | null; readonly ventedPct?: number | null };
 }
 export interface SpaceThermalLoadsResult {
   readonly spaceIds: readonly string[];
-  readonly updated: Readonly<Record<string, number | null>>;
+  readonly updated: Readonly<Record<string, number | string | null>>;
 }
 export interface ProfileViewInputSpec {
   readonly id?: string; readonly name: string; readonly discipline?: string;
@@ -7860,6 +7879,8 @@ export interface RoomGainScheduleSpec {
   readonly rooms: readonly string[];
   /** An operating schedule's key, "always_on" for rooms that run all night, or null to follow the unit that serves them. */
   readonly schedule: string | null;
+  /** Only the people, the lights or the equipment. With null they follow the room's shared hours again. */
+  readonly only?: "people" | "lighting" | "equipment";
 }
 /** A ceiling return plenum over rooms on one level (\`thermal.returnPlenum\`). */
 export interface ReturnPlenumSpec {
