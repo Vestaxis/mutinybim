@@ -68,6 +68,18 @@ import {
   type CoolingCapacityTableSpec,
   type CoolingModeTableSpec,
   type HvacHeatingType,
+  ENERGY_CODE_EXCEPTION_ID,
+  ENERGY_CODE_INPUT_DEFS,
+  ENERGY_CODE_PARAM_DEFS,
+  ENERGY_CODE_PARAMS,
+  energyCodeValueIssue,
+  type ECONOMIZER_RELIEFS,
+  statedEconomizerType,
+  type ECONOMIZER_TYPES,
+  type FAN_VOLUME_CONTROLS,
+  type HighLimitType,
+  type HvacEquipmentClass,
+  type SYSTEM_ZONINGS,
 } from "@permitzip/bim-pack-thermal";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { previewParameterDefinitions } from "./kit-part-parameter-review";
@@ -596,7 +608,7 @@ export interface HvacRatings {
   readonly coolingBtuh?: number;
   /** Rated heating output, Btu/h (a heat pump at 47 °F, a furnace's output, an electric coil's output). */
   readonly heatingBtuh?: number;
-  /** A heat pump's supplemental electric heat, kW. */
+  /** A heat pump's supplemental electric heat, kW. 0 says it has none. */
   readonly supplementalHeatKw?: number;
   /** Rated supply airflow, cfm. */
   readonly airflowCfm?: number;
@@ -634,6 +646,79 @@ const HVAC_RATING_KEYS: Readonly<Record<Exclude<keyof HvacRatings, "heating" | "
   economizerHighLimitBtuLb: HVAC_RATING_PARAMS.economizerHighLimitBtuLb,
 };
 const HVAC_RATING_OPTIONS = knownOptionKeys<HvacRatings>({ heating: true, economizer: true, ...Object.fromEntries(Object.keys(HVAC_RATING_KEYS).map((k) => [k, true])) } as Record<keyof HvacRatings, true>);
+
+/**
+ * What an energy-code check reads from a unit beyond its ratings
+ * (`PartBuilder.energyCodeData`). Give only what the submittal states: a value
+ * left out is reported as not stated, never assumed.
+ */
+export interface EnergyCodeData {
+  readonly equipmentClass?: HvacEquipmentClass;
+  readonly ieer?: number;
+  readonly cop17?: number;
+  readonly zoning?: (typeof SYSTEM_ZONINGS)[number];
+  readonly economizer?: (typeof ECONOMIZER_TYPES)[number];
+  readonly economizerHighLimit?: HighLimitType;
+  /** High-limit settings, °F and Btu/lb. */
+  readonly economizerHighLimitF?: number;
+  readonly economizerHighLimitBtuLb?: number;
+  readonly economizerRelief?: (typeof ECONOMIZER_RELIEFS)[number];
+  readonly economizerFaultDetection?: boolean;
+  readonly modulatingOutdoorDamper?: boolean;
+  readonly demandControlVentilation?: boolean;
+  /** Enthalpy recovery ratio at design, percent. 0 says the unit has no energy recovery. */
+  readonly energyRecoveryRatioPct?: number;
+  readonly exhaustAirCfm?: number;
+  readonly outdoorDamperMotorized?: boolean;
+  /** Damper leakage at 1 in. w.g., cfm per ft² of damper. */
+  readonly outdoorDamperLeakage?: number;
+  readonly exhaustDamperMotorized?: boolean;
+  readonly exhaustDamperLeakage?: number;
+  /** The damper's smaller dimension, inches. */
+  readonly exhaustDamperMinIn?: number;
+  /** Totals for every fan in the system: supply, return, relief, exhaust, terminal. */
+  readonly fanMotorHp?: number;
+  readonly fanBhp?: number;
+  /** The code's pressure adjustment A, brake horsepower, with credits and deductions. */
+  readonly fanPressureAdjustmentHp?: number;
+  readonly fanVolumeControl?: (typeof FAN_VOLUME_CONTROLS)[number];
+  readonly fanLowSpeedPct?: number;
+  readonly fanLowPowerPct?: number;
+  readonly automaticStart?: boolean;
+  readonly setbackControl?: boolean;
+  readonly supplementalHeatLockout?: boolean;
+  /**
+   * Exceptions claimed for the unit, as the code lists them
+   * (`mechanical.energyCode(ctx).code.exceptions`), such as
+   * `economizer:heat_recovery`. The check reports one the code doesn't have.
+   */
+  readonly exceptions?: readonly string[];
+}
+const ENERGY_CODE_DATA_OPTIONS = knownOptionKeys<EnergyCodeData>(Object.fromEntries(Object.keys(ENERGY_CODE_PARAMS).map((k) => [k, true])) as Record<keyof EnergyCodeData, true>);
+
+/** `EnergyCodeData` and `HvacRatings` keys as the stored parameter values, each checked. */
+export function energyCodeValues(data: EnergyCodeData & Omit<Partial<HvacRatings>, keyof EnergyCodeData>, where: string): Record<string, ParamValue> {
+  const names: Readonly<Record<string, string>> = { ...HVAC_RATING_KEYS, heating: HVAC_RATING_PARAMS.heatingType, ...ENERGY_CODE_PARAMS };
+  const out: Record<string, ParamValue> = {};
+  const given: readonly (readonly [string, unknown])[] = Object.entries(data);
+  for (const [key, v] of given) {
+    if (v === undefined) continue;
+    const name = Object.hasOwn(names, key) ? names[key] : undefined;
+    const def = ENERGY_CODE_INPUT_DEFS.find((d) => d.name === name);
+    if (!name || !def) throw new PartBuildError(`${where}: ${key} isn't a value it takes. Use ${Object.keys(names).join(", ")}.`);
+    if (key === "exceptions") {
+      const list: readonly unknown[] | undefined = Array.isArray(v) ? v : undefined;
+      const bad = list ? list.find((id) => typeof id !== "string" || !ENERGY_CODE_EXCEPTION_ID.test(id)) : v;
+      if (!list || bad !== undefined) throw new PartBuildError(`${where}: exceptions is a list of ids written group:name, as the code lists them (mechanical.energyCode), such as "economizer:heat_recovery" (got ${describeInvalidValue(bad)}).`);
+      out[name] = list.join(" ");
+      continue;
+    }
+    const issue = energyCodeValueIssue(def, v);
+    if (issue) throw new PartBuildError(`${where}: ${key} (${issue}; got ${describeInvalidValue(v)}).`);
+    out[name] = v as ParamValue;
+  }
+  return out;
+}
 const COOLING_TABLE_OPTIONS = knownOptionKeys<CoolingCapacityTableSpec>({ basis: true, source: true, stages: true });
 const COOLING_STAGE_OPTIONS = knownOptionKeys<CoolingCapacityStageSpec>({ airflowCfm: true, rows: true, indoorFanW: true, subcooling: true, hotGasReheat: true });
 const COOLING_MODE_OPTIONS = knownOptionKeys<CoolingModeTableSpec>({ rows: true, indoorFanW: true });
@@ -1076,18 +1161,49 @@ export class PartBuilder {
     const def = (name: string) => HVAC_RATING_PARAM_DEFS.find((d) => d.name === name)!;
     const heating = def(HVAC_RATING_PARAMS.heatingType);
     this.param(heating.name, { kind: "choice", label: heating.label, choices: heating.choices, value: ratings.heating });
+    if (ratings.economizer !== undefined) {
+      if (typeof ratings.economizer !== "boolean") throw new PartBuildError("hvacRatings: economizer must be true or false.");
+      this.#sharedParam(HVAC_RATING_PARAMS.economizer, { kind: "boolean", label: def(HVAC_RATING_PARAMS.economizer).label, value: ratings.economizer });
+    }
     for (const [key, name] of Object.entries(HVAC_RATING_KEYS) as [Exclude<keyof HvacRatings, "heating" | "economizer">, string][]) {
       const v = ratings[key];
       if (v === undefined) continue;
       const d = def(name);
-      if (typeof v !== "number" || !Number.isFinite(v) || v <= 0 || (d.max !== undefined && v > d.max)) {
-        throw new PartBuildError(`hvacRatings: ${key} is a positive number${d.max !== undefined ? ` up to ${d.max}` : ""} (got ${describeInvalidValue(v)}).`);
+      if (typeof v !== "number" || !Number.isFinite(v) || (key === "supplementalHeatKw" ? v < 0 : v <= 0) || (d.max !== undefined && v > d.max)) {
+        throw new PartBuildError(`hvacRatings: ${key} is a positive number${key === "supplementalHeatKw" ? ", or 0 for none" : ""}${d.max !== undefined ? ` up to ${d.max}` : ""} (got ${describeInvalidValue(v)}).`);
       }
-      this.param(name, { kind: "number", label: d.label, ...(d.unit ? { unit: d.unit } : {}), min: 0, ...(d.max !== undefined ? { max: d.max } : {}), value: v });
+      this.#sharedParam(name, { kind: "number", label: d.label, ...(d.unit ? { unit: d.unit } : {}), min: 0, ...(d.max !== undefined ? { max: d.max } : {}), value: v });
     }
-    if (ratings.economizer !== undefined) {
-      if (typeof ratings.economizer !== "boolean") throw new PartBuildError(`hvacRatings: economizer is true or false (got ${describeInvalidValue(ratings.economizer)}).`);
-      this.param(HVAC_RATING_PARAMS.economizer, { kind: "boolean", label: def(HVAC_RATING_PARAMS.economizer).label, value: ratings.economizer });
+    return this;
+  }
+
+  /** A value `hvacRatings` and `energyCodeData` can both state. The same answer twice is one parameter; two answers are refused. */
+  #sharedParam(name: string, spec: TypeParameter): void {
+    const at = this.typeParams.findIndex((p) => p.name === name);
+    if (at < 0) return void this.param(name, spec);
+    const [before, now] = [this.typeValues[name], spec.value];
+    // `hvacRatings` states an air economizer as yes or no, `energyCodeData` which kind.
+    const agree = typeof before !== typeof now && name === HVAC_RATING_PARAMS.economizer ? (statedEconomizerType(before) === "air") === (statedEconomizerType(now) === "air") : before === now;
+    if (!agree) throw new PartBuildError(`${name} is ${describeInvalidValue(now)} here and ${describeInvalidValue(before)} in the unit's other product data. Give it once, or the same in both.`);
+    if (typeof now !== "string") return;
+    this.typeParams.splice(at, 1);
+    this.param(name, spec);
+  }
+
+  /**
+   * The unit's options, fans, dampers and controls as type parameters
+   * `mechanical.energyCodeCheck` and the check rule
+   * `energy-code-option-missing` read, with the ratings from
+   * `hvacRatings`. Give what the submittal states; the check reports the rest
+   * as not stated.
+   */
+  energyCodeData(data: EnergyCodeData): this {
+    assertKnownOptions(data, ENERGY_CODE_DATA_OPTIONS, "PartBuilder.energyCodeData");
+    const values = energyCodeValues(data, "energyCodeData");
+    for (const d of ENERGY_CODE_PARAM_DEFS) {
+      const value = values[d.name];
+      if (value === undefined) continue;
+      this.#sharedParam(d.name, { kind: d.kind, label: d.label, ...(d.unit ? { unit: d.unit } : {}), ...(d.choices ? { choices: d.choices } : {}), ...(d.max !== undefined ? { max: d.max } : {}), value });
     }
     return this;
   }

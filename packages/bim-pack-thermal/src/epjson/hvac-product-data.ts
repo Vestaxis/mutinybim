@@ -31,6 +31,14 @@ import { convert } from "@permitzip/bim-units";
 export const HVAC_HEATING_TYPES = ["heat_pump", "electric_resistance", "gas", "hot_water", "none"] as const;
 export type HvacHeatingType = (typeof HVAC_HEATING_TYPES)[number];
 
+export const ECONOMIZER_TYPES = ["none", "air", "water"] as const;
+
+/** The original yes/no rating describes outdoor air. Water-side cooling cannot open an outdoor air damper. */
+export function statedEconomizerType(value: unknown): (typeof ECONOMIZER_TYPES)[number] | undefined {
+  if (typeof value === "boolean") return value ? "air" : "none";
+  return ECONOMIZER_TYPES.find((kind) => kind === value);
+}
+
 /** The typed product-data parameters the energy export reads, by role. */
 export const HVAC_RATING_PARAMS = {
   heatingType: "heating_type",
@@ -72,7 +80,7 @@ export const HVAC_RATING_PARAM_DEFS: readonly HvacRatingParamDef[] = [
   { name: HVAC_RATING_PARAMS.seer2, label: "SEER2", kind: "number", unit: "none", min: 0, max: 60 },
   { name: HVAC_RATING_PARAMS.eer2, label: "EER2", kind: "number", unit: "none", min: 0, max: 40 },
   { name: HVAC_RATING_PARAMS.hspf2, label: "HSPF2", kind: "number", unit: "none", min: 0, max: 20 },
-  { name: HVAC_RATING_PARAMS.eer, label: "EER (AHRI 310/380)", kind: "number", unit: "none", min: 0, max: 40 },
+  { name: HVAC_RATING_PARAMS.eer, label: "EER (AHRI 310/380 or 340/360)", kind: "number", unit: "none", min: 0, max: 40 },
   { name: HVAC_RATING_PARAMS.cop47, label: "Heating COP at 47 °F", kind: "number", unit: "none", min: 0, max: 10 },
   { name: HVAC_RATING_PARAMS.afue, label: "AFUE / thermal efficiency", kind: "number", unit: "percent", min: 0, max: 100 },
   { name: HVAC_RATING_PARAMS.economizer, label: "Air-side economizer", kind: "boolean" },
@@ -181,17 +189,18 @@ function* accessoryPhrases(value: string) {
  * statement is undefined. Section data has priority.
  */
 function productEconomizer({ def, values }: HvacProductDataInput): Sourced<boolean> | undefined {
-  const stated = paramValue(def, values as never, HVAC_RATING_PARAMS.economizer) ?? values[HVAC_RATING_PARAMS.economizer];
-  if (typeof stated === "boolean") return { value: stated, from: "economizer parameter" };
+  const stated = statedEconomizerType(paramValue(def, values as never, HVAC_RATING_PARAMS.economizer));
+  if (stated !== undefined) return { value: stated === "air", from: "economizer parameter" };
   const denied = (key: string): Sourced<boolean> => ({ value: false, from: key === "description" ? "product description" : key });
   let evidence: string | undefined;
   for (const [key, raw] of [["description", def.description] as const, ...Object.entries(def.typeValues)]) {
     const field = key.replace(/[_-]+/g, " ").toLowerCase();
-    if (/\b(?:price|pricing|cost|quote|option|bypass|clearance|access|water[ ]?side)\b/.test(field)) continue;
+    // A claimed energy-code exception names the economizer the unit does without.
+    if (/\b(?:price|pricing|cost|quote|option|bypass|clearance|access|water[ ]?side|exceptions?)\b/.test(field)) continue;
     const value = textOf(raw).replace(/[_-]+/g, " ");
     if (/^(?:has |air side )?economi[sz]er$/.test(field)) {
-      if (raw === false || /^(?:false|no|off|disabled|not installed|none)$/.test(value.trim())) return denied(key);
-      if (raw === true || /^(?:true|yes|on|enabled|installed|included)$/.test(value.trim())) evidence = key;
+      if (raw === false || /^(?:false|no|off|disabled|not installed|none|water)$/.test(value.trim())) return denied(key);
+      if (raw === true || /^(?:true|yes|on|enabled|installed|included|air)$/.test(value.trim())) evidence = key;
     }
     for (const phrase of accessoryPhrases(value)) {
       if (!/\beconomi[sz]er\b/.test(phrase)) continue;
