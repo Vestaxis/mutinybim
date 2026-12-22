@@ -2028,13 +2028,14 @@ export class GeometryReader {
           }
           // IfcCompositeCurve.ClosedCurve uses the last segment's transition.
           openEnd = transition === "DISCONTINUOUS";
-          // A lone open segment has no joins. Its endpoints can be closer than the
-          // composite seam tolerance without forming a loop (e.g. a short circular trim).
-          if (segRefs.length === 1 && !sub.closed) return { points: pts, closed: false, arcs };
+          // A short trim can end within the join tolerance without making a full turn.
+          // A single segment declared closed must therefore close on its own.
+          if (segRefs.length === 1 && !openEnd && !sub.closed) return null;
         }
         if (pts.length < 2) return null;
-        const closed = !openEnd && diskCloses(pts);
-        return { points: closed ? pts.slice(0, -1) : pts, closed, arcs };
+        if (openEnd) return { points: pts, closed: false, arcs };
+        if (!diskCloses(pts)) return null;
+        return { points: pts.slice(0, -1), closed: true, arcs };
       }
       case "IFCTRIMMEDCURVE": {
         const basis = this.entity(curve.args[0]);
