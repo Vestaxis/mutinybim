@@ -1,4 +1,4 @@
-import { wallRecessOf, pipeRow, tradeSizeEnvelope, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, partFootprint, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { lineLikeOf, linkedCopyLine, wallRecessOf, pipeRow, tradeSizeEnvelope, wallBaseAtMm, elementsOfKind, fineLengthText, hostVoidsOf, hostState, isAnalyticalStandIn, isOpeningAccessory, partFootprint, organizationOf, phaseCoversOverlap, lengthText, sizeHeight, sizeWidth, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
 import { growAabb, pointsInBand, sharedCentre, type Aabb, type Convex, type P3, type PairMeasure } from "../../geometry/convex";
 import { linkedFaceCrossing } from "../../geometry/linked-faces";
 import { footprintArea, sharedFootprintArea, type Footprint } from "../../geometry/footprint-overlap";
@@ -219,6 +219,21 @@ function wallMountStation(el: BimElement, wall: BimElement): number | undefined 
     ? el.host.stationMm : undefined;
 }
 
+/** Copies for loads round the axis and thickness separately to whole mm.
+ * Reproduce that rounding only for advice on a rectangular linked wall.
+ * A skew wall's bounding box alone cannot identify its faces. */
+function matchesRoundedWall(wall: Extract<BimElement, { kind: "wall" }>, box: Aabb, points: readonly P3[]): boolean {
+  const axis = wall.start.x === wall.end.x ? "x" : wall.start.y === wall.end.y ? "y" : null;
+  if (!axis) return false;
+  const { min, max } = box;
+  const corners = [min, { x: max.x, y: min.y }, max, { x: min.x, y: max.y }];
+  if (!corners.every(c => points.some(p => p.x === c.x && p.y === c.y))) return false;
+  const shape = lineLikeOf(corners);
+  if (!shape) return false;
+  const copy = linkedCopyLine(shape);
+  return copy.axis.start[axis] === wall.start[axis] && copy.axis.end[axis] === wall.end[axis] && copy.widthMm === wall.thickness;
+}
+
 /** Only the declared pocket of this part on this face. In particular,
  * check depth before clipping so a second solid beyond the back cannot
  * disappear. A plate entirely proud of the face may overhang the pocket. */
@@ -254,9 +269,10 @@ function fitsWallRecess(ctx: RuleContext, pieces: readonly Convex[], wall: Extra
     const points = bounds[0].points;
     const normal = points.map(across);
     const stations = points.map(along);
-    if (Math.abs(Math.min(...normal) + half) > SERVICE_OVERLAP_EPS_MM ||
-        Math.abs(Math.max(...normal) - half) > SERVICE_OVERLAP_EPS_MM ||
-        Math.min(...stations) > x0 || Math.max(...stations) < x1) return false;
+    if (Math.min(...stations) > x0 || Math.max(...stations) < x1) return false;
+    const aligned = Math.abs(Math.min(...normal) + half) <= SERVICE_OVERLAP_EPS_MM &&
+      Math.abs(Math.max(...normal) - half) <= SERVICE_OVERLAP_EPS_MM;
+    if (!aligned && !matchesRoundedWall(wall, linkedWall.box, points)) return false;
   }
   let touchesFace = false;
   for (const piece of pieces) {
@@ -569,7 +585,7 @@ function hardOrSelf(ctx: RuleContext, el: BimElement, wantSelf: boolean): void {
       const wall = ctx.body(el.host.elementId), part = ctx.body(el.id);
       if (host?.kind === "wall" && wall && part && ctx.coexists(el.id, host.id) &&
           fitsWallRecess(ctx, part.pieces(), host, wall.box, el, p.other)) {
-        emitPair(ctx, rule, "error", el, p, `${a} fits its native recess. The bounds of ${b} align and overlap the part by ${depth}`,
+        emitPair(ctx, rule, "error", el, p, `${a} fits its native recess. The bounds of ${b} may match the host wall and overlap the part by ${depth}`,
           "Check whether both walls represent the same partition and verify the recess in section before moving the part", "bim_run_script");
         continue;
       }
@@ -647,6 +663,8 @@ function footprintOf(ctx: RuleContext, el: BimElement, box: BodyRecord["box"]): 
 }
 
 function duplicateFootprints(ctx: RuleContext, el: BimElement): void {
+  // Either member can report the pair. Keep standing errors in the edit's open_errors count.
+  if (ctx.pairsFrom !== null && !ctx.pairsFrom.has(el.id) && ctx.config.rule_overrides?.["duplicate-footprint"]?.severity !== "error") return;
   const group = duplicateGroup(ctx, el);
   const body = ctx.body(el.id);
   if (group === null || !body) return;
@@ -663,16 +681,22 @@ function duplicateFootprints(ctx: RuleContext, el: BimElement): void {
     const theirs = footprintOf(ctx, them, other.box);
     const smaller = Math.min(myArea, footprintArea(theirs));
     if (smaller <= 0) continue;
-    const share = sharedFootprintArea(mine, theirs) / smaller;
-    if (share <= DUPLICATE_SHARE) continue;
-    const [first, second] = [el.id, other.elementId].sort() as [string, string];
+    // A scoped edit may visit only the second member. Use the same clipping
+    // order and reference level as a full scan, which visits ids in order.
+    const mineFirst = el.id < them.id;
+    const share = (mineFirst ? sharedFootprintArea(mine, theirs) : sharedFootprintArea(theirs, mine)) / smaller;
+    // Ignore only floating-point noise from conversion, clipping and area
+    // division at the exact threshold. The share is unitless and at most 1.
+    if (share - DUPLICATE_SHARE <= 8 * Number.EPSILON) continue;
+    const first = mineFirst ? el : them;
+    const second = mineFirst ? them : el;
     const c = sharedCentre(body.box, other.box);
     ctx.emit({
       rule: "duplicate-footprint",
       severity: "warning",
-      elementIds: [first, second],
-      at: { level: ctx.levelNameOf(el), x_ft: feet(c.x), y_ft: feet(c.y), z_ft: feet(c.z) },
-      message: clip(`${ctx.name(first)} ${first} and ${ctx.name(second)} ${second} share ${Math.min(100, Math.floor(share * 100))}% of the smaller footprint. Check for double counting.`),
+      elementIds: [first.id, second.id],
+      at: { level: ctx.levelNameOf(first), x_ft: feet(c.x), y_ft: feet(c.y), z_ft: feet(c.z) },
+      message: clip(`${ctx.name(first.id)} ${first.id} and ${ctx.name(second.id)} ${second.id} share ${Math.min(100, Math.floor(share * 100))}% of the smaller footprint. Check for double counting.`),
       fix: { tool: "bim_move_elements", hint: "Review both elements and their hosts before adjusting the layout" },
     });
   }

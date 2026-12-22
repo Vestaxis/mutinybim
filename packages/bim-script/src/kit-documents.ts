@@ -63,6 +63,8 @@ import {
   elementsAabb,
   elementsLinkedToDetail,
   elementsOfKind,
+  GRID_HEAD_MAX_LATERAL_MM,
+  gridHeadSettings,
   compareSheetNumbers,
   compareSheetReportOrder,
   enlargedPlanCommands,
@@ -151,6 +153,14 @@ import {
   type DeliverableMatrix,
   type DeliverableTemplate,
   type DetailAssemblyDef,
+  type CaptureDetailOptions,
+  captureDetailAssembly,
+  detailAssemblyPreview,
+  detailDrawingDigest,
+  detailViewItems,
+  detailLocalState,
+  detailUpdateCommand,
+  detailAssemblyDefProblems,
   type DetailLevel,
   type Discipline,
   type DrawingUnderlay,
@@ -243,6 +253,7 @@ import {
   builtinLibraryBundle,
   decisionTemplateFromDetermination,
   detailAssemblyItemSchema,
+  detailAssemblyOf,
   specSheetItemSchema,
   standardLegendItemSchema,
   type DecisionTemplateItem,
@@ -277,7 +288,8 @@ export type { PhaseBlocker, PhaseDeliverable, PhaseFreezeReceipt, PhaseHandoffRe
   PhaseReadinessReport, PhaseReadinessRow, PhaseWaiverWindow, ReadinessPhase } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
 import { technicalRoomFitSchedule, type TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
-import { MAX_REFERENCE_HIDDEN_ELEMENTS, linkedGlobalIdSchema, referenceSurfaceOf, withHiddenLinkedElements, withReferenceDisplay } from "@permitzip/bim-kernel";
+import { MAX_REFERENCE_HIDDEN_ELEMENTS, linkedGlobalIdSchema, referenceDisplaySchema, referenceSurfaceOf, withHiddenLinkedElements, withReferenceDisplay, type ReferenceDisplay } from "@permitzip/bim-kernel";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { SHEET_NAME_MAX_CHARS, SHEET_NUMBER_MAX_CHARS, STATIC_TABLE_COLUMN_MAX_MM, STATIC_TABLE_COLUMN_MIN_MM, VIEW_NAME_MAX_CHARS, parseContentDigest, sheetPrintHash, sheetProof as kernelSheetProof, sheetTitleBlock, type SheetProofFinding, type SheetProofKind, type SheetProofResult } from "@permitzip/bim-kernel";
 export type { SheetProofFinding, SheetProofKind, SheetProofResult, SheetProofView } from "@permitzip/bim-kernel";
 export type { TechnicalRoomFitSpec } from "@permitzip/bim-kernel";
@@ -577,8 +589,47 @@ export interface PlaceDetailAssemblyOptions {
   readonly rotationDeg?: number;
   /** Prefix for deterministic item ids (default `ctx.id("dtl")`). */
   readonly idPrefix?: string;
-  /** Optional detail group label attached to emitted drawing items (default `assemblyId`). */
+  /** Optional group label for the placement (default `idPrefix`, so separate copies move independently). */
   readonly detailGroup?: string;
+  /** Records which library item and revision this drawing was copied from (detail views only; scale 1, no rotation). */
+  readonly source?: DetailSourceInput;
+}
+
+/** Which library item and revision a placed detail was copied from. */
+export interface DetailSourceInput {
+  readonly itemId: string;
+  /** e.g. `firm:local`, `project:7301`. */
+  readonly scope: string;
+  readonly scopeName?: string;
+  readonly revision: number;
+  /** `sha256:<hex>` content hash of the library item at that revision. */
+  readonly contentHash: string;
+}
+
+export interface PlacedDetailState {
+  /** `none`: no library source recorded; `unchanged`: as placed; `modified`: changed here since it was placed. */
+  readonly state: "none" | "unchanged" | "modified";
+  readonly source?: DetailSourceInput & { readonly placedDigest: string };
+}
+
+export interface CapturedDetailAssembly {
+  readonly ok: boolean;
+  /** The drawing in local coordinates (lower-left at 0,0), ready for `placeDetailAssembly` or a library item. Present when `ok`. */
+  readonly definition?: DetailAssemblyDef;
+  readonly itemCount?: number;
+  /** Things to know when `ok`: for example a dimension that followed other items is saved as fixed measurements. */
+  readonly notices?: readonly string[];
+  /** In plain words, when `ok` is false: nothing was captured. */
+  readonly message?: string;
+  /** The drawn items a reusable detail cannot carry yet, when `ok` is false. */
+  readonly unsupported?: readonly { readonly itemId: string; readonly shape: string; readonly message: string }[];
+}
+
+export interface DetailAssemblyPreviewResult {
+  /** The detail as an SVG picture (paper millimetres), drawn by the renderer sheets and PDFs use. */
+  readonly svg: string;
+  readonly widthMm: number;
+  readonly heightMm: number;
 }
 
 export type SheetContentEntryKind = "spec_sheet" | "standard_legend" | "detail_assembly";
@@ -608,20 +659,6 @@ function mergeDiagramHints(spec: { readonly hints?: DiagramHints } & DiagramPagi
     ...(spec.sheetNumbers !== undefined ? { sheetNumbers: [...spec.sheetNumbers] } : {}),
   };
   return Object.keys(merged).length > 0 ? merged : undefined;
-}
-
-function isInlineAssemblyDef(value: unknown): value is DetailAssemblyDef {
-  if (typeof value !== "object" || value === null) return false;
-  const r = value as Readonly<Record<string, unknown>>;
-  return (
-    typeof r.id === "string" &&
-    typeof r.name === "string" &&
-    typeof r.discipline === "string" &&
-    typeof r.category === "string" &&
-    typeof r.widthMm === "number" &&
-    typeof r.heightMm === "number" &&
-    Array.isArray(r.items)
-  );
 }
 
 function detailOwnerIdIn(model: Pick<ModelState, "elements">, ownerRef: string): string {
@@ -1553,6 +1590,8 @@ export interface CeilingViewSpec extends PlanViewSpec {
 }
 
 export interface ViewChanges {
+  /** Replace grid bubble offsets in this plan by grid ID. Signed paper lengths up to 50 mm. Positive is right looking from start to end. Pass {} to reset. */
+  readonly gridHeadOffsets?: Readonly<Record<string, Measure>>;
   /** Bind a `view_template` (id or name) or pass `null` to detach. */
   readonly viewTemplate?: string | null;
   /** The discipline id it is drawn for (`"structure"`, `"mechanical"`, …), or `null` for every discipline. */
@@ -1615,6 +1654,74 @@ export interface ViewChanges {
    * text placed in the picture stays where it was put.
    */
   readonly locked?: boolean;
+  /**
+   * How linked models draw in this view, per link (`linkedPlacementId ?? linkedModelId` from
+   * `ctx.model.linkedElements()`): `{ visible, halftone, transparencyPct?, underlay?, categories?, cutPen?,
+   * beyondPen?, hiddenElements? }`, e.g. `{ arch: { visible: true, halftone: true, categories: { IFCCOVERING: { visible: false } } } }`.
+   * Each link named replaces that link's display; `null` puts it back to the default; links left out keep theirs.
+   * To hide single elements by GlobalId use `documents.hideLinkedElements`, which merges.
+   */
+  readonly references?: Readonly<Record<string, ReferenceDisplay | null>>;
+}
+
+const VIEW_CHANGE_OPTIONS = knownOptionKeys<ViewChanges>({
+  gridHeadOffsets: true,
+  viewTemplate: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
+  viewBottom: true, viewDepth: true, showFloorUnderlay: true, siteImagery: true, detailLevel: true, visualStyle: true, showLineCodes: true,
+  offsetStackedRuns: true, stackedRunSpacingMm: true, stackedRunCallout: true, showReferenceDisciplines: true, symbolScale: true, hide: true,
+  hideElements: true, showClearanceLabels: true, hideDeviceMarks: true, hideDrafting: true, categoryOverrides: true, cropPolygon: true,
+  diagramHints: true, locked: true, references: true,
+});
+
+/** Only consult placements attached to the authorized slice. Stored keys remain usable without a linked index. */
+function linkedDisplayTarget(ctx: ScriptContext, helper: string, link: unknown) {
+  const requested = typeof link === "string" ? link.trim() : "";
+  if (!requested) throw new ScriptRunError(`${helper}: name the linked model in \`link\` using linkedPlacementId or linkedModelId from ctx.model.linkedElements().`);
+  const sources = sliceOf(ctx)?.linkedSources ?? [];
+  const exact = sources.find(s => (s.linkId ?? s.modelId) === requested);
+  const matches = exact ? [exact] : sources.filter(s => s.modelId === requested);
+  if (matches.length > 1) throw new ScriptRunError(`${helper}: "${requested}" has multiple placements. Use linkedPlacementId from ctx.model.linkedElements().`);
+  const source = matches[0];
+  const linkId = source?.linkId ?? requested;
+  return { linkId, source };
+}
+
+/** `documents.setView`'s `references`, checked and merged into what the view already stores per link. */
+function viewReferencesPatch(ctx: ScriptContext, viewId: string, changes: NonNullable<ViewChanges["references"]>) {
+  if (typeof changes !== "object" || changes === null || Array.isArray(changes)) {
+    throw new ScriptRunError("documents.setView: `references` maps each linked model (linkedPlacementId ?? linkedModelId) to its display, e.g. { arch: { visible: true, halftone: true } }.");
+  }
+  const view = onWorking(ctx, "documents.setView", (m) => viewIn(m, viewId, "view"));
+  if (!LINKED_DISPLAY_VIEW_TYPES.has(view.viewType)) throw new ScriptRunError(`documents.setView: "${view.name}" is a ${view.viewType.replace(/_/g, " ")} view; linked models draw only in plans, sections, elevations and 3D views.`);
+  const previous = view.props?.references ?? {};
+  const next = new Map(Object.entries(previous));
+  const seen = new Set<string>();
+  for (const [link, display] of Object.entries(changes)) {
+    if (display === undefined) continue;
+    const { linkId, source } = linkedDisplayTarget(ctx, "documents.setView", link);
+    if (seen.has(linkId)) throw new ScriptRunError(`documents.setView: references names placement "${linkId}" more than once.`);
+    seen.add(linkId);
+    if (display === null) {
+      next.delete(linkId);
+      continue;
+    }
+    const parsed = referenceDisplaySchema.safeParse(display);
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0];
+      const where = issue?.path.length ? ` at ${issue.path.join(".")}` : "";
+      // A bad category key carries its own words ("Use an IFC category such as IFCWALL.") one level down.
+      const inner = issue && "issues" in issue && Array.isArray(issue.issues) ? (issue.issues[0] as { message?: string } | undefined)?.message : undefined;
+      const words = (inner ?? issue?.message ?? "invalid").replace(/\.$/, "");
+      throw new ScriptRunError(`documents.setView: references.${link} isn't a linked model display${where}: ${words}. Give { visible, halftone } and optionally transparencyPct, underlay, categories, cutPen, beyondPen, hiddenElements.`);
+    }
+    // Match hide/show's sorted, unique IDs. Older peers cannot even store an empty hiddenElements field.
+    const value = parsed.data as ReferenceDisplay;
+    next.set(linkId, value.hiddenElements ? withHiddenLinkedElements(value, [], true, {
+      surface: referenceSurfaceOf(view), discipline: source?.discipline ?? "architecture",
+    }) : value);
+  }
+  const references = Object.fromEntries(next);
+  return { viewId: view.id, references: canonicalJson(previous) === canonicalJson(references) ? undefined : references };
 }
 
 /** Normalized sheet metadata returned by `documents.inspectSheet` and `documents.sheets`. */
@@ -2032,14 +2139,7 @@ function verticalView(ctx: ScriptContext, viewType: "section" | "elevation", spe
 const LINKED_DISPLAY_VIEW_TYPES: ReadonlySet<string> = new Set(["floor_plan", "ceiling_plan", "section", "elevation", "three_d"]);
 
 function setLinkedElementsHidden(ctx: ScriptContext, helper: string, viewRef: string, link: unknown, globalIds: unknown, hide: boolean): readonly string[] {
-  const requested = typeof link === "string" ? link.trim() : "";
-  if (!requested) throw new ScriptRunError(`${helper}: name the linked model in \`link\` using linkedPlacementId or linkedModelId from ctx.model.linkedElements().`);
-  const sources = sliceOf(ctx)?.linkedSources ?? [];
-  const exact = sources.find(s => (s.linkId ?? s.modelId) === requested);
-  const matches = exact ? [exact] : sources.filter(s => s.modelId === requested);
-  if (matches.length > 1) throw new ScriptRunError(`${helper}: "${requested}" has multiple placements. Use linkedPlacementId from ctx.model.linkedElements().`);
-  const source = matches[0];
-  const linkId = source?.linkId ?? requested;
+  const { linkId, source } = linkedDisplayTarget(ctx, helper, link);
   let ids: readonly string[] | "all";
   if (!hide && globalIds === undefined) ids = "all";
   else {
@@ -2600,7 +2700,7 @@ export interface ViewSettingsReport {
 export type StandardNoteSetSummary = ReturnType<typeof listStandardNoteSets>[number];
 
 export interface ExportModelSpec {
-  /** Registered export format id: `"glb"` (glTF 2.0 binary, default), `"obj"` (Wavefront OBJ), `"stl"` (Binary STL), `"ifc"`, `"dwg"` (AutoCAD DWG), `"dxf"` (AutoCAD DXF), `"pdf"` (sheet review), or `"<pack>.<name>"`. */
+  /** Registered export format id: `"glb"` (glTF 2.0 binary, default), `"obj"` (Wavefront OBJ), `"stl"` (Binary STL), `"ifc"` (IFC 4.3, the whole model; `metadata.skipped` lists what it left out and why), `"dwg"` (AutoCAD DWG), `"dxf"` (AutoCAD DXF), `"pdf"` (sheet review), or `"<pack>.<name>"`. */
   readonly format?: string;
   /** What to export: `"model"` (default), `{ level: "<id or name>" }`, `{ elements: ["<id, type, or mark>", ...] }`, `{ view: "<id or name>" }` (2D CAD DWG/DXF), or `{ sheet: "<id or number>" }` (paper-space DWG/DXF or a review PDF), or an ordered list of sheet ids or numbers in `{ sheets }` (one review PDF). */
   readonly scope?: "model" | { readonly level: string } | { readonly elements: readonly string[] } | { readonly view: string } | { readonly sheet: string } | { readonly sheets: readonly string[] };
@@ -2764,6 +2864,16 @@ function publicationReview(ctx: ScriptContext, input: PublicationMetadataInput) 
 }
 
 export type { ComponentCatalog, ComponentRatingQuery, ComponentRatingReview, PinnedComponentCatalog } from "@permitzip/bim-kernel";
+
+/** How a plan prints its grid heads, as `documents.gridHeads` takes it. */
+export interface GridHeadsSpec {
+  /** Jog overlapping heads on their own (the default on new plans). `false` disables automatic jogging without clearing manual placements. */
+  readonly auto?: boolean;
+  /** Put heads where you want them: the grid (its id or its name), the end ("start" or "end" of the grid line) and the sideways offset from the line in paper millimetres (positive turns left of the way out). Other heads stay as they were. */
+  readonly place?: readonly { readonly grid: string; readonly end: "start" | "end"; readonly offset: Measure }[];
+  /** Hand a head back to automatic jogging: the grids (ids or names) whose placed heads are cleared, or "all". */
+  readonly clear?: readonly string[] | "all";
+}
 
 /** A framing plan's structural annotation, as `documents.structuralAnnotation` takes it. */
 export interface StructuralAnnotationSpec {
@@ -3079,6 +3189,42 @@ export const documents = {
     const record = { ...(spec.notation ? { notation: spec.notation } : {}), ...(spec.references ? { references } : {}) };
     if (Object.keys(record).length === 0) throw new ScriptRunError("documents.structuralAnnotation: give a notation, references, or both.");
     ctx.edit({ type: "set_view_properties", viewId, props: { structuralAnnotation: record } } as never);
+  },
+  /**
+   * How a plan prints its grid heads (`view.props.gridHeads`). New plans jog overlapping bubbles apart in the
+   * drawing only: the grid lines, names and dimensions never move. `place` puts a head where you want it (a sideways
+   * offset from its line in paper mm) and the automatic layout then leaves it alone; `clear` hands heads back to the
+   * paired offset or automatic layout. `auto: false` disables automatic jogging without clearing manual placements. Offsets are paper millimetres, so they hold when the scale changes.
+   */
+  gridHeads(ctx: ScriptContext, viewId: string, spec: GridHeadsSpec): void {
+    const { view, grids } = onWorking(ctx, "documents.gridHeads", (model) => ({
+      view: model.elements[viewId],
+      grids: elementsOfKind(model.elements, "grid"),
+    }));
+    if (!view || view.kind !== "view" || view.deleted) throw new ScriptRunError(`documents.gridHeads: ${viewId} isn't a view the script reads. Give its id and include views in reads.kinds.`);
+    if (view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan") throw new ScriptRunError("documents.gridHeads: choose a floor or ceiling plan.");
+    const find = (name: string): string => {
+      const direct = grids.find((g) => g.id === name);
+      if (direct) return direct.id;
+      const hits = grids.filter((g) => g.label === name);
+      if (!hits[0]) throw new ScriptRunError(`documents.gridHeads: no grid named ${name} in what the script reads. Include grids in reads.kinds.`);
+      if (hits.length > 1) throw new ScriptRunError(`documents.gridHeads: ${hits.length} grids are named ${name}. Give the grid's id instead (${hits.map((g) => g.id).join(", ")}).`);
+      return hits[0].id;
+    };
+    const current = view.props?.gridHeads;
+    const manual: Record<string, { a?: number; b?: number }> = {};
+    for (const [id, o] of Object.entries(current?.manual ?? {})) manual[id] = { ...o };
+    if (spec.clear === "all") for (const id of Object.keys(manual)) delete manual[id];
+    else for (const name of spec.clear ?? []) delete manual[find(name)];
+    for (const p of spec.place ?? []) {
+      if (p.end !== "start" && p.end !== "end") throw new ScriptRunError("documents.gridHeads: choose start or end.");
+      const offset = mm(p.offset, "Grid head paper offset");
+      if (!Number.isFinite(offset) || Math.abs(offset) > GRID_HEAD_MAX_LATERAL_MM) throw new ScriptRunError(`documents.gridHeads: the offset for ${p.grid} must be within ${GRID_HEAD_MAX_LATERAL_MM} paper mm of its line.`);
+      const id = find(p.grid);
+      manual[id] = { ...manual[id], [p.end === "start" ? "a" : "b"]: offset };
+    }
+    const auto = spec.auto ?? current?.auto ?? false;
+    ctx.edit({ type: "set_view_properties", viewId, props: { gridHeads: gridHeadSettings(auto, manual) } });
   },
   /** A floor plan of one level; returns the view's id. */
   planView(ctx: ScriptContext, spec: PlanViewSpec): string {
@@ -3427,6 +3573,9 @@ export const documents = {
   },
   /** Changes a view's detail level, visual style, inline service codes, scale, discipline, view template, polygonal crop, or per-category/service graphics overrides; `locked: true` locks a saved 3D view so it can take notes, tags and dimensions. */
   setView(ctx: ScriptContext, viewId: string, changes: ViewChanges): void {
+    if (typeof changes !== "object" || changes === null || Array.isArray(changes)) throw new ScriptRunError("documents.setView: give the changes as an object, e.g. { scale: 48 }.");
+    assertKnownOptions(changes, VIEW_CHANGE_OPTIONS, "documents.setView");
+    const linked = changes.references === undefined ? undefined : viewReferencesPatch(ctx, viewId, changes.references);
     const cropPolygon =
       changes.cropPolygon === undefined ? undefined : changes.cropPolygon === null ? null : planPolyMm(changes.cropPolygon, "Crop polygon");
     const resolvedTemplateId =
@@ -3435,10 +3584,7 @@ export const documents = {
         : changes.viewTemplate === null
           ? null
           : onWorking(ctx, "documents.setView", (m) => viewTemplateIn(m, changes.viewTemplate!).id);
-    ctx.edit({
-      type: "set_view_properties",
-      viewId,
-      props: {
+    const props = {
         ...(resolvedTemplateId !== undefined ? { viewTemplateId: resolvedTemplateId } : {}),
         ...(changes.discipline !== undefined ? { discipline: changes.discipline } : {}),
         ...(changes.scale !== undefined ? { scale: changes.scale } : {}),
@@ -3457,6 +3603,9 @@ export const documents = {
         ...(changes.offsetStackedRuns !== undefined ? { offsetStackedRuns: changes.offsetStackedRuns } : {}),
         ...(changes.stackedRunSpacingMm !== undefined ? { stackedRunSpacingMm: changes.stackedRunSpacingMm } : {}),
         ...(changes.stackedRunCallout !== undefined ? { stackedRunCallout: changes.stackedRunCallout } : {}),
+        ...(changes.gridHeadOffsets !== undefined ? {
+          gridHeadOffsetsMm: Object.fromEntries(Object.entries(changes.gridHeadOffsets).map(([id, value]) => [id, mm(value, "Grid head paper offset")])),
+        } : {}),
         ...(changes.showReferenceDisciplines !== undefined ? { showReferenceDisciplines: [...changes.showReferenceDisciplines] } : {}),
         ...(changes.symbolScale !== undefined ? { symbolScale: changes.symbolScale } : {}),
         ...(changes.hide !== undefined ? { hiddenCategories: changes.hide } : {}),
@@ -3468,8 +3617,11 @@ export const documents = {
         ...(cropPolygon !== undefined ? { cropPolygon } : {}),
         ...(changes.diagramHints !== undefined ? { diagramHints: changes.diagramHints } : {}),
         ...(changes.locked !== undefined ? { locked: changes.locked } : {}),
-      },
-    });
+        ...(linked?.references !== undefined ? { references: linked.references } : {}),
+    };
+    // Nothing named a change: no step, rather than an edit that changes nothing.
+    if (Object.keys(props).length === 0) return;
+    ctx.edit({ type: "set_view_properties", viewId: linked?.viewId ?? viewId, props });
   },
   /**
    * Hides linked elements in one view, one by one, by IFC GlobalId: an old
@@ -4707,11 +4859,45 @@ export const documents = {
       })),
     );
   },
-  /** Expands a registered 2D detail assembly onto a detail view or sheet via `detailAssemblyCommands`; returns created item ids. */
+  /**
+   * Reads a drawn detail view as a reusable drawing definition (the same one the editor's "Save as reusable detail" uses).
+   * Returns `{ ok: false, message, unsupported }` and captures nothing when the view holds something a reusable detail cannot carry
+   * (tags, callouts, clouds, figures, markups, plain-text notes); it never drops content silently.
+   */
+  captureDetailAssembly(ctx: ScriptContext, viewRef: string, opts: CaptureDetailOptions): CapturedDetailAssembly {
+    return onWorking(ctx, "documents.captureDetailAssembly", (model) => {
+      const viewId = detailOwnerIdIn(model, viewRef);
+      const slice = sliceOf(ctx);
+      // Views created here are complete even when the script starts with no reads.
+      if (slice?.elements[viewId] && !opts.itemIds && !sliceHoldsAll(slice, "drawing_item")) {
+        throw new ScriptReadError('Include "drawing_item" in reads.kinds to save the whole detail, or select specific itemIds.');
+      }
+      const out = captureDetailAssembly(model, viewId, opts);
+      if (out.ok) return { ok: true, definition: out.definition, itemCount: out.itemCount, notices: out.notices };
+      return { ok: false, message: out.message, unsupported: out.unsupported.map((u) => ({ itemId: u.itemId, shape: u.shape, message: u.reason })) };
+    });
+  },
+  /**
+   * Draws a detail as an SVG picture without placing it: a registered assembly id, or a whole drawing definition
+   * (from `captureDetailAssembly` or a library item). Throws, in words, when the drawing is not valid.
+   */
+  detailAssemblyPreview(ctx: ScriptContext, assembly: string | DetailAssemblyDef): DetailAssemblyPreviewResult {
+    return onWorking(ctx, "documents.detailAssemblyPreview", (model) => {
+      const def = typeof assembly === "string" ? detailAssemblyById(assembly) : assembly;
+      if (!def) throw new ScriptRunError(`Detail assembly "${String(assembly)}" is not registered in active packs. Call documents.detailAssemblies(ctx) to list available assemblies.`);
+      const out = detailAssemblyPreview(def, unitSystemOf(model));
+      if (!out.ok) throw new ScriptRunError(out.message);
+      return { svg: out.svg, widthMm: out.widthMm, heightMm: out.heightMm };
+    });
+  },
+  /**
+   * Expands a registered 2D detail assembly onto a detail view or sheet via `detailAssemblyCommands`; returns created item ids.
+   * `assembly` is a registered assembly id, or a whole drawing definition (from `captureDetailAssembly` or a library item).
+   */
   placeDetailAssembly(
     ctx: ScriptContext,
     ownerRef: string,
-    assemblyId: string,
+    assemblyId: string | DetailAssemblyDef,
     opts?: PlaceDetailAssemblyOptions,
   ): readonly string[] {
     const idPrefix = opts?.idPrefix?.trim() || ctx.id("dtl");
@@ -4723,20 +4909,32 @@ export const documents = {
       : { x: 0, y: 0 };
     const steps = onWorking(ctx, "documents.placeDetailAssembly", (model) => {
       const ownerId = detailOwnerIdIn(model, ownerRef);
-      const assembly = detailAssemblyById(assemblyId);
+      let assembly: DetailAssemblyDef | undefined;
+      if (typeof assemblyId === "string") assembly = detailAssemblyById(assemblyId);
+      else {
+        const problems = detailAssemblyDefProblems(assemblyId);
+        if (problems.length > 0) throw new ScriptRunError(`The detail drawing is not valid: ${problems.join("; ")}`);
+        assembly = assemblyId;
+      }
       if (!assembly) {
         throw new ScriptRunError(
-          `Detail assembly "${assemblyId}" is not registered in active packs. Call documents.detailAssemblies(ctx) to list available assemblies.`,
+          `Detail assembly "${String(assemblyId)}" is not registered in active packs. Call documents.detailAssemblies(ctx) to list available assemblies.`,
         );
       }
-      return detailAssemblyCommands(assembly, {
+      const placed = detailAssemblyCommands(assembly, {
         ownerId,
         idPrefix,
         origin,
         ...(opts?.scale !== undefined ? { scale: opts.scale } : {}),
         ...(opts?.rotationDeg !== undefined ? { rotationDeg: opts.rotationDeg } : {}),
-        detailGroup: opts?.detailGroup ?? assembly.id,
+        detailGroup: opts?.detailGroup ?? idPrefix,
       });
+      if (opts?.source === undefined) return placed;
+      const owner = model.elements[ownerId];
+      if (owner?.kind !== "view" || owner.viewType !== "detail") throw new ScriptRunError("A library source can only be recorded on a detail view, not a sheet.");
+      if (owner.props?.detailSource || detailViewItems(model, ownerId).length > 0) throw new ScriptRunError("Record a source only on an empty detail view. Use updatePlacedDetail to revise an existing copy.");
+      if (opts.scale !== undefined && opts.scale !== 1 || opts.rotationDeg) throw new ScriptRunError("Place a detail at scale 1 and no rotation to record its library source; a resized or turned copy no longer matches the library drawing.");
+      return [...placed, { type: "set_view_properties", viewId: ownerId, props: { detailSource: { ...opts.source, placedDigest: detailDrawingDigest(assembly) } } }] as typeof placed;
     });
     const createdIds: string[] = [];
     for (const step of steps) {
@@ -4744,6 +4942,36 @@ export const documents = {
       if ("itemId" in step && typeof step.itemId === "string") createdIds.push(step.itemId);
     }
     return createdIds;
+  },
+  /**
+   * Whether a detail view still matches the library drawing it was placed from: `none` (no source recorded),
+   * `unchanged`, or `modified` (changed here since it was placed), with the recorded source (item, scope, revision, hash).
+   */
+  placedDetailState(ctx: ScriptContext, viewRef: string): PlacedDetailState {
+    return onWorking(ctx, "documents.placedDetailState", (model) => {
+      const state = detailLocalState(model, detailOwnerIdIn(model, viewRef));
+      return state.state === "none" ? { state: "none" } : { state: state.state, source: state.source };
+    });
+  },
+  /**
+   * Replaces a placed detail's drawing with a newer definition and moves its recorded source to `source`, as one edit.
+   * Refuses, naming what would be lost, when the copy was changed here, unless `replaceLocalChanges: true`.
+   * Nothing is merged and the library item is never read or changed.
+   */
+  updatePlacedDetail(ctx: ScriptContext, viewRef: string, definition: DetailAssemblyDef, source: DetailSourceInput, opts?: { readonly replaceLocalChanges?: boolean }): { readonly itemCount: number } {
+    const planned = onWorking(ctx, "documents.updatePlacedDetail", (model) => {
+      const viewId = detailOwnerIdIn(model, viewRef);
+      const state = detailLocalState(model, viewId);
+      if (state.state === "none") throw new ScriptRunError("This detail view has no recorded library source, so there is nothing to update. Place a library detail with a source first.");
+      if (state.state === "modified" && opts?.replaceLocalChanges !== true) {
+        throw new ScriptRunError("This detail was changed here after it was placed, and updating would replace those changes. Pass replaceLocalChanges: true to replace them, or save the changed copy as its own detail first.");
+      }
+      const out = detailUpdateCommand(model, viewId, definition, { idPrefix: ctx.id("upd"), replaceLocalChanges: opts?.replaceLocalChanges === true, source: { ...source, placedDigest: detailDrawingDigest(definition) } });
+      if (!out.ok) throw new ScriptRunError(out.message);
+      return out.command.commands as readonly Record<string, unknown>[];
+    });
+    for (const step of planned) ctx.edit(step as never);
+    return { itemCount: definition.items.length };
   },
   /** Lists available specification sheets, live discipline legends, and 2D detail assemblies from the built-in library and active packs. */
   sheetContentLibrary(ctx: ScriptContext, filter?: SheetContentLibraryFilter): readonly SheetContentLibrarySummary[] {
@@ -4782,9 +5010,7 @@ export const documents = {
         const parsed = detailAssemblyItemSchema.safeParse(raw);
         if (!parsed.success || parsed.data.deprecated) continue;
         const item = parsed.data;
-        const assembly =
-          (item.assemblyId ? detailAssemblyById(item.assemblyId) : undefined) ??
-          (isInlineAssemblyDef(item.definition) ? item.definition : undefined);
+        const assembly = detailAssemblyOf(item, detailAssemblyById);
         if (!assembly) continue;
         seenAssemblyIds.add(assembly.id);
         entries.push({
