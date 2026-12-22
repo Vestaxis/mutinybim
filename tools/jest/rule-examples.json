@@ -198,6 +198,9 @@
     "control-point-no-device",
     "control-terminal-used-twice"
   ],
+  "packages/bim-pack-mechanical/__tests__/energy-code.test.ts": [
+    "energy-code-option-missing"
+  ],
   "packages/bim-pack-mechanical/__tests__/m1-balance-rules.test.ts": [
     "building-pressure-off-target",
     "makeup-air-tempering-unknown",

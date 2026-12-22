@@ -252,28 +252,67 @@ function bridgeHolesIntoPolygon(outerCcw: readonly Vec2[], holesCw: readonly (re
   return poly;
 }
 
+/** At the leftmost corner all rays lie in one half-plane. Increasing angles
+ * prove a fan covers the face once. A hidden notch or doubled hole bridge
+ * still needs ear clipping. */
+function visibleFan(poly: readonly Vec2[]): number[] | null {
+  const n = poly.length;
+  let pivot = 0;
+  for (let i = 1; i < n; i++) {
+    const p = geometryAt(poly, i), q = geometryAt(poly, pivot);
+    if (p.x < q.x || (p.x === q.x && p.y < q.y)) pivot = i;
+  }
+  const index = (i: number) => (pivot + i) % n;
+  const point = (i: number) => geometryAt(poly, index(i));
+  const origin = point(0);
+  const wedge = (i: number) => cross(origin, point(i), point(i + 1));
+
+  // An exporter can sample the two edges meeting the pivot many times.
+  // Split the first and last visible triangles from their opposite corners
+  // so every boundary segment survives, without a zero-area triangle.
+  // Compare directions to the original ray, not successive samples.
+  // An absolute area tolerance would also flatten small but real notches.
+  const sameRay = (a: Vec2, b: Vec2) => {
+    const dot = (a.x - origin.x) * (b.x - origin.x) + (a.y - origin.y) * (b.y - origin.y);
+    return dot > 0 && Math.abs(cross(origin, a, b)) <= 1e-10 * dot;
+  };
+  let first = 1, last = n - 2;
+  while (first < last && sameRay(point(1), point(first + 1))) first++;
+  while (last > first && sameRay(point(n - 1), point(last))) last--;
+  const fan: number[] = [];
+  const split = (apex: number, from: number, to: number) => {
+    for (let i = from; i < to; i++) {
+      if (cross(point(apex), point(i), point(i + 1)) <= 0) return false;
+      fan.push(index(apex), index(i), index(i + 1));
+    }
+    return true;
+  };
+  if (first === last) {
+    // Both runs share a single triangle. Join the first sample to the
+    // opposite edge, then cover the rest of the outgoing run.
+    if (wedge(first) <= 0 || !split(1, last + 1, n) || !split(first + 1, 1, first)) return null;
+  } else {
+    if (first > 1) {
+      if (wedge(first) <= 0 || !split(first + 1, 0, first)) return null;
+      first++;
+    }
+    if (last < n - 2) {
+      if (wedge(last) <= 0 || !split(last, last + 1, n)) return null;
+      last--;
+    }
+    if (!split(0, first, last + 1)) return null;
+  }
+  return fan;
+}
+
 /** Ear-clipping triangulation of a simple 2D CCW polygon; returns local vertex index triples. */
 function earClip2d(poly: readonly Vec2[]): number[] {
   const n = poly.length;
   if (n < 3) return [];
   if (n === 3) return [0, 1, 2];
 
-  // At the leftmost corner all rays lie in one half-plane. Strictly
-  // increasing angles prove that the fan covers the entire face once.
-  // This is linear even for a densely sampled, concave boundary. A notch
-  // hiding any edge or a doubled hole bridge must go through ear clipping.
-  let pivot = 0;
-  for (let i = 1; i < n; i++) {
-    const p = geometryAt(poly, i), q = geometryAt(poly, pivot);
-    if (p.x < q.x || (p.x === q.x && p.y < q.y)) pivot = i;
-  }
-  const fan: number[] = [];
-  for (let i = 1; i + 1 < n; i++) {
-    const b = (pivot + i) % n, c = (b + 1) % n;
-    if (cross(geometryAt(poly, pivot), geometryAt(poly, b), geometryAt(poly, c)) <= 0) break;
-    fan.push(pivot, b, c);
-  }
-  if (fan.length === 3 * (n - 2)) return fan;
+  const fan = visibleFan(poly);
+  if (fan) return fan;
 
   const left: number[] = [];
   for (let i = 0; i < n; i++) left.push(i);

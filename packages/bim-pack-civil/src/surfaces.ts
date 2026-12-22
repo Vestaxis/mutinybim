@@ -3,6 +3,7 @@ import type { BimElement, ElementId, ElementKindItem, KindSolidShape, PlanGraphi
 import { CIVIL_CLASS } from "./ids";
 import { CIVIL_MATERIAL } from "./materials";
 import { extractGradingContours } from "./contours";
+import { duplicateTinFootprint } from "./tin-face-footprints";
 import { civilViewElevationFrame } from "./vertical-datum";
 
 /**
@@ -132,6 +133,8 @@ export function decodeGradingRecord(record: object): DecodedSurface {
     if (typeof f === "string") return { ok: false, reason: `${raw.name}: ${f}` };
     faces.push(f);
   }
+  const duplicate = duplicateTinFootprint(points, faces);
+  if (duplicate) return { ok: false, reason: `${raw.name}: ${duplicate}` };
   const unit = raw.linearUnit;
   const source = typeof raw.sourceLinearUnit === "string" && raw.sourceLinearUnit.trim() !== "" ? raw.sourceLinearUnit : unit;
   return {

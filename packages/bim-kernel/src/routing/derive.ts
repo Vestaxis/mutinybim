@@ -3,7 +3,8 @@ import { sectionFlowConnectedConnectors } from "../part-model/sections";
 import type { BimElement, ElementId, PartInstance } from "../types";
 import { partConnectionTypeLoad } from "../load-points/model";
 import { runEndOf } from "../requirements/anchor";
-import { couplingRoleFor, endHasLoadPoint, isCouplerPart, loadPointLoads, loadPointNeighbours } from "../load-points/walk-loads";
+import { componentBeyond, couplingRoleFor, endHasLoadPoint, isCouplerPart, loadPointLoads, loadPointNeighbours } from "../load-points/walk-loads";
+import { adapterForService } from "../connections/model";
 import { balancedSegmentPeaks } from "./balanced-flow";
 import { declaredLoadPointDemand, loadPointLoad, loadPointSystemKind, primaryQuantity } from "../load-points/model";
 import { captureTree, flowForestOf, forestWith, setFlowForest, withOwn, type FlowTree } from "./flow-trees";
@@ -347,7 +348,8 @@ export function runNeighbours(elements: Readonly<Elements>, node: Node, opts?: R
  * branch fittings follow their hosts, then each touched system's segments
  * carry the sum of the loads beyond them, counted away from the system's
  * source (a unit or panel). Without a source, use the outfall for gravity
- * systems. Otherwise prefer a run end over the first element in the run.
+ * systems or the feed of an inline source for pressure systems. Otherwise
+ * prefer a run end over the first element in the run.
  * Returns the ids it changed, sorted so every path reports the same order.
  */
 export function deriveRuns(elements: Elements, seeds: Iterable<ElementId>): ElementId[] {
@@ -517,6 +519,66 @@ export function isSourceNode(elements: Readonly<Elements>, node: Node): boolean 
   return part?.kind === "part" && isSourceConnector(elements, part, node.slice(hash + 1));
 }
 
+/** An inline source stays connected across both ports. Start upstream of it
+ * so the service feeding its inlet carries the same loads as its outlet. */
+function inlineSupplyRoot(elements: Readonly<Elements>, nodes: readonly Node[], kind: string): Node | undefined {
+  const service = serviceById(kind);
+  if (service?.regime !== "pressure" || !service.sourceRoles?.length) return;
+  const adapter = adapterForService(kind);
+  if (!adapter) return;
+  const inlets = new Map<Node, PartInstance>();
+  for (const node of nodes) {
+    const hash = node.indexOf("#");
+    if (hash < 0) continue;
+    const part = elements[node.slice(0, hash)];
+    if (part?.kind !== "part") continue;
+    const type = elements[part.typeId];
+    if (type?.kind !== "part_type") continue;
+    const port = type.definition.connectors.find((c) => c.id === node.slice(hash + 1));
+    if (port?.systemKind !== kind || port.flowDirection !== "in") continue;
+    const through = inlineThrough(elements, part, port.id);
+    if (!through.length) continue;
+    const source = adapter.source(elements, part);
+    // A logical link can fall back to an available port even when the part
+    // supplies a different service. Only a declared role establishes a feed.
+    if (!source?.sourceRole || !service.sourceRoles.includes(source.sourceRole)) continue;
+    if (source.port !== port.id && !through.includes(source.port)) continue;
+    if (connectorRoleOf(elements, part, port.id) !== "passthrough") continue;
+    // Several directed outlets are unambiguous if each has this one inlet.
+    for (const id of through) {
+      const out = type.definition.connectors.find((c) => c.id === id);
+      const back = inlineThrough(elements, part, id);
+      if (out?.flowDirection !== "out" || out.domain !== port.domain || back.length !== 1 || back[0] !== port.id) return;
+      if (connectorRoleOf(elements, part, id) !== "passthrough") return;
+    }
+    inlets.set(node, part);
+  }
+  const first = inlets.entries().next().value;
+  if (!first || !isRunTree(elements, nodes)) return;
+  const [node, part] = first;
+  const upstream = componentBeyond(elements, part.id, node, (n) => runNeighbours(elements, n));
+  const ends = upstream.filter((n) => {
+    const feed = inlets.get(n);
+    return feed ? !feed.links?.[n.slice(feed.id.length + 1)] : isRunEnd(elements, n);
+  });
+  const root = ends[0];
+  if (!root || ends.length !== 1) return;
+  if (inlets.size > 1) {
+    // A regulator and a meter may be in series. Both must face away from
+    // the same feed. Opposed supplies keep the existing unrooted fallback.
+    const seen = new Set([root]);
+    for (const n of seen) {
+      for (const next of runNeighbours(elements, n)) {
+        if (seen.has(next)) continue;
+        const feed = inlets.get(next);
+        if (feed && n.startsWith(`${feed.id}#`)) return;
+        seen.add(next);
+      }
+    }
+  }
+  return root;
+}
+
 /** Prefer the lowest open end in project coordinates, then the lowest segment end. Sorted nodes break ties within 0.5 mm. */
 export function gravityOutfallNode(elements: Readonly<Elements>, nodes: readonly RunGraphNode[]): RunGraphNode | undefined {
   let best: { n: RunGraphNode; z: number; open: boolean } | undefined;
@@ -645,7 +707,8 @@ function flowComponent(elements: Elements, start: Node, visited: Set<Node>, capt
   // open stub must not take the outlet's load just because its id sorts first.
   const kind = sourceNode ? null : systemKindNear(elements, nodes);
   const outfall = kind && isGravity(kind) ? gravityOutfallNode(elements, nodes) : undefined;
-  const root = sourceNode ?? outfall ?? nodes.find((n) => isRunEnd(elements, n)) ?? nodes.find((n) => !n.includes("#")) ?? nodes[0];
+  const supply = kind && !outfall ? inlineSupplyRoot(elements, nodes, kind) : undefined;
+  const root = sourceNode ?? outfall ?? supply ?? nodes.find((n) => isRunEnd(elements, n)) ?? nodes.find((n) => !n.includes("#")) ?? nodes[0];
   if (root === undefined) return [];
 
   const walk = runLoadTree(elements, root);

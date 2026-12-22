@@ -127,6 +127,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "duct-top-bottom-taps-and-tees", title: "Duct top/bottom face taps and SMACNA tees",
     builds: "Routes a rectangular supply trunk with a bottom-face drop branch turning horizontally, SMACNA vaned tee, bullhead tee, curved pants wye, and a branch off a rectangular vertical riser.",
     topics: ["duct", "bottom tap", "top tap", "face tap", "rooftop duct", "SMACNA", "rectangular tee", "turning vanes", "bullhead tee", "pants wye", "twin-elbow", "rectangular riser", "branch"] },
+  { name: "mixed-system-dampers", title: "Same-size dampers on outdoor and supply air ducts",
+    builds: "Place equal-size volume dampers on two air systems and compare their connector types.",
+    topics: ["mixed system dampers", "outdoor air damper", "supply damper", "damper type", "same size damper", "mechanical.placeDamper"] },
   { name: "vertical-round-damper", title: "Volume damper in a round supply drop",
     builds: "Inserts an inline damper on a vertical round duct, with ports and body along the drop.",
     topics: ["vertical damper", "round damper", "volume damper", "duct drop", "riser damper", "mechanical.placeDamper"] },
@@ -1228,6 +1231,18 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "A rooftop unit checked against its published capacity",
     builds: "Two classrooms on a 5 ton two-stage rooftop unit with a reheat coil, its type carrying synthetic capacity tables by airflow, entering wet bulb, entering dry bulb and outdoor temperature, for normal cooling, subcooling and hot gas reheat. Checks the unit against the room loads at the coil's real entering air (mechanical.selectUnit): total, sensible, latent and heating with the margin or shortfall, the share of the hour each reheat mode runs at a stated humidity setpoint, and the room humidity or temperature drift that is left. Then compiles the same tables to an EnergyPlus Coil:Cooling:DX and reports the fit error and what EnergyPlus's reheat coil leaves out, and draws the unit's airside schematic (outdoor air hood and damper, economizer, filter, fan, DX coil, hot gas reheat coil, electric heat, smoke detectors) on sheet M-611 with its air states and airflows.",
     topics: ["packaged rooftop unit", "RTU", "equipment selection", "capacity table", "expanded performance data", "psychrometrics", "mixed air", "entering wet bulb", "sensible capacity", "latent capacity", "hot gas reheat", "HGRH", "subcooling", "dehumidification", "humidity setpoint", "humidistat", "two-stage", "EnergyPlus", "Coil:Cooling:DX", "undersized unit", "coolingCapacityTables", "selectUnit", "airside schematic", "unit schematic", "air states", "state points", "unitAirPath", "M-312"],
+  },
+  {
+    name: "hvac-energy-code-check",
+    title: "Rooftop units checked against the energy code",
+    builds: "Four synthetic rooftop units on a roof in climate zone 4A: a 4 ton size, the same unit at 5 tons, a 7.5 ton size with every option and one with only nominal tons. Checks each against IECC 2021 C403 (mechanical.energyCodeCheck) and prints three tables on a sheet: provisions by unit, open items, and the values to type into COMcheck by hand. Going from 4 to 5 tons brings in an economizer, relief air and demand control ventilation.",
+    topics: ["energy code", "IECC 2021", "C403", "economizer", "54,000 Btu/h", "relief air", "demand control ventilation", "DCV", "energy recovery", "ERV", "minimum efficiency", "IEER", "SEER2", "fan power", "damper leakage", "optimum start", "setback", "COMcheck", "energyCodeData", "energyCodeCheck", "M-313"],
+  },
+  {
+    name: "energy-code-local-amendment",
+    title: "A place's amendments to the energy code",
+    builds: "Saves a made-up city's amendments to IECC 2021 C403 as data (mechanical.saveEnergyCode): a lower economizer limit, and a new provision that reads a parameter of its own from the unit. Checks one synthetic 4 ton rooftop unit under the edition and under the city's code, reports which answers change and why, and prints the amended check on a sheet with each local change noted.",
+    topics: ["energy code", "local amendment", "state amendment", "code edition", "jurisdiction", "custom rule", "custom provision", "energyCode", "saveEnergyCode", "energyCodeCheck", "IECC", "C403", "ASHRAE 90.1", "Title 24", "code as data", "economizer", "M-313"],
   },
   {
     name: "return-plenum",
