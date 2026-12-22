@@ -24,6 +24,7 @@ import { runExample as runExampleWith, runScriptThroughCoreTools as runScriptWit
 import { starterModel } from "../src/cli";
 import { withSuiteRunner } from "../testing/local-runner";
 import { decodePng, readZip } from "../testing/render-files";
+import { requireCurrentExamples } from "./example-sources";
 
 const freshShowcase = withShowcaseFixture();
 const REPO_ROOT = resolve(__dirname, "../../..");
@@ -93,8 +94,8 @@ describe("examples: every showcase script runs through the core tools", () => {
 
   it("every file in the examples folder is in the catalogue, with its source", () => {
     const files = readdirSync(DIR).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
+    requireCurrentExamples(DIR, files, KIT_EXAMPLE_SOURCES, KIT_EXAMPLES.map((x) => x.name));
     expect(KIT_EXAMPLES.map((x) => x.name).sort()).toEqual(files);
-    // examples.generated.ts is stale: run `node packages/bim-script/scripts/write-examples.mjs`.
     // LF line endings: a Windows checkout (core.autocrlf) has CRLF on disk.
     for (const f of files) expect(KIT_EXAMPLE_SOURCES[f]).toBe(readFileSync(resolve(DIR, `${f}.ts`), "utf8").replace(/\r\n/g, "\n"));
   });
@@ -105,6 +106,7 @@ describe("examples: every showcase script runs through the core tools", () => {
     const optIn = resolve(DIR, "opt-in");
     const files = readdirSync(optIn).filter((f) => f.endsWith(".ts")).map((f) => f.replace(/\.ts$/, "")).sort();
     expect(files.length).toBeGreaterThan(0);
+    requireCurrentExamples(optIn, files, OPT_IN_EXAMPLE_SOURCES);
     expect(Object.keys(OPT_IN_EXAMPLE_SOURCES).sort()).toEqual(files);
     for (const f of files) expect(OPT_IN_EXAMPLE_SOURCES[f]).toBe(readFileSync(resolve(optIn, `${f}.ts`), "utf8").replace(/\r\n/g, "\n"));
   });
@@ -614,6 +616,7 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(result.preview).toMatchObject({
       status: "reported",
       report: [{ value: {
+        status: expect.stringMatching(/^PRELIMINARY: not a verified design/),
         mark: "F2B",
         largestDemandOverCapacity: 0.842,
         footingsWithoutReactions: expect.arrayContaining(["FB-P1", "FB-S1", "FB-T1"]),

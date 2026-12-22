@@ -74,6 +74,17 @@ describe("building.setSection re-sections a member in place", () => {
     installFirstPartyAddOns();
   });
 
+  it("creates and re-sections a steel tube at its outside dimensions, rejecting incompatible shapes", async () => {
+    const start = await run((ctx) => {
+      building.column(ctx, { id: "h1", level: "L1", at: { x: units.ft(9), y: units.ft(3) }, topLevel: "L2", section: "hss 10×6×3/8" });
+    }, await frame());
+    expect(start.elements.h1).toMatchObject({ classId: "struct.column_steel", size: { x: 152.4, y: 254 }, values: { "struct.section": "HSS10X6X3/8" } });
+    const changed = await run((ctx) => building.setSection(ctx, "h1", "HSS8X8X1/2"), start);
+    expect(changed.elements.h1).toMatchObject({ size: { x: 203.2, y: 203.2 }, values: { "struct.section": "HSS8X8X1/2" } });
+    for (const target of ["c1", "it1"]) expect(await refusal((ctx) => building.setSection(ctx, target, "HSS8X8X1/2"), start)).toMatch(/needs a steel column/);
+    expect(await refusal((ctx) => building.setSection(ctx, "s1", "HSS6.625X0.280"), start)).toMatch(/needs a steel column/);
+  });
+
   it("redraws a precast column from the catalogue and keeps its id, placement, mark, phase and stage", async () => {
     const start = await frame();
     const before = start.elements["c1"] as Column;

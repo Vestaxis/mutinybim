@@ -1,5 +1,5 @@
 /** @jest-environment node */
-import { asRevision, DEFAULT_SETTINGS, landImport, measureElement, sectionProperties, type ModelState } from "@permitzip/bim-kernel";
+import { asRevision, DEFAULT_SETTINGS, planIfcImport, landImport, measureElement, sectionProperties, type ModelState } from "@permitzip/bim-kernel";
 import { exportIfc, importIfc, readIfcSource } from "../src";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 
@@ -110,3 +110,32 @@ it.each([{}, { widthMm: 200 }, { depthMm: 400 }, { widthMm: 200, depthMm: 400 }]
     }
   },
 );
+
+it("retains the void of a rotated catalogue column and refuses an altered or missing inner ring", () => {
+  const m = twoLevels("catalogue-hollow");
+  m.ok({ type: "create_element", elementId: "tube", levelId: "L1", kind: "column", classId: "struct.column_steel",
+    material: "steel", values: { "struct.section": "HSS10X6X3/8" },
+    placement: { kind: "point", position: { x: 1000, y: 1500 }, rotationDeg: 30 }, size: { widthMm: 152.4, depthMm: 254, heightMm: 3000 } });
+  const out = exportIfc({ model: m.head, project: PROJECT, timeStamp: "2026-12-01T00:00:00" });
+  const source = readIfcSource(out.text, READ);
+  const tube = source.products.find((p) => p.sourceId === out.report.globalIds.tube);
+  const body = tube?.geometry.extrusions[0];
+  if (!tube || !body || !body.holes?.[0]) throw new Error("Expected a hollow profile");
+  expect(tube.catalogueProfile).toBe(true);
+  expect(body.holes).toHaveLength(1);
+  const volume = (10 * 6 - 9.25 * 5.25) * 0.0254 ** 2 * 3;
+  const after = landImport(blank(), importIfc(out.text, { model: blank(), referenceId: "ref", sourceKey: "rt", ...READ }).records).model;
+  for (const model of [m.head, after]) {
+    const col = Object.values(model.elements).find((el) => el.kind === "column");
+    if (!col) throw new Error("Tube did not land");
+    const values = measureElement(model.elements, col)?.values;
+    expect(values?.["qto.volume"]).toBeCloseTo(volume, 8);
+    expect(values?.["qto.mass"]).toBeUndefined();
+  }
+  const accepts = (product: typeof tube) => planIfcImport({ ...source, products: [product] },
+    { model: blank(), referenceId: "ref", sourceKey: "rt" }).records.some((r) => r.kind === "column");
+  expect(accepts({ ...tube, catalogueProfile: false })).toBe(false);
+  const moved = body.holes[0].map((p) => ({ ...p, x: p.x + 2 }));
+  expect(accepts({ ...tube, geometry: { ...tube.geometry, extrusions: [{ ...body, holes: [moved] }] } })).toBe(false);
+  expect(accepts({ ...tube, geometry: { ...tube.geometry, unread: null, extrusions: [{ ...body, holes: [] }] } })).toBe(false);
+});

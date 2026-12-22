@@ -39,6 +39,8 @@ export type ClassSolidsFace = (el: BimElement, ctx: KindSolidContext) => readonl
 /** The catalogue's section in member coordinates (mm): beam top at y=0, column around its insertion point.
  * Published area can include fillets omitted from the outline; absent when nobody published or gave one. */
 export interface CatalogueProfile {
+  /** Through-openings in a column section, in the same local frame as its outer ring. */
+  readonly holes?: readonly (readonly SectionPoint[])[];
   readonly outline: readonly SectionPoint[];
   readonly areaMm2?: number;
   /** The section's dimensions were given with the member (`detailFields`), not taken from the catalogue. */
