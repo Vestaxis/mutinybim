@@ -17,8 +17,8 @@ const BEAM_SECTION = "struct.beam_section_unresolved";
 /** #1247: Mechanical's opposed-takeoff advice on a level duct, after its route checks (the kernel no longer refuses opposed takeoffs). */
 const ADDED_OPPOSED_TAKEOFFS = ["duct-opposed-takeoffs", "duct-tap-overhang"];
 
-/** Structural's structure-against-structure checks (#1226) and its column on a beam (#1513): unranked, so they run after its footing check, in the order the add-on gives them. */
-const ADDED_STRUCTURE_1226 = ["struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported", "struct.column_on_beam"];
+/** Structural's structure-against-structure checks (#1226), its steel connectivity and its column on a beam (#1513): unranked, so they run after its footing check, in the order the add-on gives them. */
+const ADDED_STRUCTURE_1226 = ["struct.member_clash", "struct.bearing_length", "struct.beam_end_unsupported", "struct.steel_connectivity", "struct.column_on_beam"];
 
 /** Structural's base plate and anchor rod assembly checks: an error rule and a warning rule under their own ids, unranked, after the column head contact check. */
 const ADDED_ANCHOR_ASSEMBLY = ["struct.anchor_assembly_geometry", "struct.anchor_assembly_review"];
@@ -95,7 +95,7 @@ const ADDED_ENVELOPE = [
 const ADDED_DRAWINGS = ["off-linked-drawing"];
 
 /** Named wall surface bindings (#416, #561), unbound wall tops short of the structure over them, and wall end attachments (#715) run immediately after the envelope rules. */
-const ADDED_JUNCTIONS = ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-top-structure-gap", "wall-end-junction", "architecture.stair_arrival"];
+const ADDED_JUNCTIONS = ["wall-junction-target", "wall-junction-coverage", "wall-junction-base-target", "wall-junction-clearance", "wall-floor-junction-clearance", "wall-top-slab-clearance", "wall-top-structure-gap", "wall-end-junction", "architecture.stair_arrival", "architecture.wall_rating_metadata"];
 
 /** The Architecture add-on's door clearance check (MEP and components in a door's swing or landing), in the coordination group after the stair arrival. */
 const ADDED_DOOR_CLEARANCE = ["architecture.door_clearance", "architecture.exterior_door_landing"];
@@ -146,7 +146,15 @@ const LOST_ANCHOR: Row = [
   "annotation-lost-anchor", "warning", "documents", 1, undefined,
   "A note, tag or dimension on a 3D view whose element was deleted or is not drawn there, or a dimension that no longer reads true",
 ];
-const WITH_LOST_ANCHOR = BATCH_5C.flatMap((row) => row[0] === "edited-operator-view" ? [row, LOST_ANCHOR] : [row]);
+const PARALLEL_SUPPLY: Row = [
+  "parallel-supply-flow", "warning", "systems", 1, undefined,
+  "Stored pipe flow counts from one source on a shared supply header",
+];
+const WITH_LOST_ANCHOR = BATCH_5C.flatMap((row) => {
+  if (row[0] === "edited-operator-view") return [row, LOST_ANCHOR];
+  if (row[0] === "system-without-terminals") return [row, PARALLEL_SUPPLY];
+  return [row];
+});
 
 describe("c6x-lint-order", () => {
   it("preserves batch 5c order and metadata with the declared rule revisions", () => {
@@ -180,6 +188,7 @@ describe("c6x-lint-order", () => {
       return row;
     });
     const reads = ["part", "part_type", "service_link", "mechanical.control_point"];
+    const sequenceReads = [...reads, "mechanical.sequence_step"];
     const controls: readonly Row[] = [
       ["control-point-no-device", "error", "systems", 1, reads, "A control point whose device or equipment section is gone"],
       ["control-point-no-controller", "error", "systems", 1, reads, "A control point with no controller"],
@@ -187,6 +196,12 @@ describe("c6x-lint-order", () => {
       ["control-object-used-twice", "warning", "systems", 1, reads, "Two control points on one network object"],
       ["control-interlock-source-missing", "error", "systems", 1, reads, "A control point interlocked to a point that is gone"],
       ["control-device-no-point", "warning", "systems", 1, reads, "A sensor or controlled device with no control point"],
+      ["sequence-step-reference-gone", "error", "systems", 1, sequenceReads, "A sequence step whose unit, section, point or device is gone"],
+      ["sequence-step-no-value", "warning", "systems", 1, sequenceReads, "A sequence step with a live value that is missing"],
+      ["sequence-alarm-no-value", "warning", "systems", 1, sequenceReads, "An alarm with no limit or delay"],
+      ["sequence-energy-humidity", "warning", "systems", 1, sequenceReads, "Dehumidification setpoint that differs from the unit's EnergyPlus run"],
+      ["sequence-energy-economizer", "warning", "systems", 1, sequenceReads, "Economizer limit that differs from the unit's EnergyPlus run"],
+      ["sequence-exhaust-over-outdoor", "warning", "systems", 1, sequenceReads, "Exhaust above outdoor air in a unit's design balance"],
     ];
     const ranked = [...expected.slice(0, firstLoad), ...conduit, ...expected.slice(firstLoad)];
     expect(now).toEqual(ranked.flatMap((row) => row[0] === "makeup-air-tempering-unknown" ? [row, ...controls] : [row]));

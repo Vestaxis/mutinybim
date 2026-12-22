@@ -20,6 +20,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`mechanical.ventilationMultiZone`](#mechanicalventilationmultizone): Computes ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (and IMC) multi-zone system ventilation efficiency `Ev`, critical zone, and required outdoor air intake `Vot = Vou / Ev` for a model unit or explicit zones, surfacing serving-unit capacity checks and schedule conflicts.
 - [`mechanical.ductAcoustics`](#mechanicalductacoustics): What a duct path takes off a sound per octave band (63 to 8000 Hz): duct, lined duct, 90° elbows, branch splits, end reflection, a plenum, or a manufacturer's insertion loss.
 - [`mechanical.roomCrosstalk`](#mechanicalroomcrosstalk): How much sound passes from one room to another by a return opening, its duct and the ceiling plenum: the level difference per octave band and its mean over 500 to 4000 Hz.
+- [`mechanical.outdoorAirDelivery`](#mechanicaloutdoorairdelivery): One modeled room on one site summer day, 08–17 solar time.
 - [`mechanical.designDayLoads`](#mechanicaldesigndayloads): Computes ASHRAE design-day cooling (sensible, latent, total Btu/h & tons), heating (Btu/h), and supply airflow (CFM) per space from 3D space boundaries and site design days.
 - [`mechanical.loadCalculationReport`](#mechanicalloadcalculationreport): One load calculation report as data: each unit's coil load at its own peak hour (or, in `incompleteUnits`, why it can't be worked), every room (cooling, heating, supply airflow and what set it, outdoor air), what makes up the load, whether the loads saved in the model still agree with this calculation, and `toConfirm`: every input that was assumed and every room or unit left out, with where.
 - [`mechanical.placeLoadReport`](#mechanicalplaceloadreport): Places one part of the load calculation report on a sheet as a live table: `summary`, `rooms`, or `assumptions` (what to confirm).
@@ -171,7 +172,7 @@ export default defineScript({
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
 
     // 1. The unit and the diffuser the trunk ends on.
-    const rtu = equipment.place(ctx, { level, type: "builtin:rtu-5-ton@2", at: at(0, 0), height: ft(12), mark: "RTU-1" });
+    const rtu = equipment.place(ctx, { level, type: "builtin:rtu-5-ton@3", at: at(0, 0), height: ft(12), mark: "RTU-1" });
     const diffuser = equipment.place(ctx, { level, type: "builtin:supply-diffuser-24@1", at: at(40, 0), height: ft(8), mark: "S-101", values: { airflow: SUPPLY_CFM } });
 
     // 2. The supply trunk, 18x12 at 10 ft 6 in., from the unit to the diffuser's neck.
@@ -487,7 +488,7 @@ export default defineScript({
 
 ## mechanical.psychrometrics
 
-Evaluates ASHRAE Fundamentals Ch. 1 moist-air properties and HVAC processes (`state`, `siteCondition`, `mix`, `coil`, `erv`) using the model's site barometric pressure by default, including cold-climate ice branch (`-100 °C` to `200 °C`) and multi-design-day DOAS/RTU lookups.
+Evaluates ASHRAE Fundamentals Ch. 1 moist-air properties and HVAC processes (`state`, `siteCondition`, `mix`, `coil`, `erv`) using the model's site barometric pressure by default, including cold-climate ice branch (`-100 °C` to `200 °C`) and multi-design-day DOAS/RTU lookups. Supply `enthalpy` on the SI 0 °C datum (kJ/kg) or `enthalpyBtuLb` on the ASHRAE IP 0 °F datum, never both.
 
 ```ts
 psychrometrics(ctx: ScriptContext, spec: PsychrometricsSpec): PsychrometricsResult
@@ -514,7 +515,7 @@ export default defineScript({
 
 ## mechanical.selectUnit
 
-Screens a stated mixed-air scenario against published capacity (`PartBuilder.coolingCapacityTables`). Verify the air route and fan duty separately. `verdict` is `pass`, `fail` or `not_verified`. `checks` compares thermal loads with available capacity. `states` shows design air conditions. Give `fan.stageWatts` at other airflows. For altitude-specific tables give `tablePressure` with the exact published source and range in Pa. Exclude outdoor air, plenum and fan heat from `roomLoad`. Give `plenumHeat` once as a thermal_power measure or Btu/h. `balance` reports room humidity. With reheat tables, `dehumidification` reports hourly mode shares, leaving air, whether both targets hold and `roomDrift` when prioritizing humidity. A relaxed moisture target uses its own operating point. `outdoor` and `heating.outdoorDryBulb` default to site design conditions. Needs licensed review.
+Screens a stated mixed-air scenario against published capacity (`PartBuilder.coolingCapacityTables`). Verify the air route and fan duty separately. `verdict` is `pass`, `fail` or `not_verified`. `checks` compares thermal loads with available capacity. `states` shows design air conditions. Give `fan.stageWatts` at other airflows. For altitude-specific tables give `tablePressure` with the exact published source and range in Pa. Exclude outdoor air, plenum and fan heat from `roomLoad`. Give `plenumHeat` once as a thermal_power measure or Btu/h. `balance` reports room humidity. With reheat tables, `dehumidification` reports hourly mode shares, leaving air, whether both targets hold and `roomDrift` when prioritizing humidity. A relaxed moisture target uses its own operating point. `outdoor` and `heating.outdoorDryBulb` default to site design conditions. `saveToUnit: true` also keeps the cooling conditions and loads on the placed unit (`design_*` values), so an `hvac_system_schematic` draws its numbered air states and airflows, solved again each time it is drawn. `fan.stageWatts` and `tablePressure` are not kept there. Needs licensed review.
 
 ```ts
 selectUnit(ctx: ScriptContext, spec: UnitSelectionSpec): UnitSelectionReport
@@ -545,6 +546,9 @@ Topics: equipment selection, unit selection, RTU, capacity check, undersized uni
  * 3. `thermal.compileEpJson` runs the same tables as an EnergyPlus DX coil. The
  *    fit's error against every published point is in the summary, with what
  *    EnergyPlus's reheat coil leaves out.
+ * 4. `mechanical.createSchematicView` draws the unit's air path from its part
+ *    (`parts.unitAirPath`), with numbered air states and airflows solved from
+ *    the load `selectUnit` kept on the unit (`saveToUnit`).
  *
  * The humidity targets are parameters: change them and run again.
  *
@@ -553,7 +557,7 @@ Topics: equipment selection, unit selection, RTU, capacity check, undersized uni
  *
  * Run it: `npm run example -- rtu-real-performance`.
  */
-import { building, defineScript, equipment, mechanical, parts, routes, thermal, units } from "@permitzip/bim-script";
+import { building, defineScript, documents, equipment, mechanical, parts, routes, thermal, units } from "@permitzip/bim-script";
 
 const ft = units.ft;
 const inch = units.in;
@@ -643,7 +647,11 @@ export default defineScript({
     building.roof(ctx, { level, points: outline, form: "flat", baseOffset: ft(12) });
 
     // 2. The unit, with its published tables on the type.
-    const rtu = parts.part("Packaged rooftop unit", { type: "5 ton two-stage with reheat (synthetic)", category: "mechanical_equipment" });
+    const rtu = parts.part("Packaged rooftop unit", {
+      type: "5 ton two-stage with reheat (synthetic)",
+      category: "mechanical_equipment",
+      assembly: parts.unitAirPath({ fan: "blow_through", economizer: true, damperActuators: "separate", relief: "barometric", filterMerv: 13, reheat: "hot_gas", heat: "electric", smokeDetectors: ["supply", "return"] }),
+    });
     rtu.box({ length: inch(84), width: inch(48), height: inch(42) });
     rtu.connector("bottom", { id: "sa", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "rect", width: inch(20), height: inch(14), offset: [inch(-24), inch(0)], flowDirection: "out" });
     rtu.connector("bottom", { id: "ra", label: "Return", domain: "duct", systemKind: "return_air", shape: "rect", width: inch(20), height: inch(16), offset: [inch(24), inch(0)], flowDirection: "in" });
@@ -675,6 +683,7 @@ export default defineScript({
       roomLoad: { sensible, latent },
       fan: { watts: 900, position: "blow_through", stageWatts: [{ stage: 1, watts: 350 }] },
       heating: { roomDryBulb: degF(70), roomLoss: 18000, capacity: 51200 },
+      saveToUnit: true,
     });
     if (!selection.ok) throw new Error(selection.summary);
     ctx.report("Selection", { verdict: selection.verdict, summary: selection.summary, checks: selection.checks, issues: selection.issues });
@@ -689,6 +698,13 @@ export default defineScript({
     ctx.report("EnergyPlus coil", { stages: row.coolingTable.stages.map((s) => ({ stage: s.stage, mode: s.mode, residual: s.residual })), dehumidification: row.coolingTable.dehumidification });
     // Runs on a host with an EnergyPlus worker. The result's hvacSystems holds coil loads, states, mode hours and unmet hours.
     thermal.runEnergyPlus(ctx, { label: "RTU-C1 on its design days", hvacMode: "auto", writeback: false });
+
+    // 6. The unit's schematic, at the size it prints. Its air states are solved again whenever the unit's design values or tables change.
+    const schematic = mechanical.createSchematicView(ctx, { kind: "hvac_system_schematic", name: "RTU-C1 airside schematic", systemScope: "RTU-C1", showControls: false });
+    const size = documents.printedSize(ctx, schematic.viewId);
+    const sheet = documents.sheet(ctx, { number: "M-611", name: "RTU-C1 AIRSIDE SCHEMATIC", discipline: "mechanical" });
+    documents.place(ctx, sheet, schematic.viewId, { x: units.mm(40 + size.widthMm / 2), y: units.mm(40 + size.heightMm / 2) });
+    ctx.report("Schematic", { widthMm: size.widthMm, heightMm: size.heightMm });
     ctx.label(`RTU-C1: ${selection.verdict.replace("_", " ")}`);
   },
 });
@@ -983,6 +999,121 @@ export default defineScript({
 
 </details>
 
+## mechanical.outdoorAirDelivery
+
+One modeled room on one site summer day, 08–17 solar time. Give the room and delivered temperatures in °C, relativeHumidity as a fraction, primary fan heat in W and dry-air flows in kg/s. Supply one leaving state after treatment, 'untreated', or one stream per hour. Direct air changes residual room load. Air sent to the return changes the coil inlet. Exhaust equals outdoor flow. Positive W and kg/s water mean removal. netPeak counts upstream treatment once at the same hour as the primary coil. Signed balances only. Check warnings. Null offCoil means the required state is unsupported. Negative coilWaterKgPerS requires humidification. Verify routing, plenum pickup and equipment separately. Requires reads.all.
+
+```ts
+outdoorAirDelivery(ctx: ScriptContext, spec: OutdoorAirDeliverySpec): OutdoorAirDeliveryReport
+```
+
+Topics: mechanical, DOAS, ERV, treated outdoor air, room load, return air, humidity, hourly air balance
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * The coil load of a rooftop unit whose return is open to the ceiling plenum.
+ *
+ * The unit's type says where its cooling coil is: outdoor air and return mix
+ * ahead of it. This example has no relief branch inside the unit. Return
+ * air enters at room conditions, without any plenum heat pickup. What
+ * the type cannot say is where the return air comes from on your project, so
+ * the unit gives no coil load until you say it. Either duct the return to
+ * grilles, or mark the port as open to the ceiling plenum, as here. A type
+ * that always returns from the plenum can say so itself: `openAsDesigned`
+ * with the end type `mechanical.plenum` on its return.
+ *
+ * Every number for the unit is synthetic. On Showcase the room is drawn clear
+ * of the campus. Run it: `npm run example -- plenum-return-coil-load --showcase`.
+ */
+import { building, defineScript, equipment, mechanical, parts, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true, calc: ["mech.thermal_design_day_loads"] },
+  notes: { publicNote: "Drew an open office on one rooftop unit, marked its return as open to the ceiling plenum and read the unit's coil load. Check the coil's capacity at design conditions against the product data." },
+  parameters: {
+    supply_cfm: { type: "number", label: "Supply airflow, cfm", default: 2000 },
+    outdoor_cfm: { type: "number", label: "Outdoor airflow, cfm", default: 400 },
+  },
+  run(ctx, { supply_cfm, outdoor_cfm }) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.mm(0) });
+    // Beside a building that is already there, not on top of it.
+    const clear = ctx.model.ofKind("space").length > 0;
+    const at = (xFt: number, yFt: number) => ({ x: units.mm((clear ? 600_000 : 0) + xFt * 304.8), y: units.mm((clear ? 340_000 : 0) + yFt * 304.8) });
+    const office = building.space(ctx, { level, number: "R101", name: "OPEN OFFICE", use: "office_space", ceilingHeight: units.ft(9), outline: [at(0, 0), at(60, 0), at(60, 40), at(0, 40)] });
+
+    const port = (connectorId: string) => ({ kind: "connector" as const, connectorId });
+    const coil = { kind: "section" as const, sectionId: "cooling_coil" };
+    const rtu = parts.part("Rooftop unit", {
+      type: "5 ton, plenum return (synthetic)",
+      category: "mechanical_equipment",
+      assembly: {
+        sections: [{ id: "cooling_coil", name: "Cooling coil", role: "cooling_coil" }],
+        sectionLinks: [
+          { id: "outdoor", kind: "flow", from: port("outdoor_air"), to: coil },
+          { id: "return", kind: "return", from: port("return"), to: coil },
+          { id: "supply", kind: "flow", from: coil, to: port("supply") },
+        ],
+      },
+    });
+    const supply = rtu.param("supply_cfm", { label: "Supply airflow", kind: "number", unit: "cfm", min: 0, value: supply_cfm });
+    const outdoor = rtu.param("outdoor_cfm", { label: "Outdoor airflow", kind: "number", unit: "cfm", min: 0, value: outdoor_cfm });
+    rtu.box({ length: units.in(84), width: units.in(48), height: units.in(42) });
+    rtu.connector("bottom", { id: "supply", label: "Supply", domain: "duct", systemKind: "supply_air", shape: "rect", width: units.in(20), height: units.in(14), offset: [units.in(-24), units.in(0)], flow: supply, flowDirection: "out" });
+    rtu.connector("bottom", { id: "return", label: "Return", domain: "duct", systemKind: "return_air", shape: "rect", width: units.in(20), height: units.in(16), offset: [units.in(24), units.in(0)], flow: { formula: "supply_cfm - outdoor_cfm" }, flowDirection: "in" });
+    rtu.connector("right", { id: "outdoor_air", label: "Outdoor air", domain: "duct", systemKind: "outside_air", shape: "rect", width: units.in(30), height: units.in(12), flow: outdoor, flowDirection: "in", intake: "hood" });
+    ctx.edit({ type: "save_part_types", label: "Rooftop unit", types: [{ typeId: "example.rtu-plenum-return", definition: rtu.build() }] });
+    const unit = equipment.place(ctx, { level, type: "example.rtu-plenum-return", at: at(30, 20), height: units.ft(14), mark: "RTU-R1" });
+    ctx.edit({ type: "create_zone", zoneId: "zone-rooftop-unit-coil", name: "Open office", purpose: "thermal", spaceIds: [office], servedBy: unit.id });
+
+    const read = (label: string) => {
+      const loads = mechanical.designDayLoads(ctx, { spaceIds: [office] });
+      const done = loads.units.find((u) => u.mark === "RTU-R1");
+      const waiting = loads.incompleteUnits.find((u) => u.mark === "RTU-R1");
+      ctx.report(label, done
+        ? {
+            returnAirCfm: done.returnAirCfm,
+            reliefAirCfm: done.reliefAirCfm,
+            recirculatedCfm: done.returnAirCfm - done.reliefAirCfm,
+            openReturn: done.openReturn,
+            roomsBtuh: Math.round(done.roomSensibleBtuh + done.roomLatentBtuh),
+            outdoorAirBtuh: Math.round(done.outdoorAirSensibleBtuh + done.outdoorAirLatentBtuh),
+            fanHeatBtuh: Math.round(done.fanHeatBtuh),
+            coilLoadBtuh: Math.round(done.totalBtuh),
+          }
+        : { stillNeeded: waiting?.reason ?? loads.issues.map((i) => i.message).join(" ") });
+    };
+    read("As placed");
+    parts.setConnectorDisposition(ctx, unit.id, "return", { status: "open_as_designed", reason: "Open to the ceiling plenum" });
+    read("With the return open to the ceiling plenum");
+
+    // Alternative to the RTU intake, with no outdoor air counted a second time.
+    // Room air equal to the fresh dry-air mass leaves the building.
+    const day = building.siteLocation(ctx).designConditions.find(d => d.id === "summer-0.4-enth");
+    if (day) {
+      for (const destination of ["room", "return"] as const) {
+        const study = mechanical.outdoorAirDelivery(ctx, {
+          spaceId: office, conditionId: day.id, destination,
+          room: { dryBulbC: 24, relativeHumidity: 0.5 }, primaryDryAirKgPerS: 1, fanHeatW: 600,
+          supply: { dryAirKgPerS: 0.2, leaving: { dryBulbC: 17, relativeHumidity: 0.65 } },
+        });
+        const row = study.netPeak;
+        ctx.report("Fixed-flow alternative, dedicated outdoor air to " + destination, {
+          primaryDryAirKgPerS: 1, outdoorDryAirKgPerS: row.exhaustKgPerS, fanHeatW: study.fanHeatW,
+          hour: row.hour, roomW: row.spaceLoad.totalW, residualW: row.residual.totalW,
+          warnings: row.warnings, inletC: row.inletDryBulbC, coilW: row.coil.totalW, upstreamW: row.upstream.totalW, netW: row.netW,
+        });
+      }
+    }
+  },
+});
+```
+
+</details>
+
 ## mechanical.designDayLoads
 
 Computes ASHRAE design-day cooling (sensible, latent, total Btu/h & tons), heating (Btu/h), and supply airflow (CFM) per space from 3D space boundaries and site design days. Loads are at the coil, with outdoor air. Each room's airflow comes from its own load without outdoor air (`roomCoolingSensibleBtuh`, `roomHeatingBtuh`), at least the outdoor air minimum, and `airflowGovernedBy` says which set it. `units` estimates gross cooling at each unit’s peak hour, including outdoor air and fan heat. Net or nominal ratings alone cannot verify equipment selection. `incompleteUnits` explains missing inputs and gives a simultaneous room peak when available. A return open to the ceiling plenum needs its port marked open (example `plenum-return-coil-load`). The airflow assumes a supply air difference: set `supplyDeltaTF` (default 20) and `heatingSupplyDeltaTF` (default 34) to the unit's real supply air. Solar gains use true bearings. Example `room-airflow`. Pass `{ apply: true }` to persist calculated `load_point` records (`basis: "calc"`) onto each space.
@@ -1176,13 +1307,13 @@ export default defineScript({
 
 ## mechanical.createSchematicView
 
-Create a live composable mechanical schematic view (`"hydronic_schematic"` or `"hvac_system_schematic"`) via `create_view` with `showInternalSections`, `showControls`, and `systemScope` diagram hints. The HVAC system schematic also tags the model's control points (`controls.addPoints`) at their devices, with a signal line to each controller.
+Create a live composable mechanical schematic view (`"hydronic_schematic"` or `"hvac_system_schematic"`) via `create_view` with `showInternalSections`, `showControls`, and `systemScope` diagram hints. A unit whose part has an air path (`parts.unitAirPath`) draws as a cutaway; one that keeps its design load (`mechanical.selectUnit` with `saveToUnit`) also gets numbered air states, airflows at its openings and a table of them, solved from its capacity tables each time. The HVAC system schematic also tags the model's control points (`controls.addPoints`) at their devices, with a signal line to each controller.
 
 ```ts
 createSchematicView(ctx: ScriptContext, spec: CreateMechanicalSchematicViewSpec): CreateMechanicalSchematicViewResult
 ```
 
-Topics: mechanical, hvac, schematic, diagram, hydronic_schematic, hvac_system_schematic, cutaway, sections, controls, control point tags, view
+Topics: airside schematic, unit schematic, state points, air states, mechanical, hvac, schematic, diagram, hydronic_schematic, hvac_system_schematic, cutaway, sections, controls, control point tags, view
 
 <details><summary>Example script</summary>
 

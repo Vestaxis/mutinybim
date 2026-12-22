@@ -58,8 +58,12 @@ import {
   HVAC_HEATING_TYPES,
   HVAC_RATING_PARAMS,
   HVAC_RATING_PARAM_DEFS,
+  SELECTION_BASIS_PARAM_DEFS,
   buildCoolingCapacityTables,
   coolingStageAirflowParam,
+  unitAirPath,
+  type UnitAirPath,
+  type UnitAirPathSpec,
   type CoolingCapacityStageSpec,
   type CoolingCapacityTableSpec,
   type CoolingModeTableSpec,
@@ -607,8 +611,14 @@ export interface HvacRatings {
   readonly cop47?: number;
   /** AFUE or thermal efficiency, percent. */
   readonly afue?: number;
+  /** Whether the unit has an air-side economizer. The energy export gives free cooling only to a unit that says so. A unit built with `parts.unitAirPath` says it there. */
+  readonly economizer?: boolean;
+  /** The economizer returns to minimum outdoor air above this outdoor dry bulb, °F. A limit on the outdoor air damper section wins. */
+  readonly economizerHighLimitF?: number;
+  /** The economizer returns to minimum outdoor air above this outdoor enthalpy, Btu/lb. */
+  readonly economizerHighLimitBtuLb?: number;
 }
-const HVAC_RATING_KEYS: Readonly<Record<Exclude<keyof HvacRatings, "heating">, string>> = {
+const HVAC_RATING_KEYS: Readonly<Record<Exclude<keyof HvacRatings, "heating" | "economizer">, string>> = {
   coolingBtuh: HVAC_RATING_PARAMS.coolingCapacityBtuh,
   heatingBtuh: HVAC_RATING_PARAMS.heatingCapacityBtuh,
   supplementalHeatKw: HVAC_RATING_PARAMS.supplementalHeatKw,
@@ -620,8 +630,10 @@ const HVAC_RATING_KEYS: Readonly<Record<Exclude<keyof HvacRatings, "heating">, s
   eer: HVAC_RATING_PARAMS.eer,
   cop47: HVAC_RATING_PARAMS.cop47,
   afue: HVAC_RATING_PARAMS.afue,
+  economizerHighLimitF: HVAC_RATING_PARAMS.economizerHighLimitF,
+  economizerHighLimitBtuLb: HVAC_RATING_PARAMS.economizerHighLimitBtuLb,
 };
-const HVAC_RATING_OPTIONS = knownOptionKeys<HvacRatings>({ heating: true, ...Object.fromEntries(Object.keys(HVAC_RATING_KEYS).map((k) => [k, true])) } as Record<keyof HvacRatings, true>);
+const HVAC_RATING_OPTIONS = knownOptionKeys<HvacRatings>({ heating: true, economizer: true, ...Object.fromEntries(Object.keys(HVAC_RATING_KEYS).map((k) => [k, true])) } as Record<keyof HvacRatings, true>);
 const COOLING_TABLE_OPTIONS = knownOptionKeys<CoolingCapacityTableSpec>({ basis: true, source: true, stages: true });
 const COOLING_STAGE_OPTIONS = knownOptionKeys<CoolingCapacityStageSpec>({ airflowCfm: true, rows: true, indoorFanW: true, subcooling: true, hotGasReheat: true });
 const COOLING_MODE_OPTIONS = knownOptionKeys<CoolingModeTableSpec>({ rows: true, indoorFanW: true });
@@ -1052,7 +1064,8 @@ export class PartBuilder {
    * The unit's manufacturer ratings as typed type parameters the energy export
    * reads (`thermal.compileEpJson`): `heating_type` (heat_pump,
    * electric_resistance, gas, hot_water, none) and, where given, rated
-   * capacities, airflow and SEER2 / EER2 / HSPF2 / EER / COP47 / AFUE. A rated
+   * capacities, airflow, SEER2 / EER2 / HSPF2 / EER / COP47 / AFUE,
+   * `economizer` and its high limit (dry bulb, enthalpy or both). A rated
    * value becomes a hard-sized EnergyPlus input; one left out is autosized.
    */
   hvacRatings(ratings: HvacRatings): this {
@@ -1063,7 +1076,7 @@ export class PartBuilder {
     const def = (name: string) => HVAC_RATING_PARAM_DEFS.find((d) => d.name === name)!;
     const heating = def(HVAC_RATING_PARAMS.heatingType);
     this.param(heating.name, { kind: "choice", label: heating.label, choices: heating.choices, value: ratings.heating });
-    for (const [key, name] of Object.entries(HVAC_RATING_KEYS) as [Exclude<keyof HvacRatings, "heating">, string][]) {
+    for (const [key, name] of Object.entries(HVAC_RATING_KEYS) as [Exclude<keyof HvacRatings, "heating" | "economizer">, string][]) {
       const v = ratings[key];
       if (v === undefined) continue;
       const d = def(name);
@@ -1071,6 +1084,10 @@ export class PartBuilder {
         throw new PartBuildError(`hvacRatings: ${key} is a positive number${d.max !== undefined ? ` up to ${d.max}` : ""} (got ${describeInvalidValue(v)}).`);
       }
       this.param(name, { kind: "number", label: d.label, ...(d.unit ? { unit: d.unit } : {}), min: 0, ...(d.max !== undefined ? { max: d.max } : {}), value: v });
+    }
+    if (ratings.economizer !== undefined) {
+      if (typeof ratings.economizer !== "boolean") throw new PartBuildError(`hvacRatings: economizer is true or false (got ${describeInvalidValue(ratings.economizer)}).`);
+      this.param(HVAC_RATING_PARAMS.economizer, { kind: "boolean", label: def(HVAC_RATING_PARAMS.economizer).label, value: ratings.economizer });
     }
     return this;
   }
@@ -1102,6 +1119,7 @@ export class PartBuilder {
     built.stageAirflowCfm.forEach((cfm, i) =>
       this.param(coolingStageAirflowParam(i + 1), { kind: "number", label: `Supply airflow, cooling stage ${i + 1}`, unit: "cfm", min: 0, value: cfm }),
     );
+    for (const { name, ...def } of SELECTION_BASIS_PARAM_DEFS) this.instanceParam(name, def as InstanceParameter);
     if (spec.stages.some((st) => st.subcooling || st.hotGasReheat)) {
       this.instanceParam(DEHUMIDIFICATION_SETPOINT_PARAM, { kind: "number", label: "Dehumidification setpoint, room RH", unit: "%", min: 1, max: 99 });
     }
@@ -1993,8 +2011,22 @@ export interface RegisteredSystemKind {
   readonly lineCode: string | null;
 }
 
+const UNIT_AIR_PATH_OPTIONS = knownOptionKeys<UnitAirPathSpec>({ fan: true, economizer: true, economizerHighLimitF: true, economizerHighLimitBtuLb: true, damperActuators: true, relief: true, filterMerv: true, coolingStages: true, reheat: true, heat: true, smokeDetectors: true, connectors: true });
+
 export const parts = {
   previewParameterDefinitions,
+  /**
+   * A packaged unit's air path for `parts.part(name, { …, assembly })`: outdoor
+   * air hood and damper, return air, relief, economizer mixing box, filter, DX
+   * coil, reheat coil, electric or gas heat, fan and duct smoke detectors, in
+   * the order the air meets them. An `hvac_system_schematic` draws the unit's
+   * cutaway from it, with the air states kept by `mechanical.selectUnit`
+   * (`saveToUnit`). List only what the submitted unit has.
+   */
+  unitAirPath(spec: UnitAirPathSpec): UnitAirPath {
+    assertKnownOptions(spec, UNIT_AIR_PATH_OPTIONS, "parts.unitAirPath");
+    return unitAirPath(spec);
+  },
   /**
    * The exact registered `systemKind` IDs the active model/pack set accepts on
    * connectors and routes (`"supply_air"`, `"domestic_cold_water"`,

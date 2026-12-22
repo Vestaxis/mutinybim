@@ -383,6 +383,7 @@ Contract version: **1.16.0**
 - `type ElementKindItem`
 - `type ElementKindShapeFace`
 - `type ElementKindValue`
+- `elementTypeReadIssue`
 - `emitNotChecked`
 - `END_INVERT_KEY`
 - `type EndCleanup`
@@ -749,6 +750,7 @@ Contract version: **1.16.0**
 - `PUMPED_SEGMENT_KEY`
 - `quantityRecordMonoid`
 - `querySurfaceElevation`
+- `querySurfaceProfile`
 - `QUESTION_FORWARD_PERSON_FEATURE`
 - `questionAddresseePeople`
 - `type QuestionForward`
@@ -900,6 +902,8 @@ Contract version: **1.16.0**
 - `type SurfaceFaceRole`
 - `surfaceFaceRow`
 - `type SurfaceFaceRow`
+- `surfaceProfileAlong`
+- `type SurfaceProfilePiece`
 - `type SurfaceQueryOptions`
 - `type SurfaceSample`
 - `type SurfaceSlope`

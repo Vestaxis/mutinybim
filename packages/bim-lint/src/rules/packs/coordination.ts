@@ -247,7 +247,7 @@ function fitsWallRecess(ctx: RuleContext, pieces: readonly Convex[], wall: Extra
   const { side, stationMm } = part.host;
   const dx = wall.end.x - wall.start.x, dy = wall.end.y - wall.start.y;
   const len = Math.hypot(dx, dy);
-  const centre = levelElevation(model.elements, part.levelId) + part.offsetMm;
+  const centre = levelElevation(model.elements, part.levelId) + part.offsetMm + recess.offsetMm;
   const x0 = stationMm - recess.widthMm / 2, x1 = stationMm + recess.widthMm / 2;
   const z0 = centre - recess.heightMm / 2, z1 = centre + recess.heightMm / 2;
   if (!len || x0 < 0 || x1 > len || z0 < box.min.z || z1 > box.max.z) return false;
