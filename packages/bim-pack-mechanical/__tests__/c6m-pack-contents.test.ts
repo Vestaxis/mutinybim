@@ -18,6 +18,7 @@ import {
   OUTDOOR_AIR_READER_POINT,
   PACK_READ_POINT,
   PRESSURE_TARGET_POINT,
+  PROVISION_SET_POINT,
   TAG_STYLE_PRESET_POINT,
   runPackConformance,
   type ExtensionPoint,
@@ -55,8 +56,10 @@ describe("the Mechanical add-on", () => {
     const lint = MECHANICAL_PACK.contributions.filter((c) => c.pointId === LINT_RULE_POINT.id).flatMap((c) => c.items);
     // Five control point checks: no device, no controller, a terminal used twice, a missing interlock source, a device with no point.
     // Six more: a network object used twice, and the sequence's missing references, missing values, alarms with no value, exhaust over outdoor air and humidity setpoint. One more: an economizer limit the energy model does not share.
-    expect(lint).toHaveLength(20);
+    // One energy-code rule identifies missing equipment options.
+    expect(lint).toHaveLength(21);
     expect(lint).toContainEqual(expect.objectContaining({ id: "duct-tap-overhang", version: 1, severity: "error" }));
+    expect(lint).toContainEqual(expect.objectContaining({ id: "energy-code-option-missing", version: 1, severity: "warning" }));
     // Round 14 M14: air schematic; Wave 3: composable hydronic_schematic and hvac_system_schematic diagrams.
     expect(count(DIAGRAM_GRAPH_POINT)).toBe(8);
     expect(count(DIAGRAM_LAYOUT_POINT)).toBe(8);
@@ -75,6 +78,7 @@ describe("the Mechanical add-on", () => {
       "mechanical.control_points_list",
       "mechanical.sequence",
       "mechanical.sequence_starter",
+      "mechanical.energy_code",
       "mechanical.rtu_controls", "mechanical.rtu_simulation", "mechanical.rtu_drawings",
     ]);
   });
@@ -100,6 +104,10 @@ describe("the Mechanical add-on", () => {
       "mech.load_assumptions_table",
       "mech.load_report_table",
     ]);
+  });
+
+  it("supplies one energy code as data", () => {
+    expect(MECHANICAL_PACK.contributions.filter((c) => c.pointId === PROVISION_SET_POINT.id).flatMap((c) => c.items)).toEqual([expect.objectContaining({ vocabulary: "mechanical.cooling_unit", set: expect.objectContaining({ id: "iecc_2021" }) })]);
   });
 
   it("passes the add-on conformance suite", () => {
