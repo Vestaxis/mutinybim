@@ -1,4 +1,4 @@
-import type { ImportStorey, Level } from "@permitzip/bim-kernel";
+import type { ClassIndex, ImportStorey, Level, Registry } from "@permitzip/bim-kernel";
 import { IFC_LABEL_MAX, str255 } from "./labels";
 import type { Frame } from "./import/geometry";
 import { apply } from "./import/geometry";
@@ -36,6 +36,34 @@ export interface IfcFacilityExportSpec {
   readonly objectType?: string;
   /** Optional per-level mapping to IfcBridgePart / IfcFacilityPart predefined & usage types. */
   readonly parts?: readonly IfcFacilityPartSpec[];
+}
+
+/** Only occupied, facility-specific classes are evidence. Alignments, piles,
+ * sensors and installed add-ons alone do not identify the model's facility.
+ * Keep the building default for building projects with infrastructure objects. */
+export function inferFacility(registry: Registry, index: ClassIndex): IfcFacilityExportSpec | undefined {
+  let bridge = false;
+  let railway = false;
+  for (const cls of registry.listClasses()) {
+    const hint = cls.ifc;
+    if (!hint) continue;
+    const { entity, predefinedType } = hint;
+    const isBridge = (entity === "IfcColumn" && predefinedType === "PIERSTEM") ||
+      (entity === "IfcBeam" && predefinedType === "GIRDER_SEGMENT");
+    const isRailway = entity === "IfcRail" || entity === "IfcTrackElement" ||
+      (entity === "IfcElementAssembly" && predefinedType === "TURNOUTPANEL");
+    const isBuilding = entity === "IfcSpace" || entity === "IfcWall" || entity === "IfcWindow" ||
+      entity === "IfcDoor" || entity === "IfcRoof" || entity === "IfcCurtainWall";
+    if (!isBridge && !isRailway && !isBuilding) continue;
+    if (!index.elementsOf(cls.id, { includeSubclasses: false }).length) continue;
+    if (isBuilding) return undefined;
+    bridge ||= isBridge;
+    railway ||= isRailway;
+  }
+  if (bridge && railway) return { kind: "facility" };
+  if (bridge) return { kind: "bridge" };
+  if (railway) return { kind: "railway" };
+  return undefined;
 }
 
 /** IFC 4.3 facility part entities that act like spatial containers / levels for infrastructure products. */
