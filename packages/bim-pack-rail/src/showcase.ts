@@ -13,6 +13,7 @@
  * alongside `@permitzip/bim-pack-rail`. Every value is synthetic and for
  * demonstration only; railway checks require licensed review before use.
  */
+import { evaluateHorizontalSegment, type HorizontalAlignmentSegment } from "@permitzip/bim-pack/runtime";
 import { RAIL_COMMAND } from "./ids";
 
 export interface RailShowcaseOptions {
@@ -58,6 +59,16 @@ export function railShowcaseCommands(options: RailShowcaseOptions): readonly Rec
   const markTag = p === "rail" ? "" : ` [${p}]`;
 
   // Curves gently southward (-Y, negative radius) so a bridge Showcase placed 20 m north diverges away cleanly.
+  const transition = {
+    kind: "clothoid",
+    startPoint: { x: ox + 120_000, y: oy },
+    startDirectionRad: 0,
+    lengthMm: 120_000,
+    startRadiusMm: 0,
+    endRadiusMm: -2_500_000,
+  } satisfies HorizontalAlignmentSegment;
+  // Rounding the join breaks the IFC directrix and invalidates stations along the alignment.
+  const arcStart = evaluateHorizontalSegment(transition, transition.lengthMm);
   const commands: Record<string, unknown>[] = [
     {
       type: "bridge.create_alignment",
@@ -68,21 +79,14 @@ export function railShowcaseCommands(options: RailShowcaseOptions): readonly Rec
       railHeadDistanceMm: 1500,
       horizontal: [
         { kind: "line", startPoint: { x: ox, y: oy }, startDirectionRad: 0, lengthMm: 120_000 },
-        {
-          kind: "clothoid",
-          startPoint: { x: ox + 120_000, y: oy },
-          startDirectionRad: 0,
-          lengthMm: 120_000,
-          startRadiusMm: 0,
-          endRadiusMm: -2_500_000,
-        },
+        transition,
         {
           kind: "circular_arc",
-          startPoint: { x: ox + 239_993, y: oy - 960 },
-          startDirectionRad: -0.024,
+          startPoint: { x: arcStart.x, y: arcStart.y },
+          startDirectionRad: arcStart.directionRad,
           lengthMm: 120_000,
-          startRadiusMm: -2_500_000,
-          endRadiusMm: -2_500_000,
+          startRadiusMm: transition.endRadiusMm,
+          endRadiusMm: transition.endRadiusMm,
         },
       ],
       vertical: [

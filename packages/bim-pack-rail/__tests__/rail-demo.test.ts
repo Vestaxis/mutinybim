@@ -1,4 +1,5 @@
 /** @jest-environment node */
+import { evaluateHorizontalSegment, type HorizontalAlignmentSegment } from "@permitzip/bim-pack/runtime";
 import { readStep } from "@permitzip/bim-ifc";
 import { RAIL_DEMO_SCENARIOS, railDemoText, runRailDemo } from "../examples/corridor-demo";
 import { railKit, railShowcaseCommands, RAIL_COMMAND, RAIL_LINT } from "../src";
@@ -40,6 +41,18 @@ describe("curved electrified railway corridor CLI demo", () => {
     expect(text).toContain(`${report.steps.length} of ${report.steps.length} railway defects were each caught by their exact rail check.`);
   });
 });
+
+it.each([{ x: 0, y: -140000 }, { x: 1234567.89, y: 7654321.125 }])(
+  "joins the mainline arc to the transition without rounding at origin %j", (origin) => {
+    const [command] = railShowcaseCommands({ levelId: "L1", origin });
+    const [, transition, arc] = command?.horizontal as readonly HorizontalAlignmentSegment[];
+    if (!transition || !arc) throw new Error("Missing mainline transition or arc");
+    const end = evaluateHorizontalSegment(transition, transition.lengthMm);
+    expect(arc.startPoint).toEqual({ x: end.x, y: end.y });
+    expect(arc.startDirectionRad).toBe(end.directionRad);
+    expect(arc.startRadiusMm).toBe(transition.endRadiusMm);
+  },
+);
 
 it("dispatches every rail helper through its own registered command even on reused inputs", () => {
   const commands = [...railShowcaseCommands({ levelId: "L1", includeCheckScenarios: false }), { type: RAIL_COMMAND.moveSignalingAsset, id: "rail-sig-main-1", distanceAlongMm: 250000 }];
