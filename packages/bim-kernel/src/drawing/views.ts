@@ -121,6 +121,7 @@ import { drawViewGraphics } from "../layout/view-graphics-point";
 import { GRID_HEAD_STUB_MM, gridHeadKey, layoutGridHeads, type GridHeadLayout, type GridHeadInput } from "../annotation/grid-heads";
 import { drawCallout, drawElevationMark, drawSectionMark, drawViewTitleBubble, gridBubbleEndpoints, planReferenceClip, planReferenceViews, referencingSheet, viewportTitleLayout } from "../annotation/callouts";
 import { clipPolygonToPieces, clipSegmentToPolygon, decomposePolygonConvex, pointInPolygon, type ConvexClipPiece } from "./polygon-clip";
+import { proofViewports, type ProofViewports, type ProofViewport } from "./proof-viewports";
 import { inkGreyTextOnFills } from "./text-ground";
 import { typicalCopiesOf } from "../organization/typicals";
 import { fieldBlockTextBlock, type FrozenBlocks } from "../blocks/sheet-block";
@@ -4150,7 +4151,7 @@ export function sheetMarkupPrimitives(
   return out;
 }
 
-function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, opts: SheetDrawOptions): SheetScene {
+function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, opts: SheetDrawOptions & { readonly [proofViewports]?: ProofViewports }): SheetScene {
   const stored = model.elements[sheetId];
   if (!stored || stored.kind !== "sheet" || stored.deleted) throw new Error(`Sheet ${sheetId} does not exist`);
   // The title block prints the project's facts where the sheet states none (`project-parameters.ts`).
@@ -4165,6 +4166,9 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
   // A library title block draws its own border (binding margin on the left) with its strip.
   if (!row) prims.push({ kind: "rect", at: { x: 12.7, y: 12.7 }, size: { x: paper.x - 25.4, y: paper.y - 25.4 }, pen: "heavy" });
 
+  // A model binding can change the pack set inside the sheet builder. Only
+  // share a draw with proof when its standalone draw uses the same set.
+  const collect = opts[proofViewports]?.packs === activePackSet() ? opts[proofViewports] : undefined;
   const viewportObstacles: SheetObstacleRect[] = [];
   const clipRegions: Record<string, SheetClipRegion> = {};
   for (const { viewport, view, number } of sheetViewports(model, sheet)) {
@@ -4175,7 +4179,22 @@ function buildPrintableSheetSceneUncached(model: ModelState, sheetId: string, op
       maxX: frame.center.x + frame.size.x / 2,
       maxY: frame.center.y + frame.size.y / 2,
     });
+    const firstPrim = prims.length;
+    const firstTag = tags.length;
+    const firstBlock = blocks.length;
+    const firstImage = images.length;
     drawView(prims, tags, model, view, frame, opts.backgrounds?.[view.id] ?? [], blocks, clipRegions, opts.linked3d ?? [], images);
+    // Capture just this view, before titles and structured table expansion.
+    // Clipping linework doesn't change labels. Leave clipped text and views
+    // with imagery to proof's standalone draw, which has neither output.
+    if (collect && images.length === firstImage) {
+      const texts: ProofViewport["texts"] = [];
+      for (let i = firstPrim; i < prims.length; i++) {
+        const prim = prims[i];
+        if (prim?.kind === "text") texts.push(prim);
+      }
+      if (!texts.some(t => t.clipId)) collect.set(viewport, { frame, texts, tags: tags.slice(firstTag), blocks: blocks.slice(firstBlock) });
+    }
     // A schedule carries its own title row.
     if (view.viewType === "schedule") continue;
     const shown = viewportTitleShows(viewport.title);
