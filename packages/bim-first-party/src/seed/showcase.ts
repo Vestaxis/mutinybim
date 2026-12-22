@@ -1566,6 +1566,12 @@ function buildShowcase(modelId: string): ModelState {
     { type: "set_element_values", elementIds: ["sp-203"], values: { "mechanical.lighting_w_per_m2": 8.5, "mechanical.plug_load_w_per_m2": 10.8, "mechanical.infiltration_ach": 0.35 } },
   ]);
 
+  // Sheet M-303: the conference room states what its people do and how its lights hang, and the electrical room's lights go off at night.
+  m = runCmds(m, [
+    { type: "set_element_values", elementIds: ["sp-201"], values: { "mechanical.people_activity": "seated_quiet", "mechanical.light_mounting": "pendant" } },
+    { type: "set_element_values", elementIds: ["sp-101"], values: { "mechanical.lighting_schedule": "occ_showcase_office" } },
+  ]);
+
   // Attach Level 2 main-volume walls tightly up to the sloped standing-seam roof underside
   const l2Attach: Record<string, [Vec2, Vec2]> = {
     "w-l2-s-west": [pt(0, 0), pt(W_WEST, 0)],
@@ -4650,7 +4656,7 @@ function buildShowcase(modelId: string): ModelState {
       type: "add_field_block",
       itemId: "blk-m303-envelope",
       sheetId: "sheet-m303",
-      at: { x: 45, y: 82 },
+      at: { x: 45, y: 58 },
       block: {
         template: "ASHRAE 90.1 building envelope and fenestration schedule",
         title: "BUILDING ENVELOPE & FENESTRATION SCHEDULE (ASHRAE 90.1 / 183)",
@@ -4661,7 +4667,7 @@ function buildShowcase(modelId: string): ModelState {
       type: "add_field_block",
       itemId: "blk-m303-assumptions",
       sheetId: "sheet-m303",
-      at: { x: 45, y: 400 },
+      at: { x: 45, y: 374 },
       block: {
         template: "ASHRAE 183 / 62.1 HVAC load basis and EnergyPlus 26.1 assumptions schedule",
         title: "HVAC LOAD BASIS & ENERGYPLUS 26.1 ASSUMPTIONS SCHEDULE",

@@ -35,6 +35,37 @@ it.each([quarter, "#10=IFCTRIMMEDCURVE(#3,(IFCPARAMETERVALUE(90.)),(IFCPARAMETER
   },
 );
 
+it.each(["CONTINUOUS", "CONTSAMEGRADIENT", "CONTSAMEGRADIENTSAMECURVATURE"])(
+  "refuses an open arc declared closed by its %s transition", (transition) => {
+    for (const sense of ["T", "F"]) {
+      // Even a very short trim within the join tolerance is not a full turn.
+      for (const end of [90, 0.0001]) {
+        const shape = readDisk(`
+#4=IFCTRIMMEDCURVE(#3,(IFCPARAMETERVALUE(0.)),(IFCPARAMETERVALUE(${end})),.T.,.PARAMETER.);
+#5=IFCCOMPOSITECURVESEGMENT(.${transition}.,.${sense}.,#4);
+#10=IFCCOMPOSITECURVE((#5),.F.);`);
+        expect(shape.unread).toMatch(/directrix/);
+        expect(shape.sweptDisks).toHaveLength(0);
+      }
+    }
+  },
+);
+
+it("checks the final seam of a composite independently of its interior joins", () => {
+  const half = (transition: string) => readDisk(`
+#4=IFCTRIMMEDCURVE(#3,(IFCPARAMETERVALUE(0.)),(IFCPARAMETERVALUE(90.)),.T.,.PARAMETER.);
+#5=IFCTRIMMEDCURVE(#3,(IFCPARAMETERVALUE(90.)),(IFCPARAMETERVALUE(180.)),.T.,.PARAMETER.);
+#6=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#4);
+#7=IFCCOMPOSITECURVESEGMENT(.${transition}.,.T.,#5);
+#10=IFCCOMPOSITECURVE((#6,#7),.F.);`);
+  const open = half("DISCONTINUOUS").sweptDisks[0]!;
+  expect(open.closed).toBeFalsy();
+  expect(sweptDiskPathLengthMm(open)).toBeCloseTo(1000 * Math.PI, 6);
+  const invalid = half("CONTINUOUS");
+  expect(invalid.unread).toMatch(/directrix/);
+  expect(invalid.sweptDisks).toHaveLength(0);
+});
+
 it("retains even the intermediate stations of a reversed sub-millimetre trim", () => {
   const disk = readDisk(`
 #4=IFCTRIMMEDCURVE(#3,(IFCPARAMETERVALUE(359.9999)),(IFCPARAMETERVALUE(0.)),.T.,.PARAMETER.);

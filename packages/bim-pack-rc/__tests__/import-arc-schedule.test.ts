@@ -98,6 +98,22 @@ it.each(["#27", "#22,#27", "#27,#22"])("keeps a reinforcing set with a bore link
   });
 });
 
+it("keeps a falsely closed composite bar linked without scheduling any sibling paths", () => {
+  withPackSet(packs, () => {
+    const composite = file.replace("#22=IFCSWEPTDISKSOLID(#21", `#27=IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,#21);
+#28=IFCCOMPOSITECURVE((#27),.F.);
+#29=IFCSWEPTDISKSOLID(#21,8.,$,$,$);
+#22=IFCSWEPTDISKSOLID(#28`);
+    for (const items of ["#22", "#22,#29", "#29,#22"]) {
+      const source = composite.replace("AdvancedSweptSolid',(#22)", `AdvancedSweptSolid',(${items})`);
+      expect(read(source).report).toMatchObject({ converted: 0, stayLinked: 1 });
+      expect(buildBbsSchedule(modelFor(source).elements)).toMatchObject({ rows: [], totalMassKg: 0 });
+    }
+    const open = composite.replace(".CONTINUOUS.", ".DISCONTINUOUS.");
+    expect(buildBbsSchedule(modelFor(open).elements).totalMassKg).toBe(2.489);
+  });
+});
+
 it("keeps a swept bar with a separate cut out of the steel schedule", () => {
   withPackSet(packs, () => {
     // The opening crosses the quarter circle at 45 degrees, near (710, 710, 0).

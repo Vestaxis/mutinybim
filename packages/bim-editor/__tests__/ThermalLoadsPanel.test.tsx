@@ -488,7 +488,7 @@ describe('ThermalLoadsPanel UI', () => {
         else solver.mockRejectedValueOnce(new Error('Disconnected'))
         fireEvent.click(run)
         await waitFor(() => expect(run).toBeEnabled())
-        expect(screen.getByTestId('thermal-run-error')).toHaveTextContent('Local ASHRAE preview only')
+        expect(screen.getByTestId('thermal-run-error')).toHaveTextContent('Quick estimate only')
         expect(screen.getByTestId('thermal-total-cooling')).toHaveTextContent('Btu/h')
         expect(screen.queryByTestId('thermal-action-status')).toBeNull()
         expect(apply).toBeDisabled()
