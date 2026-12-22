@@ -1,4 +1,4 @@
-# MutinyBIM pack contract, version 1.17.0
+# MutinyBIM pack contract, version 1.18.0
 
 **Internal, versioned, enforced. Not a public promise** until MutinyBIM is
 open-sourced (product decision, Oct 29 2026). Pack authors import `@permitzip/bim-pack`
@@ -1178,6 +1178,12 @@ own words. Every name is trade-neutral.
   use this path. No stored model shape or protocol change.
 - 1.17.0 (Dec 22 2026), additive: `calc.provision_set` (code provisions as data; see the point's row).
   A pack using it declares `kernel: "^1.17.0"`. No model record or protocol feature changes.
+- 1.18.0 (Dec 22 2026), additive: parts made of separate pieces. A class's `drawsJoints`
+  keeps the lines where a part's own solids meet flush, which drawings otherwise merge
+  into one body; a subclass inherits it. `IfcSyntheticObject.ownerSolids` lists the
+  solids of a part type's `geometry` an aggregated IFC piece is made of: when a row's
+  pieces share out every solid once, each is written with its own body and the part with
+  none. Both optional; without them nothing changes. No model record changes.
 
 - 1.15.0, additive. An element kind can use `ifcAttributes(el, entity)` to map its own
   fields to IFC occurrence attributes for the resolved entity. For `IfcReinforcingBar`,
@@ -1198,6 +1204,7 @@ own words. Every name is trade-neutral.
 - 1.12.0: round 14.
 - 1.13.0: round 15.
 - 1.14.0: IFC occurrence subtypes and synthetic-object placement.
+- 1.18.0: joints and IFC pieces of an assembled part.
 - 1.17.0: code provision sets.
 - 1.16.0: section detail parameters and profiles supplied by members.
 - 1.15.0: travel evidence and supplemental geometry (this file).

@@ -50,6 +50,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "foundation-types", title: "Foundation types, type-based schedules and concrete quantity summary",
     builds: "Defines pad types F5.0 and F5.0A (same plan, different thickness and bars), a continuous footing type and a pier type as element types of class struct.foundation_type, places footings and a pier that name them, and creates the tag style that prints the type mark. The Pad, Continuous, Pedestal and Pier schedules show one row per type; the Concrete Quantity Summary sums every placed instance.",
     topics: ["foundation type", "pad footing schedule", "continuous footing schedule", "pier schedule", "pedestal schedule", "concrete quantity summary", "struct.foundation_type", "struct.fnd_mark", "struct.fnd_top_reinf", "fnd.tag_mark", "alternate type", "F5.0A", "create_element_type"] },
+  { name: "wood-trusses", title: "Prefabricated wood trusses from their shop drawings",
+    builds: "Enters two synthetic truss shop drawings: a 28 ft fink as a named configuration and a two-ply flat girder point by point. Members are cut where they meet on every ply, connector plates sit on both faces, and the supplier's reactions, uplift and loads are stored with their source. Places nine fink trusses at 24 in. on two walls, changes one web with setWoodTrussData so all nine follow, and lists both marks in the Wood Truss Schedule.",
+    topics: ["wood truss", "roof truss", "floor truss", "prefabricated truss", "metal plate connected", "truss shop drawing", "connector plate", "gusset plate", "girder truss", "fink", "howe", "king post", "scissor truss", "attic truss", "mono truss", "parallel chord", "heel height", "bearing reaction", "uplift", "building.woodTruss", "building.placeWoodTrusses", "building.woodTrussData", "building.setWoodTrussData", "wood_truss_schedule", "struct.wood_truss"] },
   { name: "stem-wall", title: "Concrete stem walls on continuous footings",
     builds: "Draws four synthetic continuous footings in a rectangle and stands a concrete stem wall on each with building.stemWallRun: base at the footing top, narrower than the footing, joined at shared corners so corner concrete is counted once. One wall is then fixed with setWallSupport and its status read with wallSupport. The script enters no f'c and no reinforcement.",
     topics: ["stem wall", "structural wall", "concrete wall", "continuous footing", "wall footing", "footing top", "perimeter", "building.stemWall", "building.stemWallRun", "building.structuralWall", "building.setWallSupport", "building.wallSupport", "struct.stem_wall", "struct.wall", "IfcWall"] },
@@ -110,8 +113,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Lists the Education space uses with their people, outdoor air, exhaust and code citation from building.spaceUses, draws the three school rooms of sheet M-306 (classroom for ages 5 to 8, art room, gym) on one rooftop unit, reads the recirculation check for the art room with mechanical.ventilationMultiZone, then raises exhaust fan EF-S1 from 700 to 900 cfm so the air that can return falls from 10.8% to 8.1% of the unit's supply.",
     topics: ["space use", "space uses", "school", "K-8", "classroom", "art room", "art classroom", "science lab", "gym", "locker room", "IMC Table 403.3.1.1", "outdoor air", "exhaust rate", "recirculation", "note g", "ventilation", "building.spaceUses", "mechanical.ventilationMultiZone", "M-306"] },
   { name: "air-terminal-design-airflow", title: "Air terminal design airflow",
-    builds: "Saves a 6x6 ceiling exhaust grille drawn without an airflow parameter, places three on an ERV bath exhaust run, gives each 50 CFM and connects them with mechanical.connectDiffusers, then sizes the run from the 150 CFM the grilles put on it.",
-    topics: ["air terminal", "grille", "exhaust grille", "diffuser", "design airflow", "cfm", "mechanical.airflow", "connectDiffusers", "bath exhaust", "ERV", "airflow parameter", "flow propagation", "sizeDucts", "mep.air_terminal"] },
+    builds: "Saves a 6x6 ceiling exhaust grille drawn without an airflow parameter, connects three with mechanical.connectDiffusers, then uses mechanical.setTerminalAirflow to give each already connected grille 50 CFM and sizes the ERV exhaust run from their combined 150 CFM.",
+    topics: ["air terminal", "grille", "exhaust grille", "diffuser", "design airflow", "cfm", "mechanical.airflow", "connectDiffusers", "setTerminalAirflow", "already connected", "bath exhaust", "ERV", "airflow parameter", "flow propagation", "sizeDucts", "mep.air_terminal"] },
   { name: "open-duct-pressure", title: "Duct pressure before the fan is connected",
     builds: "A supply trunk with two diffusers, one tap and a single open end. Read the path loss from that end in Pa. Fan ESP stays null.",
     topics: ["fanless", "open duct", "open end", "pressure datum", "duct pressure", "critical path", "no fan", "mechanical.airBalance"] },
@@ -698,8 +701,8 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   {
     name: "phasing",
     title: "Phasing a renovation from demolition to new work",
-    builds: "A parcel and an existing building in Existing (the parcel lands there on its own as site context), Phase 1 and Phase 2 after Existing with building.createPhase, a partition demolished in Phase 1, an addition built in Phase 2, a plan per phase, and building.phaseStatus reading what each plan draws.",
-    topics: ["phase", "phasing", "phases", "construction phase", "existing", "existing conditions", "demolition", "demolish", "renovation", "new construction", "phase 1", "phase 2", "create_phase", "set_element_phases", "phase filter", "site context", "parcel", "4D"],
+    builds: "A parcel and an existing building in Existing (the parcel lands there on its own as site context), Phase 1 and Phase 2 after Existing with building.createPhase, a partition demolished in Phase 1, an addition and a door through an existing wall built in Phase 2, a plan per phase whose walls join and are cut only by what stands in it, and building.phaseStatus reading what each plan draws.",
+    topics: ["phase", "phasing", "phases", "construction phase", "existing", "existing conditions", "demolition", "demolish", "renovation", "new construction", "phase 1", "phase 2", "create_phase", "set_element_phases", "phase filter", "gap in wall", "later door", "site context", "parcel", "4D"],
   },
   {
     name: "script-parameters",
@@ -860,6 +863,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Precast framing piece-mark tags",
     builds: "A precast parking deck bay: columns on a grid, inverted-tee girders and double tees (each a flange slab and two stems sharing one piece mark). One documents.autoTag call tags every column, girder and double tee on the framing plan with its piece mark, the girders at midspan, and dedupeBy: \"mark\" prints one tag per piece.",
     topics: ["structural", "precast", "double tee", "inverted tee", "piece mark", "framing plan", "tag beams", "tag columns", "tag slabs", "autoTag", "dedupeBy", "one tag per mark", "midspan", "same_piece", "no_mark"],
+  },
+  {
+    name: "insert-disconnect",
+    title: "Insert a local disconnect on a 120/208 V panel",
+    builds: "Feeds a three-phase connection through a 30 A switch and reports the selected starter type.",
+    topics: ["208 V disconnect", "electrical.insertDisconnect", "local disconnect", "safety switch", "sourceId"],
   },
   {
     name: "disconnect-protection",
@@ -1431,6 +1440,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Reads the material layers imported walls and slabs kept from their IFC file with building.layers: each layer's material, thickness and function, the face a wall's first layer is on, and whether the layers add up to the element's thickness.",
     fixture: "showcase",
     topics: ["ifc import", "material layers", "layer set", "IfcMaterialLayerSetUsage", "wall layers", "slab layers", "building.layers", "exterior side"],
+  },
+  {
+    name: "wall-layer-joints",
+    title: "Wall layers in an enlarged plan and section",
+    builds: "A cavity wall corner with a window whose brick, cavity, insulation and block print as separate layers in a 1:20 plan and wall section at fine detail, with the exterior side that says which way the layers run.",
+    topics: ["wall layers", "layer lines", "layer joints", "wall assembly drawing", "wall section", "enlarged plan", "detail level", "fine detail", "cavity wall", "exterior side", "rendering.setLayerSet"],
   },
   {
     name: "raise-walls-to-slab",

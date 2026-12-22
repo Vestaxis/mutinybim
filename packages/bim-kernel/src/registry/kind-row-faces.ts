@@ -2,6 +2,7 @@ import type { StoryRead } from "../story-reads";
 import type { UnitSystem } from "../display-units";
 import type { ViewCategory } from "../documents";
 import type { ViewGraphicsHints } from "../layout/view-graphics-point";
+import type { PhaseStanding } from "../organization/standing";
 import type { SolidRole } from "../drawing/solids";
 import type { Tilt } from "../geometry";
 import type { SweptDiskPath } from "../math/swept-disk";
@@ -107,6 +108,8 @@ export interface PlanGraphicsContext {
   readonly drawing: "view" | "sheet";
   /** A ceiling plan: looking up at the ceiling, so what runs below it is seen beyond. */
   readonly lookingUp: boolean;
+  /** Height of the view cut above the element's own level, mm. Absent for a host’s standard symbolic plan cut. */
+  readonly cutHeightMmOf?: (el: BimElement) => number;
   /** The view's discipline id when set. */
   readonly discipline?: string;
   /**
@@ -116,6 +119,11 @@ export interface PlanGraphicsContext {
    * inside. Absent when no view is being drawn (the one-sheet printout).
    */
   readonly viewHints?: ViewGraphicsHints;
+  /**
+   * What stands in the view's phase. Pass it to `hostVoidsOf`, `planGapsOf`, `lineJoinsOf` and `hostSolidBlocks`, so
+   * work built later or already demolished never cuts or joins what is drawn. Absent when no view is being drawn: everything stands.
+   */
+  readonly standing?: PhaseStanding;
   /** The connector end joined to `ref`, or null when nothing is connected there. */
   connectedTo(ref: ConnectorRef): ConnectorRef | null;
 }
@@ -258,6 +266,8 @@ export interface KindSolidContext {
    * Absent: the body is for a view.
    */
   readonly whole?: boolean;
+  /** What stands in the view's phase, as in `PlanGraphicsContext.standing`. */
+  readonly standing?: PhaseStanding;
 }
 
 /** A record's body, or null when this one has none (a zero-length run). */
