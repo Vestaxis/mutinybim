@@ -25,6 +25,7 @@ import {
   isPlumbLeg,
   isVertical,
   len3,
+  linkAt,
   linksOf,
   p3,
   partConnector,
@@ -38,7 +39,7 @@ import {
 import { RISER_DEFAULT_WIDTH_AXIS, elbowTakeoffMm, portWidthAxis, segmentWidthAxis, straightPiece, takeoffDepth, transitionShape, transitionShiftVector, widthAxisFor } from "./fittings/geometry";
 import { domainHasFamilies, fittingFamilies, fittingFamily, resolveFitting, slotFor, systemDefault, type FittingFamily } from "./fittings/library";
 import { hasSides, onItsSide, planDuctFrames } from "./orientation";
-import { RunPropagator, linkAt, settleTransitionShifts, settledShiftWords } from "./propagate";
+import { RunPropagator, settleTransitionShifts, settledShiftWords } from "./propagate";
 import { branchFitMessage, branchFitsTrunk, riserBranchFitTarget, systemRules, connectorDomainOf, domainWord, fittingLabel, profileSizeIssue, sameSize, sizeFitsDomain, sizeLabel, transitionReason } from "./rules";
 import { PIPE_TURN_TOLERANCE_DEG, partLabelOf, routingIssues, runLabel, type RunIssue } from "./validate";
 import { pitchNodes } from "./pipe/commands";

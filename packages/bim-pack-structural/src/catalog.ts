@@ -4,6 +4,8 @@ import { FOOTING_JOINED_KEY, FOOTING_OUTLINE_KEY, FOOTING_STEPS_KEY, OUTLINE_MAX
 import { ANCHOR_ASSEMBLY_CLASS, PATTERN_MAX_LENGTH, RODS_MAX_LENGTH } from "./anchorage";
 import { BLOCKOUTS_MAX_LENGTH } from "./blockouts";
 import { WIDE_FLANGE_SECTIONS } from "./sections";
+import { WOOD_TRUSS_CLASS } from "./wood-truss";
+import { WOOD_TRUSS_DATA_PARAM } from "./wood-truss-part";
 import { PRECAST_SECTIONS } from "./sections-precast";
 import { SECTION_DEFINITION_KEY, SECTION_DEFINITION_MAX_LENGTH } from "./sections-stated";
 
@@ -40,6 +42,7 @@ export const STRUCT_CLASSES: readonly PackClass[] = [
   // A child of the generic model: it lists and schedules with the parts it came from. Written to IFC as the generic model writes it (an imported plate stays an
   // IfcPlate), and export only: no product of a file comes in as structure because it is a proxy.
   { id: FRAMING_PART_CLASS_ID, label: "Structural framing parts", discipline: "structure", parent: "gen.generic_model", ifc: { entity: "IfcBuildingElementProxy", typeEntity: "IfcBuildingElementProxyType", exportOnly: true }, recognize: { elementKinds: ["part"], where: [{ path: "classId", op: "equals", value: FRAMING_PART_CLASS_ID }] }, drawsUnder: "structure", description: "A frame piece drawn as a part (a column, rafter, base or cap plate, brace rod, purlin or girt of a frame brought in as part types). Services and equipment are checked against it as against a column or beam; it starts no clash of its own." },
+  { id: WOOD_TRUSS_CLASS, label: "Wood trusses", discipline: "structure", parent: FRAMING_PART_CLASS_ID, ifc: { entity: "IfcElementAssembly", predefinedType: "TRUSS", typeEntity: "IfcElementAssemblyType", exportOnly: true }, recognize: { elementKinds: ["part"], where: [{ path: `type.param.${WOOD_TRUSS_DATA_PARAM}`, op: "present" }] }, drawsUnder: "structure", drawsJoints: true, description: "A prefabricated wood truss with metal connector plates, made from its shop drawing with building.woodTruss: its chords, webs, plates and bearings, and the reactions and loads its supplier states." },
 ];
 
 const MEMBERS = ["struct.beam_steel", "struct.column_steel"];

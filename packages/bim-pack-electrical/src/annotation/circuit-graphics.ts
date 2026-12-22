@@ -26,7 +26,7 @@ import {
 } from "@permitzip/bim-kernel";
 import { categoryLook } from "@permitzip/bim-kernel/categories";
 import { DEFAULT_TYP_LABEL_TEMPLATE, typLabelFrom, typLabelTemplateOf } from "../catalog/drafting-standard";
-import { electricalConnectorOf } from "../connections/systems";
+import { distributionKindOf, distributionOf, distributionSupplyLink, electricalConnectorOf } from "../connections/systems";
 import { readControlProtocol, readSwitchLeg } from "../controls/values";
 import {
   HASH_MARK_LOCATIONS,
@@ -1149,20 +1149,15 @@ function nodeOf(model: ModelState, part: PartInstance, connector: string, scale:
 
 export function isLocalDisconnectPart(model: Pick<ModelState, "elements">, part: PartInstance): boolean {
   const type = model.elements[part.typeId];
-  return (
-    type?.kind === "part_type" &&
-    type.definition.category === "electrical_equipment" &&
-    /disconnect/i.test(type.definition.familyName)
-  );
+  return type?.kind === "part_type" && distributionKindOf(type, part) === "disconnect";
 }
 
 /** Find the upstream feeder/branch link feeding a local disconnect switch so plan wiring runs `equipment -> disconnect -> home run (upstream panel circuit)`. */
 export function upstreamLinkOfPart(model: Pick<ModelState, "elements">, partId: string): ServiceLink | null {
-  for (const el of Object.values(model.elements)) {
-    if (el.kind !== "service_link") continue;
-    if (el.members.some((m) => m.elementId === partId)) return el;
-  }
-  return null;
+  const part = model.elements[partId];
+  if (part?.kind !== "part") return null;
+  const info = distributionOf(model.elements, part);
+  return info ? distributionSupplyLink(model.elements, part, info) : null;
 }
 
 /** The circuit drawing for one link in model mm, or null when none of its members is shown. */

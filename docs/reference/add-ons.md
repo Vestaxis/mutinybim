@@ -10,7 +10,7 @@ Installed together by `@permitzip/bim-first-party`.
 
 ### Electrical
 
-Id `electrical`, version 1.0.0, written for kernel contract ^1.17.0.
+Id `electrical`, version 1.0.0, written for kernel contract ^1.18.0.
 
 Panels, circuits, feeders and their loads; dedicated equipment space; electrical calcs and checks.
 
@@ -20,7 +20,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Agent tools | 17 |
 | Block dependencies | 1 |
 | Block hops | 1 |
-| Built-in part types | 121 |
+| Built-in part types | 129 |
 | Calculations | 11 |
 | Catalog record types | 5 |
 | Commands | 2 |
@@ -42,7 +42,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Materials | 9 |
 | Measure rules | 1 |
 | Network adapters | 1 |
-| Pack reads | 21 |
+| Pack reads | 23 |
 | Parameter sets | 6 |
 | Position policies | 1 |
 | Preview calculations | 1 |
@@ -56,7 +56,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 
 ### Plumbing and gas
 
-Id `plumbing_gas`, version 1.0.0, written for kernel contract ^1.17.0.
+Id `plumbing_gas`, version 1.0.0, written for kernel contract ^1.18.0.
 
 Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas sizing.
 
@@ -108,7 +108,7 @@ Water, drainage, vent and fuel gas networks; fixture units; plumbing and gas siz
 
 ### Mechanical
 
-Id `mechanical`, version 1.0.0, written for kernel contract ^1.17.0.
+Id `mechanical`, version 1.0.0, written for kernel contract ^1.18.0.
 
 Air and hydronic networks served by equipment; ventilation and pressurization.
 
@@ -159,7 +159,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 
 ### Fire protection
 
-Id `fire_protection`, version 1.0.0, written for kernel contract ^1.17.0.
+Id `fire_protection`, version 1.0.0, written for kernel contract ^1.18.0.
 
 Fire protection and its two disciplines, fire alarm and fire suppression, each with its own engineer of record.
 
@@ -172,7 +172,7 @@ Fire protection and its two disciplines, fire alarm and fire suppression, each w
 
 ### Architecture
 
-Id `architecture`, version 1.0.0, written for kernel contract ^1.17.0.
+Id `architecture`, version 1.0.0, written for kernel contract ^1.18.0.
 
 Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and stairs with their types; clean corners, openings cut in their hosts, rooms bounded by walls, and the building in IFC.
 
@@ -199,13 +199,13 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 
 ### Structural
 
-Id `struct`, version 0.1.0, written for kernel contract ^1.17.0.
+Id `struct`, version 0.1.0, written for kernel contract ^1.18.0.
 
 Steel and precast concrete beams, columns and pad footings, wide-flange and precast section catalogues, live load by use, tributary areas and the gravity load path to the footings. One service-level load case.
 
 | What it contributes | Items |
 | --- | --- |
-| Add-on library rows | 15 |
+| Add-on library rows | 16 |
 | Block dependencies | 1 |
 | Bodies by class | 10 |
 | Calculation sheets | 3 |
@@ -213,14 +213,15 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Catalog record types | 1 |
 | Commands | 3 |
 | Derived-zone rules | 1 |
-| Element classes | 20 |
+| Element classes | 21 |
 | Element kinds | 2 |
 | Field providers | 2 |
 | Field resolvers | 3 |
+| IFC relationships | 1 |
 | Linked model categories in plans | 1 |
 | Linked model elements as reference geometry | 2 |
 | Lint rules | 14 |
-| Materials | 6 |
+| Materials | 8 |
 | Measure rules | 8 |
 | Network adapters | 1 |
 | Pack reads | 2 |
@@ -240,7 +241,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 
 ### Civil
 
-Id `civil`, version 0.1.0, written for kernel contract ^1.17.0.
+Id `civil`, version 0.1.0, written for kernel contract ^1.18.0.
 
 Storm catchments, inlets, manholes, outfalls and alignments; rational-method runoff on a gravity network; existing and proposed TIN surfaces from LandXML with prismoidal cut and fill.
 

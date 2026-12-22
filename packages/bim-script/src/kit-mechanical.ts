@@ -4,18 +4,27 @@ import {
   isReadonlyArray,
   asElementId,
   builtinPartType,
+  connectorRoleOf,
+  elementKindTable,
   elementsOfKind,
+  FormulaError,
+  kindValue,
   insertPartOnRun,
   insulationLabel,
   len3,
   lengthText,
+  loadPointsOfPart,
   MARK_MAX_LENGTH,
   parameterUnitForKind,
   paramsOfDims,
+  partConnectionTypeLoad,
+  partConnectionTypeName,
+  partNode,
   resolveDim,
   resolveConnectors,
   runFacePlacement,
   runInsulationSchema,
+  runLoadTree,
   runNeighbours,
   sameInsulation,
   segmentAxis,
@@ -23,13 +32,14 @@ import {
   siteOf,
   sub3,
   unitSystemOf,
+  upstreamPath,
+  upstreamRunSegments,
   type Command,
   type DiagramHints,
   type DuctMaterial,
   type LinerSurface,
   type MepSystem,
   type ModelState,
-  type PartInstance,
   type PartTypeDefinition,
   type QuantityBag,
   type RunInsulation,
@@ -53,13 +63,13 @@ import {
 } from "@permitzip/bim-pack-thermal";
 import { convert, measureIn, type Measure } from "@permitzip/bim-units";
 import { ScriptRunError, type ScriptContext } from "./context";
-import { editElementValues } from "./output";
+import { editElementValues, type EditStep } from "./output";
 import type { PlacedPart } from "./kit-building";
 import { energyCodeValues, type EnergyCodeData, type HvacRatings } from "./kit-parts";
 import { levelOf } from "./levels";
 import { resolveSheetElement } from "./sheet-reference";
 import { airLinkMembers, isAirSource } from "./link-members";
-import { onCompleteWorking, onWorking, sliceOf } from "./working";
+import { onCompleteWorking, onWorking, sliceOf, withWorkingEdits } from "./working";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 import { ductAcoustics, roomCrosstalk, type DuctAcousticsResult, type DuctAcousticsSpec, type RoomCrosstalkResult, type RoomCrosstalkSpec } from "./kit-duct-acoustics";
 import { unitFlows, type UnitFlowsOptions, type UnitFlowsReport } from "./kit-unit-flow";
@@ -440,6 +450,20 @@ export interface ConnectDiffusersResult {
   readonly idPrefix: string;
   readonly connectedCount: number;
   readonly terminals: readonly { readonly elementId: string; readonly port: string; readonly cfm?: number }[];
+}
+
+export interface SetTerminalAirflowSpec {
+  /** Design airflow in CFM, zero or more. The duct port defaults to "neck". */
+  readonly terminals: readonly { readonly id: string; readonly cfm: number; readonly port?: string }[];
+}
+
+export interface SetTerminalAirflowResult {
+  readonly terminals: readonly {
+    readonly id: string;
+    readonly cfm: number;
+    /** Final flow on the segment nearest the root of this path, or null for an unrouted terminal. */
+    readonly upstream: { readonly segmentId: string; readonly cfm: number } | null;
+  }[];
 }
 
 export interface PsychrometricAirInput {
@@ -1245,6 +1269,71 @@ export interface CreateMechanicalSchematicViewResult {
   readonly kind: MechanicalSchematicViewKind;
 }
 
+/** Both connecting and retuning a terminal must write the value its connector actually carries. */
+function terminalAirflowEdit(m: ModelState, id: string, portId: string, cfm: number, helper: string, slice: ReturnType<typeof sliceOf>): EditStep {
+  if (!Number.isFinite(cfm) || cfm < 0) {
+    throw new ScriptRunError(`${helper}: ${id}'s cfm is ${cfm}; give a design airflow of 0 CFM or more.`);
+  }
+  const fallback: EditStep = { type: "set_element_values", elementIds: [id], values: { "mechanical.airflow": cfm } };
+  const part = m.elements[id];
+  if (part?.kind === "terminal") {
+    const max = elementKindTable().valueOf(part.kind, "mechanical.airflow")?.max;
+    if (max !== undefined && cfm > max) throw new ScriptRunError(`${helper}: ${id} accepts up to ${max} CFM. You requested ${cfm} CFM.`);
+    return { type: "set_terminal_cfm", terminalId: id, cfm };
+  }
+  if (part?.kind !== "part") return fallback;
+  const pt = m.elements[part.typeId];
+  if (pt?.kind !== "part_type") throw new ScriptReadError(`${helper}: include "part_type" in reads.kinds for ${id}.`);
+  const airflow = pt.definition.instanceParams.find((p) => p.name === "airflow");
+  const port = pt.definition.connectors.find((c) => c.id === portId);
+  // A fixed neck still controls the run even if the family also exposes a field named airflow.
+  const flow = port?.flow;
+  // A declared neck flow takes priority over a connection type. Without one,
+  // the catalog takes priority over either instance value (declaredConnectorDemand).
+  const connectionType = typeof part.values.connection_type === "string" ? part.values.connection_type.trim() : "";
+  const defaultConnectionType = typeof pt.definition.typeValues.default_connection_type === "string" ? pt.definition.typeValues.default_connection_type.trim() : "";
+  if (port && flow === undefined && (connectionType || defaultConnectionType)
+    && !slice?.complete && !slice?.reads.kinds?.includes("service_catalog")) {
+    throw new ScriptReadError(`${helper}: include "service_catalog" in reads.kinds to check the connection type for ${id}.`);
+  }
+  if (port && flow === undefined && partConnectionTypeLoad(m.elements, part, port.systemKind) !== null) {
+    throw new ScriptRunError(`${helper}: ${part.mark || id}'s airflow is set by connection type ${partConnectionTypeName(m.elements, part)}. Change that connection type or remove it first.`);
+  }
+  const unit = parameterUnitForKind(airflow, "flow_air");
+  if (airflow && unit && !airflow.formula && (flow === undefined || paramsOfDims(pt.definition, [flow]).has(airflow.name))) {
+    const value = convert(cfm, "cfm", unit);
+    if (flow !== undefined) {
+      const label = `${helper}: ${part.mark || id}'s ${portId} connector`;
+      // Zero alone cannot distinguish a direct binding from a scaled one.
+      for (const requested of cfm === 0 ? [0, 1] : [cfm]) {
+        let actual: number;
+        try {
+          actual = resolveDim(pt.definition, { ...part.values, airflow: convert(requested, "cfm", unit) }, flow);
+        } catch (error) {
+          if (!(error instanceof FormulaError)) throw error;
+          throw new ScriptRunError(`${label} cannot evaluate the airflow formula. ${error.message}`);
+        }
+        if (!Number.isFinite(actual) || Math.abs(actual - requested) > 1e-9 * Math.max(1, requested)) {
+          if (requested !== cfm) throw new ScriptRunError(`${label} scales the design airflow even though zero matches. Check the type formula.`);
+          throw new ScriptRunError(`${label} evaluates to ${actual} CFM for ${cfm} CFM of airflow. Check the type formula.`);
+        }
+      }
+    }
+    return { type: "set_parameters", id, scope: "instance", values: { airflow: value } };
+  }
+  if (flow !== undefined || (unit && airflow?.formula)) {
+    const tail = helper === "mechanical.connectDiffusers"
+      ? "Bind the connector to an `airflow` instance parameter, or leave out cfm for this terminal."
+      : "Bind the connector to an `airflow` instance parameter.";
+    throw new ScriptRunError(
+      `${helper}: ${part.mark || part.id} (${pt.definition.familyName}, ${pt.definition.typeName}) has its airflow fixed by its type at the ${portId} connector, so a cfm here would be ignored. ${tail}`,
+    );
+  }
+  return fallback;
+}
+
+const TERMINAL_RUN_READS = ["part", "part_type", "run_segment", "run_fitting", "mep_system", "load_point", "service_catalog"];
+
 export const mechanical = {
   /**
    * Configures design parameters on a duct system via `set_system_design`:
@@ -1868,7 +1957,7 @@ export const mechanical = {
   /**
    * Connects air terminals (supply diffusers, return/exhaust grilles) into a duct trunk
    * segment (or `"nearest"`) via `connect_into`. Optionally sets each terminal's design
-   * airflow (`cfm`) before connecting so flow propagates cleanly upstream to the trunk:
+   * airflow (`cfm`) only on the connections made by this call:
    * into the part type's `airflow` instance parameter when it has one, else into
    * `mechanical.airflow` (the Mechanical add-on's air terminal parameter, which a duct
    * connector with no flow of its own carries up the run).
@@ -1895,64 +1984,120 @@ export const mechanical = {
       };
     });
 
-    // Apply optional per-terminal CFM overrides before connecting so duct flow propagates accurately.
-    // A part whose type has an `airflow` instance parameter takes it there; every other air terminal
-    // (the add-on's own terminal kind, a library grille drawn without one) keeps `mechanical.airflow`,
-    // which a duct connector with no flow of its own carries up the run.
-    for (const t of terminals) {
-      if (t.cfm === undefined) continue;
-      if (!Number.isFinite(t.cfm) || t.cfm < 0) {
-        throw new ScriptRunError(`mechanical.connectDiffusers: ${t.elementId}'s cfm is ${t.cfm}; give a design airflow of 0 CFM or more.`);
-      }
-      const cfm = t.cfm;
-      const target = onWorking(ctx, "mechanical.connectDiffusers:cfm", (m): { readonly via: "parameter"; readonly value: number } | { readonly via: "airflow_key" } | { readonly fixed: string } => {
-        const part = m.elements[t.elementId] as PartInstance | undefined;
-        if (part?.kind !== "part") return { via: "airflow_key" };
-        const pt = m.elements[part.typeId];
-        if (pt?.kind !== "part_type") return { via: "airflow_key" };
-        const airflow = pt.definition.instanceParams.find((p) => p.name === "airflow");
-        const port = pt.definition.connectors.find((c) => c.id === t.port);
-        // A fixed neck still controls the run even if the family also exposes a field named airflow.
-        const flow = port?.flow;
-        const unit = parameterUnitForKind(airflow, "flow_air");
-        if (airflow && unit && !airflow.formula && (flow === undefined || paramsOfDims(pt.definition, [flow]).has(airflow.name))) {
-          const value = convert(cfm, "cfm", unit);
-          if (flow !== undefined) {
-            const actual = resolveDim(pt.definition, { ...part.values, airflow: value }, flow);
-            if (!Number.isFinite(actual) || Math.abs(actual - cfm) > 1e-9 * Math.max(1, cfm)) {
-              throw new ScriptRunError(`mechanical.connectDiffusers: ${part.mark || part.id}'s ${t.port} connector evaluates to ${actual} CFM for a request of ${cfm} CFM. Check the type formula or omit cfm.`);
-            }
-          }
-          return { via: "parameter", value };
+    const helper = "mechanical.connectDiffusers";
+    const slice = sliceOf(ctx);
+    const planned = onWorking(ctx, helper, (m) => {
+      const seen = new Set<string>();
+      return terminals.map(({ elementId, port, cfm }) => {
+        const part = m.elements[elementId];
+        if (part?.kind === "terminal") {
+          throw new ScriptRunError(`${helper} connects library parts. ${elementId} is a Mechanical terminal; use mechanical.setTerminalAirflow to change its airflow.`);
         }
-        if (flow !== undefined || (unit && airflow?.formula)) return { fixed: `${part.mark || part.id} (${pt.definition.familyName}, ${pt.definition.typeName})` };
-        return { via: "airflow_key" };
+        const key = partNode(elementId, port);
+        if (seen.has(key)) throw new ScriptRunError(`${helper}: give ${elementId}'s ${port} connector only once.`);
+        seen.add(key);
+        return {
+          elementId, port,
+          wasOpen: part?.kind === "part" && !part.links?.[port],
+          edit: cfm === undefined ? undefined : terminalAirflowEdit(m, elementId, port, cfm, helper, slice),
+        };
       });
-      if ("fixed" in target) {
-        throw new ScriptRunError(
-          `mechanical.connectDiffusers: ${target.fixed} has its airflow fixed by its type at the ${t.port} connector, so a cfm here would be ignored. Bind the connector to an \`airflow\` instance parameter, or leave out cfm for this terminal.`,
-        );
-      }
-      if (target.via === "parameter") {
-        ctx.edit({ type: "set_parameters", id: t.elementId, scope: "instance", values: { airflow: target.value } });
-      } else {
-        ctx.edit({ type: "set_element_values", elementIds: [t.elementId], values: { "mechanical.airflow": t.cfm } });
-      }
-    }
-
-    const idPrefix = spec.id ?? ctx.id("diff");
-    ctx.edit({
-      type: "connect_into",
-      from: terminals.map((t) => ({ elementId: t.elementId, port: t.port })),
-      into: spec.into,
-      idPrefix,
     });
-
-    return {
-      idPrefix,
-      connectedCount: terminals.length,
-      terminals,
+    const idPrefix = spec.id ?? ctx.id("diff");
+    const connect = () => {
+      ctx.edit({
+        type: "connect_into",
+        from: terminals.map((t) => ({ elementId: t.elementId, port: t.port })),
+        into: spec.into,
+        idPrefix,
+      });
+      // connect_into intentionally accepts partial success. A skipped connector
+      // must neither count as connected nor change its existing design airflow.
+      const joined = onWorking(ctx, helper, (m) => planned.filter(({ elementId, port, wasOpen }) => {
+        const part = m.elements[elementId];
+        return wasOpen && part?.kind === "part" && part.links?.[port];
+      }));
+      for (const { edit } of joined) if (edit) ctx.edit(edit);
+      return { idPrefix, connectedCount: joined.length, terminals };
     };
+    return planned.some(({ edit }) => edit) ? withWorkingEdits(ctx, helper, connect) : connect();
+  },
+
+  /** Change design airflow in place. Read run flows only after the entire batch has been applied. */
+  setTerminalAirflow(ctx: ScriptContext, spec: SetTerminalAirflowSpec): SetTerminalAirflowResult {
+    const helper = "mechanical.setTerminalAirflow";
+    if (!spec.terminals.length) throw new ScriptRunError(`${helper} requires at least one terminal.`);
+    const seen = new Set<string>();
+    const slice = sliceOf(ctx);
+    const nodes = new Map<string, string>();
+    const nativeTrunks = new Map<string, string>();
+    const { edits, routedTrunks } = onWorking(ctx, helper, (m) => {
+      const planned = spec.terminals.map(({ id, cfm, port = "neck" }) => {
+        if (seen.has(id)) throw new ScriptRunError(`${helper}: give only one design airflow for ${id}.`);
+        seen.add(id);
+        const el = m.elements[id];
+        if (el?.kind === "part") {
+          const type = m.elements[el.typeId];
+          if (type?.kind !== "part_type") throw new ScriptReadError(`${helper}: include "part_type" in reads.kinds for ${id}.`);
+          if (type.definition.category !== "air_terminal" || !type.definition.connectors.some((c) => c.id === port && c.domain === "duct")) {
+            throw new ScriptRunError(`${helper}: select an air terminal and its duct connector. Check ${id} and port "${port}".`);
+          }
+          if (el.links?.[port]) {
+            if (!slice?.complete && TERMINAL_RUN_READS.some((kind) => !slice?.reads.kinds?.includes(kind))) {
+              throw new ScriptReadError(`${helper}: include ${TERMINAL_RUN_READS.join(", ")} in reads.kinds to report upstream airflow.`);
+            }
+            const role = connectorRoleOf(m.elements, el, port);
+            if (role !== "load") {
+              throw new ScriptRunError(`${helper}: ${el.mark || id}'s ${port} connector acts as a ${role}, so changing its airflow will not change the run flow. Edit a delivery terminal's load connector instead.`);
+            }
+            const node = partNode(id, port);
+            // An attachment replaces this part's demand only on the same joined run.
+            const attached = loadPointsOfPart(m.elements, id).filter((lp) => lp.attachedPartId === id);
+            if (attached.length) {
+              const { parent } = runLoadTree(m.elements, node);
+              const point = attached.find((lp) => parent.has(lp.id));
+              if (point) throw new ScriptRunError(`${helper}: load point ${point.id} supplies the airflow for ${el.mark || id}. Change the load point or detach it first.`);
+            }
+            nodes.set(id, node);
+          }
+        } else if (el?.kind === "terminal") {
+          if (!slice?.complete) throw new ScriptReadError(`${helper}: use reads: { all: true } on the full model to include the terminal's complete duct tree.`);
+          if (el.service && el.service !== "air") throw new ScriptRunError(`${helper}: ${id} does not carry air.`);
+          const path = upstreamPath(m, el.id);
+          if (!path) throw new ScriptRunError(`${helper}: the duct tree above ${id} contains a cycle, a broken connection or multiple parents. Repair the connections first.`);
+          const top = m.elements[path.at(-1) ?? el.id];
+          if (top && "hostId" in top && typeof top.hostId === "string" && top.hostId && !m.elements[top.hostId]) {
+            throw new ScriptReadError(`${helper}: incomplete duct tree above ${id}. Missing host ${top.hostId}.`);
+          }
+          const trunk = path.findLast((up) => m.elements[up]?.kind === "duct_segment");
+          if (trunk) nativeTrunks.set(id, trunk);
+        } else {
+          throw new ScriptRunError(`${helper}: ${id} is not an air terminal in this script's reads.`);
+        }
+        return terminalAirflowEdit(m, id, port, cfm, helper, slice);
+      });
+      // Validate every routed path before staging edits so a caught ScriptReadError leaves no partial batch.
+      const runs = upstreamRunSegments(m.elements, [...nodes.values()]);
+      for (const [id, node] of nodes) {
+        if (!runs.has(node)) throw new ScriptReadError(`${helper}: incomplete duct run at ${id}. Check the linked elements before reporting flow.`);
+      }
+      return { edits: planned, routedTrunks: runs };
+    });
+    const apply = () => {
+      for (const edit of edits) ctx.edit(edit);
+      return onWorking(ctx, helper, (m) => {
+        const terminals = spec.terminals.map(({ id, cfm }) => {
+          const node = nodes.get(id);
+          const segmentId = node ? routedTrunks.get(node) : nativeTrunks.get(id);
+          const segment = segmentId ? m.elements[segmentId] : undefined;
+          if (segmentId && !segment) throw new ScriptReadError(`${helper}: incomplete duct run at ${id}. Check the linked elements before reporting flow.`);
+          const flow = segment?.kind === "run_segment" ? segment.flow : segment && kindValue(segment, "mechanical.airflow");
+          return { id, cfm, upstream: segment && flow != null ? { segmentId: segment.id, cfm: flow } : null };
+        });
+        return { terminals };
+      });
+    };
+    return edits.length > 1 ? withWorkingEdits(ctx, helper, apply) : apply();
   },
 
   /**
