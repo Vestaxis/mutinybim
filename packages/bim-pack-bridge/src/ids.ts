@@ -90,6 +90,7 @@ export const BRIDGE_PARAM = {
   concreteGrade: "bridge.concrete_grade",
   designLifeYears: "bridge.design_life_years",
   volumeM3: "bridge.volume_m3",
+  volumeWithheld: "bridge.volume_withheld",
   pileMark: "bridge.pile_mark",
   pileType: "bridge.pile_type",
   pileMaxEccentricityMm: "bridge.pile_max_eccentricity_mm",
