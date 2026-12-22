@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
+import { showcaseTable } from "./showcase-table";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { partDefinition, type Command, type ElementId, type ModelState, type ParamDef, type Vec2 } from "@permitzip/bim-kernel";
 import { spaceUseCatalog, spaceUseRateTargets } from "@permitzip/bim-library";
@@ -148,7 +149,7 @@ export function showcaseSchoolVentilationSheet(model: ModelState, run: SeedRunne
       "Three rooms of a school wing on rooftop unit RTU-S1 (7,400 cfm supply, 3,000 cfm outdoor air). Each room takes its people, outdoor air and exhaust from its space use: classrooms for ages 5 to 8, art classrooms, and gym play areas. Nothing was typed on a room.",
       "The numbers below are the ventilation engine's, read from the three rooms drawn in a copy of this model when the Showcase was built. The rooms are not saved here: every whole-building check reads every room, and three bare rooms would count against the campus. This sheet does not change when the model does. Run the school-ventilation example to draw the rooms and read the same numbers live.",
     ]),
-    note("rooms", 76, "OUTDOOR AIR AND EXHAUST BY ROOM", [heads, ...roomLines, rates]),
+    showcaseTable(sheetId, "note-m306-rooms", 3.2, 45, 76, 680, "OUTDOOR AIR AND EXHAUST BY ROOM", [heads, ...roomLines, rates].filter(Boolean)),
     note("cites", 124, "WHERE EACH RATE COMES FROM", [
       `S101: ${citeOf("classroom_5_8")}.   S102: ${citeOf("art_classroom")}.   S103: ${citeOf("gym_play_area")}.`,
       art?.recirculation ? `Art classrooms: ${art.recirculation.why} (${art.recirculation.cite.code} ${art.recirculation.cite.edition ?? ""} ${art.recirculation.cite.clause})` : "",

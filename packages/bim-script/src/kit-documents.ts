@@ -1523,7 +1523,7 @@ export interface PlanViewSpec {
   readonly viewBottom?: Measure;
   /** Plans: view depth below `viewBottom`. */
   readonly viewDepth?: Measure;
-  /** Coarse: all runs single-line schematic. Medium: duct double-line, pipe/conduit single-line schematic. Fine: all double-line. */
+  /** Coarse: all runs single-line schematic. Medium: duct double-line, pipe/conduit single-line schematic. Fine: all double-line, and at 1:50 or larger the joints between a cut wall's material layers. */
   readonly detailLevel?: DetailLevel;
   /** Visual style: wireframe, hidden_line, shaded, shaded_edges. */
   readonly visualStyle?: VisualStyle;

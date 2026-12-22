@@ -1,7 +1,7 @@
 import { indexNames } from "./function-index";
 import { z } from "zod";
 import { scriptParameterSchema } from "@permitzip/bim-library";
-import { isReadonlyArray, COMMAND_POINT, LOCKABLE_CATEGORIES, SERVICE_LINE_CODE_POINT, activeServiceRegistry, commandSchema, editDistance, connectorEndTypeTable, type ConnectorEndTypeItem } from "@permitzip/bim-kernel";
+import { isReadonlyArray, MAX_MERGE_RESOLUTIONS, COMMAND_POINT, LOCKABLE_CATEGORIES, SERVICE_LINE_CODE_POINT, activeServiceRegistry, commandSchema, editDistance, connectorEndTypeTable, type ConnectorEndTypeItem } from "@permitzip/bim-kernel";
 import { PACK_READ_POINT, activePackSet, isFirstPartyPackId } from "@permitzip/bim-kernel/packs";
 import { KIT_EXAMPLES, KIT_EXAMPLES_PATH } from "./examples";
 import { kitExampleSource } from "./example-source";
@@ -2090,6 +2090,7 @@ export interface SliceBranchProposal {
   readonly proposedBy?: string; readonly proposedAt?: string; readonly branchHead?: number; readonly mainHead?: number;
   readonly checks?: MergeProposalChecks;
 }
+/** A merge or rebase accepts up to ${MAX_MERGE_RESOLUTIONS} resolutions in one request. */
 export interface BranchRebaseResolution { readonly elementId: string; readonly field?: string; readonly choose: "ours" | "theirs" | "custom"; readonly value?: unknown }
 export interface BranchRebaseFromMainSpec { readonly summary?: string; readonly resolutions?: readonly BranchRebaseResolution[] }
 /** onto: "parent" (default, the branch it was started from) or "main" (a branch started from Main, or one whose parent already merged into Main: it re-parents onto Main). ours = the line rebased onto, theirs = this branch. */
@@ -2253,6 +2254,72 @@ export interface BeamAnnotationSpec {
 }
 export interface ColumnAnnotationSpec {
   readonly footing?: string | null; readonly basePlate?: string | null; readonly basePlateSize?: string | null; readonly note?: string | null; readonly gradeNote?: string | null;
+}
+export type WoodTrussLumber = string | { readonly size: string; readonly grade?: string; readonly depth?: Measure; readonly thickness?: Measure; readonly flat?: boolean };
+export interface WoodTrussPoint { readonly x: Measure; readonly z: Measure }
+export interface WoodTrussChordSpec {
+  readonly id: string; readonly kind: "top" | "bottom"; readonly from: string; readonly to: string; readonly lumber?: WoodTrussLumber;
+  readonly startCut?: "plumb" | "square"; readonly endCut?: "plumb" | "square";
+}
+export interface WoodTrussWebSpec {
+  readonly id: string; readonly from: string; readonly to: string; readonly lumber?: WoodTrussLumber; readonly line?: "center" | "left" | "right";
+}
+export interface WoodTrussPlateSpec {
+  readonly at: string | WoodTrussPoint; readonly length: Measure; readonly width: Measure; readonly angleDeg?: number;
+  readonly offset?: { readonly x?: Measure; readonly z?: Measure }; readonly face?: "both" | "front" | "back"; readonly type?: string; readonly thickness?: Measure;
+}
+export interface WoodTrussBearingSpec {
+  readonly id?: string; readonly from: Measure; readonly width: Measure; readonly elevation?: Measure; readonly support?: string;
+  readonly down?: Measure; readonly uplift?: Measure; readonly horizontal?: Measure;
+}
+export interface WoodTrussDesignLoads {
+  readonly topLive?: Measure; readonly topSnow?: Measure; readonly topDead?: Measure; readonly bottomLive?: Measure; readonly bottomDead?: Measure;
+  readonly wind?: Measure; readonly notes?: string;
+}
+export interface WoodTrussSpec {
+  readonly mark: string;
+  readonly span: Measure;
+  readonly configuration?: "king_post" | "fink" | "howe" | "mono" | "scissor" | "attic" | "parallel_chord";
+  readonly pitch?: number | Measure;
+  readonly heel?: Measure;
+  readonly overhang?: Measure | { readonly left?: Measure; readonly right?: Measure };
+  readonly panels?: number;
+  readonly bottomPitch?: number | Measure;
+  readonly depth?: Measure;
+  readonly room?: { readonly width: Measure; readonly height: Measure };
+  readonly points?: Readonly<Record<string, WoodTrussPoint>>;
+  readonly chords?: readonly WoodTrussChordSpec[];
+  readonly webs?: readonly WoodTrussWebSpec[];
+  readonly lumber: { readonly topChord: WoodTrussLumber; readonly bottomChord: WoodTrussLumber; readonly webs?: WoodTrussLumber };
+  readonly members?: Readonly<Record<string, WoodTrussLumber>>;
+  readonly plies?: number;
+  readonly plates?: readonly WoodTrussPlateSpec[];
+  readonly bearings: readonly WoodTrussBearingSpec[];
+  readonly designLoads?: WoodTrussDesignLoads;
+  readonly supplier?: { readonly name?: string; readonly job?: string; readonly drawing?: string };
+  readonly source?: string;
+  readonly quantity?: number;
+  readonly spacing?: Measure;
+  readonly id?: string;
+}
+export interface WoodTrussMemberInfo { readonly id: string; readonly role: "top_chord" | "bottom_chord" | "web"; readonly size: string; readonly grade?: string; readonly length: Measure }
+export interface WoodTrussInfo { readonly type: string; readonly mark: string; readonly members: readonly WoodTrussMemberInfo[]; readonly warnings: readonly string[] }
+/** A wood truss as stored: millimetres, newtons and pascals. */
+export interface WoodTrussData {
+  schema: 1; mark: string; configuration: string; plies: number; plyThicknessMm: number; spanMm: number; pitch?: string; slope?: number; heelMm?: number;
+  points: Record<string, [number, number]>;
+  chords: { id: string; from: string; to: string; size: string; depthMm: number; grade?: string; kind: "top" | "bottom"; startCut?: "plumb" | "square"; endCut?: "plumb" | "square" }[];
+  webs: { id: string; from: string; to: string; size: string; depthMm: number; grade?: string; line?: "center" | "left" | "right" }[];
+  plates: { xMm: number; zMm: number; lengthMm: number; widthMm: number; angleDeg: number; face: "both" | "front" | "back"; thicknessMm: number; at?: string; type?: string }[];
+  bearings: { id: string; fromMm: number; widthMm: number; elevationMm: number; support?: string; downN?: number; upliftN?: number; horizontalN?: number }[];
+  designLoads?: { topLivePa?: number; topSnowPa?: number; topDeadPa?: number; bottomLivePa?: number; bottomDeadPa?: number; windMps?: number; notes?: string };
+  supplier?: { name?: string; job?: string; drawing?: string };
+  source?: string; quantity?: number; spacingMm?: number;
+}
+export interface WoodTrussRecord extends WoodTrussInfo { readonly data: WoodTrussData }
+export interface PlaceWoodTrussesSpec {
+  readonly truss: string; readonly level: string; readonly at: PlanPoint; readonly rotationDeg?: number; readonly height: Measure;
+  readonly count?: number; readonly spacing?: Measure; readonly side?: "left" | "right"; readonly id?: string;
 }
 export interface StemWallSpec {
   readonly footing: string;
@@ -4730,7 +4797,7 @@ export type HatchPattern = "solid" | "diagonal" | "diagonal_reverse" | "crosshat
 export type RegionTone = "ink" | "halftone" | "screened";
 export type NoteLeaderArrow = "arrow" | "filled_arrow" | "dot" | "filled_dot" | "tick" | "none";
 export type NoteAlign = "left" | "center" | "right";
-export interface DraftStyleSpec { lineStyle?: DetailLineStyleId; weight?: LineWeight2D; pattern?: LinePattern2D; category?: DraftingCategory; group?: string }
+export interface DraftStyleSpec { lineStyle?: DetailLineStyleId; weight?: LineWeight2D; pattern?: LinePattern2D; tone?: RegionTone; category?: DraftingCategory; group?: string }
 export interface StructuralSymbolSpec {
   view: string; at: PlanPoint; kind: "bare_deck" | "composite_deck" | "negative_moment";
   note?: string; slab?: string; rotationDeg?: number; id?: string;
@@ -5929,6 +5996,20 @@ export interface ConnectDiffusersResult {
   readonly idPrefix: string; readonly connectedCount: number;
   readonly terminals: readonly { readonly elementId: string; readonly port: string; readonly cfm?: number }[];
 }
+export interface SetTerminalAirflowSpec {
+  /** Design airflow in CFM, zero or more. The duct port defaults to "neck". */
+  readonly terminals: readonly { readonly id: string; readonly cfm: number; readonly port?: string }[];
+}
+
+export interface SetTerminalAirflowResult {
+  readonly terminals: readonly {
+    readonly id: string;
+    readonly cfm: number;
+    /** Final flow on the segment nearest the root of this path, or null for an unrouted terminal. */
+    readonly upstream: { readonly segmentId: string; readonly cfm: number } | null;
+  }[];
+}
+
 export interface UnitFlowRow {
   readonly unitId: string; readonly unitName: string; readonly connector: string; readonly systemKind: string; readonly flowUnit: string;
   readonly terminals: readonly { readonly partId: string; readonly name: string; readonly connector: string; readonly flow: number | null }[];

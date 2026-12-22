@@ -14,6 +14,7 @@ import {
   LINKED_PLAN_DISPLAY_POINT,
   LINKED_REFERENCE_POINT,
   LINT_RULE_POINT,
+  IFC_RELATION_POINT,
   MATERIAL_POINT,
   NETWORK_ADAPTER_POINT,
   PACK_READ_POINT,
@@ -76,6 +77,7 @@ import { STRUCTURAL_READS } from "./reads";
 import { BEARING_LENGTH_RULE_ID, beamEndUnsupportedRule, beamTypeReadIssue, bearingLengthRule, memberClashRule, steelConnectivityRule } from "./member-checks";
 import { STRUCTURAL_MEASURE_RULES } from "./measure";
 import { STRUCTURAL_MATERIALS } from "./materials";
+import { WOOD_TRUSS_IFC_RELATIONS } from "./wood-truss-part";
 import { STRUCTURAL_SCHEDULE_TEMPLATES } from "./schedules";
 import { STRUCT_SECTION_PARAMETER } from "./section-parameter";
 import { TRIBUTARY_PURPOSE, TRIBUTARY_RULE } from "./tributary-zone";
@@ -286,6 +288,7 @@ export const STRUCTURAL_PACK = definePack(STRUCTURAL_MANIFEST, [
   contribute(LINKED_REFERENCE_POINT, STRUCTURAL_LINKED_REFERENCE),
   contribute(PACK_READ_POINT, STRUCTURAL_READS),
   contribute(MATERIAL_POINT, STRUCTURAL_MATERIALS),
+  contribute(IFC_RELATION_POINT, [WOOD_TRUSS_IFC_RELATIONS]),
   contribute(MEASURE_RULE_POINT, [...STRUCTURAL_MEASURE_RULES, ANCHOR_ASSEMBLY_MEASURE_RULE]),
   // Structural and precast detail components (`structural.*`): default forms as symbols, options as parametric forms.
   contribute(SYMBOL_POINT, [...STRUCTURAL_DETAIL_SYMBOLS, ...STRUCTURAL_PLAN_SYMBOLS]),
