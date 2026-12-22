@@ -23,6 +23,8 @@ import { projectFamilyTable, projectPartTypesToSave } from '../contracts/bim/fir
 import { isStarterLevelRace, starterLevelCommand } from './levels/starter-level'
 import { axisBadge, resolveRoutePoint, snapDrag, type AxisLock, type RouteAxis } from './route-axis'
 import { hostForPlacement, placementOnSurface, routeStartOnSurface, type RouteStart } from './surface-point'
+import { toast } from 'sonner'
+import { isStructuralMember, leftBehindNotice, snapMemberMove } from './architecture/member-move'
 import { LOW_VIEW_DEG, connectEndToSideCommand, grabFor, grabHint, isVerticalAxis, isVerticalSegment, sideUnderEnd, type RunGrab } from './run-grab'
 import { resizeRequestFor } from './resize-scope'
 import { faceHandleSides, isDrainService, isVerticalDirection, plusSpots, slopedSideHandles, tapOffsetFor, verticalStubElevationMm, type BranchFace } from './plus-tee'
@@ -183,6 +185,8 @@ export type Selection =
       readonly revit: RevitState | null
       /** The element isn't in the IFC; the symbol is at Revit's location. */
       readonly unplaced: UnplacedElementView | null
+      /** The program that wrote the linked file, as the file names it; null or absent when it doesn't say. */
+      readonly authoringTool?: string | null
     }
 
 /** What the person can undo / redo right now, in words. */
@@ -391,8 +395,13 @@ export { angleLock } from './route-axis'
 export function moveCommandFor(view: { readonly elements: ModelState['elements'] }, ids: readonly string[], delta: Vec2, dzMm = 0): Extract<Command, { type: 'move_elements' }> | string {
   let movable = ids.filter((id) => {
     const k = view.elements[id]?.kind
-    return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'opening' || k === 'component'
+    return k === 'part' || k === 'run_segment' || k === 'run_fitting' || k === 'equipment' || k === 'wall' || k === 'opening' || k === 'component' || k === 'column' || k === 'beam'
   })
+  // A move up or down changes parts and runs. Members have no height of their own to change, so they stay when anything else can rise.
+  if (dzMm !== 0) {
+    const rising = movable.filter((id) => !isStructuralMember(view.elements[id]))
+    if (rising.length > 0) movable = rising
+  }
   if (movable.length === 0) {
     const hasLegacyDuct = ids.some((id) => {
       const k = view.elements[id]?.kind
@@ -435,6 +444,9 @@ function splitAlong(seg: RunSegment, s: number): { seg: RunSegment; s: number } 
   return { seg, s: Math.min(len - 1, Math.max(1, snapped)) }
 }
 
+/** How near (model mm) a member dragged in the 3D or live plan view must come to a column, beam end or grid intersection to land on it. */
+const MEMBER_SNAP_MM = 200
+
 /** Does the box filter keep this element? (The 3D view and drawings share it.) */
 function boxAccepts(el: BimElement | undefined, categories: ReadonlySet<BoxCategory>): boolean {
   if (!el) return false
@@ -442,7 +454,7 @@ function boxAccepts(el: BimElement | undefined, categories: ReadonlySet<BoxCateg
   if (el.kind === 'run_segment' || el.kind === 'run_fitting') return categories.has(el.domain === 'pipe' ? 'pipe' : 'duct')
   if (el.kind === 'duct_segment' || el.kind === 'tap' || el.kind === 'elbow') return categories.has(el.service && el.service !== 'air' ? 'pipe' : 'duct')
   if (el.kind === 'terminal' || el.kind === 'equipment') return categories.has('parts')
-  if (el.kind === 'wall' || el.kind === 'opening' || el.kind === 'column' || el.kind === 'slab' || el.kind === 'ceiling') return true
+  if (el.kind === 'wall' || el.kind === 'opening' || el.kind === 'column' || el.kind === 'slab' || el.kind === 'ceiling' || isStructuralMember(el)) return true
   return false
 }
 
@@ -1849,7 +1861,33 @@ export class ModelSession {
 
   // ------------------------------------------------------------ selection
 
-  async selectAt(clientX: number, clientY: number): Promise<Pick | null> {
+  /** Select what is under the pointer; null when nothing is there. Reading a linked model can fail: that is said, and the answer is undefined. */
+  async selectAt(clientX: number, clientY: number): Promise<Pick | null | undefined> {
+    try {
+      return await this.pickAndSelect(clientX, clientY)
+    } catch (err) {
+      console.error('[ModelSession] selecting at the pointer failed', err)
+      if (!this.disposed) this.events.onActivity("Couldn't select that. Click it again; if it keeps happening, reload the page.")
+      return undefined
+    }
+  }
+
+  /** Mark `pick` in the viewer. When a linked model can't be repainted, select nothing, so Properties and Delete don't act on what was selected before. */
+  private async markSelected(pick: Pick | null, token: number): Promise<void> {
+    try {
+      await this.viewer?.select(pick)
+    } catch (err) {
+      if (!this.disposed && token === this.selectionToken) {
+        this.selectedId = null
+        this.setGroup(null)
+        this.viewer?.select(null).catch((again: unknown) => console.error('[ModelSession] clearing the selection failed', again))
+        this.events.onSelection(null)
+      }
+      throw err
+    }
+  }
+
+  private async pickAndSelect(clientX: number, clientY: number): Promise<Pick | null | undefined> {
     this.flushNudge()
     if (!this.viewer) return null
     const cycled = this.planPick
@@ -1876,8 +1914,21 @@ export class ModelSession {
         return { source: 'native', elementId: hit.elementId, point: hit.point }
       }
     }
+    // Take the ticket before the worker read. A slow first click must never
+    // replace a newer selection or open its context menu on the wrong object.
+    const token = ++this.selectionToken
+    const viewer = this.viewer
+    const stale = () => this.disposed || viewer !== this.viewer || token !== this.selectionToken
+    let rawPick: Pick | null
+    try {
+      rawPick = await viewer.pick(clientX, clientY)
+    } catch (err) {
+      if (stale()) return undefined
+      throw err
+    }
+    if (stale()) return undefined
+    // Only now: a pick that fails leaves the selection as it was.
     this.setGroup(null)
-    const rawPick = await this.viewer.pick(clientX, clientY)
     const selLocks = getSelectionLocks()
     const pick =
       rawPick === null
@@ -1889,9 +1940,8 @@ export class ModelSession {
           : selLocks.links
             ? rawPick
             : null
-    const token = ++this.selectionToken
-    await this.viewer.select(pick)
-    if (this.disposed || token !== this.selectionToken) return null
+    await this.markSelected(pick, token)
+    if (stale()) return undefined
     this.selectedId = pick?.source === 'native' ? pick.elementId : null
     if (!pick) {
       this.events.onSelection(null)
@@ -1914,15 +1964,26 @@ export class ModelSession {
     }
     let properties: ReferenceItemProperties | null = null
     let problem: string | null = null
+    let authoringTool: string | null = null
     try {
       properties = await this.viewer.referenceProperties(pick.referenceId, pick.localId)
     } catch (err) {
       console.error('[ModelSession] reading linked element properties failed', { referenceId: pick.referenceId, localId: pick.localId, err })
       problem = "This element's properties couldn't be read. Select it again; if it keeps happening, reload the page."
     }
-    if (token !== this.selectionToken) return pick
+    if (stale()) return undefined
+    // Older viewers need not provide authoring metadata. A failed hint must
+    // not hide the element's attributes, GlobalId or linked Revit parameters.
+    if (properties && !properties.groups.length && !hasRevit) {
+      try {
+        authoringTool = await viewer.referenceAuthoringTool?.(pick.referenceId) ?? null
+      } catch {
+        authoringTool = null
+      }
+      if (stale()) return undefined
+    }
     const globalId = properties?.attributes.find((a) => a.name === 'GlobalId')?.value ?? null
-    const base = { kind: 'reference', referenceLabel, referenceId: pick.referenceId, globalId, properties, problem, unplaced: null } as const
+    const base = { kind: 'reference', referenceLabel, referenceId: pick.referenceId, globalId, properties, problem, unplaced: null, authoringTool } as const
     if (!hasRevit || !ref || !properties) {
       this.events.onSelection({ ...base, revit: null })
     } else if (!globalId) {
@@ -1936,11 +1997,11 @@ export class ModelSession {
 
   async clearSelection(): Promise<void> {
     this.flushNudge()
-    this.selectionToken += 1
+    const token = ++this.selectionToken
     this.selectedId = null
     this.setGroup(null)
-    await this.viewer?.select(null)
-    this.events.onSelection(null)
+    await this.markSelected(null, token)
+    if (!this.disposed && token === this.selectionToken) this.events.onSelection(null)
   }
 
   // ------------------------------------------------------------ hover, Tab to select more, groups
@@ -1953,9 +2014,10 @@ export class ModelSession {
   /** Select a set of elements as one group (a run, branch or system, or a box selection). */
   async selectGroup(scope: SelectionScopeKind | 'box', ids: readonly string[], anchorId: string | null): Promise<void> {
     this.flushNudge()
-    this.selectionToken += 1
+    const token = ++this.selectionToken
     this.selectedId = null
-    await this.viewer?.select(null)
+    await this.markSelected(null, token)
+    if (this.disposed || token !== this.selectionToken) return
     this.setGroup(ids)
     this.clearHover()
     this.events.onSelection(this.groupIds ? { kind: 'group', scope, ids: this.groupIds, anchorId } : null)
@@ -2113,10 +2175,11 @@ export class ModelSession {
       return
     }
     this.setGroup(null)
-    this.selectionToken += 1
+    const token = ++this.selectionToken
     const element = id ? this.view?.elements[id] : undefined
-    this.selectedId = element ? element.id : null
     await this.viewer?.selectElement(element ? element.id : null)
+    if (this.disposed || token !== this.selectionToken) return
+    this.selectedId = element ? element.id : null
     this.events.onSelection(element ? { kind: 'authored', element } : null)
   }
 
@@ -2219,11 +2282,14 @@ export class ModelSession {
   }
 
   private async finishBoxSelect(ids: readonly string[], mode: 'window' | 'crossing'): Promise<string> {
-    if (ids.length === 0) {
-      await this.clearSelection()
-      return mode === 'window' ? 'Nothing lies fully inside the box. Drag right to left to pick what it touches.' : 'The box touches nothing of the kinds selected in Filter.'
+    try {
+      if (ids.length === 0) await this.clearSelection()
+      else await this.selectGroup('box', ids, null)
+    } catch (err) {
+      console.error('[ModelSession] box select failed', err)
+      return this.refusedWith("Couldn't select what is in the box. Drag it again; if it keeps happening, reload the page.")
     }
-    await this.selectGroup('box', ids, null)
+    if (ids.length === 0) return mode === 'window' ? 'Nothing lies fully inside the box. Drag right to left to pick what it touches.' : 'The box touches nothing of the kinds selected in Filter.'
     return `${ids.length} selected (${mode === 'window' ? 'fully inside' : 'touching'} the box).`
   }
 
@@ -2234,7 +2300,11 @@ export class ModelSession {
     const paused = this.refusePaused()
     if (paused) return paused
     const move = moveCommandFor(view, ids, delta, dzMm)
-    return typeof move === 'string' ? move : this.submit(move)
+    if (typeof move === 'string') return move
+    const notice = delta.x !== 0 || delta.y !== 0 ? leftBehindNotice(view, move.ids) : null
+    const refused = this.submit(move)
+    if (refused === null && notice) toast.info(notice)
+    return refused
   }
 
   /** Resize or reshape what is selected (one piece, or every routed piece of a group) in one edit, with transitions where neighbours keep their size. */
@@ -2243,6 +2313,12 @@ export class ModelSession {
     if (!view) return "Live editing isn't connected, so nothing can be resized."
     const req = resizeRequestFor(view, ids, size, newElementId('rs'), transition)
     return req.ok ? this.submit(req.command) : req.reason
+  }
+
+  /** Show `reason` as a refusal (the hint line's warning) and hand it back. */
+  private refusedWith(reason: string): string {
+    if (!this.disposed) this.events.onRefused?.(reason)
+    return reason
   }
 
   // ------------------------------------------------------------ split
@@ -2621,6 +2697,10 @@ export class ModelSession {
     // Up and down (Shift, or from a low view) lands on whole inches (or 1 mm when Free).
     const zStep = stepMm <= 0 ? 0 : Math.min(stepMm, MM_PER_IN)
     const snapped = { x: plan.x, y: plan.y, z: snapToIncrement(raw.z, zStep) }
+    if (snapped.z === 0 && !freeOverride) {
+      const member = snapMemberMove({ model: view, ids: group.ids, grabbedId: d.id, delta: { x: raw.x, y: raw.y }, toleranceMm: MEMBER_SNAP_MM })
+      if (member.snap) Object.assign(snapped, member.delta)
+    }
     if (Math.hypot(snapped.x, snapped.y, snapped.z) < 1) {
       d.delta = null
       this.clearRoutePreview()
@@ -2731,7 +2811,10 @@ export class ModelSession {
     this.nudge = null
     this.preview = null
     this.previewChangedIds = null
+    const view = this.view
+    const notice = view && n.command.type === 'move_elements' && (n.delta.x !== 0 || n.delta.y !== 0) ? leftBehindNotice(view, n.command.ids) : null
     const refused = this.submit(n.command)
+    if (refused === null && notice) toast.info(notice)
     this.redraw()
     return refused
   }
@@ -5035,9 +5118,17 @@ export class ModelSession {
     if (!prev || !pointer) return 'Draw towards the obstacle first, so the leg it is in the way of is known.'
     const ahead = this.routePoint(pointer.x, pointer.y, spec)
     if (!ahead || ahead.elevationMm !== undefined) return 'Offsets go around obstacles on a level leg; this leg is going up or down.'
-    const pick = await viewer.pick(clientX, clientY)
+    let pick: Pick | null
+    let box: Awaited<ReturnType<typeof viewer.pickBoxMm>> = null
+    try {
+      pick = await viewer.pick(clientX, clientY)
+      if (pick) box = await viewer.pickBoxMm(pick)
+    } catch (err) {
+      console.error('[ModelSession] picking what to offset around failed', err)
+      if (this.routing !== r) return 'The route was closed before the offset was added.'
+      return this.refusedWith("Couldn't read what you clicked, so no offset was added. Choose Offset around and click it again.")
+    }
     if (!pick) return 'Nothing was picked. Click the beam, pipe or wall in the way.'
-    const box = await viewer.pickBoxMm(pick)
     const floor = this.levelElevation(spec.levelId)
     if (!box || floor === null) return "That element's size couldn't be read, so the route can't go around it automatically. Add the rise with Z instead."
     const dx = ahead.x - prev.x
