@@ -1,6 +1,7 @@
 import { moistAirInputKJPerKg } from "./moist-air-input";
 import { DAMPER_LABELS, roundDamperType, type DamperKind } from "@permitzip/bim-library";
 import {
+  isReadonlyArray,
   asElementId,
   builtinPartType,
   elementsOfKind,
@@ -274,7 +275,7 @@ export interface AirBalanceResult {
   readonly issues: readonly { readonly severity: string; readonly message: string }[];
   readonly pressure?: {
     readonly systemId: string;
-    /** External static pressure the fan needs: duct friction, routed fittings, and every inline part and terminal that has a pressure drop entered. */
+    /** External static pressure for a connected fan. Without a fan this is null. Read totalPa and issues for the provisional path loss. */
     readonly requiredEspInWc: number | null;
     readonly totalPa: number | null;
     readonly criticalEnd: string | null;
@@ -1070,6 +1071,25 @@ export interface BuildingEnvelopeScheduleSpec {
   readonly daylightResponsiveControls?: boolean;
 }
 
+/** One room's inputs to the load calculation, each with where it came from. */
+export interface SpaceLoadAssumption extends Readonly<Record<string, unknown>> {
+  readonly spaceId: string;
+  readonly spaceNumber: string;
+  readonly spaceName: string;
+  readonly occupants: number;
+  readonly occupantSource: string;
+  readonly lpdWPerFt2: number;
+  readonly lightingSource: string;
+  readonly epdWPerFt2: number;
+  readonly equipmentSource: string;
+  /**
+   * When its people, lights and equipment run. `coolingDay` is the cooling design day in words: "06:00–21:00 (20–100%)", "All day" or "Off".
+   * `source` is "room" (own or inherited from a suite), "unit" (serving unit) or "none" (full all day).
+   * A fallback indicates an unusable schedule or a missing cooling day rule. Both use full gains all day.
+   */
+  readonly gainHours: { readonly scheduleKey: string | null; readonly scheduleName: string | null; readonly source: "room" | "unit" | "none"; readonly inheritedFromSpaceId?: string; readonly fallback?: "unusable_schedule" | "no_cooling_rule"; readonly coolingDay: string };
+}
+
 export interface BuildingEnvelopeScheduleResult {
   readonly ok: boolean;
   readonly grossExtWallFt2: number;
@@ -1081,7 +1101,7 @@ export interface BuildingEnvelopeScheduleResult {
   readonly assemblies: readonly Record<string, unknown>[];
   readonly byOrientation: readonly Record<string, unknown>[];
   readonly surfaces?: readonly Record<string, unknown>[];
-  readonly spaceAssumptions: readonly Record<string, unknown>[];
+  readonly spaceAssumptions: readonly SpaceLoadAssumption[];
   readonly simulationBasis: Record<string, unknown> | null;
   readonly totals: Record<string, unknown> | null;
   readonly issues: readonly { readonly severity: string; readonly message: string }[];
@@ -1154,6 +1174,10 @@ export type MechanicalLinkMemberRef =
   | PlacedPart
   | { readonly elementId: string; readonly connector?: string }
   | { readonly part: PlacedPart; readonly connector?: string };
+
+function isPlacedMember(entry: Exclude<MechanicalLinkMemberRef, string>): entry is PlacedPart {
+  return "connector" in entry && typeof entry.connector === "function";
+}
 
 export interface MechanicalLinkDesignSpec {
   readonly kind?: "flow" | "return" | "bypass" | "control" | "signal";
@@ -2518,7 +2542,8 @@ export const mechanical = {
    * (ASHRAE 90.1-2019 Climate Zone prescriptive checks, cardinal orientation WWR,
    * U-factors, effective R-values, SHGC, EnergyPlus construction names) and
    * per-space HVAC Load Assumptions (LPD, EPD, occupancy, infiltration ACH, OA,
-   * setpoints, site design days, and compiled `epJSON` digest).
+   * setpoints, the hours people, lights and equipment run and where they came
+   * from, site design days, and compiled `epJSON` digest).
    */
   envelopeSchedule(ctx: ScriptContext, spec: BuildingEnvelopeScheduleSpec = {}): BuildingEnvelopeScheduleResult {
     const inputs: Record<string, unknown> = {
@@ -2570,7 +2595,7 @@ export const mechanical = {
       assemblies: Array.isArray(detailRec?.assemblies) ? (detailRec.assemblies as Record<string, unknown>[]) : [],
       byOrientation: Array.isArray(detailRec?.byOrientation) ? (detailRec.byOrientation as Record<string, unknown>[]) : [],
       surfaces: Array.isArray(detailRec?.surfaces) ? (detailRec.surfaces as Record<string, unknown>[]) : [],
-      spaceAssumptions: Array.isArray(detailRec?.spaceAssumptions) ? (detailRec.spaceAssumptions as Record<string, unknown>[]) : [],
+      spaceAssumptions: Array.isArray(detailRec?.spaceAssumptions) ? (detailRec.spaceAssumptions as SpaceLoadAssumption[]) : [],
       simulationBasis: asRecord(detailRec?.simulationBasis),
       totals: asRecord(detailRec?.totals),
       issues: res.run.issues.map((i) => ({ severity: i.severity, message: i.message })),
@@ -2725,7 +2750,7 @@ export const mechanical = {
     if (!sourceId) {
       throw new ScriptRunError("mechanical.linkSystems requires a non-empty `sourceId`.");
     }
-    if (!Array.isArray(spec.members) || spec.members.length === 0) {
+    if (!isReadonlyArray(spec.members) || spec.members.length === 0) {
       throw new ScriptRunError("mechanical.linkSystems requires at least one downstream member in `members`.");
     }
 
@@ -2735,7 +2760,7 @@ export const mechanical = {
         if (!id) throw new ScriptRunError(`mechanical.linkSystems: members[${idx}] must be a non-empty element id.`);
         return { elementId: id };
       }
-      if ("connector" in entry && typeof entry.connector === "function") {
+      if (isPlacedMember(entry)) {
         return { elementId: entry.id };
       }
       if ("part" in entry) {

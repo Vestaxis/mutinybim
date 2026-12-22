@@ -2,7 +2,7 @@
 
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
 import { asElementId, organizationOf, withZoneSpaceIds, type ModelState } from "@permitzip/bim-kernel";
-import { GAIN_SCHEDULE_PARAM, GAINS_ALWAYS_ON, compileModelToEpJson, coolingDayGainFraction, coolingDayGainHours, evaluateAnalyticalDesignDaySpaces, gainScheduleData, roomGainSchedules, type RoomGainSchedule } from "@permitzip/bim-pack-thermal";
+import { extractThermalEnvelopeAndAssumptions, roomGainHours, GAIN_SCHEDULE_PARAM, GAINS_ALWAYS_ON, compileModelToEpJson, coolingDayGainFraction, coolingDayGainHours, evaluateAnalyticalDesignDaySpaces, gainScheduleData, roomGainSchedules, type RoomGainSchedule } from "@permitzip/bim-pack-thermal";
 
 const JULY = { month: 7, day: 21 };
 const room = (over: Partial<RoomGainSchedule["schedule"]> = {}): RoomGainSchedule => ({
@@ -33,13 +33,24 @@ describe("people, lights and equipment on a cooling design day", () => {
     expect(names.get("People_Zone_218_sp-218")).toBe("InternalGains_DesignDay");
   });
 
-  it("write the unit's hours for the cooling day, none for the heating day and full for the rest", () => {
-    expect(gainScheduleData(room()).map((d) => d.field)).toEqual([
+  it("write the room's hours for every day of a weather file's year, and none for the heating design day", () => {
+    const day = [{ untilHour: 7, untilMinute: 30, value: 0 }, { untilHour: 18, value: 1 }, { untilHour: 24, value: 0.25 }];
+    const week = room({ rules: [
+      { dayTypes: ["weekday", "summer_design_day"], periods: day },
+      { dayTypes: ["saturday"], periods: [{ untilHour: 12, value: 0.5 }, { untilHour: 24, value: 0 }] },
+      { dayTypes: ["all_other_days"], periods: [{ untilHour: 24, value: 0 }] },
+    ] });
+    const open = ["Until: 07:30", 0, "Until: 18:00", 1, "Until: 24:00", 0.25];
+    expect(gainScheduleData(week).map((d) => d.field)).toEqual([
       "Through: 12/31", "For: WinterDesignDay", "Until: 24:00", 0,
-      "For: SummerDesignDay", "Until: 07:30", 0, "Until: 18:00", 1, "Until: 24:00", 0.25,
-      "For: AllOtherDays", "Until: 24:00", 1,
+      "For: SummerDesignDay", ...open, "For: Weekdays", ...open,
+      "For: Saturday", "Until: 12:00", 0.5, "Until: 24:00", 0,
+      ...["Sunday", "Holidays", "AllOtherDays"].flatMap((d) => [`For: ${d}`, "Until: 24:00", 0]),
     ]);
     expect(coolingDayGainHours(room(), JULY).slice(6, 9)).toEqual([0, 0.5, 1]);
+    // A day the schedule says nothing about stays at full, as does a room without a schedule.
+    expect(gainScheduleData(room()).map((d) => d.field).slice(-3)).toEqual(["For: AllOtherDays", "Until: 24:00", 1]);
+    expect(gainScheduleData().map((d) => d.field)).toEqual(["Through: 12/31", "For: WinterDesignDay", "Until: 24:00", 0, "For: AllOtherDays", "Until: 24:00", 1]);
     const seasons = gainScheduleData(room({ rules: [
       { throughMonth: 5, throughDay: 31, dayTypes: ["all_days"], periods: [{ untilHour: 24, value: 0.5 }] },
       { dayTypes: ["all_days"], periods: [{ untilHour: 24, value: 1 }] },
@@ -95,8 +106,47 @@ describe("people, lights and equipment on a cooling design day", () => {
       [desk.id]: desk,
     } } as ModelState);
     expect(gains.stated.has(desk.id)).toBe(true);
+    expect(roomGainHours(gains, desk.id, JULY)).toMatchObject({ source: "room", inheritedFromSpaceId: office.id, coolingDay: "All day" });
     expect(gains.bySpace.has(desk.id)).toBe(false);
     expect(gains.watchedElementIds).toEqual(expect.arrayContaining([suite.id, office.id]));
+  });
+
+  it("say in the load assumptions report which hours each room has, and whether the room, its unit or nothing set them", () => {
+    const report = extractThermalEnvelopeAndAssumptions(model);
+    const hours = (m: ModelState, id: string) => roomGainHours(roomGainSchedules(m), asElementId(id), JULY);
+    expect(hours(model, "sp-104")).toEqual({ scheduleKey: "occ_showcase_office", scheduleName: "Showcase Office HVAC Occupancy", source: "unit", coolingDay: "06:00–21:00 (20–100%)" });
+    expect(hours(model, "sp-218")).toEqual({ scheduleKey: null, scheduleName: null, source: "room", coolingDay: "All day" });
+    expect(hours(model, "sp-101")).toEqual({ scheduleKey: null, scheduleName: null, source: "none", coolingDay: "All day" });
+    for (const row of report.spaceAssumptions) expect(row.gainHours).toEqual(hours(model, row.spaceId));
+
+    // A stated schedule the loads can't use is not reported as the room's hours.
+    const office = model.elements[asElementId("sp-104")]!;
+    if (office.kind !== "space") throw new Error("expected a room");
+    const typo = { ...model, elements: { ...model.elements, [office.id]: { ...office, values: { ...office.values, [GAIN_SCHEDULE_PARAM]: "no_such_schedule" } } } } as ModelState;
+    expect(hours(typo, "sp-104")).toMatchObject({ scheduleKey: null, source: "none", coolingDay: "All day", fallback: "unusable_schedule" });
+  });
+
+  it("distinguishes a missing design day rule from a stated full day", () => {
+    const id = asElementId("r");
+    const profile = room({ rules: [{ dayTypes: ["weekday"], periods: [{ untilHour: 24, value: 0.25 }] }] });
+    const gains = { bySpace: new Map([[id, profile]]), stated: new Set([id]), unusable: new Set<typeof id>(), watchedElementIds: [], warnings: [] };
+    expect(roomGainHours(gains, id, JULY)).toMatchObject({
+      source: "room", scheduleKey: profile.key, coolingDay: "All day", fallback: "no_cooling_rule",
+    });
+    expect(coolingDayGainFraction(profile, 12, JULY)).toBe(1);
+  });
+
+  it.each([
+    ["Off", [{ untilHour: 24, value: 0 }]],
+    ["All day (0.4–99.6%)", [{ untilHour: 8, value: 0.004 }, { untilHour: 24, value: 0.996 }]],
+    ["All day (<0.1%)", [{ untilHour: 24, value: 0.00001 }]],
+    ["All day (>99.9%)", [{ untilHour: 24, value: 0.99999 }]],
+    ["All day (50%)", [{ untilHour: 24, value: 0.5 }]],
+    ["00:00–02:00, 07:30–18:00", [{ untilHour: 2, value: 1 }, { untilHour: 7, untilMinute: 30, value: 0 }, { untilHour: 18, value: 1 }, { untilHour: 24, value: 0 }]],
+  ])("reads a cooling day as %s", (text, periods) => {
+    const id = asElementId("r");
+    const gains = { bySpace: new Map([[id, room({ rules: [{ dayTypes: ["all_days"], periods }] })]]), stated: new Set([id]), unusable: new Set<typeof id>(), watchedElementIds: [], warnings: [] };
+    expect(roomGainHours(gains, id, JULY).coolingDay).toBe(text);
   });
 
   it("includes the night shift in every room's coincident load profile", () => {
