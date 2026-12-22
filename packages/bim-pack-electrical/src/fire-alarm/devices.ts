@@ -1,5 +1,11 @@
 import type { LibraryEntry, ParamDef, PartTypeDefinition } from "@permitzip/bim-kernel";
-import { FIRE_ALARM_CIRCUIT_TYPES_PARAM, FIRE_ALARM_ROLE_PARAM, type FireAlarmCircuitType, type FireAlarmDeviceRole } from "./model";
+import {
+  FIRE_ALARM_ALARM_A_PARAM,
+  FIRE_ALARM_BATTERY_AH_PARAM,
+  FIRE_ALARM_CIRCUIT_TYPES_PARAM,
+  FIRE_ALARM_MIN_VOLTAGE_V_PARAM,
+  FIRE_ALARM_ROLE_PARAM,
+  FIRE_ALARM_STANDBY_A_PARAM, type FireAlarmCircuitType, type FireAlarmDeviceRole } from "./model";
 
 /**
  * Starter fire-alarm part types: a control panel, a smoke detector, a manual
@@ -11,6 +17,13 @@ import { FIRE_ALARM_CIRCUIT_TYPES_PARAM, FIRE_ALARM_ROLE_PARAM, type FireAlarmCi
  */
 
 const text = (name: string, label: string): ParamDef => ({ name, label, kind: "text" });
+const num = (name: string, label: string, unit: ParamDef["unit"]): ParamDef => ({ name, label, kind: "number", unit, min: 0 });
+/** Declared-data parameters, on the placed part. Declared but never valued here: a project states them from its own product data. */
+const POWER_PARAMS: readonly ParamDef[] = [
+  num(FIRE_ALARM_STANDBY_A_PARAM, "Standby current (A)", "a"),
+  num(FIRE_ALARM_ALARM_A_PARAM, "Alarm current (A)", "a"),
+  num(FIRE_ALARM_MIN_VOLTAGE_V_PARAM, "Minimum operating voltage (V)", "v"),
+];
 const source = (version: string): PartTypeDefinition["source"] => ({ kind: "builtin", libraryVersion: version });
 
 function device(
@@ -30,7 +43,8 @@ function device(
       category,
       typeParams: [text(FIRE_ALARM_ROLE_PARAM, "Fire-alarm role"), text(FIRE_ALARM_CIRCUIT_TYPES_PARAM, "Accepted circuit types")],
       typeValues: { [FIRE_ALARM_ROLE_PARAM]: role, ...(accepts.length > 0 ? { [FIRE_ALARM_CIRCUIT_TYPES_PARAM]: accepts.join(", ") } : {}) },
-      instanceParams: [],
+      // Each placed device states its own currents: they are properties of the installed product.
+      instanceParams: [...POWER_PARAMS, ...(role === "panel" ? [num(FIRE_ALARM_BATTERY_AH_PARAM, "Battery capacity (Ah)", "none")] : [])],
       connectors: [],
       geometry: body.geometry,
       symbol: body.symbol,

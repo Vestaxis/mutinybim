@@ -70,6 +70,8 @@ describe("a section definition", () => {
 
   it.each<[string, Partial<WideFlangeDefinition>, RegExp]>([
     ["no name", { name: " " }, /needs the name/],
+    ["square tube", { name: " HSS 8×8×1/2 " }, /names a hollow section/],
+    ["round tube", { name: "HSS6.625X0.280" }, /names a hollow section/],
     ["no source", { source: "" }, /say where "DW13X58"'s dimensions come from/],
     ["a zero depth", { depth: inch(0) }, /depth must be greater than zero/],
     ["flanges deeper than the section", { flangeThickness: inch(7) }, /flanges are thicker than its depth/],

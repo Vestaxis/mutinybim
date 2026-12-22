@@ -1,3 +1,4 @@
+import { rectangularTube } from "./hss-designation";
 import { beamTopZ, columnVerticalSpan, convexSections as kernelConvexSections, extrudeSection, memberSectionOutline, sweptSectionPieces, type BimElement, type CatalogueProfile, type ClassSolidPart, type ClassSolidsRow, type ConvexLoft, type Vec2 } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
@@ -130,7 +131,7 @@ export const STEEL_BEAM_BODY: ClassSolidsRow = {
 
 export const STEEL_COLUMN_BODY: ClassSolidsRow = {
   classId: "struct.column_steel",
-  sectionCatalogue: { kind: "column", field: STRUCT_KEYS.section, detailFields: [STRUCT_KEYS.sectionDefinition], lookup: (name, valueOf) => steelProfile(name, valueOf, true) },
+  sectionCatalogue: { kind: "column", field: STRUCT_KEYS.section, detailFields: [STRUCT_KEYS.sectionDefinition], lookup: (name, valueOf) => rectangularTube(name) ?? steelProfile(name, valueOf, true) },
   label: "Wide-flange steel column",
   solids(el, ctx) {
     if (el.kind !== "column" || memberSectionOutline(el)) return null;
@@ -140,6 +141,19 @@ export const STEEL_COLUMN_BODY: ClassSolidsRow = {
     const rad = el.placement?.kind === "point" && el.placement.rotationDeg ? (el.placement.rotationDeg * Math.PI) / 180 : 0;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
+    const tube = rectangularTube(sectionNameOf(ctx.elements, el));
+    if (tube) {
+      const x = tube.widthMm / 2;
+      const y = tube.depthMm / 2;
+      const t = tube.wallMm;
+      const wall = (x0: number, x1: number, y0: number, y1: number) => ({
+        outline: rectPoly(c, x0, x1, y0, y1, cos, sin), z0: span.baseZMm, z1: span.topZMm,
+      });
+      return [{ shape: { form: "prisms", category: "structure", role: "architecture", blocks: [
+        wall(-x, x, -y, -y + t), wall(-x, x, y - t, y),
+        wall(-x, -x + t, -y + t, y - t), wall(x - t, x, -y + t, y - t),
+      ] } }];
+    }
     const sec = sectionOf(ctx.elements, el);
     const dMm = sec ? to(sec.depth, "mm") : el.size.y;
     const bfMm = sec ? to(sec.flangeWidth, "mm") : el.size.x;

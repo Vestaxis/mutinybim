@@ -1,9 +1,10 @@
+import { rectangularTube } from "./hss-designation";
 import { catalogueSectionOf, columnVerticalSpan, lineLengthsMm, elementsOfKind, memberSectionAreaMm2, QTO_MASS_PER_LENGTH_KEY, QTO_UNIT_MASS_KEY, sectionProperties, type BimElement, type MeasureDef, type MeasureRuleDef } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to } from "@permitzip/bim-units";
 import { footingButtReads, footingFootprintMm2, footingMeasuredAreaMm2, footingThicknessMm, footingVolumeMm3, pedestalHeightMm, pedestalIsRound, pileLengthMm, precastBlockoutsOf, precastSectionOf, statedFootingThicknessMm } from "./bodies";
 import { blockedOutVolumeMm3 } from "./blockouts";
-import { steelSectionOf, STANDARD_GRAVITY } from "./frame";
+import { sectionNameOf, steelSectionOf, STANDARD_GRAVITY } from "./frame";
 import { wideFlangeOutline } from "./sections-stated";
 
 /**
@@ -55,6 +56,8 @@ function sectionAreaAndMass(elements: Elements, el: BimElement): { readonly area
   if (precast) return { areaM2: to(precast.area, "m2"), kgPerM: to(precast.area, "m2") * to(precast.density, "kg/m3"), plumb: true };
   // A free label on an unprofiled plain beam does not turn its rectangular body into a steel shape.
   // Use the same explicit instance/type selection as exchange. Classified steel retains its legacy name.
+  const tube = el.kind === "column" ? rectangularTube(sectionNameOf(elements, el)) : null;
+  if (tube) return { areaM2: tube.areaMm2 / MM2_PER_M2, kgPerM: null, plumb: true };
   const steel = el.kind === "beam" && el.classId !== "struct.beam_steel" && !catalogueSectionOf(el, elements) ? null : steelSectionOf(elements, el);
   // A section given without its published area is measured by its drawn plates, as a member with its own outline is.
   if (steel) return { areaM2: steel.area === null ? sectionProperties(wideFlangeOutline(steel)).areaMm2 / MM2_PER_M2 : to(steel.area, "m2"), kgPerM: to(steel.weight, "N/m") / STANDARD_GRAVITY, plumb: false };

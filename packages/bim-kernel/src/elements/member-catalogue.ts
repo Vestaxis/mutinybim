@@ -25,6 +25,8 @@ function signature(points: readonly SectionPoint[]) {
  * centroid within 5% of the box, both centroidal moments per unit area within
  * 10%. A block, channel, cross or Z cannot stand in for an I of the same size. */
 function matches(outline: readonly SectionPoint[], profile: CatalogueProfile): boolean {
+  // A single stored outline cannot represent any interior opening.
+  if (profile.holes?.length) return false;
   const own = signature(outline);
   const ref = signature(profile.outline);
   return Math.abs(own.width - ref.width) <= 2 && Math.abs(own.depth - ref.depth) <= 2

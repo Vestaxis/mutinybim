@@ -3,6 +3,7 @@ import { lengthText, sectionProperties, symmetricISectionOutline, type SectionPo
 import { qty, STANDARD_GRAVITY, to, type Quantity } from "@permitzip/bim-units";
 import { z } from "zod";
 import type { WideFlangeSection } from "./sections";
+import { parseHssDesignation } from "./hss-designation";
 import { sectionKey } from "./sections-precast";
 
 /**
@@ -94,6 +95,7 @@ export function sectionDefinitionProblem(def: WideFlangeDefinition, units?: Unit
   const name = def.name.trim();
   if (!name) return "a section given with its own dimensions needs the name its drawing or table uses";
   if (name.length > SECTION_NAME_MAX_LENGTH) return `a section name can have at most ${SECTION_NAME_MAX_LENGTH} characters`;
+  if (parseHssDesignation(name)) return `"${name}" names a hollow section. Give the wide flange a name of its own`;
   const source = def.source.trim();
   if (!source) return `say where "${name}"'s dimensions come from (source: the handbook, its edition and page, or the drawing)`;
   if (source.length > SECTION_SOURCE_MAX_LENGTH) return `"${name}"'s source can have at most ${SECTION_SOURCE_MAX_LENGTH} characters`;

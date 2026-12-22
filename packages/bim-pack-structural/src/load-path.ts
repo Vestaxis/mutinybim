@@ -132,6 +132,17 @@ export interface LoadPathResult {
   readonly basis: string;
 }
 
+/**
+ * Whether the load path's dead load is the whole service dead load. It is
+ * not: only beam and column self-weight with catalogue or stated weights is counted,
+ * never deck self-weight or superimposed dead (`LOAD_PATH_BASIS`). A check
+ * that takes its dead load from here is preliminary, never a verified design.
+ */
+export const LOAD_PATH_DEAD_LOAD_COMPLETE: boolean = false;
+
+/** What a preliminary check says about the load path's dead load. */
+export const LOAD_PATH_DEAD_LOAD_GAP = "Dead load from the gravity load path is incomplete: it counts only beam and column self-weight and fixed equipment, not deck self-weight or superimposed dead.";
+
 export const LOAD_PATH_BASIS = "One service-level case (dead + live + equipment, unfactored). Dead load includes self-weight only for beams and columns with catalogue sections or sections given with their own weight. Deck and footing self-weight are excluded. Pedestal self-weight is also excluded. Live load by use from ASCE 7-22 Table 4.3-1, unreduced. Only equipment with a modeled weight and a load path contributes. Load combinations are not applied. A licensed structural engineer must check the loads and supports before design use.";
 
 /** A supported beam end and the exact receiving station when it frames into a girder. */

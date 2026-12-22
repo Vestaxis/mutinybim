@@ -6,7 +6,7 @@
  * is model integrity only; it implies no spacing, capacity, coverage or code
  * check.
  */
-import { circuitDesign, fireAlarmCircuits, fireAlarmRules } from "@permitzip/bim-pack-electrical";
+import { circuitDesign, fireAlarmCircuits, fireAlarmPanelLoads, fireAlarmRules } from "@permitzip/bim-pack-electrical";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { localBounds, resolveGeometry, type ModelState } from "@permitzip/bim-kernel";
 import { createShowcaseDemoModel } from "../src/seed";
@@ -45,5 +45,11 @@ describe("Showcase fire-alarm connectivity", () => {
     const { served: _served, ...unassigned } = sd;
     const broken = { ...model, elements: { ...model.elements, "fa-sd-1": unassigned } } as ModelState;
     expect(findings(broken).sort()).toEqual(["circuit_integrity:fa-slc-1:disconnected|fa-sd-1,fa-slc-1", "no_circuit|fa-sd-1"]);
+  });
+
+  it("states no device currents, so its loads read as incomplete and never as zero", () => {
+    const [panel] = fireAlarmPanelLoads(model.elements);
+    expect([panel?.mark, panel?.standbyA, panel?.alarmA, panel?.complete]).toEqual(["FACP-1", null, null, false]);
+    expect(panel?.circuits.map((c) => [c.name, c.standbyA, c.missingStandby.length]).sort()).toEqual([["NAC-1", null, 1], ["SLC-1", null, 3]]);
   });
 });

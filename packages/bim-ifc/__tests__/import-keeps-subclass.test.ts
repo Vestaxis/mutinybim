@@ -18,6 +18,7 @@ import { runScript, sliceModel } from "@permitzip/bim-script";
 import { PROTOCOL_FEATURES } from "@permitzip/bim-sync";
 import { to } from "@permitzip/bim-units";
 import { withModelStatePacks } from "../../bim-kernel/src/packs/scope";
+import { parseHssDesignation } from "../../bim-pack-structural/src/hss-designation";
 import { Log, twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { sectionById, steelSectionNamed } from "../../bim-pack-structural/src/sections";
 import electricalRoom from "../../bim-script/examples/electrical-room";
@@ -144,6 +145,21 @@ describe("an imported element keeps the add-on class it came in as (#286)", () =
           continue;
         }
         expect([el.id, classOf(after, got)]).toEqual([el.id, cls]);
+        if (cls === "struct.column_steel" && el.kind === "column" && !el.sectionOutline) {
+          const tube = parseHssDesignation(String(elementTypeValue(source.elements, el, "struct.section")));
+          if (tube?.shape === "HSS_RECT") {
+            const box = elementsAabb(after, [got.id]);
+            if (!box || got.kind !== "column") throw new Error("Missing hollow column");
+            expect(elementTypeValue(after.elements, got, "struct.section")).toBe(tube.designation);
+            const angle = ((got.placement?.kind === "point" ? got.placement.rotationDeg : 0) ?? 0) * Math.PI / 180;
+            const cos = Math.abs(Math.cos(angle));
+            const sin = Math.abs(Math.sin(angle));
+            expect(box.max.x - box.min.x).toBeCloseTo((tube.bf * cos + tube.d * sin) * 25.4, 2);
+            expect(box.max.y - box.min.y).toBeCloseTo((tube.bf * sin + tube.d * cos) * 25.4, 2);
+            sized += 1;
+            continue;
+          }
+        }
         if (cls === "struct.column_steel" && el.kind === "column" && el.sectionOutline) {
           // S-506's columns with their own section (#923) come back with it: the same outline, the same box.
           expect(got.kind === "column" ? got.sectionOutline?.length : null).toBe(el.sectionOutline.length);

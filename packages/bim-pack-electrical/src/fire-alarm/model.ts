@@ -25,6 +25,16 @@ export type FireAlarmDeviceRole = (typeof FIRE_ALARM_DEVICE_ROLES)[number];
 export const FIRE_ALARM_ROLE_PARAM = "fire_alarm_role";
 export const FIRE_ALARM_CIRCUIT_TYPES_PARAM = "fire_alarm_circuit_types";
 
+/**
+ * Declared electrical data a part (or its type) states for itself, in amperes, volts and amp-hours.
+ * No starter type sets any of them and none is ever assumed: a part that does not state a value
+ * has no value, and a calculation that needs it reports the gap instead of using zero.
+ */
+export const FIRE_ALARM_STANDBY_A_PARAM = "fire_alarm_standby_a";
+export const FIRE_ALARM_ALARM_A_PARAM = "fire_alarm_alarm_a";
+export const FIRE_ALARM_MIN_VOLTAGE_V_PARAM = "fire_alarm_min_voltage_v";
+export const FIRE_ALARM_BATTERY_AH_PARAM = "fire_alarm_battery_ah";
+
 /** The connector id a fire-alarm device is served on: a logical link's default member connector. */
 export const FIRE_ALARM_MEMBER_CONNECTOR = "in";
 
@@ -95,4 +105,13 @@ export function fireAlarmCircuits(elements: Elements): readonly ServiceLink[] {
 /** The element ids a part's served connectors name, whatever those elements are (a dangling id is returned as is). */
 export function servedBy(part: PartInstance): readonly ElementId[] {
   return Object.values(part.served ?? {});
+}
+
+/** A part's declared number, or null when it states none (or states one that is not a finite, non-negative number). */
+export function declaredNumber(elements: Elements, part: PartInstance, param: string): number | null {
+  const type = typeOf(elements, part);
+  if (!type) return null;
+  const v = paramValue(type.definition, part.values, param);
+  const n = typeof v === "number" ? v : typeof v === "string" && v.trim() !== "" ? Number(v) : NaN;
+  return Number.isFinite(n) && n >= 0 ? n : null;
 }
