@@ -1,6 +1,5 @@
 import { keynoteTagFilter } from "../annotation/keynotes";
-import { ceilingSectionCuts, slabSectionCuts } from "./section-cuts";
-export { ceilingSectionCuts } from "./section-cuts";
+import { ceilingInSection, slabSectionCuts } from "./section-cuts";
 import { organizationDisplay, organizationStanding, levelElements, viewFloor, ownFloor, otherLevelReach, elementHeightRange, STOREY_REACH_MM, planAutoTopLimit, leftOutOfDisciplineView, visibleViewLevelElements, planViewRangeExcludes, planAutoTopLimitForLevels, planReachRange, otherLevelElementsInRange, planTagDrawn } from "./view-visibility";
 export { leftOutOfDisciplineView, viewLevelElements, visibleViewLevelElements, planHeightRange, planViewRangeExcludes, planAutoTopLimitForLevels, planReachRange, otherLevelElementsInRange, planTagDrawn } from "./view-visibility";
 import { lengthText, paperSizeText, unitSystemOf, type UnitSystem } from "../display-units";
@@ -2508,6 +2507,8 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
   const projected: ProjectedSolid[] = [];
   const tones = new Map<string, Tone>();
   const dashed = new Set<string>();
+  // Ceilings draw first, so a wall or beam a board runs into keeps its own cut on top.
+  const ceilings: ProjectedSolid[] = [];
   const finishCuts: Array<{ el: Ceiling; a: Vec2; b: Vec2; tone: Tone; dashed: boolean }> = [];
   const slabCuts: Array<{ poly: Vec2[]; tone: Tone }> = [];
   // Water bodies (a slab of water at its water line) cut as water: no poché, a water line and its symbol.
@@ -2523,10 +2524,14 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
     const shown = shownAs(el);
     if (!shown.visible) continue;
     if (el.kind === "ceiling") {
-      for (const { a, b } of ceilingSectionCuts(model, view, el, look)) {
-        display.note(el);
-        finishCuts.push({ el, a, b, tone: shown.halftone ? "halftone" : toneFor(model, view, el), dashed: shown.dashed });
-      }
+      const seen = ceilingInSection(model, view, el, ownFloor(model, el, floor));
+      if (seen.lines.length === 0 && seen.bodies.length === 0) continue;
+      const tone = shown.halftone ? "halftone" : toneFor(model, view, el);
+      display.note(el);
+      for (const { a, b } of seen.lines) finishCuts.push({ el, a, b, tone, dashed: shown.dashed });
+      ceilings.push(...seen.bodies);
+      tones.set(el.id, tone);
+      if (shown.dashed) dashed.add(el.id);
       continue;
     }
     if (el.kind === "slab") {
@@ -2572,7 +2577,7 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
     if (shown.dashed) dashed.add(el.id);
     if (!runInsulationHidden(view)) for (const poly of insulationSectionCuts(model, el, projector)) insulationCuts.push({ poly, tone: tones.get(el.id) ?? "ink" });
   }
-  drawProjected(p, projected, tones, display, projector, slabCuts, dashed, true, (pa, occluderIndex) => {
+  drawProjected(p, [...ceilings, ...projected], tones, display, projector, slabCuts, dashed, true, (pa, occluderIndex) => {
     for (const cs of customSections) drawCustomSectionGraphics(pa, cs.el, cs.items, cs.tone, display, occluderIndex);
   });
   drawLayerCuts(p, projected, layerCuts, tones, dashed);
