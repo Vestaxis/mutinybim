@@ -43,14 +43,14 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Measure rules | 1 |
 | Network adapters | 1 |
 | Pack reads | 21 |
-| Parameter sets | 5 |
+| Parameter sets | 6 |
 | Position policies | 1 |
 | Preview calculations | 1 |
 | Proposers | 1 |
 | Service inline codes | 1 |
 | Services | 8 |
 | Source supplies | 1 |
-| Symbols | 35 |
+| Symbols | 36 |
 | Tag style presets | 1 |
 | View graphics | 2 |
 
@@ -116,35 +116,36 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | --- | --- |
 | Add-on library rows | 6 |
 | Block tables | 7 |
-| Built-in part types | 41 |
+| Built-in part types | 44 |
 | Calculations | 18 |
 | Clearance purposes | 1 |
-| Commands | 7 |
+| Commands | 10 |
 | Connector end types | 7 |
 | Connector faces | 1 |
 | Design limit defaults | 1 |
 | Detail assemblies | 6 |
-| Diagram graphs | 3 |
-| Diagram layouts | 3 |
-| Disciplines | 1 |
-| Element classes | 1 |
-| Element kinds | 6 |
-| Field providers | 3 |
+| Diagram graphs | 8 |
+| Diagram layouts | 8 |
+| Disciplines | 2 |
+| Element classes | 3 |
+| Element kinds | 9 |
+| Field providers | 4 |
 | Fitting families | 20 |
+| Form schedules | 7 |
 | Linked model categories in plans | 5 |
 | Linked model elements as reference geometry | 4 |
-| Lint rules | 14 |
+| Lint rules | 20 |
 | Load sections | 1 |
 | Materials | 7 |
 | Measure rules | 1 |
 | Network adapters | 1 |
 | Network couplings | 3 |
 | Outdoor-air readers | 1 |
-| Pack reads | 6 |
-| Parameter sets | 4 |
+| Pack reads | 12 |
+| Parameter sets | 5 |
 | Pressure targets | 1 |
 | Route constraints | 3 |
-| Schematic role glyphs | 32 |
+| Schematic role glyphs | 33 |
 | Service inline codes | 8 |
 | Services | 15 |
 | Space-use rate values | 26 |
@@ -185,7 +186,7 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | IFC import rules | 3 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |
-| Lint rules | 13 |
+| Lint rules | 14 |
 | Material layer sets | 9 |
 | Materials | 42 |
 | Parameter sets | 1 |
@@ -216,7 +217,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Field resolvers | 3 |
 | Linked model categories in plans | 1 |
 | Linked model elements as reference geometry | 2 |
-| Lint rules | 13 |
+| Lint rules | 14 |
 | Materials | 6 |
 | Measure rules | 8 |
 | Network adapters | 1 |
