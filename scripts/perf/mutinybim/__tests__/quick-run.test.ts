@@ -7,7 +7,7 @@
  */
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { REPO_ROOT, loadBudgets, quickRoundFailure, runShape } from "../lib";
+import { REPO_ROOT, loadBudgets, roundFailure, runShape } from "../lib";
 
 const budgets = loadBudgets();
 const pullRequest = { ci: true, relative: true, quick: true };
@@ -23,12 +23,12 @@ describe("a quick run of the perf gate", () => {
   it("rejects omitted or partial blocking measurements even when no size suite supplied the round count", () => {
     const { requiredRounds } = runShape(budgets, pullRequest, "4");
     const size = { unit: "MB", status: "active" } as const;
-    expect(quickRoundFailure("heap", size, 0, requiredRounds)).toContain("0 of 4");
-    expect(quickRoundFailure("heap", size, 3, requiredRounds)).toContain("3 of 4");
-    expect(quickRoundFailure("heap", size, 4, requiredRounds)).toBeNull();
-    expect(quickRoundFailure("unselected", size, undefined, requiredRounds)).toBeNull();
-    expect(quickRoundFailure("planned", { ...size, status: "pending" }, 0, requiredRounds)).toBeNull();
-    expect(quickRoundFailure("time", { ...size, unit: "ms" }, 1, requiredRounds)).toBeNull();
+    expect(roundFailure("heap", size, 0, requiredRounds)).toContain("0 of 4");
+    expect(roundFailure("heap", size, 3, requiredRounds)).toContain("3 of 4");
+    expect(roundFailure("heap", size, 4, requiredRounds)).toBeNull();
+    expect(roundFailure("unselected", size, undefined, requiredRounds)).toBeNull();
+    expect(roundFailure("planned", { ...size, status: "pending" }, 0, requiredRounds)).toBeNull();
+    expect(roundFailure("time", { ...size, unit: "ms" }, 1, requiredRounds)).toBeNull();
   });
 
   it("is refused on absolute budgets, which take the full run: three rounds, one at a time", () => {
