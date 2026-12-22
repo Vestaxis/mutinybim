@@ -389,7 +389,7 @@ it("keeps the apex of a shallow sampled curve in the STEP directrix", () => {
   });
 });
 
-function projectDisk(start: number, end: number, radiansPerUnit: number | null, forward = true, radius = 1000) {
+function projectDisk(start: number, end: number, radiansPerUnit: number | null, forward = true, radius = 1000, withPoints = false) {
   const units = radiansPerUnit === null ? "#1" : "#15";
   const real = (v: number) => Number.isInteger(v) ? `${v}.` : String(v);
   const text = `ISO-10303-21;
@@ -412,7 +412,8 @@ DATA;
 #14=IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(${radiansPerUnit ?? Math.PI / 180}),#1);
 #15=IFCCONVERSIONBASEDUNIT(#13,.PLANEANGLEUNIT.,'DEGREE',#14);
 #20=IFCCIRCLE(#5,${real(radius)});
-#21=IFCTRIMMEDCURVE(#20,(IFCPARAMETERVALUE(${real(start)})),(IFCPARAMETERVALUE(${real(end)})),.${forward ? "T" : "F"}.,.PARAMETER.);
+${withPoints ? `#27=IFCCARTESIANPOINT((${real(radius)},0.,0.));\n#28=IFCCARTESIANPOINT((${real(radius)},0.,0.));` : ""}
+#21=IFCTRIMMEDCURVE(#20,(${withPoints ? "#27," : ""}IFCPARAMETERVALUE(${real(start)})),(IFCPARAMETERVALUE(${real(end)})${withPoints ? ",#28" : ""}),.${forward ? "T" : "F"}.,.PARAMETER.);
 #22=IFCSWEPTDISKSOLID(#21,8.,$,$,$);
 #23=IFCSHAPEREPRESENTATION(#6,'Body','AdvancedSweptSolid',(#22));
 #24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));
@@ -439,6 +440,15 @@ it.each([0.01745329252, 0.01745329])("closes a full turn with a rounded degree c
     expect(ring.pointsMm).toHaveLength(24);
     expect(ring.pointsMm[6]!.y).toBeCloseTo(forward ? 1000 : -1000, 6);
     expect(ring.pointsMm[12]!.x).toBeCloseTo(-1000, 6);
+  }
+});
+
+it.each([0.01745329252, 0.01745329])("keeps a full turn when both trims also state the seam point at %s radians per degree", (factor) => {
+  for (const forward of [true, false]) {
+    const ring = projectDisk(0, 360, factor, forward, 1000, true);
+    expect(ring.closed).toBe(true);
+    expect(sweptDiskPathLengthMm(ring)).toBeCloseTo(2000 * Math.PI, 6);
+    expect(ring.pointsMm[6]!.y).toBeCloseTo(forward ? 1000 : -1000, 6);
   }
 });
 
