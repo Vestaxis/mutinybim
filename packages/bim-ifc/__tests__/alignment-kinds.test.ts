@@ -26,7 +26,10 @@ const pack = definePack({ id: "pathsample", name: "Surveyed corridor", version: 
     {
       kind: "pathsample.support", classId: "pathsample.support", label: "Support",
       ifcAlignment: el => {
-        if (el.id === "a-pier") return { placement: { alignmentId: "z-axis", distanceAlongMm: 50_000 } };
+        if (el.id === "a-pier" || el.id === "rolled-pier") {
+          const alignmentId = el.id === "a-pier" ? "z-axis" : "rolled";
+          return { placement: { alignmentId, distanceAlongMm: 50_000 }, positionedBy: alignmentId };
+        }
         if (el.id === "run") return { placement: { alignmentId: "z-axis", distanceAlongMm: 0 } };
         return { section: { alignmentId: el.id === "deck" ? "z-axis" : "rolled",
           profileStations: [0,50000].map(distanceAlongMm => ({ distanceAlongMm, outer: outline })) } };
@@ -47,7 +50,7 @@ const pack = definePack({ id: "pathsample", name: "Surveyed corridor", version: 
   ]),
 ]);
 
-function sample(extra = false) {
+function sample(extra = false, rolledPier = false) {
   const item = (id: string, kind: string) => ({
     id, kind, version: 1, authoredRev: {}, classId: kind, levelId: id === "rolled" ? undefined : "base", mark: id,
   } as unknown as BimElement);
@@ -55,7 +58,8 @@ function sample(extra = false) {
     modelId: "station-test", revision: asRevision(1), settings: DEFAULT_SETTINGS, connections: [],
     elements: {
       base: { id: asElementId("base"), kind: "level", version: 1, authoredRev: {}, name: "Level 1", elevationMm: 0 },
-      "a-pier": item("a-pier", "pathsample.support"),
+      ...(rolledPier ? { "rolled-pier": item("rolled-pier", "pathsample.support"), rolled: item("rolled", "pathsample.axis") }
+        : { "a-pier": item("a-pier", "pathsample.support") }),
       "z-axis": item("z-axis", "pathsample.axis"),
       cable: item("cable", "pathsample.cable"),
       ...(extra ? {
@@ -96,4 +100,15 @@ it("isolates an unreadable axis and uses native bodies for rolled sections", () 
   expect(ofType(step,"IFCSEGMENTEDREFERENCECURVE")).toHaveLength(1);
   expect(ofType(step,"IFCSWEPTDISKSOLID")).toHaveLength(2);
   expect(ofType(step,"IFCEXTRUDEDAREASOLID")).toHaveLength(2);
+});
+
+it("preserves a pier station and cant semantics through the writer's flat markers and explicit Cartesian placement", () => {
+  const { text } = sample(false, true);
+  const read = readIfcSource(text, { sourceId: "cant", label: "Cant", disciplines: ["structure"] });
+  const axis = read.products.find(p => p.entity === "IfcAlignment" && p.alignment?.cant?.length);
+  expect(axis?.alignment?.cant?.[0]?.startCantRightMm).toBe(50);
+  const pier = read.products.find(p => p.entity === "IfcColumn");
+  expect(pier?.positioningStation?.distanceAlongMm).toBe(50_000);
+  expect(pier?.placement?.origin.y).toBeCloseTo(50_000, 3);
+  expect(pier?.geometry.bounds?.max.y).toBeCloseTo(50_500, 3);
 });

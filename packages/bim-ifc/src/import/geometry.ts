@@ -193,6 +193,27 @@ function diskScale({ x, y, z }: Frame): number | null {
   return Math.sqrt(xx);
 }
 
+interface RectangleProfile {
+  readonly x: number;
+  readonly y: number;
+  readonly position: Frame;
+}
+
+/**
+ * Transform the section's own axes, never subtract corners after a site translation.
+ * Keep exact source dimensions for rigid motion, including roundoff in composed
+ * rotations. A nonuniform map can scale the two edges differently or shear them.
+ */
+function mappedRectangle(local: Frame, profile: RectangleProfile): ImportExtrusion["rectangle"] {
+  const u = rotate(local, { ...profile.position.x, z: 0 });
+  const v = rotate(local, { ...profile.position.y, z: 0 });
+  const sx = Math.hypot(u.x, u.y, u.z), sy = Math.hypot(v.x, v.y, v.z);
+  if (!(sx > 0 && sy > 0 && Math.abs(dot(u, v)) <= 1e-9 * sx * sy)) return undefined;
+  const scaled = (length: number, scale: number) => Math.abs(scale - 1) <= 8 * Number.EPSILON ? length : length * scale;
+  const x = scaled(profile.x, sx), y = scaled(profile.y, sy);
+  return x > 0 && y > 0 && Number.isFinite(x * y) ? { x, y } : undefined;
+}
+
 interface DiskTrim {
   readonly point?: ImportPoint;
   readonly dimensions?: 2 | 3;
@@ -940,17 +961,7 @@ export class GeometryReader {
           }
           circle = { centre, radius: profile.circle.r * Math.sqrt(xx) };
         }
-        // The profile itself can be rotated within the scaled section plane.
-        // Keep the polygon but only certify a rectangle if its world edges are square.
-        let rectangle: ImportExtrusion["rectangle"];
-        if (profile.rectangle) {
-          const [a, b, c] = base;
-          if (a && b && c) {
-            const u = add(b, mul(a, -1)), v = add(c, mul(b, -1));
-            const x = Math.hypot(u.x, u.y, u.z), y = Math.hypot(v.x, v.y, v.z);
-            if (x > 0 && y > 0 && Number.isFinite(x * y) && Math.abs(dot(u, v)) <= 1e-9 * x * y) rectangle = { x, y };
-          }
-        }
+        const rectangle = profile.rectangle && mappedRectangle(local, profile.rectangle);
         const extrusion: ImportExtrusion = {
           base,
           along,
@@ -1680,7 +1691,7 @@ export class GeometryReader {
    * outlines cut through it, when every one was read. `outerBound`: the points are only the profile's outer bound (a
    * hollow section, a rounded rectangle, a rolled shape as its box).
    */
-  profile(t: StepToken | undefined, arcs = false, memberSection = false): { points: { x: number; y: number }[]; rectangle?: { x: number; y: number }; circle?: { cx: number; cy: number; r: number }; holes?: { x: number; y: number }[][]; outerBound?: true; unread?: string } | null {
+  profile(t: StepToken | undefined, arcs = false, memberSection = false): { points: { x: number; y: number }[]; rectangle?: RectangleProfile; circle?: { cx: number; cy: number; r: number }; holes?: { x: number; y: number }[][]; outerBound?: true; unread?: string } | null {
     const e = this.entity(t);
     if (!e) return null;
     const pos = this.axis2(e.args[2]);
@@ -1688,7 +1699,7 @@ export class GeometryReader {
       const p = apply(pos, { x, y, z: 0 });
       return { x: p.x, y: p.y };
     };
-    const rect = (xd: number, yd: number) => ({ points: [at(-xd / 2, -yd / 2), at(xd / 2, -yd / 2), at(xd / 2, yd / 2), at(-xd / 2, yd / 2)], rectangle: { x: xd, y: yd } });
+    const rect = (xd: number, yd: number) => ({ points: [at(-xd / 2, -yd / 2), at(xd / 2, -yd / 2), at(xd / 2, yd / 2), at(-xd / 2, yd / 2)], rectangle: { x: xd, y: yd, position: pos } });
     switch (e.type) {
       case "IFCRECTANGLEPROFILEDEF": {
         const a = (this.num(e.args[3]) ?? 0) * this.scale;

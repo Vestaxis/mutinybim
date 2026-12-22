@@ -52,7 +52,19 @@ import {
 } from "@permitzip/bim-kernel";
 import { activePackSet } from "@permitzip/bim-kernel/packs";
 import { measureIn, type Measure } from "@permitzip/bim-units";
-import { HVAC_HEATING_TYPES, HVAC_RATING_PARAMS, HVAC_RATING_PARAM_DEFS, type HvacHeatingType } from "@permitzip/bim-pack-thermal";
+import {
+  COOLING_TABLE_SOURCE_PARAM,
+  DEHUMIDIFICATION_SETPOINT_PARAM,
+  HVAC_HEATING_TYPES,
+  HVAC_RATING_PARAMS,
+  HVAC_RATING_PARAM_DEFS,
+  buildCoolingCapacityTables,
+  coolingStageAirflowParam,
+  type CoolingCapacityStageSpec,
+  type CoolingCapacityTableSpec,
+  type CoolingModeTableSpec,
+  type HvacHeatingType,
+} from "@permitzip/bim-pack-thermal";
 import { ScriptRunError, type ScriptContext } from "./context";
 import { previewParameterDefinitions } from "./kit-part-parameter-review";
 import { partConnectorAt, partPlacement } from "./kit-part-reads";
@@ -610,6 +622,9 @@ const HVAC_RATING_KEYS: Readonly<Record<Exclude<keyof HvacRatings, "heating">, s
   afue: HVAC_RATING_PARAMS.afue,
 };
 const HVAC_RATING_OPTIONS = knownOptionKeys<HvacRatings>({ heating: true, ...Object.fromEntries(Object.keys(HVAC_RATING_KEYS).map((k) => [k, true])) } as Record<keyof HvacRatings, true>);
+const COOLING_TABLE_OPTIONS = knownOptionKeys<CoolingCapacityTableSpec>({ basis: true, source: true, stages: true });
+const COOLING_STAGE_OPTIONS = knownOptionKeys<CoolingCapacityStageSpec>({ airflowCfm: true, rows: true, indoorFanW: true, subcooling: true, hotGasReheat: true });
+const COOLING_MODE_OPTIONS = knownOptionKeys<CoolingModeTableSpec>({ rows: true, indoorFanW: true });
 /** The built-in air terminals' instance parameter names and airflow ceiling (bim-pack-mechanical library/mechanical.ts). */
 const TERMINAL_AIRFLOW = "airflow";
 const TERMINAL_ROOM = "room";
@@ -908,6 +923,7 @@ export class PartBuilder {
   private readonly planSymbols: SymbolPrimitive[] = [];
   private readonly clearances: NonNullable<PartTypeDefinition["clearances"]> = [];
   private motion: Mechanism | undefined;
+  private tableCurves: PartTypeDefinition["curves"];
   private readonly positions: PartPosition[] = [];
   private readonly datumFrames: NonNullable<PartTypeDefinition["datumFrames"]> = [];
   private envelope: { readonly length: Dim; readonly width: Dim; readonly height: Dim; readonly x: Dim; readonly y: Dim; readonly base: Dim } | null = null;
@@ -1060,6 +1076,39 @@ export class PartBuilder {
   }
 
   /**
+   * The unit's published cooling capacity by compressor stage: total and
+   * sensible Btu/h at each airflow, entering wet bulb, entering dry bulb and
+   * outdoor temperature the manufacturer lists. Every combination of the
+   * values listed is required; a missing cell is refused, never filled in.
+   * `basis: "net"` needs the indoor fan power the table has deducted.
+   * A stage's `subcooling` and `hotGasReheat` hold the tables published for
+   * the unit's reheat coil, evaporator and reheat coil together; their
+   * sensible may be zero or negative. Each placed unit then takes a
+   * `dehumidification_setpoint_rh_pct` value: the room humidity that calls for
+   * those modes. It has no default.
+   * `thermal.compileEpJson` runs the unit's DX coil from the tables, one speed
+   * per stage, and `mechanical.selectUnit` checks loads against them.
+   */
+  coolingCapacityTables(spec: CoolingCapacityTableSpec): this {
+    assertKnownOptions(spec, COOLING_TABLE_OPTIONS, "PartBuilder.coolingCapacityTables");
+    spec.stages.forEach((st) => {
+      assertKnownOptions(st, COOLING_STAGE_OPTIONS, "PartBuilder.coolingCapacityTables stage");
+      for (const mode of [st.subcooling, st.hotGasReheat]) if (mode) assertKnownOptions(mode, COOLING_MODE_OPTIONS, "PartBuilder.coolingCapacityTables mode");
+    });
+    const built = buildCoolingCapacityTables(spec);
+    if (built.issues.length > 0) throw new PartBuildError(`coolingCapacityTables: ${built.issues.slice(0, 5).join(" ")}`);
+    this.tableCurves = built.curves;
+    this.param(COOLING_TABLE_SOURCE_PARAM, { kind: "text", label: "Cooling capacity source", value: spec.source.trim() });
+    built.stageAirflowCfm.forEach((cfm, i) =>
+      this.param(coolingStageAirflowParam(i + 1), { kind: "number", label: `Supply airflow, cooling stage ${i + 1}`, unit: "cfm", min: 0, value: cfm }),
+    );
+    if (spec.stages.some((st) => st.subcooling || st.hotGasReheat)) {
+      this.instanceParam(DEHUMIDIFICATION_SETPOINT_PARAM, { kind: "number", label: "Dehumidification setpoint, room RH", unit: "%", min: 1, max: 99 });
+    }
+    return this;
+  }
+
+  /**
    * Copies declared `instanceParams` from an existing `PartTypeDefinition` (or
    * `part_type` element) when not already declared on this builder, so revising
    * an existing part type keeps its instance parameter declarations intact.
@@ -1104,7 +1153,7 @@ export class PartBuilder {
    * Restore those append-only drafts so a caller can check headroom and retry.
    * Features and symbols are committed only as the last step of each operation.
    */
-  private drawGeometry(draw: () => void): this {
+  #drawGeometry(draw: () => void): this {
     const sketches = this.sketches.length;
     const profiles = this.profiles.length;
     const planes = this.planes.length;
@@ -1293,7 +1342,7 @@ export class PartBuilder {
     const to = mm(spec.to, "To");
     // The side plane's normal points right (-y); "to the left" is negative along it.
     const [start, end] = on === "side" ? [neg(to), neg(from)] : [from, to];
-    return this.drawGeometry(() => {
+    return this.#drawGeometry(() => {
       const base = this.base(spec, `Extrude (${on})`);
       const pr = this.profileOn(profile, axis, at, `${base.name} profile`);
       this.body({ kind: "extrude", ...base, profile: pr, start, end });
@@ -1311,7 +1360,7 @@ export class PartBuilder {
     assertKnownOptions(spec, PART_REVOLVE_OPTIONS, "PartBuilder.revolve");
     const on = spec.on ?? "front";
     const at = spec.at === undefined ? 0 : mm(spec.at, "Plane position");
-    return this.drawGeometry(() => {
+    return this.#drawGeometry(() => {
       const base = this.base(spec, `Revolve (${on})`);
       const pr = this.profileOn(profile, VIEW_AXIS[on], at, `${base.name} profile`);
       const sketch = this.sketches[this.sketches.length - 1] as SketchDraft;
@@ -1334,7 +1383,7 @@ export class PartBuilder {
     const axis = VIEW_AXIS[path.on];
     const at = path.at === undefined ? 0 : fixed(path.at, "Path plane position");
     const frame = planeFrame(axis, at);
-    return this.drawGeometry(() => {
+    return this.#drawGeometry(() => {
       const base = this.base(opts, `Sweep (${path.on})`);
       const s = this.sketchOn(this.plane(axis, at), `${base.name} path`);
       let u = fixed(path.start[0], "Path start");
@@ -1396,7 +1445,7 @@ export class PartBuilder {
   loft(sections: readonly { readonly profile: Profile; readonly on?: View; readonly at: Length }[], opts: BodyOptions = {}): this {
     assertKnownOptions(opts, PART_BODY_OPTIONS, "PartBuilder.loft");
     if (sections.length < 2) throw new PartBuildError("A loft needs two or more sections.");
-    return this.drawGeometry(() => {
+    return this.#drawGeometry(() => {
       const base = this.base(opts, "Loft");
       const ids = sections.map((sec, i) => {
         assertKnownOptions(sec, PART_LOFT_SECTION_OPTIONS, `PartBuilder.loft section ${i + 1}`);
@@ -1512,7 +1561,7 @@ export class PartBuilder {
   /** A mirrored copy of earlier bodies across the plane square to an axis (`at` along it; default the centre). */
   mirror(ids: readonly string[] | "last", spec: { readonly across: "x" | "y" | "z"; readonly at?: Length }, opts: { readonly id?: string } = {}): this {
     const features = this.refs(ids);
-    return this.drawGeometry(() => {
+    return this.#drawGeometry(() => {
       const id = opts.id ?? this.nextId("f");
       this.body({ kind: "mirror", id, name: "Mirror", features, plane: this.plane(spec.across, spec.at === undefined ? 0 : mm(spec.at, "Mirror plane")) });
     });
@@ -1567,7 +1616,7 @@ export class PartBuilder {
     const hasGeom = (draw.shapes?.length ?? 0) > 0 || (draw.lines?.length ?? 0) > 0;
     const hasTexts = (draw.texts?.length ?? 0) > 0;
     if (!hasGeom && !hasTexts) throw new PartBuildError("A symbol needs shapes, lines, or texts.");
-    return this.drawGeometry(() => {
+    return this.#drawGeometry(() => {
       let sketchId: string | undefined;
       if (hasGeom) {
         const s = this.sketchOn("base", `${view} symbol`);
@@ -1815,7 +1864,7 @@ export class PartBuilder {
       ...(assembly?.sections ? { sections: assembly.sections } : {}),
       ...(assembly?.sectionLinks ? { sectionLinks: assembly.sectionLinks } : {}),
       ...(assembly?.schematic ? { schematic: assembly.schematic } : {}),
-      ...(assembly?.curves ? { curves: assembly.curves } : {}),
+      ...(assembly?.curves || this.tableCurves ? { curves: { ...assembly?.curves, ...this.tableCurves } } : {}),
       ...(assembly?.scheduleKey !== undefined ? { scheduleKey: assembly.scheduleKey } : {}),
       ...(this.start.visualAsset ? { visualAsset: this.start.visualAsset } : {}),
       typeName: this.start.type,
