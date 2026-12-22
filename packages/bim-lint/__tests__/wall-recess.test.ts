@@ -223,3 +223,26 @@ describe("native recess at linked wall bounds", () => {
     expect(hits.some(f => f.message.includes("native recess"))).toBe(false);
   });
 });
+
+it("keeps an exact half-inch overlap at the configured tolerance on either wall face", () => {
+  for (const side of [1, -1] as const) {
+    const m = new Model();
+    withUpgradePolicy(() => true, () => m.ok({
+      type: "create_element", elementId: "partition", kind: "wall", levelId: "lvl-1",
+      size: { thicknessMm: 100, heightMm: 3000 },
+      placement: { kind: "line", start: { x: 0, y: 10000 }, end: { x: 4000, y: 10000 } },
+    }));
+    // Subtracting world coordinates can turn 12.7 mm into 12.70000000000073.
+    const base = device();
+    const id = side === 1 ? "front" : "back";
+    place(m, { ...base, typeParams: [], typeValues: {}, geometry: [
+      { kind: "box", center: [0, -6.35, 0], size: [60, 12.7, 3] },
+    ] }, side);
+    const engine = engineFor(m.head);
+    const hardAt = (mm: number) => engine.check({ config: config({ ruleset: "issue", tolerance_in: mm / 25.4 }) })
+      .some(f => f.rule === "clash-hard" && f.elementIds.includes(asElementId(id)));
+    expect(hardAt(12.699)).toBe(true);
+    expect(hardAt(12.7)).toBe(false);
+    expect(hardAt(12.701)).toBe(false);
+  }
+});

@@ -8,6 +8,7 @@ import {
   AGENT_TOOL_POINT,
   BLOCK_TABLE_POINT,
   CALC_POINT,
+  CATALOG_ENTRY_POINT,
   CLASS_POINT,
   COMMAND_POINT,
   contribute,
@@ -79,6 +80,9 @@ import { DUCT_ACOUSTIC_CALCS } from "./calc/acoustics";
 import { MECHANICAL_CALCS } from "./calc/mechanical/plugins";
 import { PRESSURIZATION_CALCS } from "./calc/mechanical/pressurization";
 import { PSYCHROMETRIC_CALCS } from "./calc/psychrometrics/plugin";
+import { PROVISION_SET_POINT } from "@permitzip/bim-calc";
+import { ENERGY_CODE_CALCS } from "./energy-code/plugin";
+import { ENERGY_CODE_CATALOG_ROW, ENERGY_CODE_SETS } from "./energy-code/catalog";
 import { UNIT_SELECTION_CALCS } from "./calc/psychrometrics/unit-selection-plugin";
 import { loadCalculationReportCalc } from "./calc/load-report";
 import { THERMAL_DESIGN_DAY_CALCS } from "./calc/thermal-loads-plugin";
@@ -103,6 +107,7 @@ import { CREATE_SEQUENCE_STEPS_COMMAND, SEQUENCE_STEP_CLASS, SEQUENCE_STEP_KIND_
 import { VENTILATION_FIELD_PROVIDER } from "./fields/ventilation";
 import { balanceRules } from "./lint/balance";
 import { routeCrossingRules } from "./lint/route-crossings";
+import { energyCodeOptionRule } from "./lint/energy-code";
 import { tapRimRule } from "./lint/tap-rim";
 import { opposedTakeoffRules } from "./lint/opposed-takeoffs";
 import { withLintRank } from "@permitzip/bim-lint";
@@ -212,8 +217,10 @@ export const MECHANICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(BLOCK_TABLE_POINT, TABLES),
   ventilationReaderContribution(OUTDOOR_AIR_ENGINE),
   contribute(PRESSURE_TARGET_POINT, [SPACE_USE_TARGETS]),
-  contribute(CALC_POINT, [...MECHANICAL_CALCS, ...VENTILATION_CALCS, ...MULTI_ZONE_VENTILATION_CALCS, ...PRESSURIZATION_CALCS, ...PSYCHROMETRIC_CALCS, ...UNIT_SELECTION_CALCS, ...THERMAL_DESIGN_DAY_CALCS, loadCalculationReportCalc, ...DUCT_ACOUSTIC_CALCS]),
-  contribute(LINT_RULE_POINT, withLintRank([...balanceRules, ...routeCrossingRules, ...opposedTakeoffRules, tapRimRule, ...controlPointRules, ...sequenceRules], BALANCE_LINT_RANK)),
+  contribute(CALC_POINT, [...MECHANICAL_CALCS, ...VENTILATION_CALCS, ...MULTI_ZONE_VENTILATION_CALCS, ...PRESSURIZATION_CALCS, ...PSYCHROMETRIC_CALCS, ...UNIT_SELECTION_CALCS, ...ENERGY_CODE_CALCS, ...THERMAL_DESIGN_DAY_CALCS, loadCalculationReportCalc, ...DUCT_ACOUSTIC_CALCS]),
+  contribute(PROVISION_SET_POINT, ENERGY_CODE_SETS),
+  contribute(CATALOG_ENTRY_POINT, [ENERGY_CODE_CATALOG_ROW]),
+  contribute(LINT_RULE_POINT, withLintRank([...balanceRules, ...routeCrossingRules, ...opposedTakeoffRules, tapRimRule, energyCodeOptionRule, ...controlPointRules, ...sequenceRules], BALANCE_LINT_RANK)),
   contribute(AGENT_TOOL_POINT, MECHANICAL_AGENT_TOOLS),
   contribute(PACK_READ_POINT, [...MECHANICAL_PACK_READS, RTU_READ, RTU_SIMULATION, RTU_DRAWINGS]),
   contribute(MEASURE_RULE_POINT, [MECHANICAL_MEASURE_RULE]),

@@ -1,5 +1,5 @@
 import { NEC_IGNITABLE_MATERIAL } from "@permitzip/bim-calc";
-import { faultCurrentAt } from "../calc/fault-current";
+import { faultCurrentAt, faultCurrentKA } from "../calc/fault-current";
 import { fedFromTextMismatch, fedFromTextUnlinked } from "../connections/fed-from";
 import { electricalEngineForNode, electricalNodeDisplayReport, NODE_DEMAND_PROFILE_KEY } from "../fields/rules-registry";
 import { distributionOf } from "../connections/systems";
@@ -242,7 +242,7 @@ const faultCurrentRules: readonly RuleDef[] = [
         severity: "error",
         elementIds: [el.id],
         at: atOf(ctx, el.id),
-        message: clip(`${node.name}: ${Math.round(node.ratingA / 100) / 10} kAIC is below the ${Math.round(node.availableA).toLocaleString("en-US")} A available (NEC 110.9): ${node.chain.join(" → ")}`),
+        message: clip(`${node.name}: ${faultCurrentKA(node.ratingA)} kAIC is below the ${Math.round(node.availableA).toLocaleString("en-US")} A available (NEC 110.9): ${node.chain.join(" → ")}`),
         fix: { tool: "bim_set_parameters", hint: clip(`raise ${node.name}'s interrupting rating (aic) to at least ${Math.ceil(node.availableA / 1000)} kA, or add impedance upstream`, 120) },
       });
     },

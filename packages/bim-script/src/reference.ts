@@ -1706,6 +1706,29 @@ export interface HvacRatings {
   readonly seer2?: number; readonly eer2?: number; readonly hspf2?: number; readonly eer?: number; readonly cop47?: number; readonly afue?: number;
   readonly economizer?: boolean; readonly economizerHighLimitF?: number; readonly economizerHighLimitBtuLb?: number;
 }
+/** What \`mechanical.energyCodeCheck\` needs beyond \`HvacRatings\`. Give only what the submittal states. */
+export interface EnergyCodeData {
+  readonly equipmentClass?: "split_air_conditioner" | "packaged_air_conditioner" | "split_heat_pump" | "packaged_heat_pump" | "ptac" | "pthp" | "other";
+  readonly ieer?: number; readonly cop17?: number; readonly zoning?: "single_zone" | "multiple_zone"; readonly economizer?: "none" | "air" | "water";
+  readonly economizerHighLimit?: "fixed_dry_bulb" | "differential_dry_bulb" | "fixed_enthalpy_fixed_dry_bulb" | "differential_enthalpy_fixed_dry_bulb";
+  /** High-limit settings, °F and Btu/lb. */
+  readonly economizerHighLimitF?: number; readonly economizerHighLimitBtuLb?: number; readonly economizerRelief?: "none" | "barometric" | "powered";
+  readonly economizerFaultDetection?: boolean; readonly modulatingOutdoorDamper?: boolean; readonly demandControlVentilation?: boolean;
+  /** Enthalpy recovery ratio at design, percent. 0 says the unit has no energy recovery. */
+  readonly energyRecoveryRatioPct?: number; readonly exhaustAirCfm?: number; readonly outdoorDamperMotorized?: boolean;
+  /** Damper leakage at 1 in. w.g., cfm per ft² of damper. */
+  readonly outdoorDamperLeakage?: number; readonly exhaustDamperMotorized?: boolean; readonly exhaustDamperLeakage?: number;
+  /** The damper's smaller dimension, inches. */
+  readonly exhaustDamperMinIn?: number;
+  /** Totals for every fan in the system: supply, return, relief, exhaust, terminal. */
+  readonly fanMotorHp?: number; readonly fanBhp?: number;
+  /** The code's pressure adjustment A, brake horsepower, with credits and deductions. */
+  readonly fanPressureAdjustmentHp?: number; readonly fanVolumeControl?: "constant" | "single_zone_variable" | "multiple_zone_variable";
+  readonly fanLowSpeedPct?: number; readonly fanLowPowerPct?: number; readonly automaticStart?: boolean; readonly setbackControl?: boolean;
+  readonly supplementalHeatLockout?: boolean;
+  /** Exceptions claimed for the unit, as the code lists them (\`mechanical.energyCode(ctx).code.exceptions\`), such as "economizer:heat_recovery". */
+  readonly exceptions?: readonly string[];
+}
 /** One published capacity point. Sensible may be zero or negative only in a reheat mode. */
 export interface CoolingCapacityRow {
   readonly airflowCfm: number;
@@ -5869,6 +5892,7 @@ export interface MountedRegister {
   readonly atMm: number;
 }
 
+/** Omit typeId to match the duct size and air service automatically. */
 export interface PlaceDamperSpec {
   readonly segment: string; readonly kind?: DamperKind; readonly at?: Measure | number; readonly fromEnd?: Measure | number; readonly fraction?: number;
   readonly typeId?: string; readonly mark?: string; readonly flip?: boolean; readonly id?: string;
@@ -6253,6 +6277,182 @@ export interface UnitSelectionReport {
   } | null;
   readonly heating: { readonly mixedDryBulbF: number; readonly riseF: number; readonly leavingDryBulbF: number; readonly requiredLeavingDryBulbF: number } | null;
   readonly issues: readonly string[];
+}
+
+/**
+ * An energy code as data, for \`mechanical.saveEnergyCode\`: a whole edition,
+ * or changes to one. Conditions are formulas in the same language as schedule
+ * formulas. They read facts (\`{unit.supply_airflow_cfm}\`, listed by
+ * \`mechanical.energyCode(ctx).vocabulary\`), \`{param.x}\`, \`{derived.x}\`,
+ * \`{result.<provision>}\`, \`{claim.<group>.<name>}\` and \`{stated.<fact>}\`.
+ * Write numbers, labels and reasons in your own words, never the code's text.
+ */
+export type ProvisionSetInput = ProvisionSetWhole | ProvisionSetAmended;
+interface ProvisionSetIdentity {
+  readonly schema: 1;
+  readonly id: string;
+  /** As it prints. */
+  readonly label: string;
+  readonly version?: string;
+  /** What the project's code of record calls it, such as "IECC" and "2021". */
+  readonly instrument?: string;
+  readonly edition?: string;
+  /** Where it was adopted. A code for the project's own place is used before a general one. */
+  readonly jurisdiction?: string;
+  /** Where the numbers were read, and when. */
+  readonly source?: string;
+}
+export interface ProvisionSetWhole extends ProvisionSetIdentity {
+  readonly instrument: string;
+  readonly edition: string;
+  readonly parameters?: readonly ProvisionParameter[];
+  readonly tables?: readonly ProvisionTable[];
+  readonly facts?: readonly ProvisionFact[];
+  readonly derived?: readonly ProvisionDerived[];
+  readonly exceptions?: readonly ProvisionException[];
+  readonly provisions: readonly Provision[];
+  /** Checked once over all the units, such as a building total. */
+  readonly overall?: readonly Provision[];
+  /** What this code data leaves out. Printed with every result. */
+  readonly not_checked?: readonly string[];
+}
+export interface ProvisionSetAmended extends ProvisionSetIdentity {
+  /** The id of the code it changes. */
+  readonly base: string;
+  readonly changes: readonly ProvisionChange[];
+}
+interface ProvisionParameter { readonly name: string; readonly label?: string; readonly value: number | string | boolean; readonly unit?: string; readonly section?: string }
+type ProvisionCell = number | string | boolean | null;
+interface ProvisionTable {
+  readonly name: string;
+  readonly label?: string;
+  /** \`floor\`: the largest key at or below the value. */
+  readonly key: { readonly unit?: string; readonly match: "exact" | "floor" };
+  readonly across?: { readonly unit?: string; readonly match: "exact" | "floor" };
+  readonly columns: readonly { readonly name: string; readonly at?: number | string; readonly unit?: string }[];
+  /** The key, then a cell per column. "none": the code leaves it out. null: not filled in, so the answer is unknown. */
+  readonly rows: readonly (readonly ProvisionCell[])[];
+  readonly section?: string;
+}
+/** A value MutinyBIM doesn't know yet. For \`item\` it is read from the unit's own parameter of that name, as \`{unit.<name>}\`; for \`project\` from \`project\` in the check. */
+interface ProvisionFact { readonly name: string; readonly of: "item" | "project"; readonly label: string; readonly type: "quantity" | "text" | "boolean"; readonly unit?: string }
+/** One of \`value\`, \`cell\`, \`any\` or \`sum\`. */
+interface ProvisionDerived {
+  readonly name: string;
+  readonly label?: string;
+  readonly value?: string;
+  readonly cell?: { readonly table: string; readonly row: string; readonly column?: string; readonly across?: string };
+  readonly any?: { readonly in: string; readonly when: string };
+  readonly sum?: { readonly of: string; readonly when?: string };
+  readonly unit?: string;
+}
+interface ProvisionException { readonly id: string; readonly label: string; readonly section?: string; readonly releases: readonly string[] }
+interface ProvisionCase<T extends string> { readonly when?: string; readonly then: T; readonly must_show?: boolean; readonly reason?: string; readonly section?: string }
+/** The first case that is true answers. The last has no \`when\`. */
+export interface Provision {
+  readonly id: string;
+  readonly label: string;
+  readonly short?: string;
+  readonly section: string;
+  /** Raise a check-rule warning when it is required and the product doesn't state it. */
+  readonly warn?: boolean;
+  readonly cases: readonly ProvisionCase<"required" | "not_required" | "unknown">[];
+  /** Whether the product provides it: a yes/no formula, or cases. */
+  readonly provided?: string | readonly ProvisionCase<"yes" | "no" | "unknown">[];
+  readonly open?: string;
+  readonly inputs?: readonly string[];
+}
+interface ProvisionWhy { readonly reason: string; readonly section?: string; readonly source?: string }
+/** One change to the base, with its reason. The reason prints beside every answer that rests on it. */
+export type ProvisionChange = ProvisionWhy & (
+  | { readonly change: "parameter"; readonly name: string; readonly value: number | string | boolean; readonly unit?: string; readonly label?: string }
+  | { readonly change: "rows"; readonly table: string; readonly rows: readonly (readonly ProvisionCell[])[] }
+  | { readonly change: "table"; readonly table: ProvisionTable }
+  | { readonly change: "fact"; readonly fact: ProvisionFact }
+  | { readonly change: "derived"; readonly derived: ProvisionDerived }
+  | { readonly change: "exception"; readonly exception: ProvisionException }
+  | { readonly change: "remove_exception"; readonly id: string }
+  | { readonly change: "provision"; readonly provision: Provision; readonly scope?: "item" | "overall" }
+  | { readonly change: "remove_provision"; readonly id: string }
+);
+export type ProvisionSet = ProvisionSetWhole & { readonly [K in "parameters" | "tables" | "facts" | "derived" | "exceptions" | "overall" | "not_checked"]-?: NonNullable<ProvisionSetWhole[K]> };
+
+/** \`mechanical.energyCodeCheck\`: which units, and what the model can't say about the project. */
+export interface EnergyCodeCheckSpec {
+  /** Placed units by id or mark, or part type ids. Default: every placed fan cooling unit. */
+  readonly units?: readonly string[];
+  /** A code by id: "iecc_2021", or one saved with \`mechanical.saveEnergyCode\`. Default: the project's energy code of record. With neither, the check doesn't run. */
+  readonly code?: string;
+  /** Such as "4A", as the code names it. Default: the site's stated zone; an estimated one is never used. */
+  readonly climateZone?: string;
+  /** Left out: checked as \`all_other\`, and the report says it was assumed. */
+  readonly occupancy?: "all_other" | "group_r";
+  readonly storiesAboveGrade?: number;
+  readonly ventilationHoursPerYear?: number;
+  /** Values for the project facts the code declares itself (\`facts\` with \`of: "project"\`). */
+  readonly project?: Readonly<Record<string, number | string | boolean>>;
+  /** Values for a unit the model doesn't hold yet, by the unit's id or mark. They win over the part's. */
+  readonly given?: Readonly<Record<string, EnergyCodeGiven>>;
+}
+
+export interface EnergyCodeGiven extends EnergyCodeData, Omit<Partial<HvacRatings>, keyof EnergyCodeData> {
+  /** Values for the unit facts the code declares itself, by parameter name. */
+  readonly declared?: Readonly<Record<string, number | string | boolean>>;
+}
+
+export interface EnergyCodeProvisionResult {
+  /** The provision's id in the code. */
+  readonly id: string;
+  readonly label: string;
+  readonly requirement: "required" | "not_required" | "unknown";
+  /** Whether the selected product provides it; \`unknown\` when its data doesn't say. */
+  readonly provided: "yes" | "no" | "unknown";
+  readonly section: string;
+  readonly input: string;
+  readonly reason: string;
+  /** The local changes this answer rests on, each with its reason. */
+  readonly amendments: readonly string[];
+}
+
+/** \`mechanical.energyCode\`: a code as data, to read or to amend. */
+export interface EnergyCodeRecord {
+  /** Every code this model can use, by id. */
+  readonly codes: readonly string[];
+  /** The code with its amendments applied: parameters, tables, exceptions and provisions. Null when it can't be used. */
+  readonly code: ProvisionSet | null;
+  readonly amendments: readonly string[];
+  readonly problem: string | null;
+  /** What a formula in a code may read about a unit and the project. */
+  readonly vocabulary: readonly { readonly name: string; readonly label: string; readonly type: "quantity" | "text" | "boolean"; readonly unit?: string }[];
+}
+
+/** Columns and rows ready for \`documents.staticTable(ctx, table)\`. */
+export interface EnergyCodeTable {
+  readonly name: string;
+  readonly columns: readonly { readonly key: string; readonly label: string; readonly widthMm: number; readonly align?: "left" | "center" | "right" }[];
+  readonly rows: readonly Readonly<Record<string, string>>[];
+  readonly footerNotes: readonly string[];
+}
+
+export interface EnergyCodeReport {
+  /** False when the check could not run (\`issues\` says why). It is not a verdict. */
+  readonly ok: boolean;
+  /** The code used, why it was chosen, and every local change it holds. */
+  readonly code: { readonly id: string; readonly label: string; readonly jurisdiction: string | null; readonly source: string | null; readonly chosen: "named" | "code_of_record"; readonly notes: readonly string[]; readonly amendments: readonly string[] } | null;
+  readonly climateZone: string | null;
+  readonly climateZoneNote: string;
+  readonly occupancy: "all_other" | "group_r";
+  readonly occupancyAssumed: boolean;
+  readonly units: readonly { readonly id: string; readonly label: string; readonly typeName: string; readonly checks: readonly EnergyCodeProvisionResult[] }[];
+  /** Required and not provided, required and not stated, or unknown. */
+  readonly openItems: readonly { readonly unit: string; readonly provision: string; readonly requirement: "required" | "unknown"; readonly provided: "no" | "unknown" | "yes"; readonly section: string; readonly reason: string }[];
+  /** Provisions over all the units together, such as the building's cooling without economizers. */
+  readonly overall: readonly EnergyCodeProvisionResult[];
+  readonly skipped: readonly string[];
+  readonly notChecked: readonly string[];
+  /** \`comcheck\` holds the values to type into COMcheck by hand. Nothing is sent there. */
+  readonly tables: { readonly requirements: EnergyCodeTable; readonly openItems: EnergyCodeTable; readonly comcheck: EnergyCodeTable } | null;
+  readonly issues: readonly { readonly severity: string; readonly message: string }[];
 }
 export interface PsychrometricsResult {
   readonly ok: boolean;

@@ -22,7 +22,7 @@ import {
   type ServiceLink,
   type Zone,
 } from "@permitzip/bim-kernel";
-import { buildCoolingCapacityTables, compileModelToEpJson, validateEpJsonDocument } from "../src";
+import { buildCoolingCapacityTables, compileModelToEpJson, readEnergyCodeUnitData, validateEpJsonDocument } from "../src";
 import { readHvacProductData } from "../src/epjson/hvac-product-data";
 import { sectionEconomizer, sectionFanPosition, unitSections } from "../src/epjson/unit-sections";
 import { partTypeWith, syntheticSpec } from "./synthetic-unit-table";
@@ -1248,6 +1248,32 @@ describe("@permitzip/bim-pack-thermal HVAC systems from product data", () => {
       expect(declared({ custom_package: "Economizer included" })).toBe(true);
       expect(declared({ sequence_of_operation: "Occupied 68F/74F w/ economizer, CO2 DCV & night setback" })).toBe(true);
       expect(declared({ economizer: true })).toBe(true);
+    });
+
+    it("reads the energy-code values: an air economizer runs, a water one or a claimed exception doesn't", () => {
+      expect(declared({ economizer: "air" })).toBe(true);
+      expect(declared({ economizer: "water" })).toBe(false);
+      expect(declared({ economizer: "water" }, "Unit with economizer")).toBe(false);
+      expect(declared({ economizer: "none" })).toBe(false);
+      expect(declared({ economizer: "none" }, "Unit with economizer")).toBe(false);
+      expect(declared({ energy_code_exceptions: "economizer:heat_recovery" })).toBeUndefined();
+    });
+
+    it("reads the same effective economizer in the study and simulation for each instance", () => {
+      const { definition } = makePartType("pt-choice", {
+        familyName: "Rooftop unit", typeName: "5 ton", category: "mechanical_equipment",
+        instanceParams: [{ name: "economizer", label: "Economizer", kind: "choice", choices: ["air", "water", "none"], default: "water" }],
+      });
+      const def = { ...definition, description: "Unit with economizer" };
+      const cases: [Record<string, string>, string][] = [
+        [{}, "water"], [{ economizer: "none" }, "none"], [{ economizer: "water" }, "water"], [{ economizer: "air" }, "air"],
+      ];
+      for (const [values, expected] of cases) {
+        const input = { def, sections: [], values };
+        expect(readEnergyCodeUnitData(input).economizer?.value).toBe(expected);
+        expect(readHvacProductData(input).economizer?.value).toBe(expected === "air");
+      }
+      expect(readHvacProductData({ def: definition, values: { economizer: "air" }, sections: [] }).economizer?.value).toBe(true);
     });
 
     it("rejects commercial, optional, unrelated and negative text including conflicting fields", () => {

@@ -44,6 +44,7 @@ What the add-ons let a script read with `ctx.read("<id>", input)`. A read never 
 | `mechanical.control_points_list` | Points list schedule |
 | `mechanical.control_starter_points` | Starter control points |
 | `mechanical.duct_size` | The duct size a system's criteria call for |
+| `mechanical.energy_code` | Energy code |
 | `mechanical.outdoor_air_delivery` | Hourly room and return outdoor air delivery |
 | `mechanical.rtu_controls` | Rooftop unit controls, points, airflow and fan proof |
 | `mechanical.rtu_drawings` | Plan Building Automation sheets for one rooftop unit |
