@@ -474,6 +474,47 @@ export default defineScript({
 });
 ```
 
+## Concrete stem walls on continuous footings
+
+Draws four synthetic continuous footings in a rectangle and stands a concrete stem wall on each with building.stemWallRun: base at the footing top, narrower than the footing, joined at shared corners so corner concrete is counted once. One wall is then fixed with setWallSupport and its status read with wallSupport. The script enters no f'c and no reinforcement.
+
+Run it: `npm run example -- stem-wall`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/stem-wall.ts`](../../packages/bim-script/examples/stem-wall.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+// Concrete stem walls on continuous footings: a closed perimeter of four footings, then one wall on each.
+// Each wall's base follows its footing's top, so the wall stays on the footing if the footing moves. The wall is
+// narrower than the footing, and neighbouring walls meet at a shared corner so corner concrete is counted once.
+// The footing is only read, never moved or resized. f'c and reinforcement stay blank unless the engineer enters
+// them; the sizes below are synthetic demonstration values, not a design.
+import { building, defineScript, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["component", "wall", "element_type"] },
+  parameters: {},
+  notes: { publicNote: "Draw four continuous footings in a rectangle and stand a 10 inch concrete stem wall on each, joined at the corners." },
+  run(ctx) {
+    const level = building.level(ctx, { id: "EXAMPLE-STEM-L1", name: "Stem wall example", elevation: units.ft(0) });
+    // 24 in wide, 12 in thick footings whose tops are 8 in below the level. South and north run past the corners.
+    const footing = (id: string, at: { x: number; y: number }, length: number, rotationDeg: number, mark: string) =>
+      building.footing(ctx, { id, level, at: { x: units.ft(at.x), y: units.ft(at.y) }, width: units.ft(length), depth: units.in(24), thickness: units.in(12), rotationDeg, baseOffset: units.in(-8), classId: "struct.footing", mark });
+    const south = footing("cf-s", { x: 12, y: 0 }, 26, 0, "CF1");
+    const east = footing("cf-e", { x: 24, y: 8 }, 18, 90, "CF2");
+    const north = footing("cf-n", { x: 12, y: 16 }, 26, 0, "CF3");
+    const west = footing("cf-w", { x: 0, y: 8 }, 18, 90, "CF4");
+    // The east and west reference runs reach both corners. Their concrete stops at the two through strips.
+    for (const strip of [east, west]) building.buttFooting(ctx, { strip, to: [south, north] });
+    const walls = building.stemWallRun(ctx, { id: "sw", footings: [south, east, north, west], closed: true, thickness: units.in(10), height: units.ft(3), mark: "SW" });
+    // One wall may be fixed instead: it keeps its own elevation and reports it if its footing moves.
+    building.setWallSupport(ctx, { wall: walls[0] ?? "", footing: south, associative: false });
+    const status = building.wallSupport(ctx, walls[0] ?? "");
+    ctx.report("Stem walls", { walls: walls.length, southWall: status.state, note: "Each wall stands on its footing top and is narrower than the footing. Use building.setWallSupport with associative: true to make it follow the footing again, or footing: null to free it. Strength and reinforcement are the engineer's to enter." });
+    ctx.label("Draw a perimeter of footings and stem walls");
+  },
+});
+```
+
 ## Automatic grid head jogging and hand-placed heads
 
 Draws four synthetic grids 18 inches apart on a plan at 1/8 inch scale. The plan jogs their overlapping bubbles apart in the drawing only, and documents.gridHeads places the K head by hand so automatic layout leaves it alone. Grid positions, names and ids never change.
@@ -7910,6 +7951,8 @@ export default defineScript({
   run(ctx) {
     const { mm } = units;
     const titleBlockRow = documents.titleBlockDefinition({
+      // Permanent printed rules are independent of the nonprinting guide grid.
+      borderStyles: { left: "dashed", top: "hidden", right: "hidden", bottom: "hidden", strip: "dashed" },
       alignmentGuides: { columns: 4, rows: 3, centerlines: true },
       slots: [{ kind: "revisions" }, { kind: "sheet_id", heightMm: 30, titleCapMm: 3, numberCapMm: 9 }],
     });
@@ -10535,7 +10578,7 @@ export default defineScript({
 
 ## Automated checks on a merge proposal
 
-Reports source branch checks and the base and target revisions when available. Rebase and refresh to include target changes. Lists branches proposed for review (each branch's `proposal` on branches.list) with the automated checks the host ran when it was proposed (clashes around the changed elements, validation issues naming them, Print Proof on the sheets it changed): counts by severity and the top findings. Step "propose" proposes the current branch. The target branch can require complete checks with no errors on the latest revision.
+Reports source branch checks and the base and target revisions when available. Rebase and refresh to include target changes. Lists branches proposed for review (each branch's `proposal` on branches.list) with the automated checks the host ran when it was proposed (clashes around the changed elements, validation issues naming them, Print Proof on the sheets it changed): counts by severity and the top findings. Step "propose" previews current branch checks in proposal.check_results before submission on hosted MutinyBIM. The target branch can require complete checks with no errors on the latest revision.
 
 Run it: `npm run example -- merge-proposal-checks`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/merge-proposal-checks.ts`](../../packages/bim-script/examples/merge-proposal-checks.ts).
 
@@ -10556,12 +10599,15 @@ Run it: `npm run example -- merge-proposal-checks`, or paste it to an assistant 
  * `branches.current(ctx)`): `branch.proposal.checks`.
  *
  * Step "checks" (the default) reports the proposed branches on this model
- * with their checks. It changes nothing, so it also runs where the host
- * keeps no proposals (it reports none).
+ * with their saved checks. sourceChanged compares the checked revision with
+ * the current branch's saved revision. It is unknown for other branches.
+ * To read a hosted discussion's latest checks, use pullRequests.get(ctx)
+ * with reads.pullRequests set to the proposal id.
  *
  * Step "propose" requests a merge into the current branch’s parent. The
- * preview shows the proposal (target, both heads, parts, conflicts) and
- * submits nothing; the person approves every apply. On hosted MutinyBIM the
+ * hosted preview submits nothing. Inspect proposal.check_results for the
+ * source revision, counts, complete flag and top findings. Missing or null
+ * means unavailable. A person approves every apply. On hosted MutinyBIM the
  * approved apply saves the same proposal as Propose merge in the editor's
  * branch header, for the person, naming the assistant. Its reviewers see it
  * in Checklist › Merges waiting for you. On a stale open pull request, its
@@ -10601,8 +10647,9 @@ export default defineScript({
     }
     if (step !== "checks") throw new Error("Choose checks or propose.");
     const wanted = branch.trim();
+    const current = branches.current(ctx);
     const open = branches.list(ctx).filter((b) => b.proposal && (!wanted || b.id === wanted || b.name === wanted));
-    ctx.report(open.length === 0 ? "No merge proposals" : `${open.length} merge proposal${open.length === 1 ? "" : "s"}`, {
+    ctx.report(open.length === 0 ? "No visible merge proposals" : `${open.length} merge proposal${open.length === 1 ? "" : "s"}`, {
       proposals: open.flatMap((b) => {
         const p = b.proposal;
         if (!p) return [];
@@ -10611,6 +10658,8 @@ export default defineScript({
           id: p.id,
           branch: b.name,
           branchHead: p.branchHead,
+          checkedRevision: p.checks.revision,
+          sourceChanged: current?.id === b.id ? current.revision !== p.checks.revision : null,
           // These are pins on the proposal. A refresh alone cannot bring target edits into the branch.
           checkScope: p.checks.scope ?? { model: "source", targetRevision: p.mainHead },
           proposedAt: p.proposedAt,
@@ -10624,7 +10673,8 @@ export default defineScript({
           checksComplete: p.checks.complete,
         }];
       }),
-      note: open.length === 0 ? 'This host reports no open proposals. Check the review list in the editor before proposing again.' : "The target branch can require complete checks with no errors on the latest revision.",
+      note: open.length === 0 ? "No matching proposals are visible here. Check the editor’s review list before proposing again."
+        : "These are saved checks. If sourceChanged is true, the checks are stale. A null value means the source revision could not be compared.",
     });
   },
 });
@@ -11768,6 +11818,63 @@ export default defineScript({
     const slc = fireAlarm.addCircuit(ctx, { type: "SLC", panel: panel.id, devices: [sd1.id, sd2.id], name: "SLC-1" });
     fireAlarm.addDevices(ctx, slc, [ps1.id]);
     fireAlarm.addCircuit(ctx, { type: "NAC", panel: panel.id, devices: [hs1.id], name: "NAC-1" });
+  },
+});
+```
+
+## Fire-alarm notification appliances by space
+
+Spaces with horn/strobes that declare their own visual (candela) and audible (dBA) outputs, then ctx.read("fire_alarm.notification") for an inventory by space: visual and audible counted apart, appliances with no declared rating named, and coverage always unverified. An inventory only: no requirement, reach or coverage model.
+
+Run it: `npm run example -- fire-alarm-notification`, or paste it to an assistant connected to the tool server. Source: [`packages/bim-script/examples/fire-alarm-notification.ts`](../../packages/bim-script/examples/fire-alarm-notification.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * List the notification appliances in each space and the outputs each one
+ * declares, visual and audible apart.
+ *
+ * The script draws three spaces, places a horn/strobe in each of the first two
+ * and a third outside all three, and gives them different declared outputs: one states a visual and an
+ * audible rating, one only a visual rating, one neither. It then asks the
+ * Electrical add-on for the inventory. Each space reports how many appliances
+ * declare a visual output, how many an audible output, and names those that
+ * do not. A third, empty space is listed with none.
+ *
+ * This is an inventory, not a coverage check. Every space reports coverage as
+ * "unverified": the model holds no requirement for what a space needs, no
+ * reach for an appliance and no product data, so none is assumed, and a space is
+ * never reported as covered or as failing. The 75 cd, 15 cd and 85 dBA here are
+ * figures for the example only. They are not product data and not code values;
+ * use what your product's data sheet states.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server
+ * ("run this script"), or `npm run example -- fire-alarm-notification`.
+ */
+import { building, defineScript, equipment, units } from "@permitzip/bim-script";
+
+const at = (x: number, y: number) => ({ x: units.ft(2400 + x), y: units.ft(2400 + y) });
+const box = (x0: number, x1: number) => [at(x0, 0), at(x1, 0), at(x1, 20), at(x0, 20)];
+
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["level", "part", "part_type", "room", "space"] },
+  notes: { publicNote: "Compare declared horn/strobe ratings in sample spaces. Coverage remains unverified." },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Compare visual and audible declarations in three sample spaces");
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    building.space(ctx, { level, number: "FA-101", name: "Office", outline: box(0, 20) });
+    building.space(ctx, { level, number: "FA-102", name: "Corridor", outline: box(20, 40) });
+    building.space(ctx, { level, number: "FA-103", name: "Storage", outline: box(40, 60) });
+
+    equipment.place(ctx, { level, type: "builtin:fire-alarm-horn-strobe@1", at: at(10, 10), height: units.ft(7), mark: "FA-N-HS-1", values: { fire_alarm_visual_cd: 75, fire_alarm_audible_dba: 85 } });
+    // Visual rating only: counted under visual, named as having no audible rating.
+    equipment.place(ctx, { level, type: "builtin:fire-alarm-horn-strobe@1", at: at(30, 10), height: units.ft(7), mark: "FA-N-HS-2", values: { fire_alarm_visual_cd: 15 } });
+    // States neither, and stands in no space.
+    equipment.place(ctx, { level, type: "builtin:fire-alarm-horn-strobe@1", at: at(80, 10), height: units.ft(7), mark: "FA-N-HS-3" });
+
+    ctx.report("Notification appliances by space", ctx.read("fire_alarm.notification", {}));
   },
 });
 ```
@@ -19464,6 +19571,31 @@ export default defineScript({
 });
 ```
 
+## Check rated wall crossings across levels
+
+Checks the M-204 branch at both wall crossings. The duct crosses the ceiling barrier and passes above the short wall on its own level.
+
+Run it: `npm run example -- rated-wall-elevations --showcase`, or paste it to an assistant connected to the tool server on the Showcase model. Source: [`packages/bim-script/examples/rated-wall-elevations.ts`](../../packages/bim-script/examples/rated-wall-elevations.ts).
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/** On Showcase M-204 the branch rises above one wall and crosses another.
+ * This read-only check returns one warning, at the ceiling-level barrier. */
+import { checks, defineScript } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    const found = checks.clashes(ctx, {
+      ids: ["m204-branch-s1"], onlyRules: ["duct-rated-crossing"], scope: "all", includeLinked: false,
+    });
+    ctx.report("M-204 rated crossings", found.map(f => ({ elements: f.elementIds, message: f.message })));
+  },
+});
+```
+
 ## Ducts through wall openings
 
 A 6 in. round outside-air duct ending in a 7 in. round wall opening and a 12 x 8 in. exhaust duct through a 13 x 9 in. louver opening, both listed as penetrations rather than hard clashes, and a 6 in. duct at a 5 in. opening that is still a hard clash because the opening is too small.
@@ -20310,7 +20442,7 @@ const at = (x: number, y: number) => ({ x: mm(x), y: mm(y) });
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["beam", "column", "wall", "slab"] },
+  reads: { levels: true, kinds: ["beam", "column", "wall", "slab", "element_type"] },
   run(ctx) {
     const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: mm(0) });
     const rafter = building.beam(ctx, {
@@ -20422,7 +20554,7 @@ const { ft, in: inch } = units;
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["beam", "column", "wall", "slab"] },
+  reads: { levels: true, kinds: ["beam", "column", "wall", "slab", "element_type"] },
   parameters: {},
   notes: { publicNote: "Check a precast bay's tee seats and member clashes, then seat DT-2 4 in. and split the drop beam at C-5." },
   run(ctx) {
@@ -20614,7 +20746,7 @@ const { ft, in: inch } = units;
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["beam", "column", "wall", "slab", "opening"] },
+  reads: { levels: true, kinds: ["beam", "column", "wall", "slab", "element_type", "opening"] },
   parameters: {},
   notes: { publicNote: "Check a girder through a CMU wall with no pocket, a pocket too narrow and a full-height pocket with a column under the girder." },
   run(ctx) {
@@ -22212,7 +22344,7 @@ const CLEAR = 1;
 
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["beam", "column", "wall", "slab", "component"] },
+  reads: { levels: true, kinds: ["beam", "column", "wall", "slab", "element_type", "component"] },
   parameters: {},
   notes: { publicNote: "A continuous precast column up through the joint between two double tees, each tee's flange blocked out round it." },
   run(ctx) {

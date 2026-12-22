@@ -42,7 +42,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Materials | 9 |
 | Measure rules | 1 |
 | Network adapters | 1 |
-| Pack reads | 20 |
+| Pack reads | 21 |
 | Parameter sets | 5 |
 | Position policies | 1 |
 | Preview calculations | 1 |
@@ -210,13 +210,13 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Catalog record types | 1 |
 | Commands | 3 |
 | Derived-zone rules | 1 |
-| Element classes | 18 |
+| Element classes | 20 |
 | Element kinds | 2 |
 | Field providers | 2 |
 | Field resolvers | 3 |
 | Linked model categories in plans | 1 |
 | Linked model elements as reference geometry | 2 |
-| Lint rules | 11 |
+| Lint rules | 13 |
 | Materials | 6 |
 | Measure rules | 8 |
 | Network adapters | 1 |
@@ -229,6 +229,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Space uses | 1 |
 | Space-use rate values | 4 |
 | Space-use rates | 1 |
+| Surface faces | 1 |
 | Symbols | 17 |
 | Tag style presets | 4 |
 | View graphics | 1 |

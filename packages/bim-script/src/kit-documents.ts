@@ -1156,6 +1156,7 @@ export interface TitleBlockGraphicSlotSpec {
 export type TitleBlockSlotSpec = Exclude<TitleBlockSlot, { readonly kind: "graphic" }> | TitleBlockGraphicSlotSpec;
 
 export interface TitleBlockDefinitionSpec {
+  readonly borderStyles?: TitleBlockDefinition["borderStyles"];
   readonly alignmentGuides?: TitleBlockDefinition["alignmentGuides"];
   readonly paperName?: string;
   readonly paper?: { readonly width: TitleBlockLength; readonly height: TitleBlockLength };
@@ -1382,6 +1383,7 @@ function buildTitleBlockDefinition(spec: TitleBlockDefinitionSpec): TitleBlockDe
   };
   return titleBlockDefinitionSchema.parse({
     schema: 1,
+    ...(spec.borderStyles ? { borderStyles: spec.borderStyles } : {}),
     ...(spec.alignmentGuides ? { alignmentGuides: spec.alignmentGuides } : {}),
     paperName: spec.paperName ?? "ARCH D",
     paperMm,
