@@ -80,6 +80,7 @@
     "not-fed",
     "open-validation-issue",
     "part-draws-nothing",
+    "struct.beam_section_unresolved",
     "system-without-terminals",
     "title-field-not-printing",
     "unit-sanity",
@@ -277,6 +278,9 @@
   ],
   "packages/bim-pack-structural/__tests__/piles-and-pile-caps.test.ts": [
     "struct.pile_length_required"
+  ],
+  "packages/bim-pack-structural/__tests__/structural-walls.test.ts": [
+    "struct.stem_wall_support"
   ],
   "packages/bim-script/__tests__/civil-landxml-script.test.ts": [
     "civil.swept_path_terrain",

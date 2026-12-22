@@ -2171,6 +2171,51 @@ export interface BeamAnnotationSpec {
 export interface ColumnAnnotationSpec {
   readonly footing?: string | null; readonly basePlate?: string | null; readonly basePlateSize?: string | null; readonly note?: string | null; readonly gradeNote?: string | null;
 }
+export interface StemWallSpec {
+  readonly footing: string;
+  readonly thickness: Measure;
+  readonly height?: Measure;
+  readonly topElevation?: Measure;
+  readonly align?: "center" | "left" | "right";
+  readonly offset?: Measure;
+  readonly from?: PlanPoint;
+  readonly to?: PlanPoint;
+  readonly associative?: boolean;
+  readonly kind?: "structural" | "stem";
+  readonly mark?: string;
+  readonly fc?: Measure;
+  readonly reinforcementNotes?: string;
+  readonly label?: string;
+  readonly id?: string;
+}
+export interface StemWallRunSpec extends Omit<StemWallSpec, "footing" | "from" | "to"> {
+  readonly footings: readonly string[];
+  readonly closed?: boolean;
+}
+export interface StructuralWallSpec extends Omit<WallSpec, "classId"> {
+  readonly kind?: "wall" | "stem";
+  readonly mark?: string;
+  readonly fc?: Measure;
+  readonly reinforcementNotes?: string;
+}
+export interface AlignWallSpec {
+  readonly wall: string;
+  readonly align?: "center" | "left" | "right";
+  readonly offset?: Measure;
+}
+export interface SetWallSupportSpec {
+  readonly wall: string;
+  readonly footing: string | null;
+  readonly associative?: boolean;
+}
+export interface SupportStatus {
+  readonly state: "unlinked" | "ok" | "moved" | "stale" | "off_footing" | "broken" | "incompatible";
+  readonly footingId: string | null;
+  readonly mode: "associative" | "fixed" | null;
+  readonly message: string;
+  readonly wallBaseMm: number | null;
+  readonly footingTopMm: number | null;
+}
 export interface GridHeadsSpec {
   readonly auto?: boolean;
   readonly place?: readonly { readonly grid: string; readonly end: "start" | "end"; readonly offset: Measure }[];
@@ -3469,8 +3514,8 @@ export interface AlignElementsOptions {
 export type TopSurface = "structure above" | "ceiling" | "roof";
 export type WallTop = { level: string; offset?: Measure } | TopSurface | { to: TopSurface; elementId?: string; offset?: Measure };
 export type WallBase = { offset: Measure } | "slab below" | { to: "slab below"; offset?: Measure };
-export interface ChainSpec { level: string; points: readonly PlanPoint[]; closed?: boolean; typeId?: string; thickness?: Measure; height?: Measure; top?: WallTop; base?: WallBase; topLevel?: string; topOffset?: Measure; material?: string; values?: Record<string, string | number | boolean>; label?: string; id?: string }
-export interface WallSpec { level: string; from: PlanPoint; to: PlanPoint; typeId?: string; thickness?: Measure; height?: Measure; top?: WallTop; base?: WallBase; topLevel?: string; topOffset?: Measure; material?: string; values?: Record<string, string | number | boolean>; label?: string; id?: string }
+export interface ChainSpec { classId?: string; level: string; points: readonly PlanPoint[]; closed?: boolean; typeId?: string; thickness?: Measure; height?: Measure; top?: WallTop; base?: WallBase; topLevel?: string; topOffset?: Measure; material?: string; values?: Record<string, string | number | boolean>; label?: string; id?: string }
+export interface WallSpec { classId?: string; level: string; from: PlanPoint; to: PlanPoint; typeId?: string; thickness?: Measure; height?: Measure; top?: WallTop; base?: WallBase; topLevel?: string; topOffset?: Measure; material?: string; values?: Record<string, string | number | boolean>; label?: string; id?: string }
 export type LockableCategory = string;
 export interface AssemblyMissingLayer {
   /** 1-based position from the exterior face. */
@@ -5224,6 +5269,7 @@ export interface SheetImageSpec {
 export interface PlacedSheetImage { readonly id: string; readonly widthMm: number; readonly heightMm: number; readonly widthPx: number; readonly heightPx: number; readonly dpi: number }
 export interface PictureInfo { readonly mime: "image/png" | "image/jpeg"; readonly widthPx: number; readonly heightPx: number; readonly bytes: number }
 export interface TitleBlockDefinitionSpec {
+  readonly borderStyles?: Partial<Record<"left" | "top" | "right" | "bottom" | "strip", "solid" | "dashed" | "hidden">>;
   readonly alignmentGuides?: { columns: number; rows: number; centerlines: boolean };
   readonly paperName?: string; readonly paper?: { readonly width: TitleBlockLength; readonly height: TitleBlockLength }; readonly paperMm?: { readonly x: number; readonly y: number };
   readonly margins?: { readonly top?: TitleBlockLength; readonly right?: TitleBlockLength; readonly bottom?: TitleBlockLength; readonly left?: TitleBlockLength };

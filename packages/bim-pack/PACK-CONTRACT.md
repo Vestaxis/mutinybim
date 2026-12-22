@@ -1005,6 +1005,10 @@ own words. Every name is trade-neutral.
   reads these rows through `surfacesAt`, and is re-derived in the same change when a face it reaches
   moves. Prism blocks (`KindSolidShape` `prisms`) may carry `tilt0` / `tilt1` for a sloped bottom or
   top. Peers advertise `walls:surface_binding`; an older peer is sent the height it works out to.
+- A surface row can opt into explicit bindings only with `bindingOnly: true`.
+  For example, a stem wall can follow a named strip footing. Finding a floor
+  by position or computing a building footprint skips that local support.
+  Existing rows keep participating in both explicit and automatic lookups.
 - 1.13.0 (Nov 25 2026), additive: import rules read the file's joins. `ImportRuleContext.joinedTo(port)`
   answers what a product's connection point (`ImportPort`) is joined to in the file: each far point
   with its product (`ImportJoin`), and, when that product became a part, the id of the part's

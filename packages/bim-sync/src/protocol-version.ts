@@ -24,7 +24,7 @@ import { MERGE_FEATURE } from "./merge/messages";
 import { QUANTITY_DELTA_FEATURE } from "./delta/messages";
 import { REFERENCE_MEASUREMENTS_FEATURE, UNDERLAYS_CAD_3D_FEATURE } from "@permitzip/bim-kernel";
 import { VIEW_FLYTHROUGH_FEATURE, VIEW_LINKED_HIDDEN_ELEMENTS_FEATURE } from "@permitzip/bim-kernel";
-import { SHEET_PDF_FEATURE, SHEET_INLINE_IMAGES_FEATURE } from "@permitzip/bim-kernel";
+import { SHEET_PDF_FEATURE, SHEET_INLINE_IMAGES_FEATURE, TITLE_BLOCK_BORDERS_FEATURE } from "@permitzip/bim-kernel";
 import { PLACEMENT_ANCHORS_FEATURE } from "@permitzip/bim-kernel";
 
 /**
@@ -263,6 +263,8 @@ export const PROTOCOL_FEATURES = {
   levelsBuildingStory: LEVELS_BUILDING_STORY_FEATURE,
   /** Round 16 s5b: the project's black-only printing choice (`set_print_black_only`, organization settings). Advertised by both peers. */
   documentsPrintBlackOnly: DOCUMENTS_PRINT_BLACK_ONLY_FEATURE,
+  /** Independent printed edges and title strip rule on a reusable title block. */
+  documentsTitleBlockBorders: TITLE_BLOCK_BORDERS_FEATURE,
   /** Reusable title block guide definitions and per-sheet visibility. */
   documentsAlignmentGuides: ALIGNMENT_GUIDES_FEATURE,
   /** Wall-face mounting hosts (`PartHost` kind `wall_face`) with finish-face snapping and derived wall-follow. */
@@ -445,6 +447,7 @@ export const CLIENT_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.levelsStarter,
   PROTOCOL_FEATURES.levelsBuildingStory,
   PROTOCOL_FEATURES.documentsPrintBlackOnly,
+  PROTOCOL_FEATURES.documentsTitleBlockBorders,
   PROTOCOL_FEATURES.documentsAlignmentGuides,
   PROTOCOL_FEATURES.partsWallFaceHost,
   PROTOCOL_FEATURES.partsDatumFrames,
@@ -564,6 +567,7 @@ export const SERVER_FEATURES: readonly string[] = [
   PROTOCOL_FEATURES.levelsStarter,
   PROTOCOL_FEATURES.levelsBuildingStory,
   PROTOCOL_FEATURES.documentsPrintBlackOnly,
+  PROTOCOL_FEATURES.documentsTitleBlockBorders,
   PROTOCOL_FEATURES.documentsAlignmentGuides,
   PROTOCOL_FEATURES.partsWallFaceHost,
   PROTOCOL_FEATURES.partsDatumFrames,
