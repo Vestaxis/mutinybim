@@ -2074,7 +2074,9 @@ export class GeometryReader {
           // Only widen the tolerance for an explicit whole turn in degrees. A short
           // trim across zero can also have a raw angle difference close to −2π.
           const errorRad = Math.abs(sweep - revolutions * turn);
-          const degreeTurn = !trim1.point && !trim2.point && trim1.param !== undefined && trim2.param !== undefined
+          // angleOf already checked any companion Cartesian point against its
+          // parameter. Supplying that evidence must not turn a ring into a short arc.
+          const degreeTurn = trim1.param !== undefined && trim2.param !== undefined
             && Math.abs(Math.abs(trim2.param - trim1.param) - 360 * Math.abs(revolutions)) < 1e-10;
           const radiusMm = r * Math.hypot(local.x.x, local.x.y, local.x.z);
           const rounded = degreeTurn && errorRad <= 1e-5 && errorRad * radiusMm <= CURVE_CLOSE_MM;
