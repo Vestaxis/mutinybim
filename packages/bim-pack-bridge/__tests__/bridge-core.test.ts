@@ -266,6 +266,47 @@ END-ISO-10303-21;`;
     });
   });
 
+  it("measures a complete pier without a subtotal and respects the material and supplied claims", () => {
+    withPackSet(packSet, () => {
+      const file = `${bridgeHeader}
+#20=IFCRECTANGLEPROFILEDEF(.AREA.,$,$,1.,1.);
+#21=IFCDIRECTION((0.,0.,1.));
+#22=IFCEXTRUDEDAREASOLID(#20,#4,#21,4.);
+#23=IFCSHAPEREPRESENTATION(#2,'Body','SweptSolid',(#22));
+#24=IFCPRODUCTDEFINITIONSHAPE($,$,(#23));
+#25=IFCCOLUMN('0000000000000000000025',$,'Pier',$,$,#8,#24,$,.PIERSTEM.);
+#26=IFCRELCONTAINEDINSPATIALSTRUCTURE('0000000000000000000026',$,$,$,(#25),#7);
+ENDSEC;
+END-ISO-10303-21;`;
+      const read = (text: string) => {
+        const result = importIfc(text, { model: makeBaseModel(), sourceId: "p", sourceKey: "p", referenceId: "r", label: "Pier", disciplines: ["structural", "civil"] });
+        expect(result.report.converted).toBe(1);
+        return withUpgradePolicy(() => true, () => landImport(makeBaseModel(), result.records)).model;
+      };
+      const volume = (text: string) => buildBridgeSummary(read(text).elements).substructureConcreteM3;
+      const material = (name: string) => file.replace("#26=", `#30=IFCMATERIAL('${name}',$,$);
+#31=IFCRELASSOCIATESMATERIAL('0000000000000000000031',$,$,$,(#25),#30);
+#26=`);
+      const claim = (value: string) => file.replace("#26=", `#32=IFCPROPERTYSINGLEVALUE('bridge.volume_m3',$,${value},$);
+#33=IFCPROPERTYSET('0000000000000000000033',$,'MutinyBIM_Parameters',$,(#32));
+#34=IFCRELDEFINESBYPROPERTIES('0000000000000000000034',$,$,$,(#25),#33);
+#26=`);
+      expect(volume(file)).toBe(4);
+      expect(volume(material("Concrete"))).toBe(4);
+      expect(volume(material("Steel"))).toBe(0);
+      expect(volume(file.replace(".PIERSTEM.", ".COLUMN."))).toBe(0);
+      expect(volume(claim("IFCREAL(3.5)"))).toBe(3.5);
+      for (const bad of ["IFCREAL(0.)", "IFCREAL(-1.)", "IFCREAL(5.)", "IFCLABEL('unknown')"]) {
+        expect(volume(claim(bad))).toBe(0);
+      }
+      const roundTrip = (text: string) => exportIfc({ model: read(text), project: { id: "p", name: "Pier" }, timeStamp: "2026-12-11T09:00:00Z" }).text;
+      expect(roundTrip(file)).toContain("=IFCBRIDGE(");
+      expect(volume(roundTrip(file))).toBe(4);
+      expect(volume(roundTrip(material("Steel")))).toBe(0);
+      expect(volume(roundTrip(claim("IFCREAL(5.)")))).toBe(0);
+    });
+  });
+
   it("retains an abutment rounded up to 0.001 m³ without accepting larger claims", () => {
     withPackSet(packSet, () => {
       const model = exec(makeBaseModel(), {

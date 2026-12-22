@@ -815,19 +815,33 @@ function bridgeConcreteVolumeM3(product: ImportProduct, mesh: BridgeStoredMesh |
   // Neither volume calculation covers a mixture of solid types.
   if (sweptDisks?.length || (mesh && !isMeshOnlyBody(product))) return undefined;
   const calculated = importedVolumeM3(mesh);
-  const authored = product.properties.MutinyBIM_Parameters?.[BRIDGE_PARAM.volumeM3];
-  if (typeof authored !== "number" || !Number.isFinite(authored) || authored <= 0) return calculated;
-  if (mesh) return calculated !== undefined && authored <= calculated ? authored : calculated;
+  const params = product.properties.MutinyBIM_Parameters;
+  const authored = params?.[BRIDGE_PARAM.volumeM3];
+  // A re-export may no longer carry the source material or invalid claim.
+  if (authored === undefined && params?.[BRIDGE_PARAM.volumeWithheld] === true) return undefined;
+  if (authored !== undefined && (typeof authored !== "number" || !Number.isFinite(authored) || authored <= 0)) return calculated;
+  if (mesh) return calculated !== undefined && authored !== undefined && authored <= calculated ? authored : calculated;
 
   // Both import rules require singlePrismMesh before reaching this
   // non-mesh case. It already rejects cut, mixed and non-planar bodies.
   const prism = geometryAt(extrusions, 0);
-  if (prism.base.some(pt => pt.z !== geometryAt(prism.base, 0).z)) return undefined;
-  const gross = polygonAreaAndCentroid(prism.base).areaMm2 * Math.abs(prism.along.z) / 1e9;
+  const origin = geometryAt(prism.base, 0);
+  if (prism.base.some(pt => pt.z !== origin.z)) return undefined;
+  const local = prism.base.map(pt => ({ x: pt.x - origin.x, y: pt.y - origin.y }));
+  const gross = polygonAreaAndCentroid(local).areaMm2 * Math.abs(prism.along.z) / 1e9;
+  if (!Number.isFinite(gross) || gross <= 0) return undefined;
+  const pier = product.entity === "IfcColumn" && product.predefinedType === "PIERSTEM";
+  if (authored === undefined) {
+    // Bridge pier stems default to concrete. Never infer a subtotal for a
+    // generic column, a layered section or a conflicting material assignment.
+    if (!pier || prism.along.x !== 0 || prism.along.y !== 0 || product.materialLayers) return undefined;
+    const material = product.oneMaterial?.material ?? product.material;
+    if (material === null) return product.oneMaterial || product.materialId ? undefined : gross;
+    return /^(?:reinforced |precast )?concrete(?: C\d+\/\d+)?$/i.test(material.trim()) ? gross : undefined;
+  }
   // placeSubstructure publishes the prism volume to 0.001 m³. Only accept
   // an upward rounding when the subtotal exactly matches that published value.
-  const roundedPier = product.entity === "IfcColumn" && product.predefinedType === "PIERSTEM" &&
-    authored === Math.round(gross * 1000) / 1000;
+  const roundedPier = pier && authored === Math.round(gross * 1000) / 1000;
   return authored <= gross || roundedPier ? authored : undefined;
 }
 
@@ -1257,7 +1271,9 @@ export const BRIDGE_IFC_IMPORT_RULES: readonly ImportRuleDef[] = [
         levelId: level.id,
         classId: BRIDGE_CLASS.substructure,
         values: {
-          ...(volumeM3 !== undefined ? { [BRIDGE_PARAM.volumeM3]: Math.round(volumeM3 * 1000) / 1000 } : {}),
+          ...(volumeM3 !== undefined
+            ? { [BRIDGE_PARAM.volumeM3]: Math.round(volumeM3 * 1000) / 1000 }
+            : { [BRIDGE_PARAM.volumeWithheld]: true }),
         },
         bridgeSubstructure: {
           name: product.name ?? product.entity,
