@@ -206,6 +206,22 @@ describe("sheetProof", () => {
     expect(hits[0]!.message).toContain(`: "10 ft" (`);
   });
 
+  it("reports literal notes and expanded table cells once each, exactly as printed", () => {
+    let m = sheetWithPlan();
+    m = run(m, { type: "create_view", viewId: "v-detail", name: "Hose detail", viewType: "detail", props: { scale: 1 } });
+    m = run(m, { type: "place_viewport", viewportId: "vp-detail", sheetId: "s-1", viewId: "v-detail", center: { x: 650, y: 400 } });
+    m = run(m, { type: "create_text_note", itemId: "note-table", ownerId: "v-detail", at: { x: 10, y: 60 }, width: 80, paragraphs: [{ runs: [{ text: "Item: HOSE | Length" }] }, { runs: [{ text: "HOSE | 10 ft" }] }] });
+    const metric = run(m, { type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" });
+    const both = run(metric, {
+      type: "add_field_block", sheetId: "s-1", itemId: "hose-table", at: { x: 40, y: 350 },
+      block: { title: "Hose lengths", template: "ITEM | LENGTH\nHOSE | 10 ft" },
+    });
+    const messages = kinds(both, "unit_leak").map((f) => f.message).filter((text) => text.includes("10 ft"));
+    expect(messages).toHaveLength(2);
+    expect(messages).toContainEqual(expect.stringContaining(': "HOSE | 10 ft" ('));
+    expect(messages).toContainEqual(expect.stringContaining(': "10 ft" ('));
+  });
+
   it("on a metric model, counts a live diagram's labels as generated: the kernel writes them from the model, no person typed them", () => {
     const b = referenceBuilding();
     b.ok({ type: "create_view", viewId: "v-one-line", name: "One-line diagram", viewType: "detail", props: { diagram: { kind: "one_line", hints: { lengthMode: "shortest" } } } });

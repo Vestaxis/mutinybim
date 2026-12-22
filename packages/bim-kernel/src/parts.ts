@@ -546,6 +546,11 @@ export const PART_CONNECTOR_LIMIT = 96;
 export const LEGACY_PART_CONNECTOR_LIMIT = 24;
 export const PARTS_EXTENDED_CONNECTORS_FEATURE = "parts:extended_connectors";
 
+/** Maximum number of simple solids in a part type: a part assembled from many pieces keeps each piece's own shape. */
+export const PART_GEOMETRY_LIMIT = 256;
+export const LEGACY_PART_GEOMETRY_LIMIT = 64;
+export const PARTS_EXTENDED_GEOMETRY_FEATURE = "parts:extended_geometry";
+
 export const partTypeDefinitionSchema = z.object({
   familyName: z.string().min(1).max(200),
   typeName: z.string().min(1).max(200),
@@ -560,7 +565,7 @@ export const partTypeDefinitionSchema = z.object({
   instanceParams: z.array(paramDefSchema).max(80),
   connectors: z.array(connectorSchema).max(PART_CONNECTOR_LIMIT),
   /** Simple primitives. May be empty when `model` draws the part. */
-  geometry: z.array(primitiveSchema).max(64),
+  geometry: z.array(primitiveSchema).max(PART_GEOMETRY_LIMIT),
   /** Plan symbol lines. May be empty when `model` draws the part in plans. */
   symbol: z.array(symbolSchema).max(64),
   /** What a tag on this part shows, in order: parameter names, or "mark" / "type_name". */
@@ -1864,6 +1869,7 @@ export function storedFormulas(def: PartTypeDefinition): string[] {
 export function partTypeProtocolFeatures(def: PartTypeDefinition): string[] {
   const out: string[] = [];
   if (def.connectors.length > LEGACY_PART_CONNECTOR_LIMIT) out.push(PARTS_EXTENDED_CONNECTORS_FEATURE);
+  if (def.geometry.length > LEGACY_PART_GEOMETRY_LIMIT) out.push(PARTS_EXTENDED_GEOMETRY_FEATURE);
   if (storedFormulas(def).some(usesInverseTrig)) out.push(PARTS_FORMULA_INVERSE_TRIG_FEATURE);
   if (def.model && partModelSchemaVersion(def.model) === 3) out.push(GEOMETRY_PART_MECHANISM_1_FEATURE);
   if (def.positions?.some((p) => p.values !== undefined || p.sweep !== undefined)) out.push(PARTS_POSITION_VALUES_FEATURE);

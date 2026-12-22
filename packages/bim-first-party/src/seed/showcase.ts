@@ -198,10 +198,12 @@ import { showcaseInverseTrigAngleSheet } from "./showcase-inverse-trig";
 import { showcaseSheetScripting } from "./showcase-sheet-scripting";
 import { showcaseOpeningSills } from "./showcase-opening-sills";
 import { showcaseDoorHoles } from "./showcase-door-holes";
+import { EXCLUDE_RENOVATION_PHASES, showcaseRenovationPhases } from "./showcase-renovation-phases";
 import { showcaseWallTops } from "./showcase-wall-tops";
 import { SHOWCASE_PRECAST_GROUP, showcasePrecastBearing } from "./showcase-precast-bearing";
 import { showcaseSteelConnectivity } from "./showcase-steel-connectivity";
 import { DOUBLE_TEE_TROUGH_GROUP, showcaseDoubleTeeTroughs } from "./showcase-double-tee-trough";
+import { showcaseWoodTrusses } from "./showcase-wood-trusses";
 import { STRUCTURAL_FRAME_PARTS_SYSTEMS, showcaseStructuralFrameParts } from "./showcase-structural-frame-parts";
 import { showcaseSecondaryGirder } from "./showcase-secondary-girder";
 import { showcaseWallHeadGap } from "./showcase-wall-head-gap";
@@ -3721,6 +3723,7 @@ function buildShowcase(modelId: string): ModelState {
         // One face, nominal inches. D104 has two 96 in jambs and a 42 in head, or 19.5 ft. Round in feet and display in project units.
         { id: "trim", kind: "formula", heading: "EST. TRIM", expression: "round(2 * round({height}, 1 in) + round({width}, 1 in), 1 ft)", precision: { kind: "decimals", digits: 2 } },
       ],
+      filters: [...DOOR_SCHEDULE.filters, EXCLUDE_RENOVATION_PHASES],
     } } },
     { type: "create_view", viewId: "view-sched-windows", name: "Window Schedule", viewType: "schedule", props: { discipline: "architecture", scheduleV2: WINDOW_SCHEDULE } },
     { type: "create_view", viewId: "view-sched-walls", name: "Wall Type Schedule", viewType: "schedule", props: { discipline: "architecture", scheduleV2: {
@@ -5410,7 +5413,7 @@ function buildShowcase(modelId: string): ModelState {
 
     ...rectangleLines(studioMin, studioMax).map(([a, b], i): Command => ({
       type: "add_drawing_item", itemId: `studio-ifc-face-${i}`, ownerId: "view-elec-power",
-      shape: "line", points: [a, b], lineStyle: lineStyleFor("medium"),
+      shape: "line", points: [a, b], lineStyle: { ...lineStyleFor("medium"), tone: "halftone" },
     })),
     {
       type: "create_text_note", itemId: "studio-ifc-label", ownerId: "view-elec-power",
@@ -5484,7 +5487,7 @@ function buildShowcase(modelId: string): ModelState {
       width: 290,
       paragraphs: [
         { runs: [{ text: "SHOWCASE EXERCISE: UNDO AN EQUIPMENT TYPE CHANGE", bold: true }] },
-        { runs: [{ text: "In a demo copy, swap SD-RTU-1 to the 60 A fused disconnect from the starter library. Compare the rating labels on E-201." }] },
+        { runs: [{ text: "Swap SD-RTU-1 to the 60 A fused switch for 480 V. Compare E-201 with the 208 V switch in the insert-disconnect example." }] },
         { runs: [{ text: "Undo that change. The original disconnect and its circuit return, and the newly added type is removed if no other equipment uses it." }] },
         { runs: [{ text: "SHOWCASE EXERCISE: DELETE AND UNDO IN ANOTHER PHASE", bold: true }] },
         { runs: [{ text: "In a fresh demo copy run undo-delete-keeps-phase (prepare-defaults). The inset wall is General / New construction; Undo exercise / Existing is active." }] },
@@ -8300,6 +8303,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseOpeningSills());
   // A-1098: one door size in three holes: its own, a frame opening past it, and one off to a side.
   m = runCmds(m, showcaseDoorHoles());
+  // A-1103: a renovation in plan and elevation, its walls joined and cut by what stands in each view's phase.
+  m = runCmds(m, showcaseRenovationPhases());
   // A-1077: partitions drawn short of the slab above, two raised to it (building.setWallTop).
   m = runCmds(m, showcaseWallTops());
   m = runCmds(m, showcasePrecastBearing());
@@ -8310,6 +8315,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseDoubleTeeTroughs());
   // S-604: a frame drawn as parts, classed as structure: clear in its walls, a duct through a brace rod still a clash.
   m = runCmds(m, showcaseStructuralFrameParts());
+  // S-606: prefabricated wood trusses from their shop drawings: a framed bay, their schedule and each named shape.
+  m = runCmds(m, showcaseWoodTrusses());
   // A-202: partitions whose tops stop short of the slab or flat roof over them (wall-top-structure-gap).
   m = runCmds(m, showcaseWallHeadGap());
   m = runCmds(m, showcaseBuildingCodeGarage());

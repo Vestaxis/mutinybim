@@ -1010,11 +1010,6 @@
       "count": 1
     }
   },
-  "packages/bim-kernel/src/annotation/detailing.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 2
-    }
-  },
   "packages/bim-kernel/src/annotation/markups.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 62
@@ -1690,11 +1685,6 @@
   "packages/bim-kernel/src/placement/area-holes.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 10
-    }
-  },
-  "packages/bim-kernel/src/placement/area-pieces.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 4
     }
   },
   "packages/bim-kernel/src/placement/geometric-math.ts": {
