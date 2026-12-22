@@ -1659,6 +1659,12 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(ofKind(model, "part").map((p) => field<string>(p, "classId"))).toEqual(Array(10).fill("struct.framing_part"));
   }, 120_000);
 
+  it("wood-trusses: nine trusses and a two-ply girder from their drawings, and every truss follows a revised web", async () => {
+    const { report, model } = await run("wood-trusses");
+    expect(report?.find((r) => r.label === "T1")?.value).toMatchObject({ placed: 9, check: [], members: { W2: expect.stringMatching(/^2x6/) } });
+    expect(ofKind(model, "part").map((p) => field<string>(p, "classId"))).toEqual(Array(10).fill("struct.wood_truss"));
+  }, 120_000);
+
   it.each(["steel frame parts clash with the wall they stand in", "mark a part as structure"])("%s finds equipment.setClass or its example", (query) => {
     expect(searchReference(query, 5).map(hit => hit.name).some((name) => name === "equipment.setClass" || name === "structural-frame-parts")).toBe(true);
   });

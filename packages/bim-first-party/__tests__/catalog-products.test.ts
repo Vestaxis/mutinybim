@@ -57,6 +57,38 @@ test.each(products)("resolves and places $id with its registered services", ({ i
   }
 });
 
+test.each(["nf-30", "nf-60", "fused-60", "fused-100"])("disconnect %s product ports follow the selected system", slug => {
+  for (const voltage of [208, 480]) {
+    const options = products.filter(row => row.definition.typeValues.reference_type === `builtin:disconnect-${slug}-${voltage}@1`);
+    expect(options.length).toBeGreaterThan(0);
+    for (const { definition } of options) {
+      expect(resolveConnectors(definition).map(port => [port.id, port.voltage])).toEqual([["line", voltage], ["load", voltage]]);
+      if (voltage === 208) expect(definition.typeValues.motor_hp_at_480v_three_phase).toBeUndefined();
+    }
+  }
+});
+
+test.each([
+  ["nf-30", "HU361RB", 30, undefined, 20],
+  ["nf-60", "HU362", 60, undefined, 50],
+  ["fused-60", "H362", 60, 40, 30],
+  ["fused-100", "H363RB", 100, 80, 60],
+] as const)("Square D %s matches the project voltage at both ports", (slug, model, amps, fuseA, hp480) => {
+  for (const voltage of [208, 480]) {
+    const ref = `builtin:disconnect-${slug}-${voltage}@1`;
+    const d = products.find(row => row.definition.typeValues.reference_type === ref && row.definition.typeValues.model_number === model)?.definition;
+    if (!d) throw new Error(`Missing ${model} option for ${ref}`);
+    expect(d.typeValues).toMatchObject({ manufacturer: "Square D", voltage, phases: "3", bus_rating: amps });
+    expect(d.typeValues.fuse_rating).toBe(fuseA);
+    expect(d.typeValues.motor_hp_at_480v_three_phase).toBe(voltage === 480 ? hp480 : undefined);
+    expect(d.typeValues.reference_notes).toContain(`600 V maximum, ${voltage} V project use`);
+    expect(resolveConnectors(d)).toMatchObject([
+      { id: "line", voltage, poles: 3, flowDirection: "in" },
+      { id: "load", voltage, poles: 3, flowDirection: "out" },
+    ]);
+  }
+});
+
 test("the 480Y/277 V starter has a matching three-phase diesel option and distinct alternatives", () => {
   const options = products.filter(row => row.definition.typeValues.reference_type === "builtin:generator-150kw-480@1");
   const gen = options.find(row => row.definition.typeValues.model_number === "C150D6D B943-2 · 480 V diesel")!.definition;

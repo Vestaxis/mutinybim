@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 import { takeoffScheduleDefinition } from "@permitzip/bim-kernel";
+import { WOOD_TRUSS_GROUP } from "./showcase-wood-trusses";
 import { EXCLUDE_PAD_STUDIES } from "./showcase-pad-footing";
 import { STEM_WALLS_GROUP } from "./showcase-stem-walls";
 import { EXCLUDE_RISER_DATUM } from "./showcase-riser-datum";
 import { EXCLUDE_FOOTING_BODIES } from "./showcase-footing-bodies";
+import { EXCLUDE_RENOVATION_PHASES } from "./showcase-renovation-phases";
 import { EXCLUDE_FOUNDATION_ANCHORS } from "./showcase-foundation-anchors";
 import { EXCLUDE_STRUCTURAL_ANNOTATION } from "./showcase-structural-annotation";
 import { EXCLUDE_ANCHORAGE } from "./showcase-anchorage";
@@ -18,7 +20,7 @@ export const WALL_DEVICE_TRIAL_GROUP = "group-g058-trial";
 export const EXCLUDE_FRAMING_STUDIES = {
   path: "group_id",
   op: "not_in",
-  value: [EXCLUDE_STRUCTURAL_ANNOTATION.value, OWN_SECTION_GROUP, SHOWCASE_STEEL_GROUP, EXCLUDE_SECONDARY_GIRDER.value],
+  value: [WOOD_TRUSS_GROUP, EXCLUDE_STRUCTURAL_ANNOTATION.value, OWN_SECTION_GROUP, SHOWCASE_STEEL_GROUP, EXCLUDE_SECONDARY_GIRDER.value],
 } as const;
 
 /** The same isolated examples stay out of CAD, wall inventory and both quantity schedules.
@@ -36,6 +38,7 @@ export const EXCLUDE_SHOWCASE_STUDIES = {
     EXCLUDE_FOUNDATION_ANCHORS.value,
     EXCLUDE_ANCHORAGE.value,
     EXCLUDE_GENERIC_IMPORT_STUDY.value,
+    EXCLUDE_RENOVATION_PHASES.value,
   ],
 } as const;
 

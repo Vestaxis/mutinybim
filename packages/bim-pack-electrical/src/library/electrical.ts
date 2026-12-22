@@ -1,5 +1,6 @@
 import { STARTER_WALL_BOX_GEOMETRY, STARTER_WALL_BOX_PARAMS } from "@permitzip/bim-kernel";
 import type { ClearanceZone, Dim, ParamDef, PartConnector, PartPrimitive, PartTypeDefinition, SymbolPrimitive, LibraryEntry } from "@permitzip/bim-kernel";
+import { DISCONNECT_STOCK } from "./disconnect-stock";
 import { ELECTRICAL_MATERIAL } from "../materials";
 import { dedicatedSpaceZone } from "../calc/working-space";
 
@@ -622,14 +623,14 @@ function distributionTypes(version: string): LibraryEntry[] {
     { kind: "text", at: [0, 2.35], text: fused ? "DF" : "DS", heightMm: 1.75, units: "paper" },
   ];
 
-  const disconnect = (fused: boolean, amps: number, fuseA: number | null, enclosure: string): LibraryEntry => ({
-    id: `builtin:disconnect-${fused ? "fused" : "nf"}-${amps}-480@1`,
+  const disconnect = ({ id, voltage, fused, amps, fuseA, enclosure }: typeof DISCONNECT_STOCK[number]): LibraryEntry => ({
+    id,
     definition: {
       familyName: fused ? "Disconnect switch, fused" : "Disconnect switch, non-fused",
-      typeName: `${amps}A 600V 3P${fused ? `, ${fuseA}A fuses` : ""}, ${enclosure}`,
+      typeName: `${amps}A 600V 3P${fused ? `, ${fuseA}A fuses` : ""}, ${enclosure}${voltage === 208 ? ", 208Y/120V system" : ""}`,
       category: "electrical_equipment",
       typeParams: [length("width", "Width"), length("height", "Height"), length("depth", "Depth"), num("bus_rating", "Switch rating", "a"), num("voltage", "System voltage", "v"), choice("phases", "Phases", ["1", "3"]), choice("enclosure", "Enclosure", ["NEMA 1", "NEMA 3R", "NEMA 4X"]), ...(fused ? [num("fuse_rating", "Fuses", "a")] : [])],
-      typeValues: { width: 8 * IN, height: 14 * IN, depth: 5 * IN, bus_rating: amps, voltage: 480, phases: "3", enclosure, ...(fused && fuseA !== null ? { fuse_rating: fuseA } : {}) },
+      typeValues: { width: 8 * IN, height: 14 * IN, depth: 5 * IN, bus_rating: amps, voltage, phases: "3", enclosure, ...(fused && fuseA !== null ? { fuse_rating: fuseA } : {}) },
       instanceParams: [text("panel_name", "Name"), text("serves", "Serves")],
       connectors: [{ ...power("line", { param: "height", add: 300 }, p("voltage"), 3, 0), label: "Line", position: [0, half("depth"), { param: "height", add: 300 }] }],
       hosting: "wall_face",
@@ -726,10 +727,7 @@ function distributionTypes(version: string): LibraryEntry[] {
     TAP_BOX,
     wireTrough(208),
     wireTrough(480),
-    disconnect(false, 30, null, "NEMA 3R"),
-    disconnect(false, 60, null, "NEMA 1"),
-    disconnect(true, 60, 40, "NEMA 1"),
-    disconnect(true, 100, 80, "NEMA 3R"),
+    ...DISCONNECT_STOCK.map(disconnect),
   ];
 }
 

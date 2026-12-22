@@ -175,7 +175,7 @@ describe("c5x the Structural pack goes through the contract", () => {
     expect(STRUCT_CLASSES.find((c) => c.id === "struct.framing_part")?.ifc).toMatchObject({ exportOnly: true });
     const ifc = Object.fromEntries(STRUCT_CLASSES.filter((c) => !c.id.endsWith("_precast")).map((c) => [c.id, c.ifc ? `${c.ifc.entity}/${c.ifc.predefinedType ?? ""}` : null]));
     expect(STRUCT_CLASSES.filter((c) => c.id.endsWith("_precast")).map((c) => c.ifc ?? null)).toEqual([null, null]);
-    expect(ifc).toEqual({ "struct.anchor_assembly": "IfcPlate/BASE_PLATE", "struct.beam_steel": "IfcBeam/BEAM", "struct.column_steel": "IfcColumn/COLUMN", "struct.footing_pad": "IfcFooting/PAD_FOOTING", "struct.pile_cap": "IfcFooting/PILE_CAP", "struct.roof_deck": "IfcSlab/ROOF", "struct.floor_deck": "IfcSlab/FLOOR", "struct.framing_part": "IfcBuildingElementProxy/" });
+    expect(ifc).toEqual({ "struct.anchor_assembly": "IfcPlate/BASE_PLATE", "struct.beam_steel": "IfcBeam/BEAM", "struct.column_steel": "IfcColumn/COLUMN", "struct.footing_pad": "IfcFooting/PAD_FOOTING", "struct.pile_cap": "IfcFooting/PILE_CAP", "struct.roof_deck": "IfcSlab/ROOF", "struct.floor_deck": "IfcSlab/FLOOR", "struct.framing_part": "IfcBuildingElementProxy/", "struct.wood_truss": "IfcElementAssembly/TRUSS" });
   });
 });
 

@@ -192,6 +192,20 @@ export function portInfo(elements: Elements, ref: PortRef): PortInfo | null {
   }
 }
 
+/** Read one stored link without resolving the connector geometry. */
+export function linkAt(el: BimElement, port: string): PortRef | undefined {
+  switch (el.kind) {
+    case "run_segment":
+      return port === "start" ? el.links.start : port === "end" ? el.links.end : undefined;
+    case "run_fitting":
+      return el.ports.find((p) => p.id === port)?.link;
+    case "part":
+      return el.links?.[port];
+    default:
+      return undefined;
+  }
+}
+
 /** Every linked port of an element: [own port, what it meets]. */
 export function linksOf(el: BimElement): Array<[string, PortRef]> {
   switch (el.kind) {
