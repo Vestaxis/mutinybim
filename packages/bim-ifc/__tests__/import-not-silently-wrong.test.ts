@@ -71,6 +71,19 @@ describe("every IFC SI prefix on the length unit", () => {
   });
 });
 
+it.each([
+  ["mm", 125.375, 225.25, 1],
+  ["ft", 0.75, 1.25, 304.8],
+] as const)("keeps a rotated %s section exact at survey coordinates", (units, width, depth, scale) => {
+  const t = IfcText.start(units);
+  t.storey("Level 1", 0);
+  const profile = t.rect(width, depth, [0, 0], [3, 4]);
+  t.product("Level 1", "IFCCOLUMN", "C", [0, 0, 0], t.body([t.extrude(profile, 10)]), ".COLUMN.");
+  const placement = { dx: 532123456, dy: 4132987654, dz: 0, rotationDeg: 31 };
+  const [c] = readIfcSource(t.text(), { ...opts, placement }).products;
+  expect(c?.geometry.extrusions[0]?.rectangle).toEqual({ x: width * scale, y: depth * scale });
+});
+
 describe("a mapped item with a different scale on each axis", () => {
   /** A column drawn as a 300 x 300 x 1500 mm map item, put in by an operator with `scales` (Scale, Scale2, Scale3). */
   function mapped(scales: string, nonuniform?: boolean, profile?: (t: IfcText) => number): ReturnType<typeof importIfc>;
@@ -107,6 +120,12 @@ describe("a mapped item with a different scale on each axis", () => {
     expect(uneven?.geometry.unread).toBe("a circle scaled unevenly (an ellipse)");
     expect(uneven?.geometry.extrusions[0]?.circle).toBeUndefined();
   });
+  it("scales a quarter-turned profile along its own axes, including small real scale changes", () => {
+    const turned = (t: IfcText) => t.rect(100, 200, [0, 0], [0, 1]);
+    const [c] = mapped("1.0000000001,$,2.,1.", true, turned, true).products;
+    expect(c?.geometry.extrusions[0]?.rectangle).toEqual({ x: 200, y: 200 * 1.0000000001 });
+  });
+
   it("a square section turned in its own plane, under an uneven map, is a rhombus: it isn't read as a rectangle", () => {
     const turned = (t: IfcText) => t.rect(300, 300, [0, 0], [Math.SQRT1_2, Math.SQRT1_2]);
     const [rhombus] = mapped("1.,$,2.,1.", true, turned, true).products;

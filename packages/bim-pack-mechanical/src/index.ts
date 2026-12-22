@@ -37,6 +37,7 @@ export * from "./calc/ventilation";
 export * from "./calc/psychrometrics";
 export * from "./lint/balance";
 export { MECHANICAL_END_TYPES } from "./connections/end-types";
+export { evaluateUnitCoolingLoad, unitsServingSpaces, type UnitCoolingCheck } from "./calc/unit-cooling";
 export { mechanicalStarterTypes, supersededMechanicalStarterTypes } from "./library/mechanical";
 // Plain data for host screens (tab ids, labels, slots); a host imports `ADDON_UI` under its own name.
 export { ADDON_UI } from "./ui";
@@ -70,5 +71,7 @@ export * from "./detail-symbols";
 export { MECHANICAL_DETAIL_ASSEMBLIES } from "./annotation/detail-assemblies";
 export * from "./loads/thermal-channels";
 export * from "./blocks/thermal-loads-table";
+export * from "./blocks/load-report-table";
+export * from "./calc/load-report";
 export { thermalDesignDayLoadsCalc, THERMAL_DESIGN_DAY_CALCS, type DesignDayLoadsDetail, type DesignDaySpaceLoadRow } from "./calc/thermal-loads-plugin";
 export { MECHANICAL_MATERIAL, MECHANICAL_MATERIALS } from "./materials";
