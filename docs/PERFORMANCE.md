@@ -71,6 +71,15 @@ use a run on `main`. Absolute budgets block on timings, so they always take the
 full run. The perf suites compare timings within a run, so they always run one at
 a time.
 
+A check that goes missing fails the gate, so renaming or dropping one can't turn
+it off quietly. Every invariant needs a value, every size and same-run ratio
+needs all its rounds, and every perf suite must run all its tests. What may stay
+blank gives its reason in the report: a suite left out with `--suites`, a larger
+tier (`minTier`), a fixture or baseline this machine doesn't have, or a
+`notMeasuredHere` in the budgets file for an invariant no suite reports. When you
+add an invariant, report it from a suite in `CI_SUITES` and add its name to
+`SUITE_OF` in `lib.ts`. Timings are not covered: a missing one shows as NOT-RUN.
+
 The run summary shows the gate's full report; the results are uploaded as the
 `perf-gate-results` artifact.
 
