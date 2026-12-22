@@ -50,6 +50,9 @@
   "packages/bim-lint/__tests__/open-run-ends.test.ts": [
     "orphaned-fitting"
   ],
+  "packages/bim-lint/__tests__/parallel-supply.test.ts": [
+    "parallel-supply-flow"
+  ],
   "packages/bim-lint/__tests__/part-sweep-clearance.test.ts": [
     "dedicated-space-intrusion"
   ],
@@ -208,6 +211,14 @@
   "packages/bim-pack-mechanical/__tests__/opposed-takeoffs-lint.test.ts": [
     "duct-opposed-takeoffs"
   ],
+  "packages/bim-pack-mechanical/__tests__/sequence-of-operation.test.ts": [
+    "sequence-alarm-no-value",
+    "sequence-energy-humidity",
+    "sequence-energy-economizer",
+    "sequence-exhaust-over-outdoor",
+    "sequence-step-no-value",
+    "sequence-step-reference-gone"
+  ],
   "packages/bim-pack-mechanical/__tests__/tap-rim.test.ts": [
     "duct-tap-overhang"
   ],
@@ -315,7 +326,13 @@
   "packages/bim-script/__tests__/stair-arrival-binding.test.ts": [
     "architecture.stair_arrival"
   ],
+  "packages/bim-script/__tests__/steel-connectivity.test.ts": [
+    "struct.steel_connectivity"
+  ],
   "packages/bim-script/__tests__/structural-member-checks-1226.test.ts": [
     "struct.bearing_length"
+  ],
+  "packages/bim-script/__tests__/wall-rating-metadata.test.ts": [
+    "architecture.wall_rating_metadata"
   ]
 }

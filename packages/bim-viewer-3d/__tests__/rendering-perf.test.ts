@@ -220,49 +220,38 @@ describe("Realistic rendering & Game Walk performance / GPU safety gates", () =>
 
   it("extracts multi-face walls in O(N + W) linear time (no O(W * N) room/space scan blowup)", () => {
     withPackSet(PackSet.create([PERF_MATERIAL_PACK]), () => {
-      // A shallow elements copy reuses all solids in the incremental cache.
-      // Warm each size, then build fresh records outside the timed interval.
-      const sampler = (walls: number, rooms: number, repeats: number) => {
-        let solids = modelSolids(buildMultiFaceCampusModel(walls, rooms));
-        const samples: number[] = [];
-        return {
-          measure() {
-            let elapsed = 0;
-            for (let i = 0; i < repeats; i++) {
-              const fresh = buildMultiFaceCampusModel(walls, rooms);
-              const t0 = performance.now();
-              const next = modelSolids(fresh);
-              elapsed += performance.now() - t0;
-              expect(next[0]).not.toBe(solids[0]);
-              solids = next;
-            }
-            samples.push(elapsed / repeats);
-          },
-          median() {
-            samples.sort((a, b) => a - b);
-            return { solids, ms: samples[Math.floor(samples.length / 2)]! };
-          },
-        };
+      const GROWTH = 8;
+      const WALLS = 600;
+      const ROOMS = 200;
+
+      // modelSolids returns saved solids when it gets the same elements again, so each call
+      // needs a new model. Models are built before the clock starts. Each sample extracts
+      // 4,800 walls: one large model, or eight small ones.
+      const extract = (scale: number, count: number) => {
+        const models = Array.from({ length: count }, () => buildMultiFaceCampusModel(WALLS * scale, ROOMS * scale));
+        const t0 = performance.now();
+        const solids = models.map((model) => modelSolids(model));
+        return { solids, ms: performance.now() - t0 };
       };
 
-      // Interleave equal wall counts to limit the effect of runner load.
-      const small = sampler(600, 200, 4);
-      const large = sampler(2400, 400, 1);
-      for (let i = 0; i < 5; i++) {
-        small.measure();
-        large.measure();
+      // Each multi-face wall emits 2 split solids (exterior + interior). This also warms up the code.
+      for (const { solids } of [extract(1, GROWTH), extract(GROWTH, 1)]) {
+        expect(solids.flat().filter((s) => s.group === "wall").length).toBe(WALLS * GROWTH * 2);
       }
-      const smallRes = small.median();
-      const largeRes = large.median();
 
-      // Each multi-face wall emits 2 split solids (exterior + interior)
-      expect(smallRes.solids.filter((s) => s.group === "wall").length).toBe(1200);
-      expect(largeRes.solids.filter((s) => s.group === "wall").length).toBe(4800);
+      // The fastest of five interleaved rounds ignores pauses on a busy machine.
+      let smallMs = Infinity;
+      let largeMs = Infinity;
+      for (let round = 0; round < 5; round++) {
+        smallMs = Math.min(smallMs, extract(1, GROWTH).ms);
+        largeMs = Math.min(largeMs, extract(GROWTH, 1).ms);
+      }
 
-      // 4x walls x 2x rooms (8x quadratic product) must scale cleanly linearly and finish well under 500ms
-      expect(largeRes.ms).toBeLessThan(500);
-      const ratio = largeRes.ms / Math.max(2, smallRes.ms);
-      expect(ratio).toBeLessThan(10);
+      // The same number of walls takes about as long either way. Checking every room for
+      // every wall makes the large model several times slower. The limit is the same per wall
+      // as before: 10x the time for 4x the walls is 2.5x.
+      expect(largeMs / smallMs).toBeLessThan(2.5);
+      expect(largeMs).toBeLessThan(500);
     });
   });
 
