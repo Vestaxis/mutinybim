@@ -269,7 +269,7 @@ describe("ASHRAE 90.1 / 183 building envelope & EnergyPlus 26.1 wiring", () => {
     expect(resolveBlockTableScheduleView(model, "ventilation")?.viewId).toBe("view-sched-space-thermal");
   });
 
-  it("unifies AnalyticalDesignDaySolver and mech.thermal_design_day_loads onto one heat-balance engine", async () => {
+  it("unifies AnalyticalDesignDaySolver and mech.thermal_design_day_loads onto one quick estimate", async () => {
     const solver = new AnalyticalDesignDaySolver();
     const solved = await solver.solve({ model });
     expect(solved.status).toBe("succeeded");
