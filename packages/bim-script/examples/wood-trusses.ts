@@ -31,6 +31,7 @@ const Y0 = 2300;
 const at = (xFt: number, yFt: number) => ({ x: ft(X0 + xFt), y: ft(Y0 + yFt) });
 const SPAN = 28;
 const PLATE_HEIGHT = 9;
+const JOB = "EX-2001";
 
 export default defineScript({
   kind: "layout",
@@ -59,7 +60,7 @@ export default defineScript({
         { from: ft(SPAN - 3.5 / 12), width: inch(3.5), support: "2x4 wall", down: lbf(1240), uplift: lbf(310) },
       ],
       designLoads: roofLoads,
-      supplier: { name: "Example Truss Co.", job: "EX-1001", drawing: "T1" },
+      supplier: { name: "Example Truss Co.", job: JOB, drawing: "T1" },
       source: "Example Truss Co. drawing T1",
     });
     const trusses = building.placeWoodTrusses(ctx, { truss: t1.type, level, at: at(0, 1), height: ft(PLATE_HEIGHT), count: 9 });
@@ -77,7 +78,7 @@ export default defineScript({
       ],
       lumber: { topChord: { size: "2x6", grade: "SP No.2" }, bottomChord: "2x8", webs: { size: "2x4", grade: "SP No.3" } },
       bearings: [{ from: inch(0), width: inch(3.5), down: lbf(4850) }, { from: ft(SPAN - 3.5 / 12), width: inch(3.5), down: lbf(4850) }],
-      supplier: { name: "Example Truss Co.", job: "EX-1001", drawing: "T2" },
+      supplier: { name: "Example Truss Co.", job: JOB, drawing: "T2" },
       source: "Example Truss Co. drawing T2",
     });
     const girder = building.placeWoodTrusses(ctx, { truss: t2.type, level, at: at(0, 18.5), height: ft(PLATE_HEIGHT) });
@@ -96,7 +97,10 @@ export default defineScript({
       load: k, criterion: criteria[k], supplier: psfOf(stated[k]), short: (psfOf(stated[k]) ?? 0) < criteria[k],
     })));
 
-    const schedule = documents.schedule(ctx, { template: "struct:schedule_template:wood_truss_schedule", name: "Wood truss schedule" });
+    // Only this job's trusses, whatever else is in the model.
+    const schedule = documents.schedule(ctx, {
+      template: "struct:schedule_template:wood_truss_schedule", name: "Example truss schedule", filters: [{ path: "param.truss_job", op: "equals", value: JOB }],
+    });
     const lengths = (members: typeof t1.members) => Object.fromEntries(members.map((m) => [m.id, `${m.size}, ${Math.round(units.in_(m.length, "in") * 10) / 10} in.`]));
     ctx.report("T1", { placed: trusses.length, members: lengths(revised.members), check: revised.warnings });
     ctx.report("T2", { placed: girder.length, plies: 2, members: lengths(t2.members), check: t2.warnings });

@@ -21,7 +21,11 @@ import {
   extractThermalEnvelopeAndAssumptions,
   type CardinalOrientation,
   type GainHoursSource,
+  type GainInput,
+  LIGHT_MOUNTINGS,
+  PEOPLE_ACTIVITIES,
   type RoomGainHours,
+  type SpaceLoadAssumptionRow,
   type LoadAssumptionSource,
   type ThermalEnvelopeAndAssumptionsReport,
 } from "@permitzip/bim-pack-thermal";
@@ -130,6 +134,43 @@ function gainHoursTag(hours: RoomGainHours): string {
   if (hours.fallback === "unusable_schedule") return "Invalid";
   if (hours.fallback === "no_cooling_rule") return "No rule";
   return hours.inheritedFromSpaceId ? "Suite" : GAIN_HOURS_TAG[hours.source];
+}
+
+/** Where a group of gain inputs came from: one tag when they agree. `*` marks a default without a source for this room. */
+function gainInputTag(...inputs: readonly GainInput<unknown>[]): string {
+  const tags = inputs.map((i) => `${i.source === "authored" ? "Mdl" : i.source === "space_use" ? "Use" : "Def"}${i.unverified ? "*" : ""}`);
+  return `[${[...(new Set(tags).size === 1 ? new Set(tags) : tags)].join("/")}]`;
+}
+
+const sharePct = (v: number): string => fmtInt(v * 100);
+
+/** What a room's people, lights and equipment give off and how it splits: the inputs of EnergyPlus and of the quick estimate. */
+function gainCells(sp: SpaceLoadAssumptionRow, temp: (f: number) => string): string[] {
+  const { people, lighting, equipment } = sp.gains;
+  const heat = people.heatW.value;
+  const hours = ([["People", people.hours], ["Lights", lighting.hours], ["Equipment", equipment.hours]] as const)
+    .filter(([, h]) => h.coolingDay !== sp.gainHours.coolingDay || h.scheduleKey !== sp.gainHours.scheduleKey || h.source !== sp.gainHours.source || h.fallback !== sp.gainHours.fallback)
+    .map(([word, h]) => `${word} ${h.coolingDay} [${gainHoursTag(h)}]`);
+  return [
+    people.activity ? PEOPLE_ACTIVITIES[people.activity].label : "Stated heat",
+    `${fmtInt(heat)} ${gainInputTag(people.heatW)}`,
+    `${fmtInt(people.sensibleW)} / ${fmtInt(heat - people.sensibleW)} ${people.sensibleFraction.value === null ? `at ${temp(sp.coolingSetpointF)}` : gainInputTag(people.sensibleFraction)}`,
+    `${sharePct(people.radiantFraction.value)} ${gainInputTag(people.radiantFraction)}`,
+    lighting.mounting ? LIGHT_MOUNTINGS[lighting.mounting].label : "Not stated",
+    `${[lighting.returnFraction.value, lighting.radiantFraction.value, lighting.visibleFraction.value, lighting.convectiveFraction].map(sharePct).join(" / ")} ${gainInputTag(lighting.returnFraction, lighting.radiantFraction, lighting.visibleFraction)}`,
+    `${[equipment.radiantFraction.value, equipment.convectiveFraction, equipment.latentFraction.value, equipment.ventedFraction.value].map(sharePct).join(" / ")} ${gainInputTag(equipment.radiantFraction, equipment.latentFraction, equipment.ventedFraction)}`,
+    hours.length > 0 ? hours.join(", ") : "—",
+  ];
+}
+
+/** One row for each set of inputs, with the rooms that share it. */
+function gainRows(rooms: readonly SpaceLoadAssumptionRow[], temp: (f: number) => string): string[] {
+  const alike = new Map<string, SpaceLoadAssumptionRow[]>();
+  for (const sp of rooms) {
+    const inputs = gainCells(sp, temp).join(" | ");
+    alike.set(inputs, [...(alike.get(inputs) ?? []), sp]);
+  }
+  return [...alike].map(([inputs, same]) => `${same.map((sp) => (same.length === 1 ? `${sp.spaceNumber} ${sp.spaceName}` : sp.spaceNumber || sp.spaceName)).join(", ")} | ${inputs}`);
 }
 
 function collectDeps(report: ThermalEnvelopeAndAssumptionsReport, extraDeps: readonly ElementId[]): ElementId[] {
@@ -383,8 +424,17 @@ export function renderLoadAssumptionsTable(
     ].join(" | "),
   );
 
-  const named = new Map(spaceAssumptions.flatMap((sp) => (sp.gainHours.scheduleKey ? [[sp.gainHours.scheduleKey, sp.gainHours.scheduleName] as const] : [])));
   lines.push(
+    "Section: PEOPLE, LIGHTS & EQUIPMENT HEAT",
+    "SPACES | PEOPLE ACTIVITY | HEAT PER PERSON (W) | SENSIBLE / LATENT (W) | RADIANT (% OF SENSIBLE) | LIGHT MOUNTING | LIGHTS: RETURN / RADIANT / VISIBLE / CONVECTIVE (%) | EQUIPMENT: RADIANT / CONVECTIVE / LATENT / VENTED (%) | OWN HOURS",
+    ...gainRows(spaceAssumptions, temp),
+  );
+
+  const named = new Map(
+    spaceAssumptions.flatMap((sp) => [sp.gainHours, sp.gains.people.hours, sp.gains.lighting.hours, sp.gains.equipment.hours].flatMap((h) => (h.scheduleKey ? [[h.scheduleKey, h.scheduleName] as const] : []))),
+  );
+  lines.push(
+    "Heat: EnergyPlus works out each person's sensible and latent heat from the room's temperature, hour by hour. The rates are for adults. [Mdl]=Stated on the room, [Use]=Space use, [Def]=General default. *=No source checked for this room: confirm it.",
     `Gain hours: people, lights and equipment on a cooling design day. [Room]=Own hours, [Suite]=Inherited, [Unit]=Serving unit. Full all day if [None]=Unassigned, [Invalid]=Unusable schedule or [No rule]=No cooling day rule.${named.size > 0 ? ` Schedules: ${[...named.values()].join(", ")}.` : ""}`,
   );
 

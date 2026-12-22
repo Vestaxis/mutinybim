@@ -1295,10 +1295,17 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["internal gains", "people", "lights", "equipment", "server room", "always on", "occupancy schedule", "operating schedule", "design day", "peak cooling load", "EnergyPlus", "thermal.roomGainSchedule"],
   },
   {
+    name: "room-heat-gains",
+    title: "Heat of a room's people, lights and equipment",
+    fixture: "showcase",
+    builds: "On Showcase, states the heat per person and the light mounting of the conference room, vents a share of the print room's equipment heat and keeps that equipment on all day (mechanical.setSpaceThermalLoads, thermal.roomGainSchedule with only), then reads the EnergyPlus objects back.",
+    topics: ["internal gains", "heat gain", "people", "metabolic rate", "activity", "children", "lights", "radiant", "convective", "latent", "return air", "vented", "hood", "equipment", "heat balance", "EnergyPlus", "mechanical.setSpaceThermalLoads"],
+  },
+  {
     name: "load-assumptions",
     title: "Load assumptions, room by room",
     fixture: "showcase",
-    builds: "Read-only. Lists each room's lighting, equipment and people for the load calculation, the hours they run on a cooling design day, and where each came from: the room, its suite or the serving unit. Flags unusable schedules and missing cooling day rules that default to full gains all day (mechanical.envelopeSchedule, spaceAssumptions.gainHours). Showcase sheet M-303 prints the same rows.",
+    builds: "Read-only. Lists each room's lighting, equipment and people for the load calculation, the hours they run on a cooling design day, and where each came from: the room, its suite or the serving unit. Flags unusable schedules and missing cooling day rules that default to full gains all day (mechanical.envelopeSchedule, spaceAssumptions.gainHours). Also gives the watts per person, the splits of the heat and the defaults to confirm (spaceAssumptions.gains). Showcase sheet M-303 prints the same rows.",
     topics: ["load assumptions", "internal gains", "people", "lights", "equipment", "occupancy schedule", "operating hours", "design day", "LPD", "plug load", "M-303", "mechanical.envelopeSchedule"],
   },
   {

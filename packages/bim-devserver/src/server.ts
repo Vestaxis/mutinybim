@@ -526,7 +526,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
           if (info.energyPlusAvailable) remoteUrl = "http://127.0.0.1:8090";
         }
       } catch {
-        // No local thermal worker running on :8090 — fall back to built-in ASHRAE design-day reference.
+        // No local thermal worker running on :8090 — fall back to built-in quick estimate.
       }
     }
     if (remoteUrl) {
@@ -537,7 +537,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
 
     const refSolver = new AnalyticalDesignDaySolver();
     const solved = await refSolver.solve({ model: head });
-    return send(res, 200, "application/json", JSON.stringify({ ok: solved.status === "succeeded", mode: "ashrae_design_day_reference", result: solved, counts: compiled.counts, note: "Native EnergyPlus binary not found on host; set THERMAL_WORKER_URL=http://127.0.0.1:8090 (services/thermal-worker) for native EnergyPlus 26.1.0 execution." }));
+    return send(res, 200, "application/json", JSON.stringify({ ok: solved.status === "succeeded", mode: "ashrae_design_day_reference", result: solved, counts: compiled.counts, note: "This is the built-in quick estimate, not EnergyPlus. Native EnergyPlus binary not found on host; set THERMAL_WORKER_URL=http://127.0.0.1:8090 (services/thermal-worker) for native EnergyPlus 26.1.0 execution." }));
   }
   if (req.method === "GET" && url.pathname === "/api/thermal/epjson") {
     const targetModelId = url.searchParams.get("model") ?? mainModelId;
