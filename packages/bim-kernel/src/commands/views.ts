@@ -12,13 +12,15 @@ import { applyKeyedTextPatch, applyTextReplaces, textReplaceOpsSchema } from "..
 import { recomputeDerivedAfter } from "../derived";
 import { guard, recordDirectTouched, refuseMissing, type ExecuteOk } from "../command-core";
 import { decidingUndo, peerReads } from "../elements/feature";
+import { peersReadStoredFeature } from "../schema-version/registry";
 import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
 import { ANNOTATION_LINKED_ANCHORS_FEATURE } from "../reference-geometry/linked-anchors";
 import { TAGS_MASK_LEADER_FEATURE } from "../organization/model";
 import { PLACEMENT_ANCHORS_FEATURE } from "../contract-features";
 import { DIAGRAM_FAULT_CURRENT_FEATURE, DIAGRAM_FILTERS_FEATURE, DIAGRAM_LINK_LOADS_FEATURE, DIAGRAM_SCHEMATIC_HINTS_FEATURE } from "../diagrams/definition";
 import { viewGraphicsHintsRefusal, viewGraphicsRowByKey, type ViewGraphicsHints } from "../layout/view-graphics-point";
-import { normalizeScheduleDefinitionV2, staticScheduleSourceSchema } from "../schedules/definition";
+import { SCHEDULE_LIST_FILTER_OPS, SCHEDULE_VALUE_FILTER_OPS, normalizeScheduleDefinitionV2, staticScheduleSourceSchema } from "../schedules/definition";
+import { SCHEDULES_LIST_FILTERS_FEATURE, isListFilter, listFilterValues, singleFilterValue } from "../schedules/filter-list";
 import {
   CUT_PATTERNS,
   DEFAULT_CUT_HEIGHT_MM,
@@ -62,7 +64,7 @@ import {
   type ViewTemplateProps,
   type Viewport,
 } from "../documents";
-import { ALIGNMENT_GUIDES_FEATURE, titleBlockNeedsInlineImages, titleBlockRowSchema } from "../drawing/title-block-definition";
+import { ALIGNMENT_GUIDES_FEATURE, TITLE_BLOCK_BORDERS_FEATURE, titleBlockNeedsInlineImages, titleBlockRowSchema } from "../drawing/title-block-definition";
 import { viewAtmosphereSchema } from "../view-atmosphere";
 import { VIEW_FLYTHROUGH_FEATURE, flythroughSchema } from "../flythrough";
 import { cropForWindow, effectiveCrop, fitCrop, rectCenter, sectionDefaultCrop, viewCrop, viewWindow, windowPaperSize, type Rect } from "../crop";
@@ -277,6 +279,12 @@ const scheduleColumnBase = {
   widthMm: z.number().min(8).max(200).optional(),
   highlights: z.array(z.object({ when: scheduleFormula, tone: z.enum(["warning", "danger"]), reason: z.string().trim().min(1).max(200) }).strict()).max(8).readonly().optional(),
 };
+/** One condition: a single value, or a list of them for `in` and `not_in`. */
+const scheduleFilter = z.discriminatedUnion("op", [
+  z.object({ path: schedulePath, op: z.enum(SCHEDULE_VALUE_FILTER_OPS), value: singleFilterValue }).strict(),
+  z.object({ path: schedulePath, op: z.enum(SCHEDULE_LIST_FILTER_OPS), value: listFilterValues }).strict(),
+]);
+
 export const scheduleV2ObjectSchema = z
   .object({
     name: z.string().trim().min(1).max(120),
@@ -316,7 +324,7 @@ export const scheduleV2ObjectSchema = z
       .min(1)
       .max(60)
       .readonly(),
-    filters: z.array(z.object({ path: schedulePath, op: z.enum(["equals", "not_equals", "contains", "greater_than", "less_than", "present", "absent"]), value: z.string().max(120).optional() }).strict()).max(16).readonly(),
+    filters: z.array(scheduleFilter).max(16).readonly(),
     sort: z.array(z.object({ path: schedulePath, direction: z.enum(["asc", "desc"]) }).strict()).max(8).readonly(),
     groups: z.array(z.object({ path: schedulePath, header: z.boolean(), footer: z.boolean(), totals: z.boolean() }).strict()).max(4).readonly(),
     grandTotals: z.boolean(),
@@ -519,11 +527,24 @@ function checkGridHeadsPatch(gridHeads: unknown, viewId: string): void {
   if (gridHeads !== undefined && !peerReads(VIEW_GRID_HEADS_FEATURE)) fail(GRID_HEADS_UNREAD, [viewId]);
 }
 
-/** Both document restore and collaborative undo may reintroduce settings an older peer cannot store. */
+const LIST_FILTERS_UNREAD = "Schedule filters with several values can't be saved yet: the model server, or another page open on this model, is an older version. Try again once it is updated.";
+
+/** Shared by writes, document restore and collaborative undo. Preserve settings
+ * when only an unrelated field changes, even with an older peer connected. */
 export function documentRestoreRefusal(restored: BimElement, current: BimElement | undefined): string | null {
-  if ((restored.kind !== "view" && restored.kind !== "view_template") || restored.deleted || !restored.props?.gridHeads || peerReads(VIEW_GRID_HEADS_FEATURE)) return null;
-  const existing = current?.kind === restored.kind && !current.deleted ? current.props?.gridHeads : undefined;
-  return existing && canonicalJson(existing) === canonicalJson(restored.props.gridHeads) ? null : GRID_HEADS_UNREAD;
+  if (restored.kind === "sheet" && !restored.deleted && restored.props) {
+    return titleBlockSettingsRefusal(restored.props, current?.kind === "sheet" && !current.deleted ? current.props : undefined);
+  }
+  if ((restored.kind !== "view" && restored.kind !== "view_template") || restored.deleted) return null;
+  const existing = current?.kind === restored.kind && !current.deleted ? current.props : undefined;
+  if (restored.props?.gridHeads && !peerReads(VIEW_GRID_HEADS_FEATURE)) {
+    if (!existing?.gridHeads || canonicalJson(existing.gridHeads) !== canonicalJson(restored.props.gridHeads)) return GRID_HEADS_UNREAD;
+  }
+  if (restored.kind === "view" && restored.props?.scheduleV2?.filters.some(isListFilter) && !peerReads(SCHEDULES_LIST_FILTERS_FEATURE)) {
+    const previous = current?.kind === "view" && !current.deleted ? current.props?.scheduleV2 : undefined;
+    if (!previous || canonicalJson(previous.filters) !== canonicalJson(restored.props.scheduleV2.filters)) return LIST_FILTERS_UNREAD;
+  }
+  return null;
 }
 
 /** Every key the kernel doesn't name must be a view graphics row's record in force, saved as that row allows on this view. */
@@ -1343,14 +1364,20 @@ function checkFlythroughPatch(viewType: ViewElement["viewType"] | "template", fl
 }
 
 /** Undo is a writer too. Allow unrelated edits that preserve existing guide data. */
-function checkAlignmentGuides(next: { showAlignmentGuides?: boolean; titleBlockRow?: SheetProps["titleBlockRow"] | null }, sheetId: string, current?: SheetProps): void {
-  if (peerReads(ALIGNMENT_GUIDES_FEATURE)) return;
+function titleBlockSettingsRefusal(next: SheetProps, current?: SheetProps): string | null {
+  const styles = next.titleBlockRow?.definition.borderStyles;
+  const saved = current?.titleBlockRow?.definition.borderStyles;
+  if (styles && !peersReadStoredFeature(TITLE_BLOCK_BORDERS_FEATURE) && (!saved || canonicalJson(styles) !== canonicalJson(saved))) {
+    return "Update the model server and open pages before saving title block border styles.";
+  }
+  if (peersReadStoredFeature(ALIGNMENT_GUIDES_FEATURE)) return null;
   const grid = next.titleBlockRow?.definition.alignmentGuides;
   const previous = current?.titleBlockRow?.definition.alignmentGuides;
   if ((next.showAlignmentGuides !== undefined && next.showAlignmentGuides !== current?.showAlignmentGuides) ||
       (grid && (!previous || canonicalJson(grid) !== canonicalJson(previous)))) {
-    fail("Update the model server before saving alignment guides.", [sheetId]);
+    return "Update the model server before saving alignment guides.";
   }
+  return null;
 }
 
 function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId: string, units: UnitSystem): void {
@@ -1874,6 +1901,8 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
     const touched: ElementId[] = [];
     const authored: AuthoredWrite[] = [];
     const write = (el: BimElement) => {
+      const refusal = documentRestoreRefusal(el, working[el.id]);
+      if (refusal) fail(refusal, [el.id]);
       working[el.id] = el;
       touched.push(el.id);
     };
@@ -2217,7 +2246,6 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         break;
       case "create_sheet": {
         mustBeNew(model, command.sheetId);
-        checkAlignmentGuides(command, command.sheetId);
         if (titleBlockNeedsInlineImages(command.titleBlockRow?.definition) && !peerReads(SHEET_INLINE_IMAGES_FEATURE)) fail(INLINE_IMAGES_OLD_PEER, [command.sheetId]);
         uniqueSheetNumber(docs(), command.number, null);
         checkSheetDiscipline(command.discipline, undefined, command.sheetId);
@@ -2297,7 +2325,6 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
         }
         const { titleBlockRow: keptRow, discipline: keptDisc, group: keptGroup, sortOrder: keptSort, ...keptProps } = sheet.props ?? {};
         const row = command.titleBlockRow === undefined ? keptRow : command.titleBlockRow ?? undefined;
-        checkAlignmentGuides(command, command.sheetId, sheet.props);
         if (command.titleBlockRow && titleBlockNeedsInlineImages(command.titleBlockRow.definition) && !peerReads(SHEET_INLINE_IMAGES_FEATURE)) fail(INLINE_IMAGES_OLD_PEER, [sheet.id]);
         const disc = command.discipline === undefined ? keptDisc : command.discipline ?? undefined;
         const grp = command.group === undefined ? keptGroup : command.group ?? undefined;
@@ -2685,11 +2712,6 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
             return { ok: false, error: { code: "conflict", message: `${describe(current)} changed since your edit; undoing would overwrite that work.`, elementIds: [current.id] } };
           }
           const restored = entry.before ? restoreRecord(entry.before, current) : { ...current, deleted: true };
-          if (restored.kind === "sheet" && !restored.deleted && restored.props) {
-            checkAlignmentGuides(restored.props, restored.id, current.kind === "sheet" && !current.deleted ? current.props : undefined);
-          }
-          const refusal = documentRestoreRefusal(restored, current);
-          if (refusal) fail(refusal, [restored.id]);
           // Restoring a cleared or deleted tour is a new write. Unrelated
           // undo operations that leave an existing storyboard intact still work.
           if (restored.kind === "view" && !restored.deleted && restored.props?.flythrough) {

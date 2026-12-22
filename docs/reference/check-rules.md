@@ -126,7 +126,7 @@ Built in.
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
 | `level-name-mismatch` | warning | 1 | `default`, `documents`, `issue` | none | A plan's level matches no level in a linked model it shows |
-| `view-shows-nothing` | warning | 1 | `default`, `documents`, `issue` | none | A plan whose crop holds no model or linked content |
+| `view-shows-nothing` | warning | 2 | `default`, `documents`, `issue` | none | A plan whose crop holds no model or linked content |
 | `empty-schedule-on-sheet` | warning | 1 | `default`, `documents`, `issue` | none | A schedule placed on a sheet with no rows, or one that couldn't be checked |
 | `title-field-not-printing` | warning | 1 | `default`, `documents`, `issue` | none | A sheet field is set but the title block doesn't print it, or it prints the model id, or the title block couldn't be checked |
 | `viewport-off-sheet` | warning | 1 | `default`, `documents`, `issue` | none | A viewport outside the paper, or two viewports overlapping |
@@ -156,6 +156,7 @@ From an add-on.
 | `conduit-fill` | warning | 1 | `default`, `issue` | none | Assigned conduit exceeds its fill limit or cannot be verified |
 | `load-voltage-mismatch` | warning | 1 | `default`, `issue` | none | A power load whose panel can't serve its voltage or poles |
 | `feeder-raceway` | warning | 1 | `default`, `issue` | [`minimumTradeSizeIn`](#feeder-raceway) | Feeder raceway missing, inconsistent with the schedule or unverified |
+| `fire-alarm-connectivity` | warning | 1 | `default`, `issue` | none | A fire-alarm device with no circuit, an empty or broken circuit, a missing panel or type, or a device on a circuit type it does not accept. Model integrity only: no spacing, capacity or code check |
 | `photometrics-normal-illuminance` | warning | 1 | `default`, `issue` | none | Space normal illuminance or LPD fails IES / ASHRAE 90.1 target |
 | `photometrics-egress-compliance` | error | 1 | `default`, `issue` | none | Egress path fails NFPA 101 §7.9.2.1 / IBC §1008.3.5 emergency lighting criteria |
 | `electrical.site_spill_light` | warning | 1 | `default`, `issue` | none | Exterior site lighting exceeds property-line spill light limit (IES/IDA MLO) |
@@ -166,7 +167,7 @@ Built in.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
-| `outside-building` | error | 4 | `default`, `coordination`, `issue` | none | Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building |
+| `outside-building` | error | 5 | `default`, `coordination`, `issue` | none | Equipment outside the modeled footprint: over or under no slab, roof, space or room of the building |
 | `floating-equipment` | warning | 3 | `default`, `coordination`, `issue` | none | Standing equipment above the surface under it (or its stated host and curb), or with nothing under it |
 | `buried-equipment` | warning | 1 | `default`, `coordination`, `issue` | none | Standing equipment sunk into the surface under it |
 | `no-host` | warning | 1 | `default`, `coordination`, `issue` | none | A ceiling air terminal with no ceiling at its height |
@@ -187,6 +188,7 @@ From an add-on.
 
 | Rule | Severity | Version | Runs in | Parameters | What it flags |
 | --- | --- | --- | --- | --- | --- |
+| `struct.stem_wall_support` | warning | 1 | `default`, `issue` | none | Structural wall that no longer sits on its footing |
 | `struct.footing_unsupported` | error | 3 | `default`, `issue` | limits: A column standing on a beam is reported by struct.column_on_beam, not here: run both to see every column the load path stops at. | Column with no footing, column or beam below it |
 | `struct.member_clash` | error | 1 | `default`, `coordination`, `issue` | [`end_zone_in`](#structmember_clash), [`check_slabs`](#structmember_clash); limits: The overlap depth is the check's clash tolerance (checks.clashReport `tolerance`, default 1/2 in.). A beam or column through a wall opening nothing fills (a beam pocket) meets no wall; a script sees the pocket only when its reads include opening. | Structural members overlap away from a joint: a beam through a column, wall or another beam, or a beam rising above its slab |
 | `struct.bearing_length` | error | 1 | `default`, `coordination`, `issue` | [`min_bearing_in`](#structbearing_length), [`span_ratio`](#structbearing_length), [`seat_gap_in`](#structbearing_length), [`end_zone_in`](#structbearing_length), [`check_steel`](#structbearing_length); limits: The ACI criterion is for precast seats. A short overlap on a steel member calls for connection review. The threshold does not establish steel connection capacity. | Beam end seated on less than its minimum bearing (ACI 318-19 16.2.6.2: clear span/180, at least 3 in. for beams and stemmed members), or stopping short of the column the load path counts under it |
@@ -198,6 +200,7 @@ From an add-on.
 | `struct.anchor_assembly_review` | warning | 2 | `default`, `issue` | limits: Geometry only: a plate wider than its pedestal is allowed, so it is a warning to look at, not an error. | Base plate larger than the pedestal or footing it names, a column that overhangs its plate, or a rod that does not project |
 | `struct.footing_outline_invalid` | error | 1 | `default`, `issue` | none | Footing with an outline that can't be used |
 | `struct.footing_butt_inactive` | warning | 1 | `default`, `issue` | none | Strip footing whose link to a pad no longer applies |
+| `struct.beam_section_unresolved` | warning | 1 | `default`, `coordination`, `issue` | none | Beam section isn't in the steel catalogue |
 
 ## systems
 
@@ -251,15 +254,22 @@ Built in.
 | `dry-vent-rise` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Dry vent turns level or joins other vent piping less than 6 in. above the flood level rim of the highest fixture served (IPC 905.4 / 905.5) |
 | `vent-drain-back` | warning | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Vent pipe that cannot drain back to a drain by gravity, or is joined to no drain (IPC 905.2) |
 | `air-admittance-valve-check` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Air admittance valve off its fixtures' floor, off a horizontal branch, too low, on too long a vent, or with no vent to the open air in the system (IPC 918.3.1 / 918.4 / 918.7). Its listing (918.1), access and ventilation (918.5) and prohibited locations (918.8) are for review: the model does not show them |
+| `vent-roof-terminal` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Vent terminal at or below the modeled roof, or missing roof geometry (IPC 903, vent terminals). Check the required extension and distances from openings separately |
 | `vent-header-sizing` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | Vent header smaller than the summed fixture units of its stacks and the longest developed length need (IPC 904.5 / Table 906.1) |
 | `common-vent` | error | 1 | `default`, `issue` | limits: [`plumbing.getCodeRules`](script-kit/plumbing.md#plumbinggetcoderules).venting (set with plumbing.configureCodeRules) | A short-pattern double sanitary tee may serve back-to-back water closets only if a project exception allows both horizontal developed lengths (IPC 706.3) |
 | `zone-pressure-off-target` | warning | 1 | `default`, `issue` | none | A zone positive where it should be negative (or the reverse) |
 | `building-pressure-off-target` | warning | 1 | `default`, `issue` | none | The building's net air against its slightly positive target |
 | `pressurization-airflow-missing` | info | 1 | `default`, `issue` | none | An exhaust fan, makeup air unit or unit with no airflow typed |
 | `makeup-air-tempering-unknown` | info | 1 | `default`, `issue` | none | Makeup air whose tempering or design temperatures aren't stated |
-| `duct-rated-crossing` | warning | 1 | `default`, `issue` | none | A duct crosses a rated wall or smoke barrier with no damper there |
+| `duct-rated-crossing` | warning | 2 | `default`, `issue` | none | A duct crosses a rated wall or smoke barrier with no damper there |
 | `duct-opposed-takeoffs` | warning | 1 | `default`, `issue` | none | Two branches leave opposite faces of a level duct close together (an opposed takeoff) |
 | `duct-tap-overhang` | error | 1 | `default`, `issue` | none | A takeoff rim projects beyond its duct |
+| `control-point-no-device` | error | 1 | `default`, `issue` | none | A control point whose device or equipment section is gone |
+| `control-point-no-controller` | error | 1 | `default`, `issue` | none | A control point with no controller |
+| `control-terminal-used-twice` | error | 1 | `default`, `issue` | none | Two control points on one controller terminal |
+| `control-object-used-twice` | warning | 1 | `default`, `issue` | none | Two control points on one network object |
+| `control-interlock-source-missing` | error | 1 | `default`, `issue` | none | A control point interlocked to a point that is gone |
+| `control-device-no-point` | warning | 1 | `default`, `issue` | none | A sensor or controlled device with no control point |
 | `connector-touching-not-joined` | warning | 1 | `default`, `issue` | none | Two open ends that touch and face each other but aren't joined |
 | `connector-shape-size-mismatch` | warning | 1 | `default`, `issue` | none | Two joined parts whose openings differ in shape or size, with no transition |
 | `connector-end-type-mismatch` | warning | 1 | `default`, `issue` | none | Joined ends whose end types don't join, or join only with a fitting that isn't there |
