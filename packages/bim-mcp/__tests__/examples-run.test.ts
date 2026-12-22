@@ -19,6 +19,7 @@ import { danglingReferences, entityCounts, exportIfc, importIfc, readStep, type 
 import { buildSheetSceneFor, buildViewScene, builtinPartType, dimensionLabels, elementsAabb, executeCommand, fieldText, landImport, lengthText, measureElement, partConnector, ringPoint, runNeighbours, sceneToSvg, segmentRings, sheetDrawingArea, withUpgradePolicy, type BimElement, type DrawingItem, type ModelState } from "@permitzip/bim-kernel";
 import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { renderLoadReportTable } from "@permitzip/bim-pack-mechanical";
+import { structuralLoadPath } from "../../bim-pack-structural/src/load-path";
 import { evaluateClashReport, KIT_EXAMPLES, KIT_EXAMPLE_SOURCES, referenceTopic, searchReference, sliceModel, units, type ClashReport } from "@permitzip/bim-script";
 import { OPT_IN_EXAMPLE_SOURCES } from "../../bim-script/src/examples.generated";
 import { runExample as runExampleWith, runScriptThroughCoreTools as runScriptWith, type ExampleRun } from "../src/examples";
@@ -746,7 +747,7 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(run.preview?.status).toBe("reported");
     expect(run.model.revision).toBe(start.revision);
     const report = run.preview?.report as { label: string; value: unknown }[];
-    const beams = report.find((r) => r.label === "Beam reactions (kips)")?.value as { beam: string; id: string; start: number; maxDeflectionIn: number | null }[];
+    const beams = report.find((r) => r.label === "Beam reactions (kips)")?.value as { beam: string; id: string; start: number | null; maxDeflectionIn?: number }[];
     // S-501 and S-601 both use IT-1. A reaction must identify the member even when the mark repeats.
     expect(beams.filter((b) => b.beam === "IT-1").map((b) => b.id).sort()).toEqual(["pc-it-1", "s501-it1"]);
     const g2b4 = beams.find((b) => b.beam === "G2-B4");
@@ -756,6 +757,13 @@ describe("examples: every showcase script runs through the core tools", () => {
     const footings = report.find((r) => r.label === "Footing loads (kips)")?.value as { id: string }[];
     expect(footings.length).toBeGreaterThan(0);
     for (const footing of footings) expect(start.elements[footing.id]?.kind).toBe("component");
+    // Every report fits the run's size limit, and every footing is named once: with its load, or with why it has none.
+    expect(report.map((r) => r.label)).toEqual(["Beam reactions (kips)", "Footing loads (kips)", "Footings with no load to report", "Load path notes"]);
+    const unloaded = report.find((r) => r.label === "Footings with no load to report")?.value as Record<string, string[]>;
+    expect(unloaded["Its column carries no counted load"]).toContain("s508-ftg-1");
+    expect([...footings.map((f) => f.id), ...Object.values(unloaded).flat()].sort()).toEqual(structuralLoadPath(start).footings.map((f) => f.id).sort());
+    // A beam whose load was never counted gives no reaction, not zero.
+    expect(beams.find((b) => b.id === "s508-beam-1")?.start).toBeNull();
   }, 120_000);
 
   it("service-runs distinguishes an assigned span from an unassigned feeder without claiming coverage", async () => {
