@@ -225,6 +225,7 @@ import { showcaseLoadReportSheet } from "./showcase-load-report";
 import { showcaseHeatingDutyNote } from "./showcase-heating-duty";
 import { showcaseHvacZonesSheet } from "./showcase-hvac-zones";
 import { showcaseUnitSelectionSheet } from "./showcase-unit-selection";
+import { showcaseReturnPlenum, showcaseReturnPlenumSheet } from "./showcase-return-plenum";
 import { NECK_SWAP_GROUP, NECK_SWAP_SYSTEM, showcaseTerminalNeckSwap, showcaseTerminalNeckSwapRuns, showcaseTerminalNeckSwapSheet } from "./showcase-terminal-neck-swap";
 import { AIRFLOW_GROUP, AIRFLOW_SYSTEM, showcaseAirTerminalAirflowRuns, showcaseAirTerminalAirflowSheet } from "./showcase-air-terminal-airflow";
 import {
@@ -9002,6 +9003,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, [showcaseHeatingDutyNote(m)]);
   // M-304: the finished envelope checked against IECC 2021 C402 as a Group R building in climate zone 1A (an alternate).
   m = runCmds(m, showcaseEnvelopeCodeSheet(m, ARCH_HIDE_MEP, { min: pt(-2 * FT, -2 * FT), max: pt(W_ALL + 2 * FT, D_ALL + 2 * FT) }));
+  // Model the ceiling return over room 103 before the M-305 and M-309 energy snapshots.
+  m = runCmds(m, showcaseReturnPlenum());
   // M-305: the zone each HVAC unit goes to in the energy export, and every unit it can't map, from the finished model.
   m = runCmds(m, showcaseHvacZonesSheet(m));
 
@@ -9016,6 +9019,8 @@ function buildShowcase(modelId: string): ModelState {
   m = runCmds(m, showcaseThermalShellSheet(m));
   // M-308: a rooftop unit type with published capacity tables, checked at three humidity setpoints. The type is saved, not placed.
   m = runCmds(m, showcaseUnitSelectionSheet());
+  // M-309: RTU-1's return path in the energy export.
+  m = runCmds(m, showcaseReturnPlenumSheet(m));
   // M-310: the building's load calculation report as live tables (mechanical.placeLoadReport).
   m = runCmds(m, showcaseLoadReportSheet());
   // Read the finished campus so all placed fixtures participate, including later studies.
