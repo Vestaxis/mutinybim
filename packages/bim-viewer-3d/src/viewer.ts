@@ -52,7 +52,7 @@ import { solidsTopMm } from "./live-view";
 import { DEFAULT_ELEVATIONS, elementSolids, modelSolids, routeJoinSolids, type ElevationRules, type RenderGroup, type Solid } from "./native-geometry";
 import { DrawMeshes } from "./draw-meshes";
 import { batchMeshSolids, batchOwnerAt, type MeshBatch } from "./mesh-batches";
-import { applyCeilingGridUVs, applyMaterialUvTransform, buildStudioEnvironment, cleanEdgesGeometry, disposeEnvironmentTexture, ensureBoxUVs, inflateAlongNormals } from "./procedural-textures";
+import { applyCeilingGridUVs, applyMaterialUvTransform, buildStudioEnvironment, cleanEdgesGeometry, disposeEnvironmentTexture, ensureBoxUVs, inflateAlongNormals, proceduralPatternsOverLimit } from "./procedural-textures";
 import { isProjectAssetRef, materialFingerprint, materialIn, parseHexColor } from "@permitzip/bim-kernel";
 import { readAuthoringTool, readReferenceItem, type ReferenceItemProperties } from "./item-properties";
 import { nearestTurn, type Orientation, type PlanRectMm } from "./orientation";
@@ -565,7 +565,9 @@ export class ModelViewer3D {
   private readonly instanceLookup = new Map<THREE.InstancedMesh, ElementId[]>();
   /** Instance matrices for one id, so private previews never walk unrelated slots. */
   private readonly instanceSlotsByElement = new Map<ElementId, NativeInstanceSlot[]>();
-  private readonly materials = new Map<string, { group: RenderGroup; tint?: number; material: THREE.MeshStandardMaterial }>();
+  /** `drawnIn` is the authored draw that last used the material (`authoredDraw`). */
+  private readonly materials = new Map<string, { group: RenderGroup; tint?: number; material: THREE.MeshStandardMaterial; drawnIn: number }>();
+  private authoredDraw = 0;
   private readonly hiddenGroups = new Set<RenderGroup>();
   /** Phase, phase filter and group settings of what is open (null: everything shows). */
   private displayContext: DisplayContext | null = null;
@@ -1417,6 +1419,7 @@ export class ModelViewer3D {
     this.clearTravelGhost();
     this.clearPositionPreview(false);
     this.lastAuthored = { accepted, view };
+    this.authoredDraw++;
     const disposed = new Set<THREE.BufferGeometry>();
     for (const entry of this.nativeEntries) {
       this.nativeRoot.remove(entry.object);
@@ -1542,6 +1545,7 @@ export class ModelViewer3D {
     this.drawCadUnderlays();
     this.applyTerrainVisibility();
     this.syncCropCaps();
+    this.releaseUndrawnMaterials();
     if (this.planarReflectionController) {
       this.planarReflectionController.syncFromRoot(this.nativeRoot);
     }
@@ -2129,11 +2133,26 @@ export class ModelViewer3D {
           this.renderDirty = true;
         },
       });
-      entry = { group, material: mat, ...(tint !== undefined ? { tint } : matDef ? { tint: color } : {}) };
+      entry = { group, material: mat, drawnIn: this.authoredDraw, ...(tint !== undefined ? { tint } : matDef ? { tint: color } : {}) };
       this.styleMaterial(entry);
       this.materials.set(key, entry);
     }
+    entry.drawnIn = this.authoredDraw;
     return entry.material;
+  }
+
+  /**
+   * Dispose the materials the last authored draw did not use (an old color,
+   * the other visual style), so their patterns can be released. Below the
+   * pattern limit they stay, ready to draw again.
+   */
+  private releaseUndrawnMaterials() {
+    if (!proceduralPatternsOverLimit()) return;
+    for (const [key, { material, drawnIn }] of this.materials) {
+      if (drawnIn === this.authoredDraw) continue;
+      this.materials.delete(key);
+      material.dispose();
+    }
   }
 
   /**

@@ -50,6 +50,9 @@ import {
 import {
   extractThermalEnvelopeAndAssumptions,
   outOfDateAirflowMessage,
+  personSensibleW,
+  resolveRoomGainInputs,
+  resolveSpaceInternalLoads,
   roomSupplyAirflow,
   savedAirflowIsOutOfDate,
   thermalLoadBag,
@@ -152,9 +155,6 @@ const DEFAULT_GROUND_FLOOR_U_SI = 0.2 // W/(m²·K) effective
 const DEFAULT_WINDOW_U_SI = 2.27 // W/(m²·K) (~U-0.40 IP)
 const DEFAULT_WINDOW_SHGC = 0.38
 const DEFAULT_DOOR_U_SI = 2.8 // W/(m²·K)
-const DEFAULT_INTERNAL_SENSIBLE_W_PER_M2 = 21.5 // ~2.0 W/ft² (lighting + receptacles)
-const DEFAULT_OCCUPANT_SENSIBLE_W = 73 // ~250 Btu/h per person
-const DEFAULT_OCCUPANT_LATENT_W = 59 // ~200 Btu/h per person
 const DEFAULT_AREA_PER_OCCUPANT_M2 = 18.6 // ~200 ft²/person fallback
 const DEFAULT_OA_M3_PER_S_PER_PERSON = 0.00236 // ~5 cfm/person
 const DEFAULT_OA_M3_PER_S_PER_M2 = 0.000305 // ~0.06 cfm/ft²
@@ -629,8 +629,16 @@ function computeSpaceDesignDayLoads(
       ? basis.occupants
       : Math.max(1, Math.round(sp.floorAreaM2 / DEFAULT_AREA_PER_OCCUPANT_M2))
 
-  const internalSensibleW = sp.floorAreaM2 * DEFAULT_INTERNAL_SENSIBLE_W_PER_M2 + occupants * DEFAULT_OCCUPANT_SENSIBLE_W
-  const internalLatentW = occupants * DEFAULT_OCCUPANT_LATENT_W
+  // The same people, lights and equipment as the EnergyPlus model, all at full.
+  const room = spaceEl ? resolveSpaceInternalLoads(model, spaceEl, sp.floorAreaM2) : null
+  const { people, equipment } = room?.gains ?? resolveRoomGainInputs(undefined, undefined)
+  const personW = personSensibleW(people.heatW.value, indoorCooling.dryBulbC, people.sensibleFraction.value)
+  const equipmentW = room?.equipmentW ?? 0
+  const equipmentLatentW = equipmentW * equipment.latentFraction.value
+  const persons = room?.occupants ?? occupants
+  const internalSensibleW =
+    persons * personW + (room?.lightingW ?? 0) + equipmentW * (1 - equipment.ventedFraction.value) - equipmentLatentW
+  const internalLatentW = persons * (people.heatW.value - personW) + equipmentLatentW
 
   let oaM3PerS = occupants * DEFAULT_OA_M3_PER_S_PER_PERSON + sp.floorAreaM2 * DEFAULT_OA_M3_PER_S_PER_M2
   try {
@@ -1326,7 +1334,7 @@ export function ThermalLoadsPanel({
             }
             const eng = native
               ? `EnergyPlus ${payload.engineVersion ?? payload.result?.engineVersion ?? '26.x'}`
-              : 'ASHRAE Design-Day Reference (epJSON 26.1 validated)'
+              : 'the built-in quick estimate, not EnergyPlus'
             // A solved row replaces the preview only when it is the same kind of load: the coil load with
             // outdoor air and a solved latent part. A room-only or partly solved row is left out, and said so.
             const bySpaceId = new Map<string, SpaceThermalLoads>()
@@ -1365,7 +1373,7 @@ export function ThermalLoadsPanel({
             const geo = c ? ` · ${c.zones ?? 0} zones, ${c.surfaces ?? 0} surfaces, ${c.designDays ?? 0} design days` : ''
             const kept =
               notAdopted > 0
-                ? ` ${notAdopted} space${notAdopted === 1 ? '' : 's'} lacked complete coil loads or outdoor air data. The ASHRAE preview for these spaces will stay out of the model update.`
+                ? ` ${notAdopted} space${notAdopted === 1 ? '' : 's'} lacked complete coil loads or outdoor air data. The quick estimate for these spaces will stay out of the model update.`
                 : ''
             setLastRun({
               source: baseSnapshot,
@@ -1897,7 +1905,7 @@ export function ThermalLoadsPanel({
 
               {currentRun?.failure && (
                 <p role="alert" data-testid="thermal-run-error" className="text-xs text-destructive">
-                  {currentRun.failure} Local ASHRAE preview only. Run again successfully before applying loads.
+                  {currentRun.failure} Quick estimate only. Run again successfully before applying loads.
                 </p>
               )}
 
@@ -1969,7 +1977,7 @@ export function ThermalLoadsPanel({
                 </div>
               ) : (
                 <p className="text-xs text-muted-foreground" data-testid="thermal-no-loads-yet">
-                  No thermal load points persisted yet. Click <strong>Run Design-Day Loads</strong> to preview ASHRAE space loads.
+                  No thermal load points persisted yet. Click <strong>Run Design-Day Loads</strong> to work out the space loads.
                 </p>
               )}
 
@@ -2002,7 +2010,7 @@ export function ThermalLoadsPanel({
                             </Button>
                             <span className="block text-[10px] tabular-nums text-muted-foreground">
                               {FMT_INT.format(row.floorAreaFt2)} ft²
-                              {showPreview && solverOverride ? ` · ${solverOverride.bySpaceId.has(row.spaceId) ? solverOverride.engineLabel : 'ASHRAE preview'}` : ''}
+                              {showPreview && solverOverride ? ` · ${solverOverride.bySpaceId.has(row.spaceId) ? solverOverride.engineLabel : 'Quick estimate'}` : ''}
                             </span>
                           </TableCell>
                           <TableCell className="px-1.5 py-1.5 text-right align-top text-xs tabular-nums">
