@@ -3268,7 +3268,7 @@ export const building = {
       ctx.edit({ type: "set_element_placement", elementId: id, placement: withLineBase(line, next) });
     }
   },
-  /** A glazed architectural storefront / curtain wall from `from` to `to`; returns its id. */
+  /** A glazed architectural storefront / curtain wall from `from` to `to`; returns its id. It frames the doors and windows hosted in it: mullions at each jamb, a bar at each head and raised sill. */
   curtainWall(ctx: ScriptContext, spec: WallSpec & { readonly mullionMaterial?: string }): string {
     const { from, to, values, material, mullionMaterial, ...rest } = spec;
     return chain(ctx, "wall", {
@@ -5023,7 +5023,8 @@ export const equipment = {
    * drawn as a part) makes the part building structure everywhere at once: it
    * draws under Structure, lists under that class, and `checks.clashes` reads
    * it as an obstacle like a column or beam (a duct through it is still a hard
-   * clash; standing in a wall or bolting to the next frame piece is not).
+   * clash; standing in a wall or bolting to the next frame piece is not; running out
+   * through a roof or an exterior wall is).
    * Include "part" and "part_type" in reads.kinds to class every part of a type.
    * Returns the ids of the parts it classed.
    */
