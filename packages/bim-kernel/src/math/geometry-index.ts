@@ -1,3 +1,6 @@
+// Resolve the intrinsic once. Repeated global lookups cross a VM boundary in sandboxed hosts.
+const hasOwn = Object.hasOwn;
+
 /**
  * Read a station, vertex or index from an already validated geometry buffer.
  * A missing entry here is a broken invariant. Readers must reject incomplete
@@ -8,7 +11,7 @@ export function geometryAt<T>(buffer: ArrayLike<T>, index: number): NonNullable<
     throw new RangeError(`Geometry index ${index} is outside a buffer of length ${buffer.length}.`);
   }
   const value = buffer[index];
-  if (value == null || !Object.hasOwn(buffer, index)) {
+  if (value == null || !hasOwn(buffer, index)) {
     throw new RangeError(`Missing geometry entry at index ${index}.`);
   }
   return value;
