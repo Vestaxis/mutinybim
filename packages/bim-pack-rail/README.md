@@ -27,6 +27,10 @@ const model = createShowcaseDemoModel("rail-showcase", { optIn: [BRIDGE, RAIL] }
 | `rail.ole_schedule` | `{}` | `{ rows }` — OLE mast type, voltage, chainage, lateral offset, and asset ID |
 | `rail.showcase_commands` | `{ levelId, idPrefix?, origin?, includeCheckScenarios? }` | `{ commands }` — builds the 360 m curved electrified corridor Showcase (and optional check scenarios) |
 
+## Landwasser railway
+
+[Explore the standalone rail example](examples/LANDWASSER.md) with metre-gauge track, overhead lines and a stationary train on the Landwasser Viaduct.
+
 ## Standalone CLI demo
 
 Run the curved railway corridor demo (clean baseline QTO + one-defect-at-a-time checks including cross-discipline overbridge clearance + optional IFC 4.3 export):
