@@ -11,6 +11,7 @@ import { loadPointPosition } from "../load-points/model";
 import { instanceMaterial, materialIn, parseHexColor, resolveElementSurfaceMaterial } from "../materials/registry";
 import type { MaterialDef } from "../materials/contract";
 import { partMaterialMeshes, partMesh, partModelReady } from "../part-model/engine";
+import type { PhaseStanding } from "../organization/standing";
 import { meshFileBodyOf, meshFileLoaded } from "../part-model/mesh-file";
 import { withModelPacks } from "../packs/scope";
 import type { DetailLevel } from "../part-model/schema";
@@ -19,6 +20,7 @@ import { lyingMesh } from "../part-lying";
 import { placedGeometry, placedIntakePrimitives } from "../part-placed";
 import { localBounds, partToWorld, resolveGeometry, type ResolvedPrimitive } from "../parts";
 import { cleanRing2, mergeHolesIntoRing, signedArea2, triangulatePolygon2 } from "../drawing/cap-triangles";
+import { organizationStanding } from "../drawing/view-visibility";
 import { visibleViewLevelElements } from "../drawing/views";
 import { elementFloorMm } from "../view3d";
 import { ceilingBody, slabBody, slabEdgeBodies, type EdgeThickeningBody } from "../drawing/layer-bodies";
@@ -683,7 +685,8 @@ function appendKindSolidShape(builder: MeshBuilder, shape: KindSolidShape, radia
 
 function appendClassSolidParts(builder: MeshBuilder, parts: readonly ClassSolidPart[], radialSegments: number, creaseAngleDeg: number): void {
   for (const part of parts) {
-    appendKindSolidShape(part.look === "translucent" ? builder.surface(TRANSLUCENT) : builder, part.shape, radialSegments, creaseAngleDeg);
+    const surface = part.look === "translucent" ? TRANSLUCENT : part.materialId ?? (part.look === "glazing" ? GLAZING_SURFACE : undefined);
+    appendKindSolidShape(builder.surface(surface), part.shape, radialSegments, creaseAngleDeg);
   }
 }
 
@@ -820,6 +823,21 @@ function partTypeMaterial(model: ModelState, el: BimElement): MaterialDef | null
   return typeof ref === "string" ? materialIn(model.elements, ref) : null;
 }
 
+/** The surface of see-through class parts that name no material. */
+const GLAZING_SURFACE = "look:glazing";
+
+/** Glass for a pane whose own record isn't see-through (a window's in its painted frame). */
+const GLAZING_MATERIAL: ExportMaterial = {
+  id: GLAZING_SURFACE,
+  name: "Glass",
+  hexColor: "#7ba9c4",
+  baseColorFactor: [...hexToLinearRgb("#7ba9c4"), 0.36],
+  metallicFactor: 0,
+  roughnessFactor: 0.06,
+  doubleSided: false,
+  alphaMode: "BLEND",
+};
+
 function fallbackMaterial(model: ModelState, el: BimElement): ExportMaterial {
   const fallback = defaultMaterialHexForElement(model, el);
   const [r, g, b] = hexToLinearRgb(fallback.hex);
@@ -876,6 +894,7 @@ function appendElementGeometry(
   radialSegments: number,
   creaseAngleDeg: number,
   warn: (msg: string) => void,
+  standing?: PhaseStanding,
 ): AppendOutcome {
   // Scope selection and geometry use the same placement, including the wall
   // of a hosted door or window. Cached partition labels can be stale.
@@ -891,7 +910,7 @@ function appendElementGeometry(
   }
 
   if (hasClassSolids()) {
-    const byClass = classSolidsOf(el, { elements: model.elements, floorMm }, activeClassRegistry(), "check");
+    const byClass = classSolidsOf(el, { elements: model.elements, floorMm, ...(standing ? { standing } : {}) }, activeClassRegistry(), "check");
     if (byClass) {
       if (byClass.length > 0) appendClassSolidParts(builder, byClass, radialSegments, creaseAngleDeg);
       return "handled";
@@ -917,7 +936,7 @@ function appendElementGeometry(
       const half = el.thickness / 2;
       const height = el.height > 0 ? el.height : DEFAULT_WALL_HEIGHT_MM;
       const profile = wallBodyProfile(el);
-      const blocks = hostSolidBlocks(model.elements, el, height, profile);
+      const blocks = hostSolidBlocks(model.elements, el, height, profile, standing);
       if (blocks && blocks.length > 0) {
         for (const block of blocks) {
           appendPrism(builder, block.outline, [], floorMm + block.z0, floorMm + block.z1, block.tilt0, block.tilt1);
@@ -1168,8 +1187,10 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
 
   const getMaterialIndex = (el: BimElement, ref?: Surface): number => {
     const translucent = ref === TRANSLUCENT;
-    const mat = (typeof ref === "string" ? materialIn(model.elements, ref) : null)
-      ?? resolveElementSurfaceMaterial(model, el) ?? partTypeMaterial(model, el) ?? fallbackMaterial(model, el);
+    const own = (typeof ref === "string" ? materialIn(model.elements, ref) : null)
+      ?? resolveElementSurfaceMaterial(model, el) ?? partTypeMaterial(model, el);
+    const pane = ref === GLAZING_SURFACE && clamp01(own?.opacity ?? 1, 1) >= 0.99;
+    const mat = pane ? GLAZING_MATERIAL : own ?? fallbackMaterial(model, el);
     const baseId = "baseColorFactor" in mat ? mat.id : `mat:${mat.id}`;
     const id = translucent ? `translucent:${baseId}` : baseId;
     const existing = materialMap.get(id);
@@ -1210,10 +1231,13 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
   let maxY = -Infinity;
   let maxZ = -Infinity;
 
+  const view = scope.kind === "view" ? model.elements[scope.viewId] : undefined;
+  const standing = view?.kind === "view" ? organizationStanding(model, view) : undefined;
   for (const el of selected) {
-    const split = options.separatePartMaterials === true && (el.kind === "part" || el.kind === "part_type") && !instanceMaterial(model, el);
+    const oneFinish = (el.kind === "part" || el.kind === "part_type") && instanceMaterial(model, el) !== null;
+    const split = options.separatePartMaterials === true && !oneFinish;
     const builder = new MeshBuilder(split);
-    const outcome = appendElementGeometry(builder, model, el, detail, radialSegments, creaseAngleDeg, warn);
+    const outcome = appendElementGeometry(builder, model, el, detail, radialSegments, creaseAngleDeg, warn, standing);
     const built = builder.build(ref => getMaterialIndex(el, ref));
     if (!built) {
       if (outcome === "planned") {
