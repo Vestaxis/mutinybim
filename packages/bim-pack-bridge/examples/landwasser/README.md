@@ -1,5 +1,9 @@
 # Landwasser Viaduct
 
+![The curved masonry viaduct above the Landwasser river in MutinyBIM](landwasser-bridge.jpg)
+
+*Native editor view 01. Terrain data © swisstopo.*
+
 Build a standalone model of the [Landwasser Viaduct near Filisur](https://www.rhb.ch/de/aktuelles/blog/fakten-landwasserviadukt/).
 The six 20 m openings follow a 142 m alignment with a 100 m radius.
 The example leaves the campus Showcase and the [three-span engineering demo](../README.md) unchanged.
