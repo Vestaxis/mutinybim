@@ -63,6 +63,14 @@ function boolVal(t: StepToken | undefined): boolean | undefined {
   return undefined;
 }
 
+// These typed arrays are allocated here and have no holes or inherited
+// numeric entries. Out-of-range and non-integer reads return undefined.
+function meshAt(buffer: Float64Array | Uint32Array, index: number): number {
+  const value = buffer[index];
+  if (value === undefined) throw new RangeError(`Missing mesh entry at index ${index}.`);
+  return value;
+}
+
 function buildCachedLocalMesh(
   positionsMm: Float64Array,
   indices: Uint32Array,
@@ -72,11 +80,11 @@ function buildCachedLocalMesh(
   // Validate each triangle, including after PnIndex remapping. Counting unique
   // vertices across the whole mesh misses a collapsed face beside a valid one.
   for (let i = 0; i < indices.length; i += 3) {
-    const a = 3 * geometryAt(indices, i), b = 3 * geometryAt(indices, i + 1), c = 3 * geometryAt(indices, i + 2);
+    const a = 3 * meshAt(indices, i), b = 3 * meshAt(indices, i + 1), c = 3 * meshAt(indices, i + 2);
     if (a + 2 >= positionsMm.length || b + 2 >= positionsMm.length || c + 2 >= positionsMm.length) return null;
-    const x = geometryAt(positionsMm, a), y = geometryAt(positionsMm, a + 1), z = geometryAt(positionsMm, a + 2);
-    const ux = geometryAt(positionsMm, b) - x, uy = geometryAt(positionsMm, b + 1) - y, uz = geometryAt(positionsMm, b + 2) - z;
-    const vx = geometryAt(positionsMm, c) - x, vy = geometryAt(positionsMm, c + 1) - y, vz = geometryAt(positionsMm, c + 2) - z;
+    const x = meshAt(positionsMm, a), y = meshAt(positionsMm, a + 1), z = meshAt(positionsMm, a + 2);
+    const ux = meshAt(positionsMm, b) - x, uy = meshAt(positionsMm, b + 1) - y, uz = meshAt(positionsMm, b + 2) - z;
+    const vx = meshAt(positionsMm, c) - x, vy = meshAt(positionsMm, c + 1) - y, vz = meshAt(positionsMm, c + 2) - z;
     const area2 = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
     if (!Number.isFinite(area2) || area2 === 0) return null;
   }
@@ -99,10 +107,10 @@ function buildCachedLocalMesh(
     for (let i = 0; i < remap.length; i++) {
       if (!remap[i]) continue;
       remap[i] = next;
-      for (let axis = 0; axis < 3; axis++) vertices[3 * next + axis] = geometryAt(positionsMm, 3 * i + axis);
+      for (let axis = 0; axis < 3; axis++) vertices[3 * next + axis] = meshAt(positionsMm, 3 * i + axis);
       next++;
     }
-    for (let i = 0; i < indices.length; i++) indices[i] = geometryAt(remap, geometryAt(indices, i));
+    for (let i = 0; i < indices.length; i++) indices[i] = meshAt(remap, meshAt(indices, i));
   }
   return { positionsMm: vertices, indices, ...(closed !== undefined ? { closed } : {}) };
 }
@@ -125,9 +133,9 @@ function instantiateCachedMesh(
   let wMaxY = -Infinity;
   let wMaxZ = -Infinity;
   for (let i = 0; i < src.length; i += 3) {
-    const lx = geometryAt(src, i);
-    const ly = geometryAt(src, i + 1);
-    const lz = geometryAt(src, i + 2);
+    const lx = meshAt(src, i);
+    const ly = meshAt(src, i + 1);
+    const lz = meshAt(src, i + 2);
     const wx = fo.x + fx.x * lx + fy.x * ly + fz.x * lz;
     const wy = fo.y + fx.y * lx + fy.y * ly + fz.y * lz;
     const wz = fo.z + fx.z * lx + fy.z * ly + fz.z * lz;
