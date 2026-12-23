@@ -58,23 +58,25 @@ function signedArea2d(loop: readonly Vec2[]): number {
   return area2 * 0.5;
 }
 
-function cleanLoop(loop: readonly Vec2[]): Vec2[] {
-  const out: Vec2[] = [];
+function cleanLoop<T extends Vec2>(loop: readonly T[]): T[] {
+  const out: T[] = [];
   for (const p of loop) {
     const prev = out[out.length - 1];
-    if (!prev || Math.hypot(p.x - prev.x, p.y - prev.y) > 1e-6) {
-      out.push({ x: p.x, y: p.y });
-    }
+    // When an exporter repeats a corner, keep the last ID at that exact
+    // coordinate, as in the original coordinate lookup.
+    if (prev && p.x === prev.x && p.y === prev.y) out[out.length - 1] = p;
+    else if (!prev || Math.hypot(p.x - prev.x, p.y - prev.y) > 1e-6) out.push(p);
   }
   if (out.length > 1) {
     const first = geometryAt(out, 0);
     const last = geometryAt(out, out.length - 1);
+    if (first.x === last.x && first.y === last.y) out[0] = last;
     if (Math.hypot(first.x - last.x, first.y - last.y) <= 1e-6) out.pop();
   }
   return out;
 }
 
-function orientLoop(loop: readonly Vec2[], ccw: boolean): Vec2[] {
+function orientLoop<T extends Vec2>(loop: readonly T[], ccw: boolean): T[] {
   const cleaned = cleanLoop(loop);
   if (cleaned.length < 3) return cleaned;
   const area = signedArea2d(cleaned);
@@ -160,7 +162,7 @@ export function correspondingSectionProfiles(profiles: readonly SectionProfile[]
     const ring = orientLoop(loop, ccw);
     const corners = ring.filter((p, i) => cross(geometryAt(ring, (i + ring.length - 1) % ring.length), p, geometryAt(ring, (i + 1) % ring.length)) !== 0);
     const first = corners.reduce((best, p, i) => compare(p, geometryAt(corners, best)) < 0 ? i : best, 0);
-    return corners.slice(first).concat(corners.slice(0, first));
+    return corners.slice(first).concat(corners.slice(0, first)).map(p => ({ x: p.x, y: p.y }));
   };
   const boundaries = profiles.map(p => normalize(p.outer, true));
   if (boundaries.some(r => r.length < 3)) return null;
@@ -199,8 +201,8 @@ export function correspondingSectionProfiles(profiles: readonly SectionProfile[]
  * bridge edges (Eberly's hole-bridging algorithm) so ear clipping triangulates holed bridge
  * box-girder end caps cleanly.
  */
-function bridgeHolesIntoPolygon(outerCcw: readonly Vec2[], holesCw: readonly (readonly Vec2[])[]): Vec2[] {
-  let poly = outerCcw.map((p) => ({ x: p.x, y: p.y }));
+function bridgeHolesIntoPolygon<T extends Vec2>(outerCcw: T[], holesCw: readonly (readonly T[])[]): T[] {
+  let poly = outerCcw;
   if (holesCw.length === 0) return poly;
 
   // Sort holes by descending max-X vertex so bridges never cross unprocessed holes.
@@ -236,16 +238,16 @@ function bridgeHolesIntoPolygon(outerCcw: readonly Vec2[], holesCw: readonly (re
       }
     }
     if (!Number.isFinite(bestScore)) return [];
-    const orderedHole: Vec2[] = [];
+    const orderedHole: T[] = [];
     for (let k = 0; k < hole.length; k++) {
-      orderedHole.push({ ...geometryAt(hole, (maxIdx + k) % hole.length) });
+      orderedHole.push(geometryAt(hole, (maxIdx + k) % hole.length));
     }
     // Splice: poly[0..bestIdx], m..hole..m, poly[bestIdx..end]
     poly = [
       ...poly.slice(0, bestIdx + 1),
       ...orderedHole,
-      { ...geometryAt(orderedHole, 0) },
-      { ...geometryAt(poly, bestIdx) },
+      geometryAt(orderedHole, 0),
+      geometryAt(poly, bestIdx),
       ...poly.slice(bestIdx + 1),
     ];
   }
@@ -366,25 +368,27 @@ function earClip2d(poly: readonly Vec2[]): number[] {
 export function triangulateProfileLoops(
   outer: readonly (Vec2 & { id: number })[], holes: readonly (readonly (Vec2 & { id: number })[])[],
 ): number[] | null {
-  const loops = [outer, ...holes];
-  const ids = new Map(loops.flat().map((p) => [p.x + "," + p.y, p.id]));
+  if (outer.length < 3 || holes.some(h => h.length < 3)) return null;
   const area = signedArea2d(outer);
   const target = Math.abs(area) - holes.reduce((sum, h) => sum + Math.abs(signedArea2d(h)), 0);
-  if (target <= 0 || loops.some((loop) => loop.length < 3)) return null;
+  if (!Number.isFinite(target) || target <= 0) return null;
   const poly = bridgeHolesIntoPolygon(orientLoop(outer, true), holes.map((h) => orientLoop(h, false)));
   const triangles = earClip2d(poly);
   let covered = 0;
   for (let i = 0; i < triangles.length; i += 3) {
-    covered += Math.abs(cross(geometryAt(poly, geometryAt(triangles, i)), geometryAt(poly, geometryAt(triangles, i + 1)), geometryAt(poly, geometryAt(triangles, i + 2)))) / 2;
+    // Keep source IDs through orientation and hole bridging. Remap each triangle
+    // while its vertices are already in hand for the area check.
+    const a = geometryAt(poly, geometryAt(triangles, i));
+    const b = geometryAt(poly, geometryAt(triangles, i + 1));
+    const c = geometryAt(poly, geometryAt(triangles, i + 2));
+    if (a.id === undefined || b.id === undefined || c.id === undefined) return null;
+    covered += Math.abs(cross(a, b, c)) / 2;
+    triangles[i] = a.id;
+    triangles[i + 1] = b.id;
+    triangles[i + 2] = c.id;
   }
-  if (!Number.isFinite(target) || Math.abs(covered - target) > 1e-8 * target) return null;
+  if (!Number.isFinite(covered) || Math.abs(covered - target) > 1e-8 * target) return null;
   if (area < 0) triangles.reverse();
-  for (let i = 0; i < triangles.length; i++) {
-    const point = geometryAt(poly, geometryAt(triangles, i));
-    const id = ids.get(point.x + "," + point.y);
-    if (id === undefined) return null;
-    triangles[i] = id;
-  }
   return triangles;
 }
 

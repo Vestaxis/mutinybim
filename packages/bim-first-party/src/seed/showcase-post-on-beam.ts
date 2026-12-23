@@ -17,6 +17,10 @@ import type { Command, ScheduleDefinitionV2 } from "@permitzip/bim-kernel";
  * `struct.bearing_length` has nothing to report here. That rule is for precast
  * concrete: it doesn't check a timber seat.
  *
+ * The struct.wood_beam block (#2074) checks TB-1 with TP-9's load typed in. It
+ * reads TB-1's span and size from the model. Its design values are sample
+ * numbers, not those of a species or grade.
+ *
  * The beam schedule prints each beam's own 7 1/2 x 11 1/4 in. size. The load
  * path counts no load on these beams, so their moment and reaction are blank.
  *
@@ -38,6 +42,16 @@ export const POST_ON_BEAM_IDS = {
   groundPosts: ["s508-post-1", "s508-post-2", "s508-post-3", "s508-post-4"],
   beams: ["s508-beam-1", "s508-beam-2", "s508-beam-3", "s508-beam-4"],
   upperPosts: ["s508-post-5", "s508-post-6", "s508-post-7", "s508-post-8", "s508-post-9"],
+} as const;
+/** TB-1's live wood beam calculation on S-508: sample loads and design values. */
+export const POST_ON_BEAM_CALC_BLOCK = "calc-s508-tb1";
+const TB1_CHECK = {
+  material: "sawn_lumber", dead_plf: 60, live_plf: 120,
+  point_dead_lbf: 900, point_live_lbf: 1500, point_at_ft: BAY_FT / 2, point_label: "TP-9",
+  fb_psi: 1000, fv_psi: 150, fc_perp_psi: 500, e_psi: 1_500_000, emin_psi: 550_000,
+  design_value_source: "SAMPLE NUMBERS, not a real species or grade",
+  compression_edge: "unbraced", bearing_length_in: POST_IN / 2,
+  live_deflection_limit: 360, total_deflection_limit: 240,
 } as const;
 /** Left out of S-101's footing schedule: it lists the campus's footings. */
 export const POST_ON_BEAM_FOOTING_MARKS = ["TF-1", "TF-2", "TF-3", "TF-4"] as const;
@@ -131,12 +145,16 @@ export function showcasePostOnBeam(): readonly Command[] {
       paragraphs: [
         { runs: [{ text: "WHAT EACH POST STANDS ON (struct.column_on_beam)", bold: true }] },
         { runs: [{ text: "1. TP-1 TO TP-4 STAND ON FOOTINGS. TP-5 TO TP-8 STAND ON TP-1 TO TP-4. NOTHING IS REPORTED FOR THEM." }] },
-        { runs: [{ text: "2. TP-9 STANDS ON BEAM TB-1. THE CHECK WARNS AND NAMES THE BEAM: THE LOAD PATH DOES NOT YET CARRY TP-9'S LOAD INTO TB-1. ALLOW FOR THAT LOAD IN THE BEAM'S DESIGN SEPARATELY." }] },
+        { runs: [{ text: "2. TP-9 STANDS ON BEAM TB-1. THE CHECK WARNS AND NAMES THE BEAM: THE LOAD PATH DOES NOT YET CARRY TP-9'S LOAD INTO TB-1. THE WOOD BEAM CHECK BELOW HAS IT TYPED IN." }] },
         { runs: [{ text: "3. MOVE, LOWER OR DELETE TB-1 AND AN ERROR REPLACES THE WARNING (struct.footing_unsupported): NO FOOTING BELOW TP-9." }] },
-        { runs: [{ text: "4. \"STANDS ON\" IS POSITION ONLY. IT DOES NOT SAY THE BEAM IS STRONG ENOUGH." }] },
+        { runs: [{ text: "4. \"STANDS ON\" IS POSITION ONLY. IT DOES NOT SAY THE BEAM IS STRONG ENOUGH. THE WOOD BEAM CHECK (struct.wood_beam) USES SAMPLE LOADS AND DESIGN VALUES." }] },
         { runs: [{ text: "5. THE timber-post-and-beam-stages EXAMPLE BUILDS A FRAME LIKE THIS IN FOUR STAGES. SYNTHETIC, NOT FOR CONSTRUCTION." }] },
-        { runs: [{ text: "6. THE BEAM SCHEDULE LEAVES MOMENT AND REACTION BLANK: NO LOAD IS COUNTED ON THESE BEAMS, SO NOTHING WAS CALCULATED. A CALCULATED ZERO PRINTS AS 0." }] },
+        { runs: [{ text: "6. THE BEAM SCHEDULE LEAVES MOMENT AND REACTION BLANK: THE LOAD PATH COUNTS NO LOAD ON THESE BEAMS, SO IT CALCULATED NOTHING. A CALCULATED ZERO PRINTS AS 0. THE WOOD BEAM CHECK'S LOADS ARE TYPED IN." }] },
       ],
+    },
+    {
+      type: "add_field_block", itemId: POST_ON_BEAM_CALC_BLOCK, sheetId: POST_ON_BEAM_SHEET, at: { x: 600, y: 225 }, textSize: 1.9,
+      block: { template: "Wood beam (NDS 2018)", title: "TB-1 WOOD BEAM CHECK, TP-9 AT MID-SPAN", subjectId: ids.beams[0], calc: { template: "struct.wood_beam", options: { ...TB1_CHECK } } },
     },
   ];
 }
