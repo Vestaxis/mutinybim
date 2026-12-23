@@ -266,8 +266,6 @@ export interface KindSolidContext {
    * Absent: the body is for a view.
    */
   readonly whole?: boolean;
-  /** Optional level of detail hint (`coarse` omits fine detail such as tendons/fasteners in corridor overviews). */
-  readonly detail?: "coarse" | "medium" | "fine";
   /** What stands in the view's phase, as in `PlanGraphicsContext.standing`. */
   readonly standing?: PhaseStanding;
   /** Contract 1.20.0. A printed view's detail level for this record. Absent: the full body. */
