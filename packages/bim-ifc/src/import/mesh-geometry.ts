@@ -1,5 +1,6 @@
 import { geometryAt, triangulateProfileLoops, type ImportIndexedMesh, type ImportPoint } from "@permitzip/bim-kernel";
 import type { ReadEntity, StepFile, StepToken } from "../read";
+import type { IndexedFaces } from "./indexed-faces";
 import { frameDeterminant, type Frame } from "./frame";
 
 /**
@@ -247,6 +248,35 @@ function triangulatePolygonRing(
   if (!triangles) return false;
   for (const id of triangles) outIndices.push(id);
   return true;
+}
+
+/** Share validated local indices with prism fitting and mesh files. The cache
+ * lookup must precede decoding, especially for repeated mapped instances. */
+export function readIndexedMesh(
+  file: StepFile, entity: ReadEntity, scale: number, frame: Frame, outPoints: ImportPoint[],
+  decode: () => IndexedFaces | string,
+): ImportIndexedMesh | null {
+  const polygon = entity.type === "IFCPOLYGONALFACESET";
+  const cache = getFileCache(file, scale);
+  const cached = cache.get(entity.id);
+  if (cached !== undefined) return cached ? instantiateCachedMesh(cached, frame, outPoints) : null;
+  // Terrain, open surfaces, noncanonical data and sets beyond the fit reader's
+  // face budget stay on their original streaming path.
+  const data = entity.type === "IFCTRIANGULATEDIRREGULARNETWORK" ? null : decode();
+  if (!data || typeof data === "string" || !data.canonical) {
+    const read = polygon ? readPolygonalFaceSet : readTriangulatedFaceSet;
+    return read(file, entity, scale, frame, outPoints);
+  }
+  const indices: number[] = [];
+  for (const { outer, holes } of data.faces) {
+    if (!triangulatePolygonRing(outer, data.positionsMm, indices, holes)) {
+      cache.set(entity.id, null);
+      return null;
+    }
+  }
+  const mesh = buildCachedLocalMesh(data.positionsMm, Uint32Array.from(indices), boolVal(entity.args[polygon ? 1 : 2]));
+  cache.set(entity.id, mesh);
+  return mesh ? instantiateCachedMesh(mesh, frame, outPoints) : null;
 }
 
 /** Reads `IfcTriangulatedFaceSet` or `IfcTriangulatedIrregularNetwork` into an exact `ImportIndexedMesh`. */

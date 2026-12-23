@@ -7,7 +7,7 @@ import { ROOM_SEPARATE_SOLIDS, closedRoomFaces, roomFacesWhy, roomPrismProblem }
 import { notchedPrismFromFaces, type NotchedPrismFace } from "./notched-prism";
 import { trimmedBox } from "./box-trims";
 import { cappedPrism, clipFootCut, clipTopCut, withFootCut, withTopCut } from "./top-cuts";
-import { readFacetedBrep, readPolygonalFaceSet, readShellBasedSurfaceModel, readTriangulatedFaceSet, shellPoint } from "./mesh-geometry";
+import { readFacetedBrep, readIndexedMesh, readShellBasedSurfaceModel, shellPoint } from "./mesh-geometry";
 import { resolveAxis2PlacementLinear, type AlignmentCurveCache } from "./alignment-reader";
 import { readDirectrixSweptAreaSolid, readSectionedSolidHorizontal } from "./sectioned-solid-reader";
 import { add, apply, compose, cross, dot, frameDeterminant, IDENTITY, mul, rotate, type Frame } from "./frame";
@@ -1133,8 +1133,8 @@ export class GeometryReader {
           }
           if (opts.explainFaces) out.facesWhy ??= roomFacesWhy(faces, prism);
         }
-        const read = e.type === "IFCPOLYGONALFACESET" ? readPolygonalFaceSet : readTriangulatedFaceSet;
-        const mesh = read(this.file, e, this.scale, frame, out.meshWorldCorners);
+        const mesh = readIndexedMesh(this.file, e, this.scale, frame, out.meshWorldCorners,
+          () => this.indexedFaces(e, MESH_MAX_PIECES, MESH_FILE_LIMITS.triangles * 3));
         if (mesh) out.meshes.push(mesh);
         else out.unread ??= out.facesWhy ?? "an incomplete mesh";
         return;
