@@ -31,6 +31,10 @@ positive limit used to check the absolute preset. Each field is `null` when
 unspecified. Check the bearing data sheet for the guide axis, travel in each
 direction and installation temperature before assessing available travel.
 
+## Landwasser Viaduct
+
+[Open the standalone alpine bridge example](examples/landwasser/README.md) to explore six masonry arches in the 3D editor or export IFC 4.3.
+
 ## Standalone CLI demo
 
 Run the curved viaduct demo (clean baseline QTO + one-defect-at-a-time checks + optional IFC 4.3 export):
