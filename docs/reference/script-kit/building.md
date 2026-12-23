@@ -74,7 +74,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.compareMaterialFlowAlternatives`](#buildingcomparematerialflowalternatives): Compare two ordered native plan paths from the same declared origin to the same destination.
 - [`building.materialFlow`](#buildingmaterialflow): Review named production stages, routes, equipment footprints and native service connections on a saved model, without routing or process design.
 - [`building.pathOfTravel`](#buildingpathoftravel): Routes a person can take across one level, for a body `width` wide (36 in. for a wheelchair's route), from each `from` (a plan point, or a space by id or number, started from its most open spot) to the nearest `to` it can reach (a door by id or mark, reached in its doorway, or a plan point).
-- [`building.curtainWall`](#buildingcurtainwall): A glazed architectural storefront / curtain wall from `from` to `to` with automatic 3D/plan mullions and optional `mullionMaterial`; returns its id.
+- [`building.curtainWall`](#buildingcurtainwall): A glazed architectural storefront / curtain wall from `from` to `to` with its own mullions and glass in plan, elevation, section, 3D and stills, and optional `mullionMaterial`; returns its id.
 - [`building.moveWall`](#buildingmovewall): Move a wall by a plan delta, carrying joined walls and collinear slab/ceiling/roof edges unless `disjoin: true`.
 - [`building.storeyWallFacePartCopy`](#buildingstoreywallfacepartcopy): Review one type-default native wall-face part, optionally with its dedicated single-device electrical branch, on a selected wall on another storey.
 - [`building.compareWallAlternatives`](#buildingcomparewallalternatives): Read-only comparison of selected wall centreline lengths after two proposed native edits (move_line_end, move_wall, create_elements or delete_elements).
@@ -2675,7 +2675,7 @@ export default defineScript({
 
 ## building.furniture
 
-A piece of furniture or casework (`category`): a `width` by `depth` box centred at `at` on `level`, `height` tall from `baseOffset` above the floor (an upper cabinet starts above it); returns its id. It is drawn in 3D and exported to IFC at that height. Without `height` it is drawn at its category's usual height (furniture 760 mm, casework 900 mm). Furniture and casework brought in from an IFC file keep the file's height and base.
+A piece of furniture or casework (`category`): a `width` by `depth` box centred at `at` on `level`, `height` tall from `baseOffset` above the floor (an upper cabinet starts above it); returns its id. It is drawn in 3D and exported to IFC at that height. Without `height` it is drawn at its category's usual height (furniture 760 mm, casework 900 mm). Furniture and casework brought in from an IFC file keep the file's height and base. New building plans draw its outline; `documents.componentFootprints` turns that on or off in any floor plan.
 
 ```ts
 furniture(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly width: Measure; readonly depth?: Measure; readonly height?: Measure; readonly baseOffset?: Measure; readonly category?: "furniture" | "casework"; readonly rotationDeg?: number; readonly label?: string; readonly typeId?: string; readonly values?: Readonly<Record<string, number | string | boolean>>; readonly id?: string }): string
@@ -2948,13 +2948,13 @@ export default defineScript({
 
 ## building.curtainWall
 
-A glazed architectural storefront / curtain wall from `from` to `to` with automatic 3D/plan mullions and optional `mullionMaterial`; returns its id.
+A glazed architectural storefront / curtain wall from `from` to `to` with its own mullions and glass in plan, elevation, section, 3D and stills, and optional `mullionMaterial`; returns its id. A view at coarse detail draws the wall as one block. Host doors and windows in it: mullions land at each jamb, a bar at each head and raised sill, and no mullion, track or glass crosses them.
 
 ```ts
 curtainWall(ctx: ScriptContext, spec: WallSpec & { readonly mullionMaterial?: string }): string
 ```
 
-Topics: curtain wall, storefront, glazing, facade, mullion, architecture
+Topics: curtain wall, storefront, storefront door, glazing, facade, mullion, architecture
 
 <details><summary>Example script</summary>
 
@@ -4144,13 +4144,13 @@ export default defineScript({
 
 ## building.editSpace
 
-With reads.all, `{ retrace: true }` repairs an unsplit room from its saved seed and current walls. Keeps the same space id and wall-following behavior. Refuses open rooms, unchanged boundaries and simultaneous redraw or level changes. Also edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id such as `"art_classroom"` from `building.spaceUses`, `PinnedSpaceUse`, or `null` to clear), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.
+With reads.all, `{ retrace: true }` repairs an unsplit room from its saved seed and current walls. Keeps the same space id and wall-following behavior. Refuses open rooms, unchanged boundaries and simultaneous redraw or level changes. Also edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id such as `"art_classroom"` from `building.spaceUses`, `PinnedSpaceUse`, or `null` to clear; on a use from your own library, `builtinUseId` names the built-in use whose people, lights and equipment heat it takes), `occupants` (integer override or `null` to revert to the use's default density), `ceilingHeight`, `slabToSlab`, or `note`.
 
 ```ts
 editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void
 ```
 
-Topics: retrace room, repair space boundary, refresh room from walls, edit space, space, occupants, occupancy, space use, room, change use, change the use of a room, assign a space use, set room use
+Topics: retrace room, repair space boundary, refresh room from walls, edit space, space, occupants, occupancy, space use, room, change use, change the use of a room, builtinUseId, link a use, own space use library, assign a space use, set room use
 
 <details><summary>Example script</summary>
 

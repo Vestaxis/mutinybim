@@ -160,7 +160,7 @@ const UPDATED_ENTRY_OVERRIDES: ReadonlyMap<string, KitEntry> = new Map<string, K
     "mechanical.envelopeSchedule",
     {
       name: "mechanical.envelopeSchedule",
-      summary: "Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (`assemblies` with U-factor, R-eff, SHGC, `thermalMassMode`, `heatCapacityJPerM2K`, EnergyPlus construction names, `byOrientation` and per-surface `surfaces` separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal`, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, EPD, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest). `spaceAssumptions[].gainHours` gives the hours each room's people, lights and equipment run on a cooling design day and whether the room, its unit or nothing set them; see the `load-assumptions` example. Pass `codeBasis: \"iecc_2021\"` with `occupancy: \"group_r\"` to check against IECC 2021 Tables C402.1.4 and C402.4 (mass walls found from the assembly, glass walls counted as fenestration, WWR 30 %); `simulationBasis.codeLimits` names the tables and `simulationBasis.climateZoneSource` says whether the zone was authored, overridden, taken from a weather station, estimated from the nearest reference station, or assumed (with a warning).",
+      summary: "Extracts the EnergyPlus 26.1-synced ASHRAE 90.1 / 183 building envelope schedule (`assemblies` with U-factor, R-eff, SHGC, `thermalMassMode`, `heatCapacityJPerM2K`, EnergyPlus construction names, `byOrientation` and per-surface `surfaces` separating `planNorthLabel` from `trueAzimuthDeg` / `trueCardinal`, Climate Zone prescriptive checks) and per-space HVAC load assumptions (LPD, EPD, occupancy, infiltration ACH, OA, setpoints, compiled epJSON digest). `spaceAssumptions[].gainHours` gives the hours each room's people, lights and equipment run on a cooling design day and whether the room, its unit or nothing set them; see the `load-assumptions` example. `spaceAssumptions[].use` names the built-in use a room's defaults follow, or in `problem` why none matched; see `library-use-loads`. Pass `codeBasis: \"iecc_2021\"` with `occupancy: \"group_r\"` to check against IECC 2021 Tables C402.1.4 and C402.4 (mass walls found from the assembly, glass walls counted as fenestration, WWR 30 %); `simulationBasis.codeLimits` names the tables and `simulationBasis.climateZoneSource` says whether the zone was authored, overridden, taken from a weather station, estimated from the nearest reference station, or assumed (with a warning).",
       signature: "envelopeSchedule(ctx: ScriptContext, spec?: BuildingEnvelopeScheduleSpec): BuildingEnvelopeScheduleResult",
       example: `import { defineScript, mechanical } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { levels: true, kinds: ["space", "zone", "wall", "opening", "slab", "architecture.roof", "load_point"], calc: ["mech.building_envelope_summary"] },\n  parameters: {},\n  run(ctx) {\n    const env = mechanical.envelopeSchedule(ctx);\n    ctx.report("Envelope & EnergyPlus basis", { wwrPct: env.overallWwrPct, uaBtuhF: env.totalUaBtuhPerF, assemblies: env.assemblies.length });\n  },\n});\n`,
       topics: ["mechanical", "hvac", "envelope", "iecc", "iecc 2021", "c402", "code basis", "climate zone", "group r", "multifamily", "curtain wall", "ashrae 90.1", "ashrae 183", "wwr", "u-factor", "r-value", "shgc", "thermal mass", "thermalMassMode", "heatCapacityJPerM2K", "plan north", "true north", "trueAzimuthDeg", "surfaces", "energyplus", "load assumptions", "infiltration", "lpd", "epd", "plug load", "occupancy hours", "gain hours"],
@@ -2371,6 +2371,10 @@ export interface GridHeadsSpec {
   readonly place?: readonly { readonly grid: string; readonly end: "start" | "end"; readonly offset: Measure }[];
   readonly clear?: readonly string[] | "all";
 }
+export interface ComponentFootprintsSpec {
+  readonly furniture?: boolean;
+  readonly casework?: boolean;
+}
 export interface FoundationTypeSpec {
   readonly family: "pad" | "continuous" | "pedestal" | "pier"; readonly mark?: string;
   readonly width?: Measure; readonly depth?: Measure; readonly thickness?: Measure; readonly height?: Measure; readonly penetration?: Measure;
@@ -4567,7 +4571,7 @@ export interface ClashCheckSpec {
   readonly structureClearance?: Measure;
   readonly maxFindings?: number;
   readonly skipRules?: readonly string[];
-  /** Run these rules and no others (ids from checks.rules). With no ruleset given, every rule set is searched. Use ["parallel-supply-flow"] to check shared supply headers. */
+  /** Run these rules and no others (ids from checks.rules). With no ruleset given, every rule set is searched. Use ["parallel-supply-flow"] to check shared supply headers or ["no-host"] for ceiling air terminals. */
   readonly onlyRules?: readonly string[];
   /** Parameters for this check only, by rule id (checks.rules lists them), e.g. { "architecture.door_clearance": { code_basis: "IBC 1010.1.5" } }. Unknown rules, parameters or bad values are refused. */
   readonly ruleParams?: Readonly<Record<string, Readonly<Record<string, number | string | boolean | readonly string[]>>>>;
@@ -6774,7 +6778,17 @@ export interface DesignDayLoadsSpec {
   readonly heatingSupplyDeltaTF?: number;
   readonly infiltrationAch?: number;
   readonly includeUnconditioned?: boolean;
+  /** Save the loads on the rooms. A room with an EnergyPlus or typed load keeps it. */
   readonly apply?: boolean;
+  /** With \`apply\`, also replace EnergyPlus and typed room loads. Default false. */
+  readonly replaceSavedLoads?: boolean;
+}
+/** A room whose saved load \`apply\` left as it was. */
+export interface KeptRoomLoadRow {
+  readonly spaceId: string;
+  /** An EnergyPlus result, another solver's result, or a load someone typed. */
+  readonly keptLoad: "energyplus" | "calculated" | "typed";
+  readonly reason: string;
 }
 /** One unit's cooling load at its own peak hour: its rooms at the same hour, its outdoor air after energy recovery and its fan's heat. */
 export interface UnitPeakLoad {
@@ -6837,6 +6851,8 @@ export interface DesignDayLoadsResult {
   readonly heatingSupplyDeltaTF: number;
   readonly ft2PerTon: number | null;
   readonly appliedLoadPoints: number;
+  /** Rooms that kept an EnergyPlus or typed load, and why. Empty without \`apply\`. */
+  readonly keptLoads: readonly KeptRoomLoadRow[];
   readonly spaces: readonly Record<string, unknown>[];
   /** Preliminary estimates at each unit's peak hour. */
   readonly units: readonly UnitPeakLoad[];

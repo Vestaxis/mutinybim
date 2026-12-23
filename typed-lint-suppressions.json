@@ -213,45 +213,6 @@
       "count": 1
     }
   },
-  "packages/bim-pack-thermal/src/epjson/annual-and-scenarios.ts": {
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
-    }
-  },
-  "packages/bim-pack-thermal/src/epjson/canonicalize.ts": {
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
-    }
-  },
-  "packages/bim-pack-thermal/src/epjson/curves-and-schedules.ts": {
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 1
-    }
-  },
-  "packages/bim-pack-thermal/src/epjson/hvac-topology.ts": {
-    "@typescript-eslint/no-unsafe-argument": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    },
-    "@typescript-eslint/no-unsafe-member-access": {
-      "count": 2
-    },
-    "@typescript-eslint/no-unsafe-return": {
-      "count": 2
-    }
-  },
-  "packages/bim-pack-thermal/src/epjson/schema-check.ts": {
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    }
-  },
-  "packages/bim-pack-thermal/src/epjson/weather-catalog.ts": {
-    "@typescript-eslint/no-unsafe-assignment": {
-      "count": 1
-    }
-  },
   "packages/bim-pack/src/points.ts": {
     "@typescript-eslint/no-unsafe-assignment": {
       "count": 1
