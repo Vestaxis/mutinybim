@@ -266,7 +266,8 @@ describe("concrete volume and topology boundaries", () => {
       let ids: number[] | null;
       try {
         ids = triangulateProfileLoops(sign > 0 ? ring : ring.slice().reverse(), []);
-        expect(reads.mock.calls.length).toBeLessThan(40 * ring.length);
+        // Include coverage and source-ID remapping in one traversal.
+        expect(reads.mock.calls.length).toBeLessThan(18 * ring.length);
       } finally {
         reads.mockRestore();
       }
@@ -287,6 +288,24 @@ describe("concrete volume and topology boundaries", () => {
     check([...square.slice(0, 65), ...square.slice(192)], 64 * 64 / 2);
     // A sampled edge can meet a single, unsplit edge at the pivot.
     check(square.slice(0, 193), 64 * 64);
+  });
+
+  it("retains source IDs across hole bridges and repeated corners without changing the input", () => {
+    const point = (x: number, y: number, id: number) => Object.freeze({ x, y, id });
+    const rim = Object.freeze([point(0, 0, 11), point(0, 10, 13), point(10, 10, 17), point(10, 0, 19), point(0, 0, 23)]);
+    const hole = Object.freeze([point(2, 2, 29), point(6, 2, 31), point(6, 2, 37), point(6, 6, 41), point(2, 6, 43)]);
+    const ids = triangulateProfileLoops(rim, [hole]);
+    expect(ids).toHaveLength(24);
+    expect(new Set(ids)).toEqual(new Set([13, 17, 19, 23, 29, 37, 41, 43]));
+    const points = new Map([...rim, ...hole].map(p => [p.id, p]));
+    let area = 0;
+    for (let i = 0; ids && i < ids.length; i += 3) {
+      const a = points.get(ids[i]!)!, b = points.get(ids[i + 1]!)!, c = points.get(ids[i + 2]!)!;
+      const twice = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+      expect(twice).toBeLessThan(0);
+      area += twice / 2;
+    }
+    expect(area).toBe(-84);
   });
 
   it("triangulates a three-point face and refuses an impossible cap", () => {
