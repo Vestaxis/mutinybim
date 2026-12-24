@@ -183,6 +183,13 @@ function numListOf(t: StepToken | undefined): number[] | null {
   return out;
 }
 
+/** IfcCurveMeasureSelect names either a length or a curve parameter. Preserve that distinction. */
+function curveMeasureValue(t: StepToken | undefined): number | null {
+  if (t?.kind !== "typed") return null;
+  if (t.type !== "IFCPARAMETERVALUE") return lengthValue(t);
+  return t.value.kind === "number" && Number.isFinite(t.value.value) ? t.value.value : null;
+}
+
 /**
  * Samples one `IfcCurveSegment` into local/world 3D points.
  * `IfcCurveSegment(Transition, Placement, SegmentStart, SegmentLength, ParentCurve)`.
@@ -195,8 +202,8 @@ function sampleCurveSegment(
   spans?: Map<ImportPoint, CurvedSpan>,
 ): ImportPoint[] {
   const local = readAxis2Local(file, seg.args[1], scale);
-  const rawStart = numVal(seg.args[2]);
-  const rawLen = numVal(seg.args[3]);
+  const rawStart = curveMeasureValue(seg.args[2]);
+  const rawLen = curveMeasureValue(seg.args[3]);
   if (!local || rawStart === null || rawLen === null || !Number.isFinite(rawStart * scale) || !Number.isFinite(rawLen * scale)) return [];
   const segFrame = compose(parentFrame, local);
   const lenIsLen = isLengthMeasure(seg.args[3]);
