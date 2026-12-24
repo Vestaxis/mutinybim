@@ -7,7 +7,7 @@ type Target = { readonly kind: 'come' | 'follow'; readonly id: string }
 
 export interface MeetInput {
   /** The open model's connection, kept through a dropped line and a change of branch. */
-  readonly session: Pick<ModelSession, 'watchMeeting' | 'meet' | 'servesMeetings' | 'shareWalk' | 'followWalker' | 'comeToWalker'> | null
+  readonly session: Pick<ModelSession, 'watchMeeting' | 'meet' | 'servesMeetings' | 'shareWalk' | 'followWalker' | 'comeToWalker' | 'hearWalker'> | null
   /** Each branch has its own meeting. */
   readonly branch: string | null
   /** The line is up, to the branch shown. */
@@ -120,6 +120,7 @@ export function useMeet({ session, branch, online, denied, walking, goWalk, rela
         send: (act) => at.meet(act),
         ...(latest.current.relay ? { relay: latest.current.relay } : {}),
         ...(latest.current.voiceWorker ? { voiceWorker: latest.current.voiceWorker } : {}),
+        hear: (id) => at.hearWalker(id),
         gather: (id) => goTo({ kind: 'come', id }),
         over: (message) => {
           if (roomRef.current !== next) return

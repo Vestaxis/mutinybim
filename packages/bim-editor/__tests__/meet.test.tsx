@@ -5,7 +5,8 @@ import { TooltipProvider } from '../src/ui/tooltip'
 import { WalkControls } from '../src/editor/WalkControls'
 import { MeetButton } from '../src/editor/meet/MeetButton'
 import MeetPanel from '../src/editor/meet/MeetPanel'
-import { useMeet, type MeetInput } from '../src/editor/meet/use-meet'
+import type { MeetRoom, RoomState } from '../src/editor/meet/room'
+import { useMeet, type Meet, type MeetInput } from '../src/editor/meet/use-meet'
 
 jest.mock('sonner', () => ({ toast: Object.assign(jest.fn(), { error: jest.fn() }) }))
 
@@ -27,6 +28,7 @@ function rig(first: Partial<MeetInput> = {}) {
     shareWalk: () => { calls.push('share'); return () => { calls.push('unshare') } },
     followWalker: (id, ended) => { calls.push(`follow ${id}`); followEnds.push(ended); return () => { calls.push('stop') } },
     comeToWalker: (id, place) => { calls.push(`come ${id} at ${place}`) },
+    hearWalker: () => null,
   }
   const input: MeetInput = {
     session, branch: null, online: true, denied: false, walking: false, joinOnOpen: false, onJoined: () => calls.push('joined'),
@@ -178,4 +180,40 @@ test('someone whose access is taken away is told so and is out, not left waiting
   await waitFor(() => expect(screen.queryByTestId('meet-panel')).toBeNull())
   expect(jest.mocked(toast)).toHaveBeenCalledWith('You no longer have access to this project.')
   expect(r.calls.at(-1)).toBe('unshare')
+})
+
+test('asks how people are heard in plain words, with everyone at full volume chosen first', () => {
+  const chosen: boolean[] = []
+  let now: RoomState = {
+    you: 'blake', host: 'avery', startedAt: 1, people: people('avery', 'blake'), canEnd: false, muted: true, noVoice: null,
+    fading: false, chat: [], soundBlocked: false, failed: [], notice: null, passing: null,
+  }
+  const listeners = new Set<() => void>()
+  const room = {
+    subscribe: (listen: () => void) => { listeners.add(listen); return () => listeners.delete(listen) },
+    snapshot: () => now,
+    fadeVoices: (fading: boolean) => { chosen.push(fading); now = { ...now, fading }; for (const listen of listeners) listen() },
+  } as unknown as MeetRoom
+  const meet: Meet = { available: true, people: 2, joining: false, room, walking: true, following: null, join: jest.fn(), follow: jest.fn(), stopFollowing: jest.fn() }
+  render(<TooltipProvider><MeetPanel meet={meet} room={room} link={() => ''} onClose={() => undefined} /></TooltipProvider>)
+  const choice = screen.getByRole('radiogroup', { name: 'How you hear people' })
+  const full = within(choice).getByRole('radio', { name: 'Everyone at full volume' })
+  const fade = within(choice).getByRole('radio', { name: 'Voices fade with distance' })
+  expect(full).toBeChecked()
+  // Pressing the one that is on must not leave neither chosen.
+  fireEvent.click(full)
+  expect(full).toBeChecked()
+  expect(screen.queryByText(/sound quieter/)).toBeNull()
+  fireEvent.click(fade)
+  expect(fade).toBeChecked()
+  expect(screen.getByText(/sound quieter/)).toBeInTheDocument()
+  fireEvent.click(full)
+  expect(chosen).toEqual([false, true, false])
+})
+
+test('says how people are heard only where there is voice', async () => {
+  await inMeeting('blake', 'avery', 'avery', 'blake')
+  // This meeting has no voice key, so nobody is heard at all.
+  expect(screen.getByTestId('meet-no-voice')).toBeInTheDocument()
+  expect(screen.queryByRole('radiogroup', { name: 'How you hear people' })).toBeNull()
 })
