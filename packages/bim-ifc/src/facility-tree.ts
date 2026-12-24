@@ -178,6 +178,7 @@ export function collectSpatialLevels(
   all: (type: string) => readonly ReadEntity[],
   world: (placement: StepToken | undefined) => Frame,
   containedContainerIds: ReadonlySet<number>,
+  statedHeight?: (storey: ReadEntity) => ImportStorey["stated"],
 ): CollectedSpatialLevels {
   const storeys: ImportStorey[] = [];
   const spatialLevelIds = new Set<number>();
@@ -201,7 +202,9 @@ export function collectSpatialLevels(
         : predefined && predefined !== "NOTDEFINED"
           ? `${fallbackLabel} (${predefined})`
           : fallbackLabel;
+    const stated = e.type === "IFCBUILDINGSTOREY" ? statedHeight?.(e) : undefined;
     storeys.push({
+      ...(stated ? { stated } : {}),
       sourceId: id,
       name,
       elevationMm: apply(world(e.args[5]), { x: 0, y: 0, z: 0 }).z,
