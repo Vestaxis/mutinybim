@@ -7,22 +7,22 @@ Games and rehearsals people play while walking through the model, with NPCs, a c
 Every example below is a complete script that passes the kit's checks; the kit's tests run each one.
 
 - [`games.save`](#gamessave): Saves a game people play while walking through the model in 3D.
-- [`games.simulate`](#gamessimulate): Plays a saved game through without a viewer, on the model's real parts, so a door that can't open or a rule that never fires is found first.
+- [`games.simulate`](#gamessimulate): Plays a saved game through without a viewer, on the model's real parts and what they are wired to, so a door that can't open or has no power, or a rule that never fires is found first.
 - [`games.data`](#gamesdata): A saved game as data: its rules by name, and one table, `bindings`, that says which level, part or place each name stands for.
 - [`games.reuse`](#gamesreuse): Saves a game made somewhere else, with its names filled in for this model: a level, a part or a place for each.
 - [`games.list`](#gameslist): The games saved in the model, with their roles, objectives, rules and any name with nothing behind it.
 
 ## games.save
 
-Saves a game people play while walking through the model in 3D. Rules make any game: when something happens (a part, door or thermostat is used or changes, someone enters a place, a timer, a counter), if something holds, do something (move a part, count, say, make a sound, move a person, end the game). Locks keep a part or a door shut until something holds. `use.list` gives everything people can use here and each interaction's id and states: a door's is `door`, Closed or Open; a dial's is turned with `to` and waited for with `reading`. Objectives and penalties are the common case written shorter. An NPC plays every role nobody takes, and `does` on a role says what it does with nothing to work on. (`PartBuilder.behavior` is something else: what a part type is made for in any walk, such as being driven or worn.) It is data: no script runs while someone plays, and playing never edits the model. Returns the 3D view's id; saving to the same id replaces the game. Open the view, start walking and pick a role.
+Saves a game people play while walking through the model in 3D. Rules make any game: when something happens (a part, door or thermostat is used or changes, someone enters a place, a timer, a counter), if something holds, do something (move a part, count, say, make a sound, move a person, end the game). Locks keep a part or a door shut until something holds. `hearing`, on the game or on one of its places, says how far meeting voices and the game's sounds carry. `use.list` gives everything people can use here and each interaction's id and states: a door's is `door`, Closed or Open; a dial's is turned with `to` and waited for with `reading`. A breaker, a wall switch and a thermostat are parts to use too, wherever the model's circuits, switch legs and control links lead from them: "lights out" is a rule that sets that circuit Off, and what it feeds goes off in the walk. Trying a part that has no power counts as `used`, with the state it stays in, and does no objective. Objectives and penalties are the common case written shorter. An NPC plays every role nobody takes, and `does` on a role says what it does with nothing to work on. For a crowd, `many` on a role lets that many people play it; `scoreEach`, and `each` on a counter, give each their own, and `team` on an item lets one person carry it for everybody. (`PartBuilder.behavior` is something else: what a part type is made for in any walk, such as being driven or worn.) Everyone in the walk is in the same round: whoever is there or comes in later gets a free role, and it goes on when someone leaves or when you save the game again or edit the building while they play. It is data: no script runs while someone plays, and playing never edits the model. Returns the 3D view's id; saving to the same id replaces the game. Open the view, start walking and pick a role.
 
 ```ts
 save(ctx: ScriptContext, spec: GameSpec): string
 ```
 
-Topics: game, play, walk, npc, role, objective, score, timer, training, simulation, race, 3d view, rule, trigger, when, lock, key, alarm, patrol, sound, counter, event, escape room
+Topics: game, play, walk, npc, role, objective, score, timer, training, simulation, race, 3d view, rule, trigger, when, lock, key, alarm, patrol, sound, counter, event, escape room, multiplayer, team, co-op, voice, hearing
 
-Search phrases: door that opens only while you carry the key, unlock a door with a key, lights out after 60 seconds, alarm when someone enters a room, gate that opens after three switches, when a door opens, when the thermostat is turned up, make a game
+Search phrases: how far voices carry in a room, make a room quieter, door that opens only while you carry the key, unlock a door with a key, lights out after 60 seconds, alarm when someone enters a room, gate that opens after three switches, when a door opens, when the thermostat is turned up, make a game
 
 <details><summary>Example script</summary>
 
@@ -36,7 +36,8 @@ export default defineScript({
     const at = (x: number, y: number) => ({ x: units.m(x), y: units.m(y) });
     games.save(ctx, {
       name: "Night watch", level: "L1", timeLimitSeconds: 120, pointsPerSecondLeft: 1,
-      places: { desk: at(0, 0), till: at(3, 0), vault: { ...at(12, 0), size: { x: units.m(4), y: units.m(3) } } },
+      places: { desk: at(0, 0), till: at(3, 0), vault: { ...at(12, 0), size: { x: units.m(4), y: units.m(3) }, hearing: { fullWithin: units.m(1), faintFrom: units.m(6) } } },
+      hearing: { faintFrom: units.m(60) },
       counters: [{ id: "alarms", label: "Alarms" }],
       roles: [
         { id: "thief", name: "Thief", start: at(0, 6) },
@@ -60,7 +61,7 @@ export default defineScript({
 
 ## games.simulate
 
-Plays a saved game through without a viewer, on the model's real parts, so a door that can't open or a rule that never fires is found first. Reads how long it took, how far each role walked and waited, what the rules did, a log of what happened, and why an objective is stuck. NPCs play every role; `people` says what a person in a role does instead, in order. Nobody is stopped by walls or shut doors, so read times as a best case.
+Plays a saved game through without a viewer, on the model's real parts and what they are wired to, so a door that can't open or has no power, or a rule that never fires is found first. Read the whole model (`reads: { all: true }`) when circuits matter. Reads how long it took, how far each role walked and waited, what the rules did, a log of what happened, and why an objective is stuck. NPCs play every role; `people` says what a person in a role does instead, in order. Nobody is stopped by walls or shut doors, so read times as a best case.
 
 ```ts
 simulate(ctx: ScriptContext, view: string, options?: { readonly maxSeconds?: number; readonly people?: Readonly<Record<string, readonly GameActivity[]>> }): WalkGameSimulation
