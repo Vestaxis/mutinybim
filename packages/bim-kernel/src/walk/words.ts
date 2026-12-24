@@ -15,6 +15,12 @@ import { isRegistryIdShape } from "../ids";
 
 /** A name in one of the game's tables, and the id of anything the game lists. */
 export const walkNameSchema = z.string().regex(/^[A-Za-z][A-Za-z0-9_-]{0,39}$/, "a name is letters, digits, - and _, starting with a letter (40 at most)");
+/** The longest id of something people can use, and the longest name of a state it can be in. Whatever says one to other people has room for these. */
+export const WALK_USE_MAX_CHARS = 200;
+export const WALK_STATE_NAME_MAX_CHARS = 80;
+/** The id of something people can use, as `use.list` gives it. An add-on's says what it is wired to, so it is longer than a name. */
+export const walkUseSchema = z.string().max(WALK_USE_MAX_CHARS, `at most ${WALK_USE_MAX_CHARS} characters`)
+  .regex(/^[A-Za-z][^\s\p{Cc}]*$/u, "the id of something people can use: it starts with a letter and has no spaces");
 export const WALK_GAME_MAX_SECONDS = 7200;
 /** A timer that repeats waits at least this long, so no game can ask for one every frame. */
 export const WALK_TIMER_MIN_SECONDS = 1;
@@ -27,6 +33,20 @@ export const WALK_SCORE = "score";
 /** Sounds every viewer can make by itself. Open: a viewer stays silent for one it doesn't know. */
 export const WALK_SOUNDS = ["chime", "bell", "click", "buzzer", "alarm", "cheer"] as const;
 export type WalkSound = (typeof WALK_SOUNDS)[number] | (string & {});
+
+/**
+ * Who is who in a play. A role one person plays goes by the role's own name.
+ * Each of several playing one role goes by the role and a number, with this
+ * between them, which no name can hold.
+ */
+const SEAT_MARK = "~";
+export const walkSeatName = (role: string, n: number): string => `${role}${SEAT_MARK}${n}`;
+export const walkRoleOf = (seat: string): string => {
+  const mark = seat.indexOf(SEAT_MARK);
+  return mark < 0 ? seat : seat.slice(0, mark);
+};
+/** Whether `seat` is who `wanted` means: that very person, or anyone in that role. */
+export const isWalkSeatOf = (wanted: string, seat: string): boolean => wanted === seat || wanted === walkRoleOf(seat);
 
 /** An add-on's kind, `<pack>.<name>`. At run time a newer release's bare word can stand here too. */
 export type WalkAddedKind = `${string}.${string}`;
@@ -99,8 +119,8 @@ export type WalkDo =
   | WalkAddedWord;
 
 const name = walkNameSchema;
-const interaction = name;
-const stateName = z.string().trim().min(1).max(80);
+const interaction = walkUseSchema;
+const stateName = z.string().trim().min(1).max(WALK_STATE_NAME_MAX_CHARS);
 const amount = z.number().finite().min(-1_000_000).max(1_000_000);
 const saySeconds = z.number().finite().min(0.5).max(600);
 const range = { atLeast: amount.optional(), atMost: amount.optional() };
