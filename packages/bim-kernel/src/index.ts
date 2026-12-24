@@ -220,6 +220,7 @@ export * from "./part-model/behavior-point";
 export * from "./part-model/drive";
 export * from "./part-model/drive-follow";
 export { WALK_LETTERS } from "./walk/keys";
+export * from "./walk/hearing";
 export * from "./walk/mark";
 export * from "./part-model/interactions";
 export * from "./part-model/play";

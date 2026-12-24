@@ -2,6 +2,7 @@ import { voiceCertificate } from '@permitzip/bim-meetings/certificate'
 import { connections, type Mesh } from '@permitzip/bim-meetings/mesh'
 import { watchTalking } from '@permitzip/bim-meetings/talking'
 import { canLockVoice, voiceLock, type VoiceLock } from '@permitzip/bim-meetings/voice-lock'
+import { IN_FULL, type VoicePlace } from '@permitzip/bim-meetings/voice-stage'
 import type { MeetingAct, MeetingEvent, MeetingPerson } from '@permitzip/bim-sync/meetings'
 
 /** Chat kept in the panel. Nothing is saved anywhere. */
@@ -20,6 +21,8 @@ export interface RoomPort {
   relay?: (signal: AbortSignal) => Promise<Relay>
   /** A fresh worker for the meeting's own encryption on voice. Absent: no voice here. */
   voiceWorker?: () => Worker
+  /** How loud someone is from where this person stands, and from which side. Null when either isn't walking. */
+  hear(id: string): VoicePlace | null
   /** The host asked everyone over. */
   gather(to: string): void
   /** Out of the meeting, with words to show when the person didn't do it. */
@@ -42,6 +45,8 @@ export interface RoomState {
   readonly muted: boolean
   /** Why nobody can be heard here, or null when voice works. The rest of the meeting works either way. */
   readonly noVoice: string | null
+  /** Voices fade with distance. Off until this person chooses it: nobody should miss a word without knowing why. */
+  readonly fading: boolean
   readonly chat: readonly ChatLine[]
   /** The browser wants a click before it plays sound. */
   readonly soundBlocked: boolean
@@ -172,14 +177,14 @@ export class MeetRoom {
 
   private enter(event: Extract<MeetingEvent, { kind: 'state' }>): void {
     // Reconnecting can land in a new meeting on the same project, even with the same host.
-    // Only resume the microphone and chat when the original meeting is still running.
+    // Only restore the microphone, chat and listening choice for the original meeting.
     const previous = this.state?.startedAt === event.startedAt ? this.state : null
     const resumeMic = previous !== null && this.speakAgain
     this.speakAgain = false
     this.closeMesh()
     this.state = {
       you: event.you, host: event.host, startedAt: event.startedAt, people: event.people, canEnd: event.canEnd,
-      muted: true, noVoice: null, chat: previous?.chat ?? [], soundBlocked: false, failed: [], notice: null, passing: null,
+      muted: true, noVoice: null, fading: previous?.fading ?? false, chat: previous?.chat ?? [], soundBlocked: false, failed: [], notice: null, passing: null,
     }
     this.sentFlags = JSON.stringify([true, false])
     const noVoice = this.startVoice(event)
@@ -209,7 +214,18 @@ export class MeetRoom {
       warn: (message) => this.change({ notice: message }),
       blocked: () => this.change({ soundBlocked: true }),
     }, this.certificate, lock, this.relay)
+    this.placeVoices()
     return null
+  }
+
+  /** Everyone at full volume, or each voice from where that person stands while people walk. */
+  fadeVoices(on: boolean): void {
+    this.change({ fading: on })
+    this.placeVoices()
+  }
+
+  private placeVoices(): void {
+    this.mesh?.placeVoices(this.state?.fading ? (id) => this.port.hear(id) ?? IN_FULL : null)
   }
 
   private pass(passing: string): void {

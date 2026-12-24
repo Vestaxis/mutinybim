@@ -3045,6 +3045,10 @@ export class ModelSession {
     this.viewer?.comeToWalker(connectionId, place)
   }
 
+  hearWalker(connectionId: string): ReturnType<ModelViewer3D['hearWalker']> {
+    return this.viewer?.hearWalker(connectionId) ?? null
+  }
+
   /** Tell everyone what you're doing (e.g. editing a note, which others then can't open). Never a model edit. */
   publishActivity(activity: Presence['activity']) {
     this.client?.publishPresence(activity)
