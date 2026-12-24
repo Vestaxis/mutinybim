@@ -47,28 +47,32 @@ function RoleTable({ roles, units }: { readonly roles: readonly WalkGameRoleRepo
   )
 }
 
-function Playing({ view, onEnd }: { readonly view: WalkGameView; readonly onEnd: () => void }) {
-  const { status, role, lastPenalty, said } = view
+function Playing({ view, onPlay, onEnd }: { readonly view: WalkGameView; readonly onPlay: (() => void) | null; readonly onEnd: () => void }) {
+  const { status, role, seat, lastPenalty, said, others, waits } = view
+  // What this person has of their own, in a game that keeps people's apart.
+  const own = seat === null ? undefined : status.each?.[seat]
   const mine = role === null ? status.objectives : status.objectives.filter((o) => o.role === role)
   const open = mine.filter((o) => o.state === 'open')
   const later = mine.filter((o) => o.state === 'waiting').length
   const nameOf = (id: string) => status.roles.find((r) => r.id === id)?.name ?? id
-  const carrying = role === null ? undefined : status.carrying[role]
+  const carrying = seat === null ? undefined : status.carrying[seat]
   const counters = status.counters.filter((c) => c.label)
   return (
     <Card className="pointer-events-auto w-72 gap-2 p-3" data-testid="walk-game-playing">
       <CardHeader className="flex-row items-center gap-2">
         <CardTitle className="min-w-0 flex-1 truncate text-sm">{status.title}</CardTitle>
-        <Badge variant="secondary" data-testid="walk-game-score">{status.score} pts</Badge>
+        <Badge variant="secondary" data-testid="walk-game-score">{own?.score ?? status.score} pts</Badge>
         <span role="timer" className="font-mono text-sm tabular-nums" data-testid="walk-game-clock">{clockText(status.secondsLeft === null ? status.elapsedSeconds : Math.ceil(status.secondsLeft))}</span>
       </CardHeader>
       <CardContent className="gap-1.5">
         <p className="text-xs text-(--mutiny-muted)">
           {role === null ? 'Watching everyone' : `You are the ${nameOf(role)}`}{mine.length > 0 && ` · ${mine.filter((o) => o.state === 'done').length} of ${mine.length} done`}
         </p>
+        {others > 0 && <p className="text-xs text-(--mutiny-muted)" data-testid="walk-game-others">{others === 1 ? '1 other person is' : `${others} other people are`} in this round</p>}
+        {waits && <p role="status">Every role is taken. You play as soon as one is free.</p>}
         {counters.length > 0 && (
           <dl className="flex flex-wrap gap-x-3 gap-y-1 text-xs" data-testid="walk-game-counters">
-            {counters.map((c) => <div key={c.id} className="flex gap-1"><dt className="text-(--mutiny-muted)">{c.label}</dt><dd className="tabular-nums">{Math.round(c.value * 100) / 100}</dd></div>)}
+            {counters.map((c) => <div key={c.id} className="flex gap-1"><dt className="text-(--mutiny-muted)">{c.label}</dt><dd className="tabular-nums">{Math.round((own?.[c.id] ?? c.value) * 100) / 100}</dd></div>)}
           </dl>
         )}
         <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto" aria-label="To do now">
@@ -89,18 +93,29 @@ function Playing({ view, onEnd }: { readonly view: WalkGameView; readonly onEnd:
         </div>
         {lastPenalty && <p className="text-xs text-(--mutiny-danger)" role="status">−{lastPenalty.points} · {lastPenalty.label}</p>}
       </CardContent>
-      <CardFooter><Button size="sm" variant="ghost" onClick={onEnd}>Stop game</Button></CardFooter>
+      <CardFooter>
+        {role === null && others > 0 && !waits
+          ? onPlay && <Button size="sm" onClick={onPlay}>Play</Button>
+          : <Button size="sm" variant="ghost" onClick={onEnd}>{others > 0 ? 'Sit out' : 'Stop game'}</Button>}
+      </CardFooter>
     </Card>
   )
 }
 
 /** The game saved on the open view, while walking: pick a role, play, and see what the run cost each role. Everything a game says is drawn as text. */
-export function WalkGameHud({ viewer, game, units }: { readonly viewer: ModelViewer3D; readonly game: WalkGame; readonly units: UnitSystem }) {
+export function WalkGameHud({ viewer, game, viewId, units }: { readonly viewer: ModelViewer3D; readonly game: WalkGame; /** The view it is saved on, which everyone in the walk plays one round of. */ readonly viewId?: string; readonly units: UnitSystem }) {
   const [view, setView] = useState<WalkGameView | null>(null)
+  /** Choosing a role over a round that ended, which stays everyone's. */
+  const [choosing, setChoosing] = useState(false)
   const [missing, setMissing] = useState<readonly string[]>([])
   const controls = useRef<WalkGameControls | null>(null)
+  const latest = useRef(game)
+  latest.current = game
+  /** The game being played, until someone changes it: a script, or a person in the same walk. */
+  const playing = useRef(game)
   useEffect(() => {
-    const started = viewer.startWalkGame(game, setView) ?? null
+    playing.current = latest.current
+    const started = viewer.startWalkGame(latest.current, setView, viewId) ?? null
     controls.current = started
     setMissing(started?.missing ?? [])
     setView(null)
@@ -108,20 +123,30 @@ export function WalkGameHud({ viewer, game, units }: { readonly viewer: ModelVie
       started?.dispose()
       controls.current = null
     }
-  }, [viewer, game])
+  }, [viewer, viewId])
+  useEffect(() => {
+    if (!controls.current || playing.current === game) return
+    playing.current = game
+    setMissing(controls.current.change(game))
+  }, [game])
 
   const phase = view?.status.phase
   useEffect(() => {
     // The buttons to play again need a cursor.
     if (phase !== undefined && phase !== 'playing') document.exitPointerLock?.()
+    // Someone else may begin the next round.
+    else setChoosing(false)
   }, [phase])
 
-  const begin = (role: string | null) => controls.current?.begin(role)
+  const begin = (role: string | null) => {
+    setChoosing(false)
+    controls.current?.begin(role)
+  }
   const end = () => controls.current?.end()
   const things = game.objectives?.length ?? 0
   const playable = game.roles.filter((role) => !role.npc)
   let body
-  if (!view) {
+  if (!view || choosing) {
     body = (
       <Card className="pointer-events-auto w-80 gap-3 p-4" data-testid="walk-game-roles">
         <CardHeader>
@@ -146,7 +171,7 @@ export function WalkGameHud({ viewer, game, units }: { readonly viewer: ModelVie
       </Card>
     )
   } else if (view.status.phase === 'playing') {
-    body = <Playing view={view} onEnd={end} />
+    body = <Playing view={view} onPlay={playable[0] ? () => begin(playable[0]?.id ?? null) : null} onEnd={end} />
   } else {
     const { status } = view
     const late = status.objectives.filter((o) => o.late).length
@@ -163,10 +188,26 @@ export function WalkGameHud({ viewer, game, units }: { readonly viewer: ModelVie
         </CardContent>
         <CardFooter>
           <Button size="sm" onClick={() => begin(view.role)}>{view.role === null ? 'Watch again' : 'Play again'}</Button>
-          <Button size="sm" variant="outline" onClick={end}>Change role</Button>
+          <Button size="sm" variant="outline" onClick={view.others > 0 ? () => setChoosing(true) : end}>Change role</Button>
         </CardFooter>
       </Card>
     )
   }
-  return <div className="pointer-events-none absolute left-3 top-14 z-30 max-w-[calc(100%-1.5rem)]">{body}</div>
+  return <div className="max-w-full shrink-0">{body}</div>
+}
+
+/** A saved view, as far as a game on it goes. */
+export type GameView = { readonly id: string; readonly viewType: string; readonly props?: { readonly walkGame?: WalkGame | undefined } | undefined }
+
+/**
+ * The game to play on this walk: the open view's, or else the one others in
+ * the walk are playing. Whoever is in the walk is in the game, whichever view
+ * they walked in from.
+ */
+export function WalkGames({ viewer, view, views, units }: { readonly viewer: ModelViewer3D; readonly view: GameView | null; readonly views: readonly GameView[]; readonly units: UnitSystem }) {
+  const [played, setPlayed] = useState<string | null>(null)
+  useEffect(() => viewer.onWalkRound?.(setPlayed), [viewer])
+  const found = view?.viewType === 'three_d' && view.props?.walkGame ? view : views.find((v) => v.id === played && v.viewType === 'three_d')
+  const game = found?.props?.walkGame
+  return found && game ? <WalkGameHud key={found.id} viewer={viewer} game={game} viewId={found.id} units={units} /> : null
 }
