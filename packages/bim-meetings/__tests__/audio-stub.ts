@@ -1,15 +1,19 @@
 class Param {
   value = 0;
-  eased = 0;
-  setTargetAtTime(value: number) {
+  /** Where each move goes, piece by piece. */
+  readonly moves: { readonly start: number; readonly points: { readonly value: number; readonly at: number }[] }[] = [];
+  cancelScheduledValues() {}
+  setValueAtTime(value: number) {
+    this.moves.push({ start: value, points: [] });
+  }
+  linearRampToValueAtTime(value: number, at: number) {
+    this.moves.at(-1)?.points.push({ value, at });
     this.value = value;
-    this.eased++;
   }
 }
 class Node {
   connected = false;
   readonly gain = new Param();
-  readonly pan = new Param();
   channelCount = 2;
   channelCountMode = "max";
   connect(next: unknown) {
@@ -36,7 +40,7 @@ export class AudioStub {
   currentTime = 0;
   readonly destination = {};
   onstatechange: (() => void) | null = null;
-  readonly voices: { readonly stream: unknown; readonly source: Node; readonly gain: Node; readonly panner: Node }[] = [];
+  readonly voices: { readonly stream: unknown; readonly source: Node; readonly ears: Node[]; readonly both: Node }[] = [];
   private readonly nodes: Node[] = [];
   constructor() {
     AudioStub.all.push(this);
@@ -47,20 +51,27 @@ export class AudioStub {
     return made;
   }
   createMediaStreamSource(stream: unknown) {
-    const [source, gain, panner] = [this.node(), this.node(), this.node()];
-    this.voices.push({ stream, source, gain, panner });
+    const [source, both] = [this.node(), this.node()];
+    this.voices.push({ stream, source, ears: [], both });
     return source;
   }
   createGain() {
-    return this.latest().gain;
+    const ear = this.node();
+    this.latest().ears.push(ear);
+    return ear;
   }
-  createStereoPanner() {
-    return this.latest().panner;
+  createChannelMerger() {
+    return this.latest().both;
   }
   private latest() {
     const voice = this.voices.at(-1);
     if (!voice) throw new Error("no voice yet");
     return voice;
+  }
+  /** What each ear of the voice at `index` ends up at. */
+  heard(index: number) {
+    const [left, right] = this.voices[index]?.ears ?? [];
+    return { left: left?.gain.value ?? NaN, right: right?.gain.value ?? NaN };
   }
   connected() {
     return this.nodes.filter((node) => node.connected).length;

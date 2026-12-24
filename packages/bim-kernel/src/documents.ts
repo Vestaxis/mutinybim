@@ -732,7 +732,7 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly walkProfile?: WalkProfile;
   /** 3D views only. Checkpoint locations and optional guide for a first-person walk. */
   readonly walkCourse?: WalkCourse;
-  /** 3D views only: a game to play while walking (`walk/game.ts`). Stored only when peers advertise `views:walk-game_1`. */
+  /** 3D views only: a game to play while walking (`walk/game.ts`). Stored only when peers advertise `views:walk-game_2`. */
   readonly walkGame?: WalkGame;
   /** 3D views only: the 3D crop box; it crops while `cropView` is on and shows while `showCropBox` is on. */
   readonly cropBox3d?: CropBox3d;
