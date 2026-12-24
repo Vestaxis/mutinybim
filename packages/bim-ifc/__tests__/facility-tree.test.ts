@@ -31,6 +31,30 @@ function makeBridgeModel(): ModelState {
 }
 
 describe("IFC 4.3 facility spatial hierarchy (IfcBridge / IfcBridgePart)", () => {
+  it("retains a building floor's source offset beside a bridge part when the link moves", () => {
+    const text = `ISO-10303-21;
+HEADER;FILE_SCHEMA(('IFC4X3_ADD2'));ENDSEC;
+DATA;
+#1=IFCCARTESIANPOINT((0.,0.,5.));
+#2=IFCAXIS2PLACEMENT3D(#1,$,$);
+#3=IFCLOCALPLACEMENT($,#2);
+#4=IFCBUILDINGSTOREY('floor',$,'Floor',$,$,#3,$,$,.ELEMENT.,2.);
+#5=IFCBRIDGEPART('deck',$,'Deck',$,$,#3,$,$,.ELEMENT.,.LONGITUDINAL.,.DECK.);
+#6=IFCBUILDINGSTOREY('missing',$,'Missing',$,$,#99,$,$,.ELEMENT.,2.);
+ENDSEC;
+END-ISO-10303-21;`;
+    const { storeys } = readIfcSource(text, {
+      sourceId: "mixed", label: "Mixed", disciplines: ["civil"], placement: { dx: 0, dy: 0, dz: 7000, rotationDeg: 0 },
+    });
+    expect(storeys.find(s => s.sourceId === "floor")).toMatchObject({
+      elevationMm: 12000, stated: { elevationMm: 2000, offsetMm: 3000 },
+    });
+    const deck = storeys.find(s => s.sourceId === "deck");
+    expect(deck).toMatchObject({ facilityKind: "IFCBRIDGEPART", elevationMm: 12000 });
+    expect(deck?.stated).toBeUndefined();
+    expect(storeys.find(s => s.sourceId === "missing")).not.toHaveProperty("stated");
+  });
+
   it("exports IfcBridge and IfcBridgePart with IFC4X3_ADD2 UsageType + PredefinedType order and re-imports as storeys", () => {
     const model = makeBridgeModel();
     const res = exportIfc({

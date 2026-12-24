@@ -10,7 +10,7 @@ import { ENVELOPE_THERMAL_PSET, GLAZING_AUXILIARY, GLAZING_PSET, LEGACY_GLAZING_
 import { isParameterKeysSet, parameterKeys, type KeyCandidate } from "../parameter-keys";
 import { CONNECTOR_KIND, CONNECTOR_SET, RATED_VOLTAGES, UNMAPPED_PARAMETER_SET, baselinePartParameter } from "../properties";
 import { fileUnitCode, isRatioMeasure, measureOf, unitTypeOfMeasure } from "../units";
-import { ifcEntityName, isInstantiableEntity, ownAttributes, type StatedEnumAttribute } from "../schema-ifc4x3";
+import { ifcEntityName, isInstantiableEntity, ownAttributes, turnedOperation, type StatedEnumAttribute } from "../schema-ifc4x3";
 import { specificEntityOf } from "./legacy-entities";
 import { GeometryReader, IDENTITY, boundsIn, boundsOf, compose, hostFrame, type Frame } from "./geometry";
 import { boxEvidence, pieceEvidence } from "./box-evidence";
@@ -167,6 +167,17 @@ const PORT_LENGTHS: ReadonlySet<string> = new Set(["NominalWidth", "NominalHeigh
 
 /** The unit a connector counts its design flow in, by what it connects to: what the exporter writes `VolumetricFlowRate` from. */
 const PORT_FLOW_UNIT: Readonly<Record<string, UnitCode>> = { duct: "cfm", pipe: "gpm" };
+
+/**
+ * A pipe connector whose system counts something other than gallons per minute: the exporter writes its number as the
+ * property a pipe carries it in (#1315). Fixture units are plain numbers; a gas load is a power, read back as MBH.
+ */
+const PORT_PIPE_LOADS: readonly { readonly name: string; readonly unit: UnitCode | null }[] = [
+  { name: "SupplyFixtureUnits", unit: null },
+  { name: "DrainageFixtureUnits", unit: null },
+  { name: "GasLoad", unit: "MBH" },
+];
+const PORT_PIPE_LOAD_SETS: ReadonlySet<string> = new Set(["MutinyBIM_FixtureUnits", "MutinyBIM_Run"]);
 
 const SI_PREFIX: Readonly<Record<string, number>> = {
   EXA: 1e18, PETA: 1e15, TERA: 1e12, GIGA: 1e9, MEGA: 1e6, KILO: 1e3, HECTO: 1e2, DECA: 10,
@@ -455,6 +466,13 @@ function openingEnum(entity: "IfcDoor" | "IfcWindow", occurrence: ReadEntity, ty
   return stated ? { [row.attribute]: stated } : undefined;
 }
 
+/** The height a storey states for its floor (`Elevation`), mm; null when it states none, or something that isn't a number. */
+function statedElevation(storey: ReadEntity, scale: number): number | null {
+  const v = value(storey.args[9]);
+  const mm = typeof v === "number" ? v * scale : NaN;
+  return Number.isFinite(mm) ? mm : null;
+}
+
 export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource {
   const file = readStep(text);
   const boxSchema = file.schemas.length === 1 ? file.schemas[0]?.toUpperCase() : undefined;
@@ -521,7 +539,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     return { distanceAlongMm: station.distMm, offsetLateralMm: station.offset.y, offsetVerticalMm: station.offset.z };
   }
 
-  // Storeys (plus IFC 4.3 facility/bridge parts), and what each spatial element sits in.
+  // What each spatial element sits in.
   const parent = new Map<number, number>();
   // A tolerant parent is useful for placing records. An explanation of membership
   // needs a unique chain, independent of the order of aggregation rows in STEP.
@@ -613,7 +631,15 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     if (target >= 0) containedContainerIds.add(target);
     for (const child of refs(r.args[4])) container.set(child, target);
   }
-  const { storeys, spatialLevelIds: storeyIds } = collectSpatialLevels(file, all, world, containedContainerIds);
+  const { storeys, spatialLevelIds: storeyIds } = collectSpatialLevels(file, all, world, containedContainerIds, (storey) => {
+    // Compare the file's own placement before the host transform. An unresolved frame cannot establish an offset.
+    const elevationMm = statedElevation(storey, scale);
+    if (elevationMm === null) return;
+    const frame = geo.resolvedPlacement(storey.args[5]);
+    if (!frame) return;
+    const offsetMm = frame.o.z - elevationMm;
+    return Number.isFinite(offsetMm) ? { elevationMm, offsetMm } : undefined;
+  });
   // Resolve this per container. A mixed file can use the same tessellation
   // for a facility component and a structural member in a building storey.
   const facilityKinds = new Set<string>([...FACILITY_ROOT_STEP_TYPES, ...FACILITY_PART_STEP_TYPES]);
@@ -1355,19 +1381,21 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
    * the project's). A plain value, or a bounded value's set point (else its two bounds when they agree). Many ports
    * may share one set.
    */
-  const portSets = (pid: number): ReadEntity[] =>
+  /** A port's standard property sets, or the sets named in `named`. */
+  const portSets = (pid: number, named?: ReadonlySet<string>): ReadEntity[] =>
     (psetsOf.get(pid) ?? []).flatMap((p) => {
       const set = file.entities.get(p);
-      return set?.type === "IFCPROPERTYSET" && (str(set.args[2]) ?? "").startsWith(PORT_SETS) ? [set] : [];
+      const name = set?.type === "IFCPROPERTYSET" ? (str(set.args[2]) ?? "") : null;
+      return set && name !== null && (named ? named.has(name) : name.startsWith(PORT_SETS)) ? [set] : [];
     });
   /** What a port's standard property sets say it connects to, when they all say the same. Null: none says, or they disagree. */
   const portSetConnects = (pid: number): string | null => {
     const said = new Set(portSets(pid).flatMap((set) => PORT_SET_CONNECTS.find(([end]) => (str(set.args[2]) ?? "").endsWith(end))?.[1] ?? []));
     return said.size === 1 ? ([...said][0] ?? null) : null;
   };
-  const portNumbers = (pid: number): ReadonlyMap<string, { readonly value: number; readonly unit: ReadEntity | undefined; readonly named: boolean }> => {
+  const portNumbers = (pid: number, named?: ReadonlySet<string>): ReadonlyMap<string, { readonly value: number; readonly unit: ReadEntity | undefined; readonly named: boolean }> => {
     const out = new Map<string, { value: number; unit: ReadEntity | undefined; named: boolean }>();
-    for (const set of portSets(pid)) {
+    for (const set of portSets(pid, named)) {
       for (const propId of refs(set.args[4])) {
         const prop = file.entities.get(propId);
         const key = prop ? str(prop.args[0]) : null;
@@ -1424,7 +1452,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     return value;
   };
   /** A port's opening, and the numbers it is rated at, from the standard port property sets. */
-  const portFacts = (pid: number, domain: string | null): Pick<ImportPort, "size" | "rated" | "values" | "systemKind"> => {
+  const portFacts = (pid: number, domain: string | null): Pick<ImportPort, "size" | "rated" | "flowIsRate" | "values" | "systemKind"> => {
     const numbers = portNumbers(pid);
     const length = (key: string): number | undefined => {
       const n = PORT_LENGTHS.has(key) ? numbers.get(key) : undefined;
@@ -1433,8 +1461,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       const perUnit = n.named ? lengthUnitScale(file, n.unit) : scale;
       return perUnit === null ? undefined : n.value * perUnit;
     };
-    const inSI = (key: string, type: string): number | undefined => {
-      const n = numbers.get(key);
+    const inSI = (key: string, type: string, from = numbers): number | undefined => {
+      const n = from.get(key);
       if (!n) return undefined;
       const factor = n.named ? siFactor(file, n.unit) : projectUnit(type);
       return factor === null ? undefined : n.value * factor;
@@ -1451,14 +1479,25 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const rated: Record<string, number> = {};
     const flowUnit = PORT_FLOW_UNIT[domain ?? ""];
     const flow = flowUnit ? inSI("VolumetricFlowRate", "VOLUMETRICFLOWRATEUNIT") : undefined;
+    // A pipe port's volume rate is in gallons per minute, which only some systems count its flow in (#1315).
+    const flowIsRate = domain === "pipe" && flowUnit !== undefined && flow !== undefined;
     if (flowUnit && flow !== undefined) rated.flow = Math.round(fromSI(flow, flowUnit) * 1e6) / 1e6;
+    else if (domain === "pipe") {
+      const loads = portNumbers(pid, PORT_PIPE_LOAD_SETS);
+      for (const load of PORT_PIPE_LOADS) {
+        const n = load.unit ? inSI(load.name, "POWERUNIT", loads) : loads.get(load.name)?.value;
+        if (n === undefined) continue;
+        rated.flow = Math.round((load.unit ? fromSI(n, load.unit) : n) * 1e6) / 1e6;
+        break;
+      }
+    }
     const volts = inSI("Voltage", "ELECTRICVOLTAGEUNIT");
     if (volts !== undefined) rated.voltage = Math.round(volts * 1e6) / 1e6;
     const poles = domain === "electrical" ? portPoles(pid) : null;
     if (poles !== null) rated.poles = poles;
     const ratings = domain === "electrical" ? portText(pid, RATED_VOLTAGES) : undefined;
     const systemKind = portText(pid, CONNECTOR_KIND);
-    return { size, ...(systemKind !== undefined ? { systemKind } : {}), ...(Object.keys(rated).length > 0 ? { rated } : {}), ...(ratings ? { values: { [RATED_VOLTAGES]: ratings } } : {}) };
+    return { size, ...(systemKind !== undefined ? { systemKind } : {}), ...(Object.keys(rated).length > 0 ? { rated } : {}), ...(flowIsRate ? { flowIsRate } : {}), ...(ratings ? { values: { [RATED_VOLTAGES]: ratings } } : {}) };
   };
   const readPort = (pid: number): ImportPort[] => {
     const port = file.entities.get(pid);
@@ -1846,6 +1885,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       properties: sets,
       ...(keptSets.length > 0 ? { keptSets } : {}),
       ...(enumAttributes ? { enumAttributes } : {}),
+      ...(sets[PLACEMENT_SET]?.OpensToward === "+Y" ? { opensTowardY: true } : {}),
+      ...(entity === "IfcDoor" ? { turnedEnumAttributes: enumAttributes?.OperationType
+        ? { ...enumAttributes, OperationType: { ...enumAttributes.OperationType, value: turnedOperation(enumAttributes.OperationType.value) } } : {} } : {}),
       ...(entity === "IfcStairFlight" ? { measuredAttributes: flightAttributes(e, scale), ...(revitFeet(e) ? { measuredAttributeAlternatives: [flightAttributes(e, REVIT_FOOT_MM)] } : {}) } : {}),
       ...(opening && Object.keys(opening.ratios).length > 0 ? { ratios: opening.ratios } : {}),
       ...(Object.keys(measuredProperties).length > 0 ? { measuredProperties } : {}),
