@@ -57,7 +57,7 @@ class MockConnection {
   static offered = ["audio", "video"];
   ondatachannel?: (e: { channel: MockChannel }) => void;
   static generateCertificate = jest.fn();
-  constructor(readonly config: { iceServers: unknown; certificates: unknown }) {
+  constructor(readonly config: { iceServers: unknown; certificates: unknown; iceTransportPolicy?: string }) {
     MockConnection.all.push(this);
   }
   addTransceiver(kind: string) {
@@ -228,6 +228,25 @@ test("a stuck offer gets one automatic retry, then requires a manual retry", asy
   expect(tracks).toEqual([]);
 });
 
+test("a page that was busy loses no time by it, and nobody is told until the other has had long enough to load", async () => {
+  const { rtc, pcs, warnings, receive } = setup("a");
+  rtc.update([{ id: "b", name: "b" }]);
+  await drain();
+  // However long a page hangs, it wakes to a single tick.
+  jest.advanceTimersToNextTimer();
+  expect(pcs.length).toBe(1);
+  jest.advanceTimersByTime(14_000);
+  expect(pcs.length).toBe(2);
+  jest.advanceTimersByTime(44_000);
+  expect([rtc.state("b"), warnings]).toEqual([pcs[1]?.connectionState, []]);
+  jest.advanceTimersByTime(1000);
+  expect([rtc.state("b"), warnings.length]).toEqual(["failed", 1]);
+  // Even then an answer connects.
+  await receive("b", "answer", 1);
+  pcs[1]?.open();
+  expect([rtc.state("b"), rtc.connected("b")]).toEqual([pcs[1]?.connectionState, true]);
+});
+
 test("answerer requests recovery once per failure and reattaches active tracks to new offers", async () => {
   const { rtc, pc, pcs, receive, signals, tracks } = setup("b");
   rtc.update([{ id: "a", name: "a" }]);
@@ -263,7 +282,7 @@ test("an answerer times out waiting for a replacement and cancels recovery on de
   rtc.update([{ id: "a", name: "a" }]);
   jest.advanceTimersByTime(15_000);
   expect(signals.length).toBe(1);
-  jest.advanceTimersByTime(15_000);
+  jest.advanceTimersByTime(45_000);
   expect(rtc.state("a")).toBe("failed");
   expect(rtc.retry()).toBe(1);
   rtc.update([]);
@@ -320,6 +339,19 @@ test("silences a person here, keeps them silent through a reconnect, and uses fr
   expect(sounds[1]?.muted).toBe(true);
   rtc.silence("a", false);
   expect(sounds[1]?.muted).toBe(false);
+});
+
+test("a relay-only person is only ever reached through the relay, retries included, and starts over when that changes", async () => {
+  const { rtc, pcs, pc, receive } = setup("b");
+  rtc.update([{ id: "a", name: "a", relayOnly: true }, { id: "c", name: "c" }]);
+  await receive("a", "offer", 1);
+  await drain();
+  expect(pcs.map((one) => one.config.iceTransportPolicy)).toEqual(["relay", undefined, "relay"]);
+  rtc.update([{ id: "a", name: "a", relayOnly: true }, { id: "c", name: "c" }]);
+  expect(pcs.length).toBe(3);
+  rtc.update([{ id: "a", name: "a", relayOnly: true }, { id: "c", name: "c", relayOnly: true }]);
+  expect(pc(1).connectionState).toBe("closed");
+  expect(pc(3).config.iceTransportPolicy).toBe("relay");
 });
 
 test("two quick presses open one microphone", async () => {
@@ -472,14 +504,14 @@ describe("hearing voices from where people stand", () => {
     expect(muted()).toEqual([true, true]);
     const audio = AudioStub.at(0);
     expect(audio.voices).toHaveLength(2);
-    expect(audio.voices[0]?.panner.pan.value).toBe(-0.4);
+    expect(audio.heard(0).left).toBeGreaterThan(audio.heard(0).right);
     places.b = { volume: 0.5, balance: 0.7 };
     asked.mockClear();
     jest.advanceTimersByTime(1000);
     expect(asked).toHaveBeenCalledTimes(20);
     expect(audio.voices).toHaveLength(2);
-    expect(audio.voices[0]?.panner.pan.value).toBe(0.7);
-    expect(audio.voices[0]?.gain.gain.eased).toBe(1);
+    expect(audio.heard(0).left).toBeLessThan(audio.heard(0).right);
+    expect(audio.voices[0]?.ears[0]?.gain.moves.length).toBe(1);
     rtc.placeVoices(null);
     expect(muted()).toEqual([false, false]);
     expect(audio.connected()).toBe(0);
@@ -491,15 +523,15 @@ describe("hearing voices from where people stand", () => {
     const { rtc, muted } = meeting();
     rtc.placeVoices(() => ({ volume: 1, balance: 0 }));
     const audio = AudioStub.at(0);
-    expect(audio.connected()).toBe(6);
+    expect(audio.connected()).toBe(8);
     rtc.silence("b", true);
     jest.advanceTimersByTime(500);
-    expect(audio.connected()).toBe(3);
+    expect(audio.connected()).toBe(4);
     expect(muted()).toEqual([true, true]);
     rtc.silence("b", false);
-    expect(audio.connected()).toBe(6);
+    expect(audio.connected()).toBe(8);
     rtc.update(people.slice(0, 1));
-    expect(audio.connected()).toBe(3);
+    expect(audio.connected()).toBe(4);
     rtc.close();
     expect(audio.connected()).toBe(0);
     expect(audio.state).toBe("closed");

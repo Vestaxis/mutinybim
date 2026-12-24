@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { toCreasedNormals } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { AvatarGait, avatarOf, DEFAULT_AVATAR_EYE_HEIGHT_MM, GROUND_BODY, builtinPartType, builtinPartTypes, materialOf, partPoser, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { AvatarGait, avatarOf, DEFAULT_AVATAR_EYE_HEIGHT_MM, GROUND_BODY, builtinPartType, builtinPartTypes, partMaterial, partPoser, type MaterialTextureMaps, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { DEFAULT_GAME_WALK_CONFIG, type GameWalkController } from "./game-walk";
 import type { PartTypeMesh } from "./native-geometry";
+import { paintedGeometry } from "./paint-geometry";
 import { ensureBoxUVs } from "./procedural-textures";
 import type { Figure, FigureStep } from "./walk-figure";
 import type { HandColors } from "./walk-hands";
@@ -24,6 +25,8 @@ export interface WardrobeHost {
   types(): Iterable<readonly [id: string, definition: PartTypeDefinition]>;
   meshes(definition: PartTypeDefinition): readonly PartTypeMesh[];
   material(mesh: PartTypeMesh): THREE.Material;
+  /** Its material's textures, for a painting to be laid on the body. */
+  textures?(mesh: PartTypeMesh): MaterialTextureMaps | undefined;
 }
 
 /** An avatar to choose: one of the model's part types, or a built-in one. */
@@ -42,11 +45,11 @@ interface Shapes {
 /** Turns the part's own frame (+x front, +y left, +z up) to a walker's (-z front, -x left, +y up). */
 const PART_TO_WALKER = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0));
 
-function drawnGeometry({ mesh }: PartTypeMesh): THREE.BufferGeometry {
+function drawnGeometry({ mesh }: PartTypeMesh, textures: MaterialTextureMaps | undefined): THREE.BufferGeometry {
   const raw = new THREE.BufferGeometry();
   raw.setAttribute("position", new THREE.BufferAttribute(Float32Array.from(mesh.positions, (v) => v * MM), 3));
   raw.setIndex(new THREE.BufferAttribute(mesh.indices, 1));
-  const geometry = toCreasedNormals(raw, SMOOTH_RAD);
+  const geometry = paintedGeometry(toCreasedNormals(raw, SMOOTH_RAD), textures, [mesh]);
   ensureBoxUVs(geometry);
   return geometry;
 }
@@ -86,7 +89,7 @@ export class Wardrobe {
     if (!worn) return null;
     let shapes = this.shapes.get(definition);
     if (!shapes) {
-      const pieces = this.host.meshes(definition).map((mesh) => ({ bodyId: mesh.bodyId, geometry: drawnGeometry(mesh), material: this.host.material(mesh), top: mesh.mesh.bounds.max[2] * MM }));
+      const pieces = this.host.meshes(definition).map((mesh) => ({ bodyId: mesh.bodyId, geometry: drawnGeometry(mesh, this.host.textures?.(mesh)), material: this.host.material(mesh), top: mesh.mesh.bounds.max[2] * MM }));
       if (pieces.length === 0) return null;
       this.shapes.set(definition, (shapes = { pieces, topM: Math.max(...pieces.map((p) => p.top)), wearers: 0 }));
     }
@@ -180,7 +183,7 @@ export class WalkAvatars {
     const hands = type && avatarOf(type)?.hands;
     if (!hands) return null;
     const color = (ref: string | undefined) => {
-      const of = materialOf(ref)?.color;
+      const of = partMaterial(type, ref)?.color;
       return of === undefined ? null : new THREE.Color(of);
     };
     const hand = color(hands.hand);
