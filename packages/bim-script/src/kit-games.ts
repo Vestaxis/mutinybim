@@ -5,6 +5,7 @@ import {
   builtinPartTypes,
   elementsOfKind,
   simulateWalkGame,
+  effectLinksOf,
   usableKinds,
   usablesOf,
   WALK_GAME_MAX_SECONDS,
@@ -20,6 +21,7 @@ import {
   type WalkBindings,
   type WalkGame,
   type WalkGameSimulation,
+  type WalkHearing,
   type WalkPlace,
 } from "@permitzip/bim-kernel";
 import { measureIn, type Measure } from "@permitzip/bim-units";
@@ -31,6 +33,14 @@ import { onWorking } from "./working";
 
 /** A name in the game's `parts`, a placed part, or a placed element's id. */
 export type GamePart = string | PlacedPart;
+
+/** How far sound carries to whoever stands there: voices in a meeting, when they fade with distance, and the game's own sounds. Voices never fade out altogether. */
+export interface GameHearing {
+  /** This close, it is at full volume. Default 3 m; 0.5 to 100 m. */
+  readonly fullWithin?: Measure;
+  /** From here on, voices are at their quietest and the game's sounds are gone. More than `fullWithin`. Default 30 m; 1 to 500 m. */
+  readonly faintFrom?: Measure;
+}
 
 /** A place on a floor, and how much of it counts as there. */
 export interface GamePlace {
@@ -48,6 +58,8 @@ export interface GamePlace {
   readonly size?: { readonly x: Measure; readonly y: Measure };
   /** The way a person put here faces and a rectangle turns, counterclockwise from east. */
   readonly turnDeg?: number;
+  /** For whoever stands here, in place of the game's. Where two overlap, the smaller place's holds. */
+  readonly hearing?: GameHearing;
 }
 
 /** A name in the game's `places`, or a place. */
@@ -135,6 +147,8 @@ export interface GameRoleSpec {
   readonly speedPerSecond?: Measure;
   /** Never played by a person. */
   readonly npc?: boolean;
+  /** How many people can play it at once, up to 32. They share its objectives. Default 1. */
+  readonly many?: number;
   readonly does?: readonly GameActivity[];
 }
 
@@ -144,6 +158,8 @@ export interface GameItemSpec {
   readonly name?: string;
   /** Where people stand to pick it up. Default: at the part. */
   readonly at?: GameAt;
+  /** While one person carries it, everyone counts as holding it. */
+  readonly team?: boolean;
 }
 
 export interface GameStepSpec {
@@ -206,6 +222,8 @@ export interface GameCounterSpec {
   /** Shown while playing. Default: kept quiet. */
   readonly label?: string;
   readonly start?: number;
+  /** Each person has their own. Default: one for everybody. */
+  readonly each?: boolean;
 }
 /** When any of `when` happens and all of `if` hold, do each of `do` in order. */
 export interface GameRuleSpec {
@@ -239,7 +257,11 @@ export interface GameSpec {
   readonly ordered?: boolean;
   /** Added for every whole second left on the clock when it is won. */
   readonly pointsPerSecondLeft?: number;
+  /** How far voices and the game's sounds carry. Default: voices as people talking in a building, and sounds 40 m. */
+  readonly hearing?: GameHearing;
   readonly counters?: readonly GameCounterSpec[];
+  /** Each person has a score of their own. Default: one score for everybody. */
+  readonly scoreEach?: boolean;
   readonly roles: readonly GameRoleSpec[];
   readonly items?: readonly GameItemSpec[];
   /** When all are done the game is won. */
@@ -278,15 +300,16 @@ export interface GameInfo {
 
 const GAME_OPTIONS = knownOptionKeys<GameSpec>({
   id: true, name: true, title: true, intro: true, level: true, parts: true, places: true, timeLimitSeconds: true, ordered: true,
-  pointsPerSecondLeft: true, counters: true, roles: true, items: true, objectives: true, penalties: true, locks: true, rules: true, aisles: true,
+  pointsPerSecondLeft: true, hearing: true, counters: true, scoreEach: true, roles: true, items: true, objectives: true, penalties: true, locks: true, rules: true, aisles: true,
 });
 const REUSE_OPTIONS = knownOptionKeys<GameReuseSpec>({ id: true, name: true, game: true, levels: true, parts: true, places: true });
-const ROLE_OPTIONS = knownOptionKeys<GameRoleSpec>({ id: true, name: true, start: true, avatar: true, speedPerSecond: true, npc: true, does: true });
-const ITEM_OPTIONS = knownOptionKeys<GameItemSpec>({ part: true, name: true, at: true });
-const PLACE_OPTIONS = knownOptionKeys<GamePlace>({ x: true, y: true, z: true, level: true, part: true, radius: true, size: true, turnDeg: true });
+const ROLE_OPTIONS = knownOptionKeys<GameRoleSpec>({ id: true, name: true, start: true, avatar: true, speedPerSecond: true, npc: true, many: true, does: true });
+const ITEM_OPTIONS = knownOptionKeys<GameItemSpec>({ part: true, name: true, at: true, team: true });
+const PLACE_OPTIONS = knownOptionKeys<GamePlace>({ x: true, y: true, z: true, level: true, part: true, radius: true, size: true, turnDeg: true, hearing: true });
+const HEARING_OPTIONS = knownOptionKeys<GameHearing>({ fullWithin: true, faintFrom: true });
 const PENALTY_OPTIONS = knownOptionKeys<GamePenaltySpec>({ id: true, label: true, points: true, role: true, when: true, if: true });
 const LOCK_OPTIONS = knownOptionKeys<GameLockSpec>({ part: true, interaction: true, if: true, say: true });
-const COUNTER_OPTIONS = knownOptionKeys<GameCounterSpec>({ id: true, label: true, start: true });
+const COUNTER_OPTIONS = knownOptionKeys<GameCounterSpec>({ id: true, label: true, start: true, each: true });
 const RULE_OPTIONS = knownOptionKeys<GameRuleSpec>({ id: true, when: true, if: true, do: true, afterSeconds: true, times: true });
 const STEP = ["id", "label", "role", "points", "after", "withinSeconds", "latePoints", "kind", "at"];
 const OBJECTIVE_OPTIONS = {
@@ -335,6 +358,13 @@ function slug(words: string): string {
   return out || "it";
 }
 
+function hearing(given: GameHearing | undefined, what: string): WalkHearing | undefined {
+  if (given === undefined) return undefined;
+  assertKnownOptions(given, HEARING_OPTIONS, what);
+  const { fullWithin, faintFrom } = given;
+  return said({ fullWithinMm: fullWithin && lengthMm(fullWithin, `${what} fullWithin`), faintFromMm: faintFrom && lengthMm(faintFrom, `${what} faintFrom`) });
+}
+
 type Table<T> = Record<string, T | null>;
 interface Tables {
   readonly levels: Table<string>;
@@ -381,7 +411,7 @@ class GameReader {
       x: lengthMm(place.x, `${what} x`), y: lengthMm(place.y, `${what} y`), z: place.z && lengthMm(place.z, `${what} z`),
       radiusMm: place.radius && lengthMm(place.radius, `${what} radius`),
       sizeMm: size && { x: lengthMm(size.x, `${what} size x`), y: lengthMm(size.y, `${what} size y`) },
-      turnDeg: place.turnDeg,
+      turnDeg: place.turnDeg, hearing: hearing(place.hearing, `${what} hearing`),
     });
   }
 
@@ -429,7 +459,9 @@ class GameReader {
     const { typeId, hostId } = el as { readonly typeId?: string; readonly hostId?: string };
     // Without its type, or the wall it is in, nothing says what it does.
     if ([typeId, hostId].some((id) => id !== undefined && !this.model.elements[id])) return;
-    const all = usablesOf(this.model.elements, el.id);
+    let all = usablesOf(this.model.elements, el.id);
+    // A breaker or a wall switch has something to use because of what it is wired to.
+    if (!all.some((i) => i.id === interaction)) all = effectLinksOf(this.model.elements).uses.usesOf(el.id);
     const found = all.find((i) => i.id === interaction);
     if (!found) {
       throw new ScriptRunError(all.length === 0
@@ -529,7 +561,7 @@ class GameReader {
       items: each("items", spec.items, ITEM_OPTIONS, (item, what) => {
         const part = this.part(item.part, what);
         const el = this.model.elements[this.tables.parts[part] ?? ""];
-        return { part, name: item.name ?? (el?.kind === "part" && el.mark ? el.mark : part), at: item.at && this.place(item.at, `${what} at`, part) };
+        return { part, name: item.name ?? (el?.kind === "part" && el.mark ? el.mark : part), at: item.at && this.place(item.at, `${what} at`, part), team: item.team };
       }),
       roles: each("roles", spec.roles, ROLE_OPTIONS, ({ speedPerSecond, ...role }, what) => ({
         ...role, start: this.place(role.start, `${what} start`, `${role.id}-start`), avatar: this.avatar(role.avatar, what),
@@ -548,7 +580,8 @@ class GameReader {
     };
     const aisles = spec.aisles && listOf(spec.aisles, `${this.caller} aisles`).map((line, i) => this.aisle(line, `${this.caller} aisles[${i}]`));
     return said({
-      version: 1, title, intro: spec.intro, timeLimitSeconds: spec.timeLimitSeconds, ordered: spec.ordered, pointsPerSecondLeft: spec.pointsPerSecondLeft,
+      version: 1, title, intro: spec.intro, timeLimitSeconds: spec.timeLimitSeconds, ordered: spec.ordered, pointsPerSecondLeft: spec.pointsPerSecondLeft, scoreEach: spec.scoreEach,
+      hearing: hearing(spec.hearing, `${this.caller} hearing`),
       bindings: said({ ...this.tables, aisles }), ...body,
     });
   }
