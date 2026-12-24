@@ -4,6 +4,7 @@ import { Eye, EyeOff, Link2, LogOut, MessageSquare, Mic, MicOff, Send, UserX, Us
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { toast } from 'sonner'
 import { WALK_LETTERS } from '@permitzip/bim-kernel/walk-keys'
+import { ToggleGroup, ToggleGroupItem } from '@permitzip/bim-ui'
 import { MEETING_CHAT_CHARS } from '@permitzip/bim-sync/meetings'
 import { Button } from '../../ui/button'
 import { cn } from '../../ui/cn'
@@ -115,6 +116,7 @@ export default function MeetPanel({ meet, room, link, onClose }: Props) {
         }}><Link2 /></IconButton>
         <IconButton label="Leave the meeting" onClick={() => room.leave()} testId="meet-leave"><LogOut /></IconButton>
       </div>
+      {state.noVoice === null && <VoiceDistance fading={state.fading} choose={(on) => room.fadeVoices(on)} />}
       {hosting && others.length > 0 && (
         <Button size="sm" variant="outline" className="h-7 text-xs" disabled={!meet.walking} title={meet.walking ? undefined : 'Walk first, so they have somewhere to come'} data-testid="meet-gather"
           onClick={blurred(() => room.act({ kind: 'gather' }))}>
@@ -126,6 +128,19 @@ export default function MeetPanel({ meet, room, link, onClose }: Props) {
       )}
       {chatOpen && <Chat state={state} room={room} input={chatInput} onClose={() => { setRead(last); setChatOpen(false) }} />}
     </section>
+  )
+}
+
+function VoiceDistance({ fading, choose }: { readonly fading: boolean; readonly choose: (fading: boolean) => void }) {
+  const item = 'h-7 w-full px-2 text-xs'
+  return (
+    <div className="flex flex-col gap-1">
+      <ToggleGroup type="single" aria-label="How you hear people" className="w-full flex-col" value={fading ? 'fade' : 'full'}>
+        <ToggleGroupItem value="full" className={item} onClick={blurred(() => choose(false))}>Everyone at full volume</ToggleGroupItem>
+        <ToggleGroupItem value="fade" className={item} onClick={blurred(() => choose(true))}>Voices fade with distance</ToggleGroupItem>
+      </ToggleGroup>
+      {fading && <p className="text-muted-foreground">While you both walk, people further away sound quieter and come from where they stand. You can always hear everyone.</p>}
+    </div>
   )
 }
 

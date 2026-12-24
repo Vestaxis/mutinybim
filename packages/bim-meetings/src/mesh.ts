@@ -1,4 +1,5 @@
 import type { MeetingSignal } from "@permitzip/bim-sync/meetings";
+import { voiceStage, type VoicePlace, type VoiceStage } from "./voice-stage";
 import type { VoiceLock } from "./voice-lock";
 
 /** Someone else in the meeting. */
@@ -41,6 +42,10 @@ interface Link extends MeshPerson {
   audio: RTCRtpTransceiver | null;
   video: RTCRtpTransceiver | null;
   readonly sound: HTMLAudioElement;
+  /** Their voice, once it is known to come through our own encryption. Only this may be placed. */
+  opened: MediaStream | null;
+  /** Set while they are heard from where they stand instead of from `sound`. */
+  placed: ReturnType<VoiceStage["add"]> | null;
   readonly candidates: RTCIceCandidateInit[];
   channel: RTCDataChannel | null;
   stream: MediaStream | null;
@@ -54,6 +59,9 @@ interface Link extends MeshPerson {
   /** The slot our own encryption is on. */
   locked?: RTCRtpTransceiver;
 }
+
+/** How often people are placed again. Steps between are eased, so nobody hears them. */
+const PLACE_EVERY_MS = 100;
 
 const NO_VOICE = "This browser can't make a secure voice connection. Update it, or use your call for audio.";
 
@@ -81,6 +89,9 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
   const silenced = new Set<string>();
   let mic: MediaStreamTrack | null = null;
   let display: MediaStreamTrack | null = null;
+  let placeOf: ((id: string) => VoicePlace) | null = null;
+  let stage: VoiceStage | null = null;
+  let placing: ReturnType<typeof setInterval> | undefined;
   let closed = false;
   let warned = false;
   // A function, so code after an await reads what is true by then.
@@ -184,6 +195,8 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
       audio,
       video,
       sound,
+      opened: null,
+      placed: null,
       id,
       candidates: [],
       name,
@@ -223,11 +236,14 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
       const stream = new MediaStream([track]);
       if (track.kind === "audio") {
         sound.srcObject = stream;
-        const play = () => {
+        // Read from the slot itself, not from having asked for it.
+        link.opened = lock && transceiver.receiver.transform ? stream : null;
+        play(link);
+        const start = () => {
           if (current(link)) sound.play().catch(() => { if (current(link)) callbacks.blocked(); });
         };
-        track.onunmute = play;
-        play();
+        track.onunmute = start;
+        start();
       } else {
         link.stream = stream;
         const show = () => { if (current(link) && link.presenting) callbacks.screen?.(id, stream, name); };
@@ -269,10 +285,38 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
     peers.delete(id);
     clearTimeout(link.watchdog);
     link.pc.close();
+    link.placed?.close();
     link.sound.srcObject = null;
     link.sound.remove();
     callbacks.screen?.(id, null);
   }
+
+  /**
+   * Play someone from where they stand, or plainly from their audio element.
+   * The element keeps the stream either way, because Chromium has fed Web Audio
+   * only silence from a connection no element had. It is muted only while the
+   * stage really plays, so a browser that holds sound back never leaves anyone
+   * silent.
+   */
+  function play(link: Link) {
+    const silent = silenced.has(link.id);
+    if (placeOf && link.opened && stage?.playing() && !silent) {
+      const place = placeOf(link.id);
+      if (link.placed) return link.placed.move(place);
+      try {
+        link.placed = stage.add(link.opened, place);
+      } catch (err) {
+        link.opened = null;
+        console.warn("[meeting] a voice can't be placed here, so it plays at full volume:", err instanceof Error ? err.message : err);
+      }
+    } else {
+      link.placed?.close();
+      link.placed = null;
+    }
+    link.sound.muted = silent || link.placed !== null;
+  }
+
+  const playAll = () => { for (const link of peers.values()) play(link); };
 
   /** Returns who a chat reached directly, so the caller can pass it to the others some other way. */
   function send(data: DirectMessage): Set<string> | null {
@@ -435,7 +479,25 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
       if (on) silenced.add(id);
       else silenced.delete(id);
       const link = peers.get(id);
-      if (link) link.sound.muted = on;
+      if (link) play(link);
+    },
+    /**
+     * Hear each voice from where `of` says that person is, or everyone plainly with null, as at the start.
+     * Only with a `VoiceLock`: sound without the meeting's own encryption never gets here.
+     */
+    placeVoices(of: ((id: string) => VoicePlace) | null) {
+      if (closed || !lock) return;
+      clearInterval(placing);
+      placeOf = of;
+      if (of) {
+        stage ??= voiceStage(playAll);
+        if (stage) placing = setInterval(playAll, PLACE_EVERY_MS);
+      }
+      playAll();
+      if (!of) {
+        stage?.close();
+        stage = null;
+      }
     },
     /** Relay access is short-lived. Connections made from now on use this one. */
     setIceServers(next: RTCIceServer[]) {
@@ -458,6 +520,8 @@ export function connections(self: string, callbacks: MeshCallbacks, certificate:
       closed = true;
       absent.clear();
       for (const id of [...peers.keys()]) drop(id);
+      clearInterval(placing);
+      stage?.close();
       mic?.stop();
       display?.stop();
       lock?.close();
