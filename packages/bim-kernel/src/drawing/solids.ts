@@ -26,6 +26,7 @@ import { partMesh, partModelReady, singleLoftPrism } from "../part-model/engine"
 import { meshFileBodyOf, meshFileLoaded } from "../part-model/mesh-file";
 import { meshEdges, type WorldMesh } from "./mesh-projection";
 import { areaConvexPieces, isConvexRing } from "../placement/area-pieces";
+import { wholePlates, type UprightBlock } from "../placement/join-pieces";
 import { convexPrismMesh, prismMesh } from "./prism-mesh";
 import { loadPointPosition } from "../load-points/model";
 import { hostSolidBlocks } from "../hosting/voids";
@@ -52,6 +53,8 @@ export interface Piece {
   /** Draw the r0 / r1 ring outline (an open end, a joint, a box face). Interior rings of a smooth bend are not drawn. */
   readonly edge0: boolean;
   readonly edge1: boolean;
+  /** Its own material and look, when a body has more than one (a frame beside its glass). Pieces that differ keep the line where they meet flush. */
+  readonly finish?: string;
 }
 
 const EQUIPMENT_CATEGORY = "equipment" as const;
@@ -71,6 +74,8 @@ export interface ElementSolid {
   readonly mesh?: WorldMesh;
   /** Its pieces are separate things (`ObjectClass.drawsJoints`): keep the lines where two of them meet flush. */
   readonly joints?: boolean;
+  /** Its pieces are plates split round their openings: `drawnSolid` joins them, and checks read the exact pieces. */
+  readonly divided?: readonly UprightBlock[];
 }
 
 const ROUND_SAMPLES = 16;
@@ -377,7 +382,7 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
 /** A row's solid shape as pieces: a run lofted end to end, a prism as one box piece, or an indexed world triangle mesh. */
 export function solidOfShape(owner: string, shape: KindSolidShape): ElementSolid | null {
   if (shape.form === "prism") return { owner, category: shape.category, role: shape.role, pieces: [prism(shape.outline, shape.z0, shape.z1)] };
-  if (shape.form === "prisms") return { owner, category: shape.category, role: shape.role, pieces: shape.blocks.map((b) => prism(b.outline, b.z0, b.z1, b.tilt0, b.tilt1)) };
+  if (shape.form === "prisms") return { owner, category: shape.category, role: shape.role, pieces: shape.blocks.map((b) => prism(b.outline, b.z0, b.z1, b.tilt0, b.tilt1)), ...(shape.divided ? { divided: shape.blocks } : {}) };
   if (shape.form === "mesh") {
     const vertexCount = Math.floor(shape.positionsMm.length / 3);
     const triCount = Math.floor(shape.indices.length / 3);
@@ -442,16 +447,42 @@ function mergeWorldMeshes(meshes: readonly WorldMesh[]): WorldMesh {
   return { positions, indices, edges: meshEdges(positions, indices) };
 }
 
+/** A solid as views draw its outside: a body divided round its openings is whole plates, as a floor with openings is. */
+export function drawnSolid(solid: ElementSolid): ElementSolid {
+  if (!solid.divided) return solid;
+  const pieces: Piece[] = [];
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (const plate of wholePlates(solid.divided)) {
+    const { outline, holes = [], z0, z1, tilt0, tilt1 } = plate;
+    if (!holes.length && isConvexRing(outline)) {
+      pieces.push(prism(outline, z0, z1, tilt0, tilt1));
+      continue;
+    }
+    const body = layerSolid(solid.owner, { outline, holes, z0, z1, ...(tilt0 ? { tilt: tilt0 } : {}) });
+    pieces.push(...(body?.pieces ?? []));
+    if (!body?.mesh) continue;
+    const first = positions.length / 3;
+    for (const v of body.mesh.positions) positions.push(v);
+    for (const i of body.mesh.indices) indices.push(first + i);
+  }
+  const mesh = { positions: Float64Array.from(positions), indices: Uint32Array.from(indices) };
+  return { owner: solid.owner, category: solid.category, role: solid.role, pieces, ...(indices.length ? { mesh: { ...mesh, closed: true, edges: meshEdges(mesh.positions, mesh.indices) } } : {}) };
+}
+
 /** A class body's parts as one solid: every part's pieces, cut alike in sections; category and role from the first part. */
 function solidOfParts(owner: string, parts: readonly ClassSolidPart[]): ElementSolid | null {
   const first = parts[0];
   if (!first) return null;
+  const finishOf = (part: ClassSolidPart) => `${part.look ?? "solid"}:${part.materialId ?? ""}`;
+  const several = parts.some((part) => finishOf(part) !== finishOf(first));
   const pieces: Piece[] = [];
   const meshes: WorldMesh[] = [];
   for (const part of parts) {
     const s = solidOfShape(owner, part.shape);
     if (!s) continue;
-    pieces.push(...s.pieces);
+    const finish = finishOf(part);
+    pieces.push(...(several ? s.pieces.map((p) => ({ ...p, finish })) : s.pieces));
     if (s.mesh) meshes.push(s.mesh);
   }
   if (pieces.length === 0 && meshes.length === 0) return null;
@@ -470,7 +501,8 @@ function solidOfParts(owner: string, parts: readonly ClassSolidPart[]): ElementS
  */
 export function viewSolid3d(model: ModelState, el: BimElement, floorMm: number, standing?: PhaseStanding, detail?: DetailLevel): ElementSolid | null {
   if (el.kind === "run_fitting" && isFaceConnection(model.elements, el)) return null;
-  const solid = elementSolid(model, el, floorMm, "display", standing, detail);
+  const own = elementSolid(model, el, floorMm, "display", standing, detail);
+  const solid = own && drawnSolid(own);
   if (solid && el.kind === "run_segment" && el.branches.length) {
     const cut = faceOpeningMesh(model.elements, el, { floorMm: levelElevation(model, el.levelId) });
     if (cut) {
