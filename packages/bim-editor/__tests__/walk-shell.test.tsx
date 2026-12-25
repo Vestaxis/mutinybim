@@ -170,3 +170,22 @@ test('on a touch screen each button is a walk key, held for as long as the finge
   expect(keys).toEqual(['keydown KeyW', 'keyup KeyW', 'keydown KeyE'])
   expect(viewer.setGameWalk).not.toHaveBeenCalled()
 })
+
+test('a view that lets walkers carry a flashlight shows it to a guest, with a button on a phone', () => {
+  const { viewer, as3d } = viewerWith()
+  let light: (state: 'none' | 'off' | 'on') => void = nothing
+  Object.assign(viewer, { walkLight: () => 'off', onWalkLightChange: (listen: typeof light) => { light = listen; return nothing } })
+  render(<Page viewer={as3d} alone />)
+  fireEvent.click(screen.getByRole('button', { name: 'Walk' }))
+  expect(screen.getByTestId('walk-controls-hud')).toHaveTextContent('Flashlight off')
+  const pressed = jest.fn()
+  window.addEventListener('keydown', pressed)
+  fireEvent.pointerDown(screen.getByRole('button', { name: 'Light', hidden: true }))
+  window.removeEventListener('keydown', pressed)
+  expect(pressed).toHaveBeenCalledWith(expect.objectContaining({ code: 'Digit1' }))
+  act(() => light('on'))
+  expect(screen.getByTestId('walk-controls-hud')).toHaveTextContent('Flashlight on')
+  act(() => light('none'))
+  expect(screen.getByTestId('walk-controls-hud')).not.toHaveTextContent('Flashlight')
+  expect(screen.queryByRole('button', { name: 'Light', hidden: true })).toBeNull()
+})

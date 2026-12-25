@@ -165,6 +165,12 @@ export function numberList(token: StepToken | undefined, dimensions: 2 | 3): tok
   return token?.kind === "list" && token.items.length === dimensions && token.items.every((v) => v.kind === "number" && Number.isFinite(v.value));
 }
 
+/** Fixed numeric attributes and the payload of IfcParameterValue must be plain numbers.
+ * Unwrapping an arbitrary SELECT here would let a time or area become a length. */
+function diskNumber(token: StepToken | undefined): number | null {
+  return token?.kind === "number" && Number.isFinite(token.value) ? token.value : null;
+}
+
 function diskSense(token: StepToken | undefined): boolean | null {
   const value = token?.kind === "enum" ? token.value.toUpperCase() : "";
   return value === "T" ? true : value === "F" ? false : null;
@@ -1018,12 +1024,12 @@ export class GeometryReader {
           out.unread ??= "a swept disk under a nonuniform or degenerate transform";
           return;
         }
-        const rawRadius = this.num(e.args[1]);
+        const rawRadius = diskNumber(e.args[1]);
         const radiusMm = rawRadius !== null && rawRadius > 0 ? rawRadius * this.scale * frameScale : 0;
-        const rawInner = this.num(e.args[2]);
+        const rawInner = diskNumber(e.args[2]);
         const innerRadiusMm = rawInner !== null && rawInner > 0 ? rawInner * this.scale * frameScale : undefined;
         const fillet = e.type === "IFCSWEPTDISKSOLIDPOLYGONAL" ? e.args[5] : undefined;
-        const rawFillet = this.num(fillet);
+        const rawFillet = diskNumber(fillet);
         const filletRadiusMm = rawFillet !== null && rawFillet > 0 ? rawFillet * this.scale * frameScale : undefined;
         if (fillet && fillet.kind !== "null" && !(filletRadiusMm !== undefined && filletRadiusMm > 0 && Number.isFinite(filletRadiusMm))) {
           out.incompleteDisks = true;
@@ -1037,8 +1043,8 @@ export class GeometryReader {
         // Parameters refer to the original curve, never the sampled station numbers.
         const curve = !ranged ? this.readCurve3d(e.args[0], frame, 0)
           : directrix?.type === "IFCPOLYLINE" ? this.polyline3d(directrix, frame,
-            start && start.kind !== "null" ? this.num(start) : 0,
-            end && end.kind !== "null" ? this.num(end) : undefined)
+            start && start.kind !== "null" ? diskNumber(start) : 0,
+            end && end.kind !== "null" ? diskNumber(end) : undefined)
           : null;
         // Only an omitted bore describes a solid disk. A bad bore invalidates the set.
         const statedInner = e.args[2] && e.args[2].kind !== "null";
@@ -1897,7 +1903,7 @@ export class GeometryReader {
         cartesian = this.diskPoint(item);
         if (!cartesian) return null;
       } else if (item.kind === "typed" && item.type === "IFCPARAMETERVALUE" && param === undefined) {
-        const n = this.num(item.value);
+        const n = diskNumber(item.value);
         if (n === null || !Number.isFinite(n)) return null;
         param = n;
       } else return null;
@@ -1909,7 +1915,7 @@ export class GeometryReader {
     const origin = this.diskPoint(basis.args[0]);
     const vector = this.entity(basis.args[1]);
     if (!origin || vector?.type !== "IFCVECTOR" || !this.readsDirection(vector.args[0], origin.dimensions)) return null;
-    const magnitude = this.num(vector.args[1]);
+    const magnitude = diskNumber(vector.args[1]);
     if (magnitude === null || !(magnitude > 0 && Number.isFinite(magnitude))) return null;
     const dir = this.direction(vector.args[0], { x: 0, y: 0, z: 0 });
     const distance = (trim: DiskTrim) => {
@@ -2104,7 +2110,7 @@ export class GeometryReader {
           if (!this.readsAxisPlacement(basis.args[0], dimensions)) return null;
           const placement = this.axis2(basis.args[0]);
           const local = compose(frame, placement);
-          const r = (this.num(basis.args[1]) ?? 0) * this.scale;
+          const r = (diskNumber(basis.args[1]) ?? 0) * this.scale;
           if (!(r > 0 && Number.isFinite(r))) return null;
           const angleOf = (trim: DiskTrim): number | null => {
             if (trim.dimensions && trim.dimensions !== dimensions) return null;
