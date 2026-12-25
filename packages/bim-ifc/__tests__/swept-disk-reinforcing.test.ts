@@ -741,7 +741,20 @@ it("withholds the bar set when a sibling throws, then reads the next product", (
   }
 });
 
-it.each(["8.", "9.", "0.", "-1.", "#404"])("rejects an invalid inner radius without counting its sibling (%s)", (inner) => {
+it.each([
+  "IFCAREAMEASURE(8.),$,$,$",
+  "8.,$,IFCTIMEMEASURE(0.25),$",
+  "8.,$,$,IFCTIMEMEASURE(0.75)",
+])("withholds a disk set with a dimensionally wrong radius or path limit (%s)", fields => {
+  for (const items of ["#30,#7", "#7,#30"]) {
+    const shape = diskPair(`#30=IFCSWEPTDISKSOLID(#4,${fields});`, items);
+    expect(shape.unread).toMatch(/directrix or radius/);
+    expect(shape.sweptDisks).toHaveLength(0);
+  }
+  expect(diskPair("#30=IFCSWEPTDISKSOLID(#4,8.,$,0.25,0.75);", "#30,#7").sweptDisks).toHaveLength(2);
+});
+
+it.each(["IFCTIMEMEASURE(3.)", "8.", "9.", "0.", "-1.", "#404"])("rejects an invalid inner radius without counting its sibling (%s)", (inner) => {
   for (const items of ["#30,#7", "#7,#30"]) {
     const shape = diskPair(`#30=IFCSWEPTDISKSOLID(#4,8.,${inner},$,$);`, items);
     expect(shape.unread).toMatch(/radius/);
@@ -875,6 +888,9 @@ it.each([
   ["missing direction", numericLine.replace("#10,1000.", "#404,1000.")],
   ["zero direction", numericLine.replace("1.,0.,0.", "0.,0.,0.")],
   ["missing direction ratio", numericLine.replace("1.,0.,0.", "$,0.,0.")],
+  ["time as line magnitude", numericLine.replace("1000.", "IFCTIMEMEASURE(1000.)")],
+  ["area as circle radius", pointCircle.replace("#10,2000.", "#10,IFCAREAMEASURE(2000.)")],
+  ["time in a trim parameter", numericLine.replace("IFCPARAMETERVALUE(2.)", "IFCPARAMETERVALUE(IFCTIMEMEASURE(2.))")],
   ["missing magnitude", numericLine.replace("1000.", "$")],
   ["negative magnitude", numericLine.replace("1000.", "-1000.")],
   ["wrong direction dimension", numericLine.replace("1.,0.,0.", "1.,0.")],
@@ -919,7 +935,7 @@ it("honours the original trim order and a consistent pair of trim representation
   expect(arc.pointsMm.at(-1)!.y).toBeCloseTo(2000, 6);
 });
 
-it.each(["0.", "-1.", "#404"])("rejects a stated invalid polygonal fillet and its sibling (%s)", (value) => {
+it.each(["0.", "-1.", "#404", "IFCTIMEMEASURE(50.)"])("rejects a stated invalid polygonal fillet and its sibling (%s)", (value) => {
   for (const items of ["#30,#7", "#7,#30"]) {
     const pair = (fillet: string) => diskPair(
       `#29=IFCPOLYLINE((#1,#2,#3));\n#30=IFCSWEPTDISKSOLIDPOLYGONAL(#29,8.,$,$,$,${fillet});`, items,
