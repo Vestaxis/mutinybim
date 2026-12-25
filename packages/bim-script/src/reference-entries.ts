@@ -6449,10 +6449,10 @@ export default defineScript({
   },
   {
     name: "rendering.setViewAtmosphere",
-    summary: "Persists or clears saved 3D lighting, solar date/time, HDRI environment, exposure offset, emitter dimmer/CCT, and site-context visibility (`ViewAtmosphere`) on an existing saved 3D view.",
+    summary: "Persists or clears saved 3D lighting, solar date/time, HDRI environment, exposure offset, emitter dimmer/CCT, and site-context visibility (`ViewAtmosphere`) on an existing saved 3D view. It also sets the mood of a walk: `darkness` (0 to 1, daylight taken away; lamps stay), `fog` ({ visibilityMm, color? }), `flicker` (0 to 1, how far lamps dip; never over three flashes a second, and steady for people who ask for less motion) and `flashlight` ({ on?, beamDeg?, reachMm?, brightness?, color? }, which the walker switches with 1). It replaces the view's whole atmosphere; to change one field, spread `ctx.model.get(viewId).props.atmosphere` first. null for `fog` or `flashlight` takes it away. `renderStill` does not draw darkness, fog, flicker or the flashlight.",
     signature: "setViewAtmosphere(ctx: ScriptContext, viewId: string, atmosphere: ViewAtmosphere | null): void",
     example: layout(`    const viewId = rendering.realisticView(ctx, {\n      name: "3D — Dusk Hero",\n      eye: [units.m(24), units.m(-14), units.m(7)],\n      target: [units.m(10), units.m(6), units.m(2.5)],\n    });\n    rendering.setViewAtmosphere(ctx, viewId, {\n      lightingPreset: "dusk",\n      useSolarTime: true,\n      localTimeHours: 19.5,\n      dayOfYear: 172,\n      exposureOffset: 0.25,\n      emitterDimmer: 1.4,\n      emitterColorTempK: 3000,\n    });`, "{}"),
-    topics: ["rendering", "atmosphere", "lighting", "lightingPreset", "exposure", "hdri", "solar", "time of day", "view", "still"],
+    topics: ["rendering", "atmosphere", "lighting", "lightingPreset", "exposure", "hdri", "solar", "time of day", "view", "still", "mood", "look", "darkness", "dark", "fog", "haze", "flicker", "flashlight", "torch", "walk", "night", "after hours", "lamp color"],
   },
   {
     name: "rendering.stillSpec",

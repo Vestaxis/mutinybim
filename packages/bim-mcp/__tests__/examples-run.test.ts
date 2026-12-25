@@ -248,6 +248,21 @@ describe("examples: every showcase script runs through the core tools", () => {
     ]) }]);
   }, 120_000);
 
+  it("after-hours-walk adds both hall views beside the existing reception walks on G-450", async () => {
+    const start = freshShowcase();
+    const { model } = await runExample(KIT_EXAMPLE_SOURCES["after-hours-walk"] ?? "", { repoRoot: REPO_ROOT, start });
+    for (const id of ["view-g450-walk-day", "view-g450-walk-after-hours"]) {
+      expect(start.elements[id]?.kind).toBe("view");
+      expect(model.elements[id]).toEqual(start.elements[id]);
+    }
+    const added = ofKind(model, "view").filter((v) => !start.elements[v.id]);
+    const walk = (name: string) => added.find((v) => v.kind === "view" && v.name === name);
+    expect(walk("Hall walk, daytime")).toMatchObject({ props: { atmosphere: { lightingPreset: "afternoon", localTimeHours: 15.5 } } });
+    expect(walk("Hall walk, after hours")).toMatchObject({ props: {
+      atmosphere: { lightingPreset: "night", darkness: 0.9, fog: { visibilityMm: 9000 }, flashlight: { on: true } },
+    } });
+  }, 120_000);
+
   it("room-heat-gains with showcase states the heat of two rooms, and load-assumptions reads it back", async () => {
     const example = (name: string, start: ModelState) => runExample(KIT_EXAMPLE_SOURCES[name] ?? "", { repoRoot: REPO_ROOT, start });
     const set = await example("room-heat-gains", freshShowcase());

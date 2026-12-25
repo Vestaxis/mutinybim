@@ -8,7 +8,7 @@ import ArrowUp from 'lucide-react/icons/arrow-up'
 import Footprints from 'lucide-react/icons/footprints'
 import { toast } from 'sonner'
 import type { UnitSystem } from '@permitzip/bim-kernel'
-import { WALK_LETTERS } from '@permitzip/bim-kernel/walk-keys'
+import { WALK_LETTERS, WALK_LIGHT_KEY } from '@permitzip/bim-kernel/walk-keys'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import { clientOnly } from '../../client-only'
 import { Button } from '../../ui/button'
@@ -68,6 +68,12 @@ function OnFoot({ viewer, walk: { me, view } }: Pick<Props, 'walk'> & { readonly
   const [flying, setFlying] = useState(false)
   useEffect(() => viewer.onGameFlightChange?.(setFlying), [viewer])
 
+  const [light, setLight] = useState<'none' | 'off' | 'on'>('none')
+  useEffect(() => {
+    setLight(viewer.walkLight?.() ?? 'none')
+    return viewer.onWalkLightChange?.(setLight)
+  }, [viewer])
+
   const [hint, setHint] = useState({ text: '', usable: false })
   useEffect(() => viewer.startWalkUse((text, usable) => setHint({ text, usable }), me.id), [viewer, me.id])
 
@@ -113,12 +119,12 @@ function OnFoot({ viewer, walk: { me, view } }: Pick<Props, 'walk'> & { readonly
           <strong className="truncate">{course.checkpoints[reached]?.label ?? 'Course complete'}</strong>
         </div>
       )}
-      <TouchKeys />
+      <TouchKeys light={light !== 'none'} />
       <div
         className="pointer-events-none absolute bottom-3 left-1/2 z-20 flex w-max max-w-[62%] -translate-x-1/2 flex-wrap justify-center gap-x-3 gap-y-1 text-center rounded-xl border bg-background/90 px-3.5 py-1.5 text-xs text-foreground shadow-md"
         data-testid="walk-controls-hud"
       >
-        <WalkControls flying={flying} onPoint={point} abilities={view?.props?.walkProfile?.abilities} />
+        <WalkControls flying={flying} onPoint={point} abilities={view?.props?.walkProfile?.abilities} light={light} />
       </div>
     </>
   )
@@ -133,12 +139,14 @@ const TOUCH_KEYS = [
   { code: `Key${WALK_LETTERS.back}`, label: 'Back', at: 'col-start-2 row-start-2', icon: ArrowDown },
   { code: `Key${WALK_LETTERS.right}`, label: 'Right', at: 'col-start-3 row-start-2', icon: ArrowRight },
 ] as const
+/** Only where the open view lets a walker carry one. */
+const TOUCH_LIGHT = { code: WALK_LIGHT_KEY.code, label: 'Light', at: 'col-start-1 row-start-3' } as const
 
-function TouchKeys() {
+function TouchKeys({ light }: { readonly light: boolean }) {
   const press = (type: 'keydown' | 'keyup', code: string) => window.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true, cancelable: true }))
   return (
     <div className="absolute bottom-20 left-3 z-20 hidden grid-cols-3 gap-1.5 select-none pointer-coarse:grid" data-testid="walk-touch-keys">
-      {TOUCH_KEYS.map(({ code, label, at, ...rest }) => (
+      {[...TOUCH_KEYS, ...(light ? [TOUCH_LIGHT] : [])].map(({ code, label, at, ...rest }) => (
         <Button key={code} variant="outline" aria-label={label} className={`size-14 touch-none bg-background/80 p-0 text-xs ${at}`}
           onContextMenu={(e) => e.preventDefault()}
           onPointerDown={(e) => {
