@@ -21,6 +21,10 @@ it("requires a runnable source for each named reference example", () => {
 });
 
 const NEEDS_MODEL_CONTENT = new Set([
+  // These read a linked point cloud, which only a host sends (#2272): the scan-to-walls example runs them.
+  "building.scanSlice",
+  "building.fitWalls",
+  "building.scanDeviation",
   "routes.atConnector",
   "routes.connectInto",
   "equipment.place",
@@ -133,6 +137,16 @@ describe("kit reference declarations and examples", () => {
     // A trunk reads reducer ports and rectangular sizes from the editor's model declarations.
     files.set("/ex/flat-top-reducers.ts", kit.KIT_EXAMPLE_SOURCES["flat-top-reducers"]!);
     files.set("/ex/unit-components-once.ts", kit.KIT_EXAMPLE_SOURCES["unit-components-once"]!);
+    files.set("/ex/scenario-annual-source.ts", `
+      import { thermal, type ScriptContext } from "@permitzip/bim-script";
+      declare const ctx: ScriptContext;
+      const report = thermal.compareScenarios(ctx, []);
+      type Source = "energyplus_json" | "energyplus_csv" | "analytical_estimate";
+      const baseline: Source = report.baseline.annualEnergy.source;
+      const sources: Source[] = report.scenarios.map(row => row.annualEnergy.source);
+      // @ts-expect-error The baseline can also be an analytical estimate.
+      const simulated: "energyplus_json" | "energyplus_csv" = report.baseline.annualEnergy.source;
+    `);
     files.set("/ex/unit-air-states.ts", `
       import { thermal, parts, type ScriptContext } from "@permitzip/bim-script";
       declare const ctx: ScriptContext;

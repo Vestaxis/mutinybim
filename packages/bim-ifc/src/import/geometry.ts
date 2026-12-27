@@ -1437,7 +1437,10 @@ export class GeometryReader {
         loops.push(room && flag?.kind === "enum" && flag.value === "F" ? pts.reverse() : pts);
       }
       if (room && loops.length > 1 && !sorted.some((b) => this.entity(b)?.type === "IFCFACEOUTERBOUND")) {
-        const size = (loop: readonly ImportPoint[]): number => Math.hypot(...Object.values(areaVector(loop)));
+        const size = (loop: readonly ImportPoint[]): number => {
+          const { x, y, z } = areaVector(loop);
+          return Math.hypot(x, y, z);
+        };
         const largest = loops.reduce((best, loop) => (size(loop) > size(best) ? loop : best));
         loops.splice(loops.indexOf(largest), 1);
         loops.unshift(largest);

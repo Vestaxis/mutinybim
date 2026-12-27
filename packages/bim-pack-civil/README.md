@@ -132,3 +132,22 @@ still waits until every peer stores add-on shapes (`kinds:addon_shapes`).
   swell, spot-elevation objects, or a drawn surface. See "Grading surfaces and earthwork".
 - Earthwork volumes are preliminary.
 - Synthetic test data only (`demo-site`).
+
+### Trapped surface water (drafting check)
+
+`civil.water_trapped` warns at proposed grading TIN pockets deeper than the
+chosen `minPondingDepthMm` rule parameter (25 mm by default; a drafting choice,
+not a code limit), and when a surface/pocket cannot be proved. The
+`civil.grading_diagnostics` pack read and `civil.gradingDiagnostics` script helper
+return `ponding` per proposed surface with exact model-mm coordinates, spill,
+depth, area (mm²), volume (mm³), classification, and excluded checks. Use the
+read's `minPondingDepthMm` option to choose its analysis threshold; it defaults
+to 25 mm independently of lint session overrides. The existing
+`surfaceId` option filters the returned pocket reports, not the overlap check.
+
+A known inlet rim is an outlet elevation, not a hydraulic-capacity proof.
+Unknown rim, holes and ambiguous overlapping proposals do not silently
+become drains. A simple declared holed-free `civil.basin_base` footprint can
+record intended ponding; it does not approve that basin's design. Water
+leaving the surface has no verified downstream path. Curbs, walls and other
+non-terrain solids, rainfall, capacities and infiltration are excluded.

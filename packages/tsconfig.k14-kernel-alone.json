@@ -92,11 +92,17 @@
       "@permitzip/bim-kernel/rated-routes": [
         "./bim-kernel/src/routing/rated-routes.ts"
       ],
+      "@permitzip/bim-kernel/stored-zip": [
+        "./bim-kernel/src/export/stored-zip.ts"
+      ],
       "@permitzip/bim-kernel/typicals": [
         "./bim-kernel/src/organization/typicals-extras.ts"
       ],
       "@permitzip/bim-kernel/mesh-outline": [
         "./bim-kernel/src/reference-geometry/mesh-outline.ts"
+      ],
+      "@permitzip/bim-authorship": [
+        "./bim-authorship/src/index.ts"
       ],
       "@permitzip/bim-units": [
         "./bim-units/src/index.ts"

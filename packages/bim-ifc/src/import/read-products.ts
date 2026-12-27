@@ -1894,6 +1894,8 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
       ...(lengths ? { lengths } : {}),
       ...(typeSets ? { typeValues: typeSets } : {}),
       ...(ownSets ? { ownValues: ownSets } : {}),
+      ...(sets[PLACEMENT_SET]?.FillOffset !== undefined ? { standsAcross: true } : {}),
+      ...(sets[PLACEMENT_SET]?.Origin === "Centre" ? { originAtCentre: true } : {}),
       ...(fittingMake ? { fittingMake } : {}),
       overall: {
         width: widthIndex !== null ? numberOf(e.args[widthIndex], scale) : null,

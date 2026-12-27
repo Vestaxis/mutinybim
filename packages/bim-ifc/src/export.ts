@@ -23,6 +23,7 @@ import {
   ifcRelationRowsFor,
   kindNatureOf,
   kindRowOf,
+  isReadonlyArray,
   spaceBoundaryFacts,
   withPackParameters,
   buildClassIndex,
@@ -119,7 +120,7 @@ import {
   roomFloorPlacement,
   wholePlates,
 } from "@permitzip/bim-kernel";
-import { activePackSet } from "@permitzip/bim-kernel/packs";
+import { activePackSet, withModelInForce } from "@permitzip/bim-kernel/packs";
 import { SYSTEM_SLOPE_BANDS } from "./system-slope-evidence";
 import { beamDimensions, beamSectionFromTop, beamSizeComponents, catalogueSectionOf, elementTypeOf, elementTypeValue, hasSectionCatalogue, memberSectionHoleOutline, memberSectionOutline, sectionOutlineBox, sectionProperties } from "@permitzip/bim-kernel/elements";
 import { LEGACY_QUANTITY_KEYS, QUANTITY_BINDINGS, fromSI, isUnitCode, toSI, unitAllowed, type LegacyQuantityKey, type UnitCode } from "@permitzip/bim-units";
@@ -541,7 +542,8 @@ function recordWords(el: { readonly kind: string }): string {
 function suspectFields(el: object): string[] {
   const found: string[] = [];
   const walk = (v: object, at: string, depth: number): void => {
-    for (const [k, x] of Object.entries(v)) {
+    const entries: [string, unknown][] = Object.entries(v);
+    for (const [k, x] of entries) {
       if (found.length >= 3) return;
       const path = at ? `${at}.${k}` : k;
       if (x === null || x === undefined || (typeof x === "number" && !Number.isFinite(x))) found.push(path);
@@ -715,13 +717,13 @@ const SPACE_DISPLAY_HEIGHT_MM = 2743.2;
 
 /** Export IFC 4.3 ADD2 STEP text. Unsupported facility options and incomplete pile geometry block export. Other recoverable defects are reported as warnings. */
 export function exportIfc(opts: IfcExportOptions): IfcExportResult {
-  return writeIfc(opts, IFC_SCHEMA);
+  return withModelInForce(opts.model.modelId, () => writeIfc(opts, IFC_SCHEMA));
 }
 
 /** Export a bounded IFC4 architecture profile, refusing unsupported native data. */
 export function exportIfc4Architecture(opts: IfcExportOptions): IfcExportResult<typeof IFC4_ARCHITECTURE_SCHEMA> {
   if (opts.facility && opts.facility.kind !== "building") throw new Ifc4ArchitectureRefusal("This profile only supports building facilities.");
-  return writeIfc(opts, IFC4_ARCHITECTURE_SCHEMA);
+  return withModelInForce(opts.model.modelId, () => writeIfc(opts, IFC4_ARCHITECTURE_SCHEMA));
 }
 
 /** A rolled profile's nominal area can include fillets the corner model omits. Keep the two bases explicit, and say when the section was given with the member instead of taken from the catalogue. */
@@ -1640,13 +1642,18 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       } else {
       let body: StepRef | null = null;
       if (el.width > 0 && el.height > 0 && depth > 0) {
-        // A pocket door, or a door the model draws with glass, goes out as the parts drawn, whatever its operation.
-        if (el.openingType === "door") {
+        // A window, a pocket door, or a door the model draws with glass goes out as the parts drawn, whatever its operation.
+        if (el.openingType === "door" || el.openingType === "window") {
           const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
           if (parts && (activePocket(el) || parts.some(p => p.look === "glazing"))) {
-            body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle);
+            body = geo.openingParts(parts, { ...el.position, z: wallBase + sill }, angle, materialIn(els, parts.find((p) => p.look === "glazing")?.materialId));
           }
+          // Its frame fills the hole, so in one that reaches further past one end its middle is not the middle of its body.
+          const cut = openingCutOf(el, els);
+          if (body && cut.start !== cut.end) bag.set("MutinyBIM_Placement", { kind: "text", name: "Origin", value: "Centre" });
         }
+        // Its body no longer says whether it stands off the wall's middle or simply is as deep as the wall.
+        if (offset !== null) bag.set("MutinyBIM_Placement", { kind: "number", name: "FillOffset", value: offset, unit: "mm" });
         body ??= geo.box({ x: -el.width / 2, y: -fillDepth / 2, z: 0 }, { x: el.width / 2, y: fillDepth / 2, z: el.height });
       }
       const resolveIfcDoorOp = (): Readonly<Record<string, StepValue>> => {
@@ -2332,7 +2339,7 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
     const edges: (() => void)[] = [];
     const plan = (): void => {
       const facts = spaceBoundaryFacts(model, sp.id);
-      if (!Array.isArray(facts)) return;
+      if (!isReadonlyArray(facts)) return;
       // The facts are the stored edges whose element is still in the model, in the same order.
       const stored = bounds.boundary.filter((b) => model.elements[b.elementId] !== undefined);
       const matched = stored.length === facts.length && stored.every((b, i) => b.elementId === facts[i]?.elementId);

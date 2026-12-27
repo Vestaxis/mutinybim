@@ -1,3 +1,4 @@
+import type { StackedRunLayout } from "../drawing/stacked-runs";
 import { viewSpotElevationOffsetMm } from "../layout/view-graphics-point";
 import { elementsOfKind } from "../store";
 import { segmentSpansInOutline } from "../geometry";
@@ -6,7 +7,7 @@ import { z } from "zod";
 import { paperTextWidth, readableAngleDeg } from "./text-layout";
 export { paperTextWidth, readableAngleDeg } from "./text-layout";
 import { sizeLabel } from "../routing/rules";
-import { segmentAxisLengthMm } from "../routing/geometry";
+import { segmentAxisLengthMm, segmentAxisMidpoint } from "../routing/geometry";
 import { pipeMaterialOf, pipeMaterialShortCode } from "../routing/pipe/material-rows";
 import { systemLineCode } from "../routing/service-line-code";
 import { insulatedSizeLabel, insulationLabel } from "../routing/run-insulation";
@@ -17,12 +18,14 @@ import type { DrawingItem } from "../documents";
 import type { Primitive } from "../drawing/sheet";
 import type { BimElement, ElementId, ModelSettings, ModelState, Vec2, ViewElement } from "../types";
 import { DEFAULT_UNIT_SYSTEM, elevationText, paperLengthText, quantityText, roundedMark, unitSystemOf, type UnitSystem } from "../display-units";
+import { isPlaced } from "../placement/types";
 import { querySurfaceElevation } from "../placement/terrain-query";
 import { organizationOf, resolveTextStyle, type TagLeaderEnd, type TagStyleBox, type TagStyleCategory, type TagStyleUnits } from "../organization/model";
 import { fieldProviderRegistry } from "../fields/providers";
 import { directClassesOf } from "../registry/recognition";
 import { fieldPaths, fieldText, isListedFieldPath, isRelationshipField, isResolvableFieldPath } from "../fields/resolver";
 import { fillTemplate, parseFieldTemplate, type TemplatePart } from "../fields/template";
+import { drawnTarget, landsOnBody } from "./drawn-target";
 import { elbowLeaderPath, elbowLeaderSegments } from "./elbow-leader";
 import { kindFieldValue } from "../kinds";
 import { openingBottomOffsetMm } from "../hosting/voids";
@@ -41,6 +44,7 @@ import { verticalRunDirection } from "../routing/run-direction";
 import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
 import { linkedAnchorInSection, linkedAnchorItem, linkedAnchorPoint, missingLinkedAnchorWords } from "../reference-geometry/linked-anchors";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
+import { seenCut } from "../section-cut";
 import { AXES_3D, anchor3dInView, anchor3dPointSchema, anchor3dSchema, dimension3d, tagTargetInView3d, type Anchor3d, type Axis3d } from "./view3d-anchors";
 
 /**
@@ -144,7 +148,7 @@ export interface TagSpec {
   readonly elbow?: Vec2 | "auto";
   /** Explicit normalized parameter (0..1) along a linear host segment where the leader dot attaches. */
   readonly anchorT?: number;
-  /** Explicit leader attachment point (view-model mm), snapped onto the host symbol's outer edge for parts. */
+  /** Explicit leader attachment point (view-model mm), snapped onto the host's outer edge: a part's symbol, or an opening in a section or elevation. */
   readonly anchorPoint?: Vec2;
   /** When true, appends "SEE DETAIL <num>/<sheet>" from the host's linked detail view and enables click-to-open. */
   readonly showDetailRef?: boolean;
@@ -266,8 +270,11 @@ function levelZ(model: Pick<ModelState, "elements">, levelId: string): number {
 /** An element's straight centreline (3D), when it has one. */
 function lineOf(model: Pick<ModelState, "elements">, el: BimElement): [Point3, Point3] | null {
   switch (el.kind) {
-    case "run_segment":
-      return [el.start, el.end];
+    case "run_segment": {
+      // A route stores both endpoints relative to its own level, even on a sloped leg.
+      const datum = levelZ(model, el.levelId);
+      return [{ ...el.start, z: datum + el.start.z }, { ...el.end, z: datum + el.end.z }];
+    }
     case "wall":
     case "grid":
       return [
@@ -358,8 +365,9 @@ export function hostAreaOutlinesInView(
   if (el.kind !== "room" && el.kind !== "space") return [];
   const floorPolys: ReadonlyArray<readonly Vec2[]> = el.kind === "room" ? (el.outline.length >= 3 ? [el.outline] : []) : spaceOutlines(model.elements, el).filter((o) => o.length >= 3);
   if (floorPolys.length === 0) return [];
-  const cut = view?.props?.section;
-  if (!view || (view.viewType !== "section" && view.viewType !== "elevation") || !cut) return floorPolys;
+  const stored = view?.props?.section;
+  if (!view || (view.viewType !== "section" && view.viewType !== "elevation") || !stored) return floorPolys;
+  const cut = seenCut(stored);
   const span = areaElevationSpan(model, el);
   if (!span) return [];
   const out: Vec2[][] = [];
@@ -436,6 +444,7 @@ export function isPointInsideHostArea(model: Pick<ModelState, "elements">, eleme
 function pointOf(model: Pick<ModelState, "elements">, el: BimElement): Point3 | null {
   switch (el.kind) {
     case "part":
+      if (!isPlaced(el)) return null;
       return { ...el.position, z: levelZ(model, el.levelId) + el.offsetMm };
     case "column": {
       const fallback = viewModelLevel(model, el.partition?.level)?.elevationMm ?? 0;
@@ -456,7 +465,7 @@ function pointOf(model: Pick<ModelState, "elements">, el: BimElement): Point3 | 
       return { ...el.position, z: hostZ + openingBottomOffsetMm(el, model.elements) + el.height / 2 };
     }
     case "run_fitting":
-      return el.position;
+      return { ...el.position, z: levelZ(model, el.levelId) + el.position.z };
     case "slab": {
       // A slab (a deck, a flange) anchors at its outline's centroid, on its top face.
       const at = outlineCentroid(el.placement?.kind === "area" ? el.placement.outline : el.outline);
@@ -502,6 +511,10 @@ export function modelAnchor(model: Pick<ModelState, "elements">, ref: AnchorRef)
   const el = model.elements[ref.elementId];
   if (!el || ("deleted" in el && el.deleted)) return null;
   if ((BOX_EDGE_ANCHORS as readonly string[]).includes(ref.anchor)) return boxEdgeAnchor(model, el, ref.anchor);
+  if (el.kind === "run_segment" && el.flex && (ref.anchor === "mid" || ref.anchor === "center" || ref.anchor === "insertion")) {
+    const mid = segmentAxisMidpoint(el);
+    return { ...mid, z: levelZ(model, el.levelId) + mid.z };
+  }
   const line = lineOf(model, el);
   if (line) {
     const [a, b] = line;
@@ -525,6 +538,19 @@ export function modelAnchor(model: Pick<ModelState, "elements">, ref: AnchorRef)
     }
   }
   return pointOf(model, el);
+}
+
+/**
+ * Can this end follow that point in principle? Room outlines can be incomplete, and a valid
+ * target can be outside today's view cut. Drawing items use the actual resolver because
+ * center, mid and end ignore the point index while the other anchors require it.
+ */
+export function canFollowAnchor(model: Pick<ModelState, "elements">, ref: AnchorRef): boolean {
+  const el = model.elements[ref.elementId];
+  if (!el || ("deleted" in el && el.deleted)) return false;
+  if (el.kind === "room" || el.kind === "space") return !(BOX_EDGE_ANCHORS as readonly string[]).includes(ref.anchor);
+  if (el.kind === "drawing_item") return anchorInView(model, null, ref) !== null;
+  return modelAnchor(model, ref) !== null;
 }
 
 /** Where a reference sits in a view's drawing frame (plan x/y, section along-cut/elevation, detail model mm). */
@@ -604,7 +630,7 @@ export function dimensionPoints(model: Pick<ModelState, "elements">, view: ViewE
       }
       if (!found) return stored;
       const cut = view?.props?.section;
-      if (view?.viewType === "section" || view?.viewType === "elevation") return cut ? linkedAnchorInSection(found.item, ref.anchor, cut, stored) : stored;
+      if (view?.viewType === "section" || view?.viewType === "elevation") return cut ? linkedAnchorInSection(found.item, ref.anchor, seenCut(cut), stored) : stored;
       return linkedAnchorPoint(found.item, ref.anchor, stored);
     }
     const at = anchorInView(model, view, ref);
@@ -714,6 +740,8 @@ export interface AnnotationBox {
 }
 
 export interface AnnotationDrawContext {
+  /** Plan-only displacement of the ink. Model anchors and dimensions stay in place. */
+  readonly runLayout?: StackedRunLayout;
   /** Settings are optional: dimensions and tags whose style names no units print in `settings.unitSystem`. */
   readonly model: Pick<ModelState, "elements"> & { readonly settings?: Partial<ModelSettings> };
   /** The view the item is drawn in (null: a sheet). */
@@ -872,7 +900,9 @@ export function dimensionValues(model: Pick<ModelState, "elements">, view: ViewE
     case "spot_elevation": {
       const ref = spec.refs?.[0];
       const z = ref ? modelAnchor(model, ref)?.z : undefined;
-      if (z !== undefined && z !== UNELEVATED_Z_MM) return [z];
+      // A real project elevation can equal the legacy fallback (9 ft). Keep it over terrain.
+      const host = ref && model.elements[ref.elementId];
+      if (z !== undefined && (z !== UNELEVATED_Z_MM || host?.kind === "run_segment" || host?.kind === "run_fitting" || host?.kind === "part")) return [z];
       // Only a plan's points are places on the ground. A section's or an elevation's second number is already the height, and a detail has none.
       if (view?.viewType === "section" || view?.viewType === "elevation") return [p0.y];
       if (view?.viewType === "detail") return z !== undefined ? [z] : [];
@@ -1736,8 +1766,17 @@ function symbolRimPoint(outline: readonly PlanOutline[], from: Vec2, to: Vec2): 
   return best > 0 ? { x: from.x + dx * best, y: from.y + dy * best } : null;
 }
 
-/** The tag's element anchor in the view frame (its centreline middle, or insertion). */
-export function tagTarget(model: Pick<ModelState, "elements">, view: ViewElement | null, spec: TagSpec): Vec2 | null {
+/**
+ * The place a tag points at in the view frame: its element's anchor (its centreline middle, or insertion). In a section
+ * or elevation, for a wall, roof, railing or other body, the place nearest `towardModel` where the view shows it; null
+ * when the view shows none of it.
+ */
+export function tagTarget(model: Pick<ModelState, "elements">, view: ViewElement | null, spec: TagSpec, towardModel?: Vec2): Vec2 | null {
+  const el = model.elements[spec.elementId];
+  if (towardModel && el && landsOnBody(el) && (view?.viewType === "section" || view?.viewType === "elevation")) {
+    const shown = drawnTarget(model as ModelState, view, el.id, towardModel);
+    if (shown !== undefined) return shown;
+  }
   return anchorInView(model, view, { elementId: spec.elementId, anchor: "mid" });
 }
 
@@ -1829,6 +1868,23 @@ export function snapPointToPartRim(model: Pick<ModelState, "elements">, view: Vi
   return symbolRimPoint(outline, center, farTarget) ?? center;
 }
 
+/** The point on an opening's edge nearest one in a section or elevation, or null when its wall is gone. Seen edge on, the opening is a line. */
+function openingEdgeInSection(model: Pick<ModelState, "elements">, view: ViewElement, el: Extract<BimElement, { kind: "opening" }>, near: Vec2): Vec2 | null {
+  const cut = view.props?.section;
+  const host = model.elements[el.hostId];
+  const at = pointOf(model, el);
+  if (!cut || !at || host?.kind !== "wall") return null;
+  const run = Math.hypot(host.end.x - host.start.x, host.end.y - host.start.y) || 1;
+  const x = ((host.end.x - host.start.x) / run) * (el.width / 2), y = ((host.end.y - host.start.y) / run) * (el.width / 2);
+  const { project } = sectionProjector(cut.start, cut.end, cut.direction, cut.depthMm);
+  const a = project({ x: at.x - x, y: at.y - y, z: at.z - el.height / 2 });
+  const b = project({ x: at.x + x, y: at.y + y, z: at.z + el.height / 2 });
+  const [u0, u1, v0, v1] = [Math.min(a.u, b.u), Math.max(a.u, b.u), Math.min(a.v, b.v), Math.max(a.v, b.v)];
+  const p = { x: Math.min(u1, Math.max(u0, near.x)), y: Math.min(v1, Math.max(v0, near.y)) };
+  const edges = [{ x: p.x, y: v1 }, { x: p.x, y: v0 }, { x: u0, y: p.y }, { x: u1, y: p.y }];
+  return edges.reduce((best, q) => (Math.hypot(q.x - p.x, q.y - p.y) < Math.hypot(best.x - p.x, best.y - p.y) ? q : best));
+}
+
 /**
  * Smart leader attachment point in view-model mm:
  * - For a linear run segment: honours explicit `spec.anchorT` (dragged attachment dot), else
@@ -1838,10 +1894,12 @@ export function snapPointToPartRim(model: Pick<ModelState, "elements">, view: Vi
  *   through a symbol down to its wall-face insertion point.
  * - For a part on a section or elevation: snaps to the drawn body's edge facing the tag,
  *   so a cabinet's leader meets the cabinet rather than the floor under it.
+ * - For a wall, roof, railing or other body there: the nearest place that shows (`tagTarget`).
  */
-export function tagLeaderTarget(model: Pick<ModelState, "elements">, view: ViewElement | null, spec: TagSpec, towardModel?: Vec2): Vec2 | null {
-  const base = tagTarget(model, view, spec);
-  if (!base) return null;
+export function tagLeaderTarget(model: Pick<ModelState, "elements">, view: ViewElement | null, spec: TagSpec, towardModel?: Vec2, offset?: Vec2 | null): Vec2 | null {
+  const origin = tagTarget(model, view, spec, towardModel);
+  if (!origin) return null;
+  const base = offset ? add(origin, offset) : origin;
   const el = model.elements[spec.elementId];
   if (!el || ("deleted" in el && el.deleted)) return base;
 
@@ -1849,9 +1907,11 @@ export function tagLeaderTarget(model: Pick<ModelState, "elements">, view: ViewE
   if (view?.viewType === "three_d" && view.props?.camera3d) return tagTargetInView3d(model as ModelState, view, el.id, spec.anchor3d, towardModel) ?? base;
 
   if (el.kind === "run_segment" && !el.flex) {
-    const a = anchorInView(model, view, { elementId: el.id, anchor: "start" });
-    const b = anchorInView(model, view, { elementId: el.id, anchor: "end" });
-    if (a && b) {
+    const start = anchorInView(model, view, { elementId: el.id, anchor: "start" });
+    const end = anchorInView(model, view, { elementId: el.id, anchor: "end" });
+    if (start && end) {
+      const a = offset ? add(start, offset) : start;
+      const b = offset ? add(end, offset) : end;
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const len2 = dx * dx + dy * dy;
@@ -1915,6 +1975,12 @@ export function tagLeaderTarget(model: Pick<ModelState, "elements">, view: ViewE
       const rim = outlineRim(outline, aim);
       if (rim) return rim;
     }
+  }
+
+  // An opening's leader lands on its own edge nearest the point named, so a lintel's tag keeps to the head when the opening moves. With no point it goes to the middle.
+  if (view && (view.viewType === "section" || view.viewType === "elevation") && el.kind === "opening" && spec.anchorPoint) {
+    const edge = openingEdgeInSection(model, view, el, spec.anchorPoint);
+    if (edge) return edge;
   }
 
   if (!view || (view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan")) return base;
@@ -2010,7 +2076,8 @@ export function drawTag(ctx: AnnotationDrawContext, item: DrawingItem): Annotati
   if (arrow) for (const [a, b] of tagArrowSegments(add(at, turn({ x: 0, y: h / 2 + TAG_ARROW_GAP_MM }, rotation)), arrow, Math.min(Math.max(w - TAG_PAD_MM * 2, 6), 12))) ctx.prims.push({ kind: "line", a, b, pen: "thin" });
   if (leader) {
     const toward = spec.elbow !== undefined && spec.elbow !== "auto" ? spec.elbow : head;
-    const target = tagLeaderTarget(ctx.model, ctx.view, spec, toward);
+    const offset = ctx.runLayout?.offsets.get(spec.elementId) ?? ctx.runLayout?.fittingOffsets.get(spec.elementId);
+    const target = tagLeaderTarget(ctx.model, ctx.view, spec, toward, offset);
     if (target) {
       const to = ctx.toPaper(target);
       if (spec.elbow !== undefined) {
