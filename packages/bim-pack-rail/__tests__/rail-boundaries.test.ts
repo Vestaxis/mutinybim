@@ -367,8 +367,14 @@ test("legacy OLE defaults, metadata checks, missing positioning and schedule tie
       expect.arrayContaining([RAIL_LINT.uniclassAssetData, RAIL_LINT.oleStaggerHeight]),
     );
     const normal = old("wire", "railWire", { minContactHeightMm: undefined, maxContactHeightMm: undefined, maxStaggerMm: undefined });
-    const orphan = { alignmentId: "removed" };
-    expect(lint({ wire: normal, track: old("track", "railTrack", orphan), env: old("env", "railEnvelope", orphan) })).toHaveLength(0);
+    for (const patch of [{ alignmentId: "removed" }, { endDistanceMm: 100_001 }]) {
+      const incomplete = lint({ wire: normal, track: old("track", "railTrack", patch), env: old("env", "railEnvelope", patch) });
+      expect(incomplete).toHaveLength(2);
+      expect(incomplete).toEqual(expect.arrayContaining([
+        expect.objectContaining({ rule: RAIL_LINT.cantDeficiency, severity: "warning" }),
+        expect.objectContaining({ rule: RAIL_LINT.kinematicClearance, severity: "warning" }),
+      ]));
+    }
     const alignment = item({ ...m.elements.align, alignmentSpec: axis });
     const defaults = {
       align: alignment,

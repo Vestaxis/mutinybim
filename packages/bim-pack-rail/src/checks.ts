@@ -1,8 +1,8 @@
-import { elementsAabb, evaluateAlignmentFrame, evaluateHorizontal2d, lengthText, unitSystemOf } from "@permitzip/bim-kernel";
+import { elementsAabb, evaluateAlignmentFrame, evaluateHorizontal2d, lengthText, stockSizeText, unitSystemOf } from "@permitzip/bim-kernel";
 import { qty, to } from "@permitzip/bim-units";
 import { wireMatchesAlignment } from "./wire-geometry";
 import { cantBalance } from "./cant";
-import { alignmentSampleDistances, evaluateCant, kindRowOf, type BimElement, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
+import { alignment3dLengthMm, alignmentSampleDistances, evaluateCant, kindRowOf, type BimElement, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
 import {
   kinematicGaugeSection,
   decodeRailClearanceEnvelope,
@@ -95,9 +95,24 @@ function extractObstacleBox(ctx: RuleContext, el: BimElement): ObstacleBox | nul
   return null;
 }
 
+// A stored corridor can outlive its axis or extend beyond a shortened one.
+// Sampling a clipped interval must not clear the unsampled part.
+function checkedAlignment(
+  ctx: RuleContext, el: BimElement, rule: string,
+  span: { readonly alignmentId?: string; readonly startDistanceMm: number; readonly endDistanceMm: number; readonly name: string },
+) {
+  const alignment = findAlignmentSpec(ctx.model.elements, span.alignmentId);
+  if (alignment && span.startDistanceMm >= 0 && span.endDistanceMm > span.startDistanceMm &&
+      span.endDistanceMm <= alignment3dLengthMm(alignment) + 0.001) return alignment;
+  const check = rule === RAIL_LINT.cantDeficiency ? "track cant" : "kinematic clearance";
+  emitPoint(ctx, el, rule, "warning", 0, 0, 0,
+    `Cannot verify ${check} for "${span.name}". Check the alignment and full station range.`, "alignment");
+  return null;
+}
+
 const kinematicClearanceRule: RuleDef = {
   id: RAIL_LINT.kinematicClearance,
-  version: 2,
+  version: 3,
   pack: RAIL_PACK_ID,
   severity: "error",
   title: "Kinematic structure-gauge clearance clash",
@@ -108,7 +123,7 @@ const kinematicClearanceRule: RuleDef = {
     const rec = decodeRailClearanceEnvelope(el);
     if (!rec) return;
     const env = rec.railEnvelope;
-    const alignment = findAlignmentSpec(ctx.model.elements, env.alignmentId);
+    const alignment = checkedAlignment(ctx, el, RAIL_LINT.kinematicClearance, env);
     if (!alignment) return;
 
     const obstacles = ctx.once("rail.kinematic_clearance.obstacles", () => {
@@ -247,7 +262,7 @@ const kinematicClearanceRule: RuleDef = {
 
 const cantDeficiencyRule: RuleDef = {
   id: RAIL_LINT.cantDeficiency,
-  version: 2,
+  version: 3,
   pack: RAIL_PACK_ID,
   severity: "error",
   title: "Track cant deficiency / applied cant limit",
@@ -258,7 +273,7 @@ const cantDeficiencyRule: RuleDef = {
     const rec = decodeRailTrackCorridor(el);
     if (!rec) return;
     const t = rec.railTrack;
-    const alignment = findAlignmentSpec(ctx.model.elements, t.alignmentId);
+    const alignment = checkedAlignment(ctx, el, RAIL_LINT.cantDeficiency, t);
     if (!alignment) return;
 
     const maxDefMm = t.maxCantDeficiencyMm ?? 110;
@@ -300,7 +315,7 @@ const cantDeficiencyRule: RuleDef = {
       }
     }
 
-    if (worstCant > maxAppliedCantMm + 0.5) {
+    if (worstCant > maxAppliedCantMm + 1e-6) {
       const pt = evaluateAlignmentFrame(alignment, worstCantStationMm).origin;
       emitPoint(
         ctx,
@@ -310,10 +325,10 @@ const cantDeficiencyRule: RuleDef = {
         pt.x,
         pt.y,
         pt.z,
-        `Track "${t.name}" applied cant ${lengthText(worstCant, units)} exceeds maximum ${lengthText(maxAppliedCantMm, units, { round: "down" })}.`,
+        `Track "${t.name}" applied cant ${stockSizeText(worstCant, units)} exceeds maximum ${stockSizeText(maxAppliedCantMm, units)}.`,
       );
     }
-    if (worstDef > maxDefMm + 0.5) {
+    if (worstDef > maxDefMm + 1e-6) {
       const pt = evaluateAlignmentFrame(alignment, worstDefStationMm).origin;
       emitPoint(
         ctx,
@@ -323,7 +338,7 @@ const cantDeficiencyRule: RuleDef = {
         pt.x,
         pt.y,
         pt.z,
-        `Track "${t.name}" cant deficiency ${lengthText(worstDef, units)} at s=${(worstDefStationMm / 1000).toFixed(1)} m (V=${vKmh} km/h, R=${Math.round(worstDefRadiusM)} m) exceeds limit ${lengthText(maxDefMm, units, { round: "down" })}.`,
+        `Track "${t.name}" cant deficiency ${stockSizeText(worstDef, units)} at s=${(worstDefStationMm / 1000).toFixed(1)} m (V=${vKmh} km/h, R=${Math.round(worstDefRadiusM)} m) exceeds limit ${stockSizeText(maxDefMm, units)}.`,
       );
     }
   },

@@ -464,6 +464,11 @@ ENDSEC;\nEND-ISO`);
       // 118 mm equilibrium, with the outside rail either 60 mm lower or higher.
       expect(issues(sign * 60)).toHaveLength(1);
       expect(issues(-sign * 60)).toHaveLength(0);
+      // Evaluate the actual value before rounding it for display.
+      expect(issues(-sign * 8)).toHaveLength(0);
+      expect(issues(-sign * 7.9)).toMatchObject([{ severity: "error", message: expect.stringContaining("deficiency") }]);
+      expect(issues(-sign * 180)).toHaveLength(0);
+      expect(issues(-sign * 180.1)).toMatchObject([{ severity: "error", message: expect.stringContaining("applied cant") }]);
     });
   });
 
