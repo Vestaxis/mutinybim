@@ -11,7 +11,7 @@ import { DEFAULT_SETTINGS, asElementId, asRevision, type BimElement, type Elemen
 import { resolveConnectors } from "../parts";
 import type { MemberCandidate, TradeAdapter } from "./adapter";
 import { SINGLE_DESTINATION_GUIDANCE } from "./links";
-import { serviceHasMember, linkServing, occupiedPositions, serviceFingerprint, serviceLinkName, sourceTradeOf, connectionPartName } from "./model";
+import { serviceHasMember, linkServing, occupiedPositions, serviceFingerprint, serviceLinkName, sourceTradeOf, usesLogicalPorts, connectionPartName } from "./model";
 import { CONDUCTOR_MATERIALS, SERVICE_TRADES, isKnownServiceRole, isKnownServiceTrade, linkAdapterId, type ServiceEnd, type ServiceLink, type ServiceRole, type ServiceTrade } from "./types";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
 
@@ -389,7 +389,7 @@ function newLink(reader: TrackedReader, command: CreateLinkCommand): { readonly 
   if (command.adapter) {
     const part = requirePart(reader, command.sourceId, "What a link is fed from");
     const found = sourceTradeOf(reader.model.elements, part);
-    if (!found || found.adapter.trade !== command.adapter) {
+    if (usesLogicalPorts(command.adapter, found)) {
       return newLogicalLink(reader, command, command.adapter);
     }
   }
@@ -489,11 +489,10 @@ function editLink(model: ModelState, command: Extract<ServiceLinkCommand, { type
     working[link.id] = link;
     return finish(reader, working, [link.id], [{ elementId: link.id, field: "service", value: serviceFingerprint(link) }], linkIntent(link));
   }
-  const linkAdapter = link.adapter ?? link.trade;
   if (link.adapter !== undefined) {
     const existingSource = requirePart(reader, link.source.elementId, "What a link is fed from");
     const found = sourceTradeOf(reader.model.elements, existingSource);
-    if (!found || found.adapter.trade !== linkAdapter) {
+    if (usesLogicalPorts(link.adapter, found)) {
       if (!peerReads(LINKS_DESIGN_FEATURE)) {
         refuse("invalid_value", "Logical service links can't be updated yet: the model server this model is open on is an older version. Try again once the server is updated", []);
       }
@@ -555,11 +554,10 @@ function editLink(model: ModelState, command: Extract<ServiceLinkCommand, { type
 function addMembers(model: ModelState, command: Extract<ServiceLinkCommand, { type: "add_link_members" }>): ExecuteResult {
   const reader = new TrackedReader(model);
   const link = requireLink(reader, command.linkId);
-  const linkAdapter = link.adapter ?? link.trade;
   if (link.adapter !== undefined) {
     const existingSource = requirePart(reader, link.source.elementId, "What a link is fed from");
     const found = sourceTradeOf(reader.model.elements, existingSource);
-    if (!found || found.adapter.trade !== linkAdapter) {
+    if (usesLogicalPorts(link.adapter, found)) {
       const seen = new Set<string>(link.members.map((m) => `${m.elementId}#${m.connector}`));
       const incoming: MemberCandidate[] = [];
       for (const m of command.members) {
