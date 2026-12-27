@@ -11,7 +11,7 @@
  * Running the returned commands uses `bridge.create_alignment` for the shared
  * 3D alignment element, so hosts should pin `@permitzip/bim-pack-bridge`
  * alongside `@permitzip/bim-pack-rail`. Every value is synthetic and for
- * demonstration only; railway checks require licensed review before use.
+ * demonstration only. Verify operating limits against the railway’s requirements.
  */
 import { evaluateHorizontalSegment, type HorizontalAlignmentSegment } from "@permitzip/bim-pack/runtime";
 import { RAIL_COMMAND } from "./ids";

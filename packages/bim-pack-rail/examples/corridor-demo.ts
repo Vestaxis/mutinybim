@@ -7,7 +7,7 @@
  * overbridge pier fouling the UIC GC kinematic structure gauge — verifying all
  * four `rail.*` lint rules catch their exact scenarios.
  *
- * Synthetic values only; railway checks require licensed review before use.
+ * Synthetic values only. Verify operating limits against the railway’s requirements.
  */
 import { PERMITZIP_DESIGN_CRITERIA } from "@permitzip/bim-calc";
 import { exportIfc } from "@permitzip/bim-ifc";
@@ -227,7 +227,7 @@ export function railDemoText(report: RailDemoReport = runRailDemo()): string {
   const { summary, baselineFindings, steps } = report;
 
   lines.push("Curved electrified high-speed railway corridor demo (@permitzip/bim-pack-rail)");
-  lines.push("Synthetic drafting example only; every check needs licensed review.");
+  lines.push("Synthetic drafting example only. Verify speeds, cant and clearance limits for the project.");
   lines.push("");
   lines.push(
     `Baseline: ${summary.trackCorridorCount} track corridor (${summary.totalTrackKm} track-km, ${summary.totalRailSteelTonnes} t rail steel, ` +

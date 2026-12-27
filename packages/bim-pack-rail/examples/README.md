@@ -36,4 +36,4 @@ node node_modules/tsx/dist/cli.mjs packages/bim-pack-rail/examples/run-demo.ts -
 
 ## What this is and isn't
 
-All geometry, speeds, and clearance envelopes are synthetic demonstration values. Every calculation and check requires licensed railway engineering review before design, permit, or construction use.
+All geometry, speeds, and clearance envelopes are synthetic demonstration values. Have the project’s railway engineer verify speeds, cant and clearance limits against the infrastructure manager’s requirements before design, permitting or construction.
