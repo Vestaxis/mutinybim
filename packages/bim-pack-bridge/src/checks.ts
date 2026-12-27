@@ -103,7 +103,7 @@ const uniclassAssetDataRule: RuleDef = {
 
 const pileRockSocketRule: RuleDef = {
   id: BRIDGE_LINT.pileRockSocket,
-  version: 1,
+  version: 2,
   pack: BRIDGE_PACK_ID,
   severity: "error",
   title: "Pile founding toe rock socket & as-built eccentricity",
@@ -115,8 +115,15 @@ const pileRockSocketRule: RuleDef = {
     if (!rec) return;
     const p = rec.bridgePile;
     const toe = p.actualToeElevationMm ?? p.designToeElevationMm;
-    if (p.rockheadElevationMm !== undefined && p.requiredRockSocketMm !== undefined) {
-      const providedSocket = p.rockheadElevationMm - toe;
+    if (p.requiredRockSocketMm && p.rockheadElevationMm === undefined) {
+      emitPoint(
+        ctx, el, BRIDGE_LINT.pileRockSocket, "warning", p.xMm, p.yMm, toe,
+        `Pile ${p.mark} rock socket cannot be verified without a rockhead elevation.`,
+      );
+    } else if (p.rockheadElevationMm !== undefined && p.requiredRockSocketMm !== undefined) {
+      // Vertical embedment is the part of the retained shaft below rockhead.
+      // Excavation can put the cut-off below the original rock surface.
+      const providedSocket = Math.max(0, Math.min(p.cutOffElevationMm, p.rockheadElevationMm) - toe);
       if (providedSocket < p.requiredRockSocketMm - 1e-6) {
         emitPoint(
           ctx,
