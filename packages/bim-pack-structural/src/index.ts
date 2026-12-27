@@ -165,6 +165,7 @@ export * from "./connectors";
 export * from "./wood-products";
 export * from "./fire-blocking";
 export * from "./cfs";
+export { otherHostMaterial, type HostMaterialConflict } from "./host-material";
 export * from "./masonry";
 export * from "./foundation-depth";
 export * from "./foundation-layout";

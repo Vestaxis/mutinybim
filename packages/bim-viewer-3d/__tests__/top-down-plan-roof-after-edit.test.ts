@@ -63,7 +63,6 @@ function viewer(): ModelViewer3D {
     piecesByElement: new Map(), keptDraws: new KeptDraws(),
     lastSolids: [],
     selectedRoot: new THREE.Group(),
-    batchedIds: new Set(),
     solidsById: new Map(),
     hiddenGroups: new Set(),
     hiddenElements: new Set(),

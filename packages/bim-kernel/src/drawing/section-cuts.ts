@@ -6,7 +6,7 @@ import { add, distance, perp, scale, segmentSpansInOutline, sub, tiltedZ, unit }
 import { kindRowOf } from "../kinds/rows";
 import { unitSystemOf } from "../display-units";
 import { activeClassRegistry } from "../registry";
-import { classSectionGraphicsFace } from "../registry/class-plan-graphics-point";
+import { classGraphicsRowOf } from "../registry/class-plan-graphics-point";
 import type { SectionGraphicsContext } from "../registry/kind-row-faces";
 import { modelLevels } from "../levels";
 import { readSlabEdgeThickenings } from "../placement/slab-edge-thickening";
@@ -40,9 +40,9 @@ export function sectionFrame(stored: CutLine, marginMm: number, model: ModelStat
   });
   // A class adds to the body. A kind can replace it, or return null to project
   // the solid. Fitting and drawing must use the same frame for both.
-  const overlay = (el: BimElement) => classSectionGraphicsFace(el, elements, registry);
+  const classGraphics = (el: BimElement) => classGraphicsRowOf(el, elements, registry);
   const graphics = (el: BimElement, floorMm: number) => kindRowOf(el.kind)?.sectionGraphics?.(el, context(floorMm));
-  return { cut, axis, reach, projector, overlay, context, graphics, cutLen: distance(cut.start, cut.end) };
+  return { cut, axis, reach, projector, classGraphics, context, graphics, cutLen: distance(cut.start, cut.end) };
 }
 
 /**

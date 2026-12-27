@@ -9,6 +9,8 @@
 import {
   assemblyThermalSummary,
   buildSheetSceneFor,
+  commandSchema,
+  executeCommand,
   extractModelAnalyticalBoundaries,
   layerSetOf,
   projectLayerSets,
@@ -34,8 +36,25 @@ describe("Showcase A-501: project materials and envelope assemblies", () => {
     const a501 = ["project.cement_tile_terrace", "project.cool_roof_polyiso", "project.cypress_cmu_ci", "project.shellstone_cmu_ci", "project.stucco_cmu_ci"];
     // G-917's two came in from a synthetic IFC file, with no thermal data (an IFC layer set gives none).
     const sets = projectLayerSets(model).map((s) => s.id).sort();
-    expect(sets).toEqual([...a501, "project.a207_wall", "project.brick_cavity_wall_300", "project.concrete_floor_with_screed"].sort());
+    expect(sets).toEqual([...a501, "project.a207_wall", "project.g461_partition", "project.brick_cavity_wall_300", "project.concrete_floor_with_screed"].sort());
     for (const set of projectLayerSets(model).filter((s) => a501.includes(s.id))) expect(assemblyThermalSummary(set, { elements: model.elements }).missingThermalMaterials).toEqual([]);
+  });
+
+  it("shows the G-461 partition in the walk's units after a model unit switch", () => {
+    const wall = model.elements["g461-wall-framed"];
+    if (!wall) throw new Error("Missing framed partition");
+    expect(layerSetOf(model.elements, wall)?.layers.map((l) => l.thicknessMm)).toEqual([15.875, 139.7, 15.875]);
+    const sheet = "sheet-g461-inside";
+    const print = (m: typeof model) => sceneToSvg(buildSheetSceneFor(m, sheet, { projectName: "Showcase" }));
+    const imperial = print(model);
+    expect(imperial).toContain("4 ft");
+    expect(imperial).toContain("5/8&quot;");
+    expect(imperial).toContain("5 1/2&quot;");
+    const switched = executeCommand(model, commandSchema.parse({ type: "set_model_unit_system", unitSystem: "metric", expected: "imperial" }));
+    if (!switched.ok) throw new Error(switched.error.message);
+    const metric = print(switched.model);
+    for (const measurement of ["1219 mm", "16 mm", "140 mm"]) expect(metric).toContain(measurement);
+    expect(sheetProof(switched.model, sheet).findings).toEqual([]);
   });
 
   it("renders each pavilion element with the outer layer of its assembly", () => {

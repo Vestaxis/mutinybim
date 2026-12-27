@@ -114,10 +114,17 @@ describe("a lintel on the drawings", () => {
     expect(sameMarkSets(w.model.elements, w.a)).toEqual([w.b]);
   });
 
-  it("says when a lintel is over a plain hole, which the schedule can't list", async () => {
+  it("tags and schedules a lintel over a plain wall opening like any other", async () => {
     const w = await walls({ door: "L1", window: "L2", plain: true });
-    expect(lintelMarkFindings(w.model.elements, w.a)).toEqual([expect.objectContaining({ code: "lintel-unscheduled", severity: "warning", openingId: w.door })]);
-    expect(await rows(w)).not.toContain("L1");
+    expect(await rows(w)).toMatch(/L1.*D1/);
+    expect(lines(w.model, w.tags[0]!)?.slice(0, 2)).toEqual(["L1", `1'-3 5/8" x 8"`]);
+    expect(lintelMarkFindings(w.model.elements, w.a)).toEqual([]);
+    // A schedule placed before plain openings had a class leaves it out, and that is said.
+    const view = Object.values(w.model.elements).find((e): e is ViewElement => e.kind === "view" && e.viewType === "schedule")!;
+    const { scheduleV2 } = view.props!;
+    const old = { ...view, props: { ...view.props, scheduleV2: { ...scheduleV2!, source: { kind: "classes" as const, classes: ["arch.door", "arch.window", "arch.cased_opening"], includeSubclasses: true } } } };
+    const before = { ...w.model, elements: { ...w.model.elements, [view.id]: old } } as ModelState;
+    expect(lintelMarkFindings(before.elements, w.a)).toEqual([expect.objectContaining({ code: "lintel-unscheduled", severity: "warning", openingId: w.door })]);
   });
 
   it("takes only a short mark", async () => {

@@ -192,7 +192,7 @@ export function showcaseMasonrySheet(): readonly Command[] {
     { type: "place_viewport", viewportId: "vp-s632-north", sheetId: MASONRY_SHEET, viewId: ids.north, center: { x: 155, y: 500 } },
     { type: "place_viewport", viewportId: "vp-s632-west", sheetId: MASONRY_SHEET, viewId: ids.west, center: { x: 720, y: 160 } },
     { type: "place_viewport", viewportId: "vp-s632-lintel", sheetId: MASONRY_SHEET, viewId: ids.lintel, center: { x: 722, y: 330 } },
-    { type: "place_viewport", viewportId: "vp-s632-lintels", sheetId: MASONRY_SHEET, viewId: ids.lintels, center: { x: 580, y: 484 } },
+    { type: "place_viewport", viewportId: "vp-s632-lintels", sheetId: MASONRY_SHEET, viewId: ids.lintels, center: { x: 580, y: 520 } },
     {
       type: "add_field_block", itemId: "calc-s632-south", sheetId: MASONRY_SHEET, at: { x: 320, y: 24 }, textSize: 1.4,
       block: { template: "Masonry wall schedule and checks", subjectId: ids.masonry[0], title: "SOUTH WALL MASONRY (SYNTHETIC)", calc: { template: MASONRY_SHEET_ID } },
@@ -210,7 +210,7 @@ export function showcaseMasonrySheet(): readonly Command[] {
         "4. THE EAST WALL IS SIX COURSES WITH A WOOD-FRAMED WALL BOLTED ON TOP. THE WEST WINDOW HAS A PRECAST LINTEL, HELD TO THE STRENGTH STATED FOR IT.",
         "5. A STRIP BESIDE AN OPENING TAKES HALF OF WHAT THE OPENING SHEDS. HORIZONTAL BARS COUNT BY THE GREATEST HEIGHT WITHOUT ONE.",
         "6. THE NORTH WALL HAS A MOVEMENT JOINT, WIRE IN ITS BED JOINTS AND BRICK OUTSIDE. WIRE AND BRICK ADD NO STRENGTH. THE SHORT WALL INSIDE IS TIED TO IT BY BENT BARS AT TWO BOND BEAMS.",
-        "7. L1 TO L3 NAME THE LINTELS. THEIR TAGS AND THE LINTEL SCHEDULE READ THE SAME LINTELS AS LAID.",
+        "7. L1 TO L5 NAME THE LINTELS HERE AND ON S-633. THEIR TAGS AND THE LINTEL SCHEDULE READ THE SAME LINTELS AS LAID.",
         "SYNTHETIC LOADS AND STRENGTHS. NOT FOR CONSTRUCTION.",
       ].map((text) => ({ runs: [{ text }] }))],
     } as Command,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import type { BimElement } from "@permitzip/bim-kernel";
+import { elementsOfKind, type BimElement } from "@permitzip/bim-kernel";
 import type { PackParameterSet } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { parseCfsDesignation } from "../cfs/cfs-section";
@@ -357,4 +357,20 @@ export function floorSettingValues(input: {
   };
   for (const [k, val] of Object.entries(values)) if (typeof val === "string" && val.length > FLOOR_TEXT_MAX) return { refused: `${k} is ${val.length} characters, over the ${FLOOR_TEXT_MAX}-character limit` };
   return { values };
+}
+
+/** Every floor framing set by the floor it frames, sorted by id: the first frames it. */
+export function floorSetsByFloor(elements: Readonly<Record<string, BimElement>>): Map<string, BimElement[]> {
+  const out = new Map<string, BimElement[]>();
+  // The kind index, reused across revisions: this runs on every edit.
+  for (const el of elementsOfKind(elements, "component")) {
+    if (!isFloorFraming(el)) continue;
+    const id = readFloorSettings(el).floorId;
+    if (!id) continue;
+    const list = out.get(id);
+    if (list) list.push(el);
+    else out.set(id, [el]);
+  }
+  for (const list of out.values()) list.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return out;
 }

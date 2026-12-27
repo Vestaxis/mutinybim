@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { FramingFinding } from "../wood-framing/wall-framing-members";
-import { cutOut, EPS, inside, LEAST_PIECE_IN, splitRun, type Span } from "./masonry-coursing";
+import { cutOut, EPS, inside, LEAST_PIECE_IN, meets, splitRun, type Span } from "./masonry-coursing";
+import { bedRuns, edgeTies, layFlashing, type EdgeTieRule, type FlashingPlace, type FlashingSpec, type TieBed } from "./masonry-veneer-edges";
 
 /**
  * Anchored veneer over a cavity, on one side of a masonry wall. It is laid from
@@ -15,11 +16,11 @@ export interface VeneerSpec {
   readonly unit: { readonly thicknessIn: number; readonly highIn: number; readonly lengthIn: number; readonly weightPsf?: number | undefined; readonly source: string };
   readonly jointIn: number;
   readonly cavityIn: number;
-  readonly ties: { readonly product: string; readonly acrossIn: number; readonly upIn: number; /** Built into the backing's bed joints, or fixed to its face at the veneer's own. */ readonly attachment: "bed_joint" | "fastened"; /** How far up or down a two-piece tie can move between the two beds. */ readonly adjustIn?: number | undefined; readonly source: string };
+  readonly ties: { readonly product: string; readonly acrossIn: number; readonly upIn: number; /** Built into the backing's bed joints, or fixed to its face at the veneer's own. */ readonly attachment: "bed_joint" | "fastened"; /** How far up or down a two-piece tie can move between the two beds. */ readonly adjustIn?: number | undefined; /** Ties beside openings, ends and movement joints. None are added without it. */ readonly edges?: EdgeTieRule | undefined; readonly source: string };
   /** What carries it at its base, and over each opening. */
   readonly support: string;
   readonly overOpenings?: string | undefined;
-  readonly flashing?: { readonly detail: string; readonly weepIn: number } | undefined;
+  readonly flashing?: FlashingSpec | undefined;
   /** Its own movement joints: their middles from the wall's first face. */
   readonly jointsAt?: readonly number[] | undefined;
   readonly jointWidthIn?: number | undefined;
@@ -31,18 +32,21 @@ interface Box { readonly u0: number; readonly u1: number; readonly v0: number; r
 /** All boxes are mm in the backing wall's frame. */
 export interface VeneerRead {
   readonly units: readonly (Box & { readonly key: string; readonly course: number; readonly kind: "whole" | "half" | "cut"; readonly lengthIn: number })[];
-  readonly ties: readonly (Box & { readonly key: string })[];
+  /** `edge`: added beside an opening, an end or a movement joint. */
+  readonly ties: readonly (Box & { readonly key: string; readonly edge?: true })[];
+  /** Flashing, its end dams and its weeps. A sheet's thickness is only so it can be drawn. */
+  readonly flashing: readonly (Box & { readonly key: string; readonly part: "sheet" | "leg" | "dam" | "weep"; readonly place: FlashingPlace })[];
   readonly joints: readonly (Box & { readonly key: string })[];
   readonly courses: number;
   readonly quantities: VeneerQuantities;
 }
-export interface VeneerQuantities { readonly whole: number; readonly half: number; readonly cut: number; readonly toOrder: number; readonly areaFt2: number; readonly mortarFt3: number; readonly ties: number; readonly flashingFt: number; readonly weeps: number; readonly jointFt: number; /** Null while the unit's weight isn't stated. Not in the wall's own weight. */ readonly weightLb: number | null }
+export interface VeneerQuantities { readonly whole: number; readonly half: number; readonly cut: number; readonly toOrder: number; readonly areaFt2: number; readonly mortarFt3: number; /** All of them. */ readonly ties: number; /** Those of the ties that the edge rule added. */ readonly edgeTies: number; readonly flashingFt: number; readonly endDams: number; readonly weeps: number; readonly jointFt: number; /** Null while the unit's weight isn't stated. Not in the wall's own weight. */ readonly weightLb: number | null }
 const IN = 25.4;
 
 export function layVeneer(o: {
   readonly spec: VeneerSpec; /** The backing's faces and thickness. */ readonly face: Span; readonly thicknessIn: number; readonly heightIn: number;
   readonly openings: readonly { readonly id: string; readonly mark: string; readonly span: Span; readonly z: Span }[];
-  readonly beds: readonly number[]; readonly backingJointIn: number; readonly backingJoints: readonly Span[]; readonly corner: { readonly start: boolean; readonly end: boolean }; readonly wasteUnitsPct: number;
+  readonly beds: readonly number[]; readonly backingJointIn: number; readonly backingJoints: readonly Span[]; /** Precast lintels: no bed joint runs through one. */ readonly precast?: readonly { readonly span: Span; readonly z: Span }[]; readonly corner: { readonly start: boolean; readonly end: boolean }; readonly wasteUnitsPct: number;
   readonly say: (inches: number) => string; readonly findings: FramingFinding[];
 }): VeneerRead | null {
   const { spec: s, say, findings } = o;
@@ -93,54 +97,84 @@ export function layVeneer(o: {
   if (over.length && !s.overOpenings) add("veneer-lintel", "warning", `The veneer runs over ${over.length} opening${over.length > 1 ? "s" : ""} and nobody states what carries it there. State overOpenings.`, { incomplete: true });
 
   // Ties, in rows no further apart than stated and evenly along each length.
-  const rows: { z: number; inner: number }[] = [];
-  const adjust = s.ties.adjustIn ?? 0;
+  const adjust = s.ties.adjustIn ?? 0, inBeds = s.ties.attachment === "bed_joint";
   const topIn = courses * pitch;
-  if (s.ties.attachment === "fastened") {
+  /** Every bed a tie could go in: the veneer's own, and the backing's near enough to it. */
+  const beds: TieBed[] = Array.from({ length: Math.max(0, courses - 1) }, (_, i) => i + 1).flatMap((k) => {
+    const z = k * pitch;
+    if (!inBeds) return [{ k, z: z + J / 2, inner: z + J / 2 }];
+    const near = o.beds.filter((x) => x > EPS && x < topIn - EPS && Math.abs(x - z) <= adjust + 0.13).sort((x, y) => Math.abs(x - z) - Math.abs(y - z))[0];
+    return near === undefined ? [] : [{ k, z: z + J / 2, inner: near + o.backingJointIn / 2 }];
+  });
+  const rows: TieBed[] = [];
+  if (!inBeds) {
     const each = Math.floor(s.ties.upIn / pitch + 1e-6);
     if (each < 1) add("veneer-ties", "error", `Ties ${say(s.ties.upIn)} apart up the wall are closer than the veneer's ${say(pitch)} courses. None are laid.`);
-    else for (let k = each; k < courses; k += each) rows.push({ z: k * pitch + J / 2, inner: k * pitch + J / 2 });
+    else for (let k = each; k < courses; k += each) rows.push({ k, z: k * pitch + J / 2, inner: k * pitch + J / 2 });
   } else {
     let from = 0, off = 0;
     for (;;) {
       // The highest backing bed within reach that a veneer bed comes close enough to.
-      const near = o.beds.filter((b) => b > from + EPS && b <= from + s.ties.upIn + EPS && b < topIn - EPS).map((b) => { const k = Math.min(courses - 1, Math.max(1, Math.round(b / pitch))); return { bed: b, own: k * pitch, by: Math.abs(k * pitch - b) }; });
+      const near = o.beds.filter((b) => b > from + EPS && b <= from + s.ties.upIn + EPS && b < topIn - EPS).map((b) => { const k = Math.min(courses - 1, Math.max(1, Math.round(b / pitch))); return { bed: b, k, by: Math.abs(k * pitch - b) }; });
       const fit = near.filter((x) => x.by <= adjust + 0.13);
       const best = fit[fit.length - 1];
       if (!best) { if (near.length && topIn - from > s.ties.upIn) off = Math.min(...near.map((x) => x.by)); break; }
-      rows.push({ z: best.own + J / 2, inner: best.bed + o.backingJointIn / 2 });
+      rows.push({ k: best.k, z: best.k * pitch + J / 2, inner: best.bed + o.backingJointIn / 2 });
       from = best.bed;
     }
     if (off) add("veneer-ties", "error", `No bed joint of the veneer comes within ${say(adjust)} of the backing's over ${say(from)} up, for ties ${say(s.ties.upIn)} apart: the nearest is ${say(off)} off. State the tie's adjustIn, or fasten the ties to the face.`);
   }
-  const ties: (Box & { key: string })[] = [];
-  const reach: readonly [number, number] = [side * (o.thicknessIn / 2 - (s.ties.attachment === "bed_joint" ? 1.25 : 0)), side * (o.thicknessIn / 2 + s.cavityIn + T / 2)].sort((a, b) => a - b) as [number, number];
+  /** Where a bed has veneer over and under it and a bed joint of the backing behind it. */
+  const runsAt = (bed: TieBed): Span[] => {
+    const runs = bedRuns(runsOf[bed.k] ?? [], runsOf[bed.k - 1] ?? [], o.face);
+    return inBeds ? cutOut(runs, (o.precast ?? []).filter((p) => bed.inner > p.z[0] + 0.5 && bed.inner < p.z[1] - 0.05).map((p) => p.span)).filter(([a, b]) => b - a >= LEAST_PIECE_IN) : runs;
+  };
+  const ties: (Box & { key: string; edge?: true })[] = [];
+  const reach: readonly [number, number] = [side * (o.thicknessIn / 2 - (inBeds ? 1.25 : 0)), side * (o.thicknessIn / 2 + s.cavityIn + T / 2)].sort((a, b) => a - b) as [number, number];
+  const tie = (key: string, u: number, row: TieBed) => {
+    const z = (row.z + row.inner) / 2, half = Math.max(0.09, Math.abs(row.z - row.inner) / 2);
+    return { key, ...box([u - 0.09, u + 0.09], [z - half, z + half], reach) };
+  };
+  const grid: { u: number; k: number }[] = [];
   for (const [r, row] of rows.entries()) {
-    const k = Math.round((row.z - J / 2) / pitch);
-    // Where there is veneer over and under the bed, and backing behind it.
-    for (const [i, [a, b]] of (runsOf[k] ?? []).flatMap(([a, b]) => (runsOf[k - 1] ?? []).map(([x, y]): Span => [Math.max(a, x, o.face[0]), Math.min(b, y, o.face[1])])).filter(([a, b]) => b - a >= LEAST_PIECE_IN).entries()) {
+    for (const [i, [a, b]] of runsAt(row).entries()) {
       const n = Math.ceil((b - a) / s.ties.acrossIn - 1e-6);
       for (let j = 0; j < n; j++) {
         let u = a + ((j + 0.5) * (b - a)) / n;
         const gap = o.backingJoints.find((x) => inside(u, [x[0] - 0.5, x[1] + 0.5]));
         if (gap) u = gap[0] - 1;
-        const z = (row.z + row.inner) / 2, half = Math.max(0.09, Math.abs(row.z - row.inner) / 2);
-        ties.push({ key: `vt${r}:${i}.${j}`, ...box([u - 0.09, u + 0.09], [z - half, z + half], reach) });
+        grid.push({ u, k: row.k });
+        ties.push(tie(`vt${r}:${i}.${j}`, u, row));
       }
     }
   }
-  if (ties.length && o.openings.length) add("veneer-tie-edges", "info", "The veneer's ties are laid on their stated grid. None are added beside openings or at its edges.");
+  if (ties.length && s.ties.edges) {
+    const byCourse = new Map(beds.map((b) => [b.k, b]));
+    for (const [i, x] of edgeTies({ rule: s.ties.edges, rows, beds, grid, runsAt: (k) => { const bed = byCourse.get(k); return bed ? runsAt(bed) : []; }, openings: o.openings, joints, ends: [first, last], topIn, avoid: o.backingJoints, say, findings }).entries()) ties.push({ ...tie(`ve${i}`, x.u, x.bed), edge: true });
+  } else if (ties.length && (o.openings.length || joints.length)) add("veneer-tie-edges", "info", "The veneer's ties are laid on their stated grid. None are added beside openings or at its edges: state ties.edges, with its source. Brick Industry Association Technical Note 28D is a public one.");
   if (!s.flashing) add("veneer-flashing", "info", "No flashing or weeps are stated for the veneer.");
-  const lines = [last - first, ...over.map((x) => x.span[1] - x.span[0])];
+
+  const middles = (k: number) => { const row = units.filter((u) => u.course === k + 1); return row.slice(1).flatMap((u, i) => { const gap = u.u0 / IN - (row[i]?.u1 ?? 0) / IN; const at = u.u0 / IN - gap / 2; return gap < J + 0.05 && !joints.some((j) => meets(j, [at - J / 2, at + J / 2])) ? [at] : []; }); };
+  const pieces = s.flashing ? layFlashing({ spec: s.flashing, ends: [first, last], corner: o.corner, openings: o.openings, pitchIn: pitch, jointIn: J, courses, headJoints: middles, say, findings }) : [];
+  // From the backing's face to the veneer's outer face, up the backing, up at its ends.
+  const SHEET = 0.06, faceAt = side * (o.thicknessIn / 2);
+  const across = (a: number, b: number): readonly [number, number] => (a < b ? [a, b] : [b, a]);
+  const flashing = pieces.flatMap((p): VeneerRead["flashing"][number][] => {
+    const out: VeneerRead["flashing"][number][] = [{ key: p.key, part: "sheet", place: p.place, ...box(p.span, [p.z, p.z + SHEET], across(faceAt, side * (o.thicknessIn / 2 + s.cavityIn + T))) }];
+    if (s.flashing?.upIn && p.place !== "sills" && p.place !== "top") out.push({ key: `${p.key}:leg`, part: "leg", place: p.place, ...box(p.span, [p.z, p.z + s.flashing.upIn], across(faceAt, faceAt + side * SHEET)) });
+    for (const u of p.dams) { const into = u < (p.span[0] + p.span[1]) / 2 ? 1 : -1; out.push({ key: `${p.key}:dam${into > 0 ? 0 : 1}`, part: "dam", place: p.place, ...box(into > 0 ? [u, u + SHEET] : [u - SHEET, u], [p.z, p.z + (s.flashing?.damIn ?? 0)], across(faceAt, side * (o.thicknessIn / 2 + s.cavityIn + T))) }); }
+    for (const [i, u] of p.weeps.entries()) out.push({ key: `${p.key}:w${i}`, part: "weep", place: p.place, ...box([u - J / 2, u + J / 2], p.place === "sills" ? [p.z - J, p.z] : [p.z + J, p.z + J + H / 2], across(side * (o.thicknessIn / 2 + s.cavityIn), side * (o.thicknessIn / 2 + s.cavityIn + T))) });
+    return out;
+  });
   const areaFt2 = units.reduce((n, u) => n + ((u.lengthIn + J) * pitch) / 144, 0);
   const count = (kind: string) => units.filter((u) => u.kind === kind).length;
   // Two halves from one unit. Any other cut takes a whole one.
   const need = count("whole") + Math.ceil(count("half") / 2) + count("cut");
   return {
-    units, ties, courses, joints: joints.map((j, i) => ({ key: `vj${i}`, ...box(j, [0, topIn]) })),
+    units, ties, flashing, courses, joints: joints.map((j, i) => ({ key: `vj${i}`, ...box(j, [0, topIn]) })),
     quantities: {
-      whole: count("whole"), half: count("half"), cut: count("cut"), toOrder: Math.ceil(need * (1 + o.wasteUnitsPct / 100) - 1e-9), areaFt2, mortarFt3: mortarIn3 / 1728, ties: ties.length, jointFt: (joints.length * topIn) / 12,
-      flashingFt: s.flashing ? lines.reduce((a, b) => a + b, 0) / 12 : 0, weeps: s.flashing ? lines.reduce((n, x) => n + Math.ceil(x / (s.flashing?.weepIn ?? x) - 1e-6), 0) : 0,
+      whole: count("whole"), half: count("half"), cut: count("cut"), toOrder: Math.ceil(need * (1 + o.wasteUnitsPct / 100) - 1e-9), areaFt2, mortarFt3: mortarIn3 / 1728, ties: ties.length, edgeTies: ties.filter((t) => t.edge).length, jointFt: (joints.length * topIn) / 12,
+      flashingFt: pieces.reduce((n, p) => n + p.span[1] - p.span[0], 0) / 12, endDams: pieces.reduce((n, p) => n + p.dams.length, 0), weeps: pieces.reduce((n, p) => n + p.weeps.length, 0),
       weightLb: s.unit.weightPsf === undefined ? null : s.unit.weightPsf * areaFt2,
     },
   };

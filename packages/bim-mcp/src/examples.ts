@@ -10,6 +10,8 @@ import type { ScriptReport } from "@permitzip/bim-script";
 import { APPROVAL_ANSWER_MS, hostDecidedApproval } from "./approvals";
 import { starterModel } from "./cli";
 import { createLocalHost, LOCAL_RUNS_WHERE, startInMemoryModelServer, type LocalHostOptions } from "./local";
+import type { ScriptToolHost } from "./host";
+import { bringsHere, localFigures } from "./local/figures";
 import { LOCAL_PROJECT_ID, LOCAL_SCHEMAS } from "./schemas";
 import { createBimToolServer } from "./server";
 
@@ -280,19 +282,20 @@ export async function runConnectedScript(client: Client, model: { model_id: stri
 export async function runScriptThroughCoreTools(
   start: ModelState,
   source: string,
-  options: ScriptOptions & { readonly repoRoot: string },
+  options: ScriptOptions & { readonly repoRoot: string } & Pick<ScriptToolHost, "landedCheckLimits">,
 ): Promise<CoreToolRun> {
   const modelId = start.modelId;
   // The kernel carries no trade: duct, pipe and wire are first-party add-ons, installed before any model is decided.
   installFirstPartyAddOns();
-  const models = startInMemoryModelServer();
+  const figures = await localFigures();
+  const models = startInMemoryModelServer({ bringFiles: bringsHere(figures) });
   const client = new Client({ name: "mutinybim-example", version: "1.0.0" });
   let host: ReturnType<typeof createLocalHost> | null = null;
   try {
     await models.seed(start);
-    host = createLocalHost({ server: models, repoRoot: options.repoRoot, ...(options.runner ? { runner: options.runner } : {}) });
+    host = createLocalHost({ server: models, repoRoot: options.repoRoot, figures, ...(options.runner ? { runner: options.runner } : {}) });
     // The local command—not an agent request—chooses whether to send apply.
-    const server = createBimToolServer({ host: { ...host, ...(options.apply ? { approvals: hostDecidedApproval } : {}) }, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
+    const server = createBimToolServer({ host: { ...host, ...(options.apply ? { approvals: hostDecidedApproval } : {}), ...(options.landedCheckLimits ? { landedCheckLimits: options.landedCheckLimits } : {}) }, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
     const [a, b] = InMemoryTransport.createLinkedPair();
     await Promise.all([server.connect(b), client.connect(a)]);
     const run = await runConnectedScript(client, { model_id: modelId, project_id: LOCAL_PROJECT_ID }, source, options);

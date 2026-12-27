@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { MAX_WALK_HISTORY, MAX_WALK_STATES, WALKER_GONE_MS, type WalkClimb, type WalkInteraction, type WalkHistoryPage, type WalkPoint, type WalkRoundMessage, type WalkState } from "@permitzip/bim-sync";
+import { MAX_WALK_HISTORY, MAX_WALK_STATES, WALKER_GONE_MS, type WalkClimb, type WalkInside, type WalkInteraction, type WalkHistoryPage, type WalkPoint, type WalkRoundMessage, type WalkState } from "@permitzip/bim-sync";
 import { MAX_WALK_ACTIONS, heardFrom, type Heard, type HearingRange, type Point3, type SoundListener } from "@permitzip/bim-kernel";
 import { MM, sceneToKernel } from "./coords";
 import { WalkCrowd } from "./walk-crowd";
@@ -27,6 +27,8 @@ export type WalkPose = Omit<NonNullable<ReturnType<GameWalkController["pose"]>>,
   readonly round?: WalkRoundMessage | undefined;
   /** What their hands took to climb, null once they are off. Absent: as they last said. */
   readonly climb?: WalkClimb | null | undefined;
+  /** Where their hand-held viewer is open. Absent: it isn't. */
+  readonly inside?: WalkInside | undefined;
   /** The part type this person wears, by id (walk-avatars.ts). Absent, or not in this model: the default person. */
   readonly avatar?: string | undefined;
 };
@@ -123,6 +125,11 @@ function changedPose(p: WalkPose, last: WalkPose, tolerance = 0): boolean {
 /** A ledge can move under the same hands. Use the same 2 mm tolerance as for the body. */
 function moved(a: WalkClimb["hands"][number], b: WalkClimb["hands"][number]): boolean {
   return a && b ? Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > 0.002 : a !== b;
+}
+
+/** An aim that moved less than this shows the same window (m, and the same for the way it looks). */
+function aimMoved(a: WalkInside | undefined, b: WalkInside | undefined): boolean {
+  return a && b ? Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > 0.004 || Math.hypot(a.dx - b.dx, a.dy - b.dy, a.dz - b.dz) > 0.004 : a !== b;
 }
 
 const middle = new THREE.Vector3();
@@ -449,6 +456,8 @@ export class WalkTogether {
     /** What this walker's hands hold to climb: the same object until a hand moves on, null while they climb nothing. */
     private readClimb?: () => Held | null,
     private ordered?: { read(): readonly WalkInteraction[]; receive(actions: readonly WalkInteraction[]): void; fallback?(): void; canOrder?(id: string): boolean | undefined },
+    /** Where this walker's hand-held viewer is open, and what to do with where someone else's is: null once it isn't. */
+    private insides?: { said(): WalkInside | undefined; heard(connection: string, person: Walker | null, inside: WalkInside | null): void },
   ) {
     this.group.visible = false;
     scene.add(this.group);
@@ -464,6 +473,7 @@ export class WalkTogether {
       this.redraw = true;
       this.driving?.left(connection);
       this.rounds?.left(connection);
+      this.insides?.heard(connection, null, null);
       this.guests.delete(connection);
       this.lastReceivedSeq.delete(connection);
       this.lastPointed.delete(connection);
@@ -475,7 +485,7 @@ export class WalkTogether {
       return;
     }
     // Keep only the pose for interpolation. Never relay a peer's action to the next walker.
-    const { action, states, point, round, climb, history, historyPage, historyRequest, orderedWalk, ...pose } = person.pose;
+    const { action, states, point, round, climb, inside, history, historyPage, historyRequest, orderedWalk, ...pose } = person.pose;
     // Absence is the legacy protocol, including a hub that strips the marker.
     // Check this before its greeting/action changes anything.
     if (!orderedWalk) this.fallback();
@@ -502,6 +512,7 @@ export class WalkTogether {
       }
       this.receiveStates?.(states.map((state) => this.ordersHistory() && this.ordered?.canOrder?.(state.id) !== false ? state : legacyState(state)), from);
     }
+    this.insides?.heard(connection, person, inside ?? null);
     if (climb !== undefined) this.peers.get(connection)?.climbs(climb);
     if (states?.length || round) this.redraw = true;
     if (point && point.seq > (this.lastPointed.get(connection) ?? -1)) {
@@ -651,7 +662,8 @@ export class WalkTogether {
       this.sampled = now;
       const at = controller.pose();
       const worn = this.readWorn?.();
-      const p: WalkPose | null = at && { ...at, ...(worn !== undefined ? { avatar: worn } : {}), ...(this.ordersHistory() ? { orderedWalk: true as const } : {}) };
+      const inside = at ? this.insides?.said() : undefined;
+      const p: WalkPose | null = at && { ...at, ...(worn !== undefined ? { avatar: worn } : {}), ...(this.ordersHistory() ? { orderedWalk: true as const } : {}), ...(inside ? { inside } : {}) };
       const l = this.last;
       // A new action wakes a stationary walker for one sample only. No heartbeat or replay.
       const pending = p ? this.readAction?.() : undefined;
@@ -694,7 +706,7 @@ export class WalkTogether {
         }
       }
       const { point } = this;
-      if (p && (action || drove || climbs || historyPage || historyRequest || point || greeting.length > 0 || !l || now - this.sent >= 1000 || changedPose(p, l, .002))) {
+      if (p && (action || drove || climbs || historyPage || historyRequest || point || greeting.length > 0 || !l || now - this.sent >= 1000 || changedPose(p, l, .002) || aimMoved(p.inside, l.inside))) {
         this.sent = now;
         this.last = p;
         if (action) this.lastSentSeq = action.seq;

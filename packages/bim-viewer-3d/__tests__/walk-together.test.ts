@@ -357,6 +357,41 @@ it("accents both first-person gloves in the colour other walkers see, over the s
   share.dispose();
 });
 
+it("says where the hand-held viewer is open, at once and only while it is, and hears where others' are", () => {
+  const controller = new GameWalkController();
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(0, 1.65, 0);
+  controller.start(camera, null, () => []);
+  const send = jest.fn(), heard = jest.fn();
+  const spot = { x: 0, y: 1.6, z: -2, dx: 0, dy: 0, dz: -1 };
+  let said: typeof spot | undefined;
+  const share = new WalkTogether(new THREE.Scene(), send, jest.fn(), undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, { said: () => said, heard });
+  let t = 0;
+  const run = (ms: number) => { for (const end = t + ms; t < end; t += 10) share.step(controller, camera, .01, t); };
+  run(300);
+  const quiet = send.mock.calls.length;
+  said = spot;
+  run(200);
+  expect(send).toHaveBeenCalledTimes(quiet + 1);
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ inside: spot }));
+  said = undefined;
+  run(200);
+  expect(send).toHaveBeenCalledTimes(quiet + 2);
+  expect(send.mock.lastCall?.[0]).not.toHaveProperty("inside");
+
+  const person = { id: "a", name: "Avery", pose: { x: 1, y: 0, z: -3, yaw: 0, pitch: 0, eyeHeight: 1.65 } };
+  share.receive("peer", { ...person, pose: { ...person.pose, inside: spot } }, t);
+  expect(heard).toHaveBeenLastCalledWith("peer", expect.objectContaining({ name: "Avery" }), spot);
+  share.receive("peer", person, t);
+  expect(heard).toHaveBeenLastCalledWith("peer", expect.objectContaining({ name: "Avery" }), null);
+  share.receive("peer", { ...person, pose: { ...person.pose, inside: spot } }, t);
+  // Gone without a word: their window shuts with them.
+  run(6000);
+  expect(heard).toHaveBeenLastCalledWith("peer", null, null);
+  share.dispose();
+  controller.stop();
+});
+
 it("lets ordered older and conflicting copies through and sends every greeting chunk", () => {
   const controller = new GameWalkController();
   const camera = new THREE.PerspectiveCamera();

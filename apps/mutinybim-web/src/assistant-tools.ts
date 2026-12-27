@@ -47,6 +47,7 @@ import { localCaller, localModelAccess, MemoryScriptLibrary, type LocalModelServ
 import { localToolPacks } from "@permitzip/bim-mcp-packs";
 import type { DrawingSetFilesFor } from "@permitzip/bim-mcp-packs/drawings/capabilities";
 import { localDrawingSetToolsHost } from "@permitzip/bim-mcp-packs/drawings/local";
+import type { OfferedFigures } from "@permitzip/bim-script/offered-figures";
 import { CONSEQUENCES_HEADING, consequenceLines, scriptPullRequestSchema, type MergeProposalChecks } from "@permitzip/bim-script";
 import type { ModelStore } from "./models";
 import type { AgentEditResult, AgentSocketFactory } from "@permitzip/bim-sync";
@@ -127,6 +128,8 @@ export interface AssistantToolsOptions {
   readonly renderer?: PresentationRenderer;
   /** Optional host-side executor for `ctx.analyze` / `thermal.runEnergyPlus` script requests. */
   readonly runAnalyses?: ScriptAnalysisRunner;
+  /** People and other figures scripts may place by name. */
+  readonly figures?: OfferedFigures;
   /** Client IP lookup (uses Fly-Client-IP behind a trusted proxy). */
   readonly clientIp?: (req: IncomingMessage) => string;
 }
@@ -996,6 +999,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       runner: () => runner,
       scope: (_extra, projectId) => ({ conversationId: runId, projectId }),
       library: async () => library.forCaller(true),
+      offeredPartTypes: async (_extra, patterns, has) => options.figures ? options.figures.partTypes(patterns, has) : { partTypes: {} },
       author: (_extra, callerId) => ({ provider: "mutinybim-web", subject: `agent:${runId}`, kind: "agent", onBehalfOf: { provider: "mutinybim-web", subject: callerId, kind: "person" } }),
       async authorize() {
         const ready = await options.scripts.availability();

@@ -204,6 +204,7 @@ All optional; read once at start.
 | `MUTINYBIM_WEB_MAIL_URL` | none | The SMTP server, with its sign-in: `smtps://user:password@smtp.example.com:465`, or `smtp://…:587`, which must upgrade with STARTTLS unless the server is this computer. It holds a password, so set it as a secret (for example `fly secrets set`), never in a file. Required when mail is on. |
 | `MUTINYBIM_WEB_MAIL_FROM` | none | The sender, such as `MutinyBIM <no-reply@app.example.com>`. Required when mail is on. The startup log shows only its domain. |
 | `MUTINYBIM_WEB_UPLOAD_BACKEND` | unset | Stable backend ID for [optional hosted uploads](#optional-hosted-uploads). |
+| `MUTINYBIM_WEB_FIGURE_LISTS` | none | Your own lists of people and other figures scripts may place by name: JSON files, by commas. See [Offer figures by name](../../docs/OFFERED-FIGURES.md). |
 | `MUTINYBIM_WEB_STORAGE` | `disk` | Set to `s3` for a [private bucket](#private-bucket). |
 | `MUTINYBIM_WEB_RENDER_URL` | none (renders on this machine) | A [render machine](#render-machine) for presentation renders, such as `http://mutinybim-render.flycast`. |
 | `MUTINYBIM_WEB_RENDER_SECRET` | none | The secret this app and its render machine share: 32+ random characters, set as a secret on both. With only one of the two set, every render is refused in words that say which is missing; the server still starts. |
@@ -705,9 +706,9 @@ retention and removal in its own backend.
 #### Managed storage and IFC references
 
 The hosted Fly configuration sets `MUTINYBIM_WEB_UPLOAD_BACKEND=managed-v1`.
-Apply every web migration, through `20261227000000_model_mesh_files.sql`, before
-deploying. Without the last one everything works except storing imported 3D
-shapes, and the log says so at startup. Configure Supabase Postgres and Auth as
+Apply every web migration, through `20261227000001_model_files_together.sql`,
+before deploying. Without the last two everything works except storing imported
+3D shapes, and the log says so. Configure Supabase Postgres and Auth as
 above. The server uses its
 existing Supabase secret to provision and verify a private `mutinybim-files`
 bucket at startup and retry on first write. No client receives this secret. Do not grant direct
@@ -1480,6 +1481,7 @@ four uploads can be in flight per process. Busy clients receive 429.
 | --- | --- |
 | `src/server.ts` | Starts the app. |
 | `src/app.ts` | Routes, forms, sessions, sharing, the editor routes and the model server socket. |
+| `src/offer-files.ts` | Operator command that stores the files of the people offered by name (`npm run web:offer-files`). |
 | `src/admin.ts` | Operator commands (`npm run web:reset-password`, `npm run web:confirm-email`). |
 | `src/mailer.ts` | The `Mailer` interface, the fixed plain-text email templates and the SMTP transport (Nodemailer). |
 | `src/config.ts` | The settings above. |

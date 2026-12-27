@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { RiggedBody } from "@permitzip/bim-geometry";
 import { z } from "zod";
+import { toHex } from "../authorship/canonical";
 import { sha384Digest } from "../authorship/sha384";
 import { readPictureFile } from "../picture-bytes";
 
@@ -199,8 +200,26 @@ function headOf(bytes: Uint8Array): z.infer<typeof headSchema> | string {
   return `what it says of itself isn't right (${issue?.path.join(".") || "all of it"}: ${issue?.message ?? "not as expected"})`;
 }
 
-/** One read back from its bytes, which are already known to match `digest`, or why it can't be used. Every number is checked: it is data from outside. */
-export function readSkinFile(digest: string, bytes: Uint8Array): SkinFile | string {
+/**
+ * The digests of the pictures in a file, worked out away from the page (Web Crypto), for `readSkinFile`: they are
+ * most of a file and most of the time it takes to read one. Null when there is no Web Crypto or the file is damaged.
+ */
+export async function skinPictureDigests(bytes: Uint8Array): Promise<readonly string[] | null> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle || !isSkinFile(bytes)) return null;
+  const headBytes = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(16, true);
+  if (headBytes > SKIN_FILE_LIMITS.headBytes || HEADER_BYTES + headBytes > bytes.length) return null;
+  const head = headOf(bytes.subarray(HEADER_BYTES, HEADER_BYTES + headBytes));
+  if (typeof head === "string") return null;
+  let from = bytes.length - head.pictures.reduce((sum, n) => sum + n, 0);
+  if (from < 0) return null;
+  const out: string[] = [];
+  for (const length of head.pictures) out.push(`sha384:${toHex(new Uint8Array(await subtle.digest("SHA-384", Uint8Array.from(bytes.subarray(from, (from += length))))))}`);
+  return out;
+}
+
+/** One read back from its bytes, which are already known to match `digest`, or why it can't be used. Every number is checked: it is data from outside. `known` is what `skinPictureDigests` made of the same bytes. */
+export function readSkinFile(digest: string, bytes: Uint8Array, known: readonly string[] | null = null): SkinFile | string {
   if (!isSkinFile(bytes)) return "it isn't a surface file (MBSKIN01)";
   if (bytes.length > SKIN_FILE_LIMITS.bytes) return `it comes to ${Math.ceil(bytes.length / 1e6)} MB with its pictures; at most ${Math.floor(SKIN_FILE_LIMITS.bytes / 1e6)}. Save its pictures as JPEG, or make them smaller`;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
@@ -255,7 +274,7 @@ export function readSkinFile(digest: string, bytes: Uint8Array): SkinFile | stri
     if ("problem" in file) return `its picture ${i + 1} can't be used: ${file.problem}`;
     if (file.mime === "image/webp") return `its picture ${i + 1} isn't PNG or JPEG`;
     pictures.push(picture);
-    infos.push({ digest: sha384Digest(picture), type: file.mime, width: file.widthPx, height: file.heightPx });
+    infos.push({ digest: known?.[i] ?? sha384Digest(picture), type: file.mime, width: file.widthPx, height: file.heightPx });
   }
   let start = 0;
   const pieces = head.pieces.map((count, material) => ({ material, from: start, count: (start += count * 3, count * 3) }));

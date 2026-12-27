@@ -2277,9 +2277,10 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
         const bottom = componentBaseMm(el) - offsetZ;
         if (height !== null) body = geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: bottom }, { x: el.size.x / 2, y: el.size.y / 2, z: bottom + height });
       } else if (el.kind === "component" && p) {
-        const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry, "check");
+        // A body that follows another element (framing under its floor or roof) is measured from the building's zero, so the storey's own height is given and taken off.
+        const parts = classSolidsOf(el, { elements: els, floorMm }, registry, "check");
         if (parts) {
-          body = geo.classPrisms(parts, { ...p, z: p.z + offsetZ }, rotation);
+          body = geo.classPrisms(parts, { ...p, z: p.z + offsetZ + floorMm }, rotation);
           if (!body) warn(`${el.id}: its class has no complete set of upright prisms to export. The file keeps the component without a body.`);
         } else if (el.category === "floor_finish" && el.placement?.kind === "point") {
           // Without a class solid, only the sample footprint is known. Its

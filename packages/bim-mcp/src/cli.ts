@@ -2,6 +2,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { RUNNER_CONTRACT } from "@permitzip/bim-script";
 import { ContainerScriptRunner } from "@permitzip/bim-script-runner/container";
 import { CONTAINER_RUNS_WHERE, createLocalHost, LOCAL_RUNS_WHERE, type LocalHost, type LocalHostOptions } from "./local/host";
+import { bringsHere, localFigures } from "./local/figures";
 import { installLocalOptInAddOns } from "./local/opt-in";
 import { devServerLinkedSurfaces } from "./local/linked-surfaces";
 import { remoteModelServer, startInMemoryModelServer, type LocalModelServer } from "./local/model-server";
@@ -201,7 +202,8 @@ async function serveLocal(
 ): Promise<Started> {
   // The kernel carries no trade: duct, pipe and wire are first-party add-ons, installed before any model is decided.
   installFirstPartyAddOns();
-  const server = given ? given.server : options.modelServer ? remoteModelServer(options.modelServer, options.models) : startInMemoryModelServer();
+  const figures = await localFigures();
+  const server = given ? given.server : options.modelServer ? remoteModelServer(options.modelServer, options.models) : startInMemoryModelServer({ bringFiles: bringsHere(figures) });
   if (!given && !options.modelServer) for (const id of options.models) await server.seed(starterModel(id));
   const scriptRunner = cliScriptRunner(options);
   // The secret comes from the environment, never the command line (which other users of the computer can read).
@@ -209,6 +211,7 @@ async function serveLocal(
   const linkedSurfaces = cliLinkedSurfaces(options, given);
   const host = createLocalHost({
     server, repoRoot, approve: options.approve, readOnly: options.readOnly, scripts: options.scripts,
+    figures,
     ...(linkedSurfaces ? { linkedSurfaces } : {}),
     ...(scriptRunner.runner ? { runner: scriptRunner.runner } : {}),
     ...(renderer ? { renderer } : {}),

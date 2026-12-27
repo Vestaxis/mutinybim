@@ -12,7 +12,7 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_PACK_VALUES_FEATURE, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { building, checks, defineScript, routes, runScript, sliceModel, structural, units, type ClashReport, type ScriptContext, type ScriptOutput } from "@permitzip/bim-script";
-import { cutList, readFramingSettings, WALL_FRAMING_BODY, FRAMING_KEYS, FRAMING_PART_KEYS, FRAMING_SAVED_MAX_LENGTH, savedFramingPartIds, wallFramingOf } from "../src";
+import { cutList, readFramingSettings, STRUCTURAL_MATERIALS, WALL_FRAMING_BODY, FRAMING_KEYS, FRAMING_PART_KEYS, FRAMING_SAVED_MAX_LENGTH, savedFramingPartIds, wallFramingOf } from "../src";
 
 installFirstPartyAddOns();
 
@@ -358,6 +358,10 @@ describe("wall framing from the model", () => {
     const el = saved.elements[base.framing]!;
     expect(WALL_FRAMING_BODY.solids(el, { elements: saved.elements, floorMm: 0 } as Parameters<typeof WALL_FRAMING_BODY.solids>[1])).toEqual([]);
     expect(WALL_FRAMING_BODY.solids(base.model.elements[base.framing]!, { elements: base.model.elements, floorMm: 0 } as Parameters<typeof WALL_FRAMING_BODY.solids>[1])!.length).toBe(read(base.model, base.framing).members.length);
+    // Seen in 3D before they are saved too: without a material they were drawn in the viewer's near-black one.
+    const saveAs = STRUCTURAL_MATERIALS.find((one) => one.name === "Softwood Framing Lumber")?.id;
+    const drawn = WALL_FRAMING_BODY.solids(base.model.elements[base.framing]!, { elements: base.model.elements, floorMm: 0 } as Parameters<typeof WALL_FRAMING_BODY.solids>[1])!;
+    expect(new Set(drawn.map((part) => part.materialId))).toEqual(new Set([saveAs]));
     const level = (el as { placement: { levelId: string } }).placement.levelId;
     const { output } = await run(saved, (ctx) => {
       ctx.report("before", checks.clashReport(ctx, { scope: "all", types: ["hard", "structure"], detail: "full", maxFindings: 200 }));

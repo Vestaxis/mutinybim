@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { colliderSource, interactionHit } from "../src/collider-index";
+import { hideStretches } from "../src/hide-triangles";
 import { ColliderSpatialIndex, GameWalkController, resolveGroundHeight, resolveHorizontalSlide } from "../src/game-walk";
 
 const material = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
@@ -306,6 +307,32 @@ describe("walk colliders", () => {
       if (expected) hits++;
     }
     expect(hits).toBeGreaterThan(30);
+  });
+
+  it("keeps a wall that was out of the picture while it was read, wherever it stands", () => {
+    const mesh = storey(20), { index } = indexed(mesh), held = mesh.geometry.getIndex();
+    if (!held) throw new Error("A storey has an index");
+    const all = held.array.slice();
+    // A wall far from the walker, as someone else opens it, and two more out one over the other.
+    const far = 12 * (all.length / 36 - 5);
+    const ways = [[far, 12], [24, 12], [24, 24]].map(([first = 0, count = 0]) => hideStretches(held, [{ first, count }], 3));
+    const out = held.array.slice(), { version } = held;
+    index.openNearest(0, 0, () => true);
+    // Nothing of that shows.
+    expect([held.array, held.version]).toEqual([out, version]);
+    for (const show of ways.reverse()) show?.();
+    expect(held.array).toEqual(all);
+    const position = mesh.geometry.getAttribute("position"), at = new THREE.Vector3(), ray = new THREE.Raycaster();
+    for (const triangle of [far, 24, 36]) {
+      const corners = [0, 1, 2].map((k) => new THREE.Vector3().fromBufferAttribute(position, all[3 * triangle + k] ?? 0));
+      for (const corner of corners) at.addScaledVector(corner, 1 / 3);
+      const [a, b, c] = corners as [THREE.Vector3, THREE.Vector3, THREE.Vector3];
+      const way = new THREE.Triangle(a, b, c).getNormal(new THREE.Vector3());
+      ray.set(at.clone().addScaledVector(way, 0.05), way.negate());
+      ray.far = 0.1;
+      expect(interactionHit(ray.intersectObjects(index.query(at.x, at.z, 1), false)[0])).toMatchObject({ object: mesh, faceIndex: triangle });
+      at.set(0, 0, 0);
+    }
   });
 
   it("goes on from where the walker is now, and skips what they reached themselves", () => {

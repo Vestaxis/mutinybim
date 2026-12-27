@@ -33,7 +33,7 @@ function fixture() {
     planarReflectionController: new PlanarReflectionController(),
     cropOutline: { set: noop }, cameraListeners: [], fragments: { update: noop }, invalidateShadows: noop,
     keptDraws: new KeptDraws(), solidsById: new Map(), nativeEntries: [], nativeEntriesByElement: new Map(), piecesByElement: new Map(),
-    batchedIds: new Set(), material: () => material, palette: { edge: new THREE.LineBasicMaterial() },
+    material: () => material, palette: { edge: new THREE.LineBasicMaterial() },
     elevations: DEFAULT_ELEVATIONS, authoredLevels: null, hiddenGroups: new Set(), hiddenElements: new Set(),
     displayContext: null, categoryView: null, travelGhostRoot: new THREE.Group(), groupRoot: new THREE.Group(),
     markPlanFootprintsStale: noop, drawHighlight: noop, drawOverlay: noop, drawPlanSymbols: noop,

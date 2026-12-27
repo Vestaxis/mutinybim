@@ -1,4 +1,8 @@
 import { withUpgradePolicy, withoutUpgrades, type Command, type UpgradePolicy } from "@permitzip/bim-kernel";
+import { peerHas, serverProtocol } from "./protocol-version";
+
+/** What this server reads: the policy where no connected client narrows it. */
+export const thisServerReads: UpgradePolicy = (feature) => peerHas(serverProtocol(), feature);
 
 /**
  * Decide one command with record upgrades on edit (product decision 6):

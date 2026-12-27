@@ -14,6 +14,7 @@ Leaves, needles, fronds and blades are cut-outs of one spray or clump, with a cl
 | formed-concrete | [Concrete Wall 008](https://polyhaven.com/a/concrete_wall_008) | Dario Barresi, Charlotte Baglioni | 2710 × 2710 |
 | block | [Stone Tile Wall](https://polyhaven.com/a/stone_tile_wall) | Charlotte Baglioni | 2032 × 2032 |
 | oak | [Oak Veneer 01](https://polyhaven.com/a/oak_veneer_01) | Jenelle van Heerden | 1830 × 1830 |
+| planks | [Laminate Floor 02](https://polyhaven.com/a/laminate_floor_02) | Dario Barresi, Charlotte Baglioni | 1700 × 1700 |
 | walnut | [Walnut Veneer](https://polyhaven.com/a/walnut_veneer) | Jenelle van Heerden | 1800 × 1800 |
 | slats | [Synthetic Wood](https://polyhaven.com/a/synthetic_wood) | Dario Barresi, Charlotte Baglioni | 2000 × 2000 |
 | terrazzo | [Terrazzo Tiles](https://polyhaven.com/a/terrazzo_tiles) | Amal Kumar | 1000 × 1000 |

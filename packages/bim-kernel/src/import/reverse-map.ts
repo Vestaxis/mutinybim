@@ -51,7 +51,7 @@ export interface ReverseClassMap {
   /** Classes whose IFC home the product matches, best first (with or without a rule). */
   candidates(product: Pick<ImportProduct, "entity" | "predefinedType" | "objectType">): readonly ObjectClass[];
   /** The class and rule a product comes in through: a class of its own entity, else one of an entity it also is (`generalEntities`). */
-  choose(product: Pick<ImportProduct, "entity" | "predefinedType" | "objectType" | "generalEntities" | "physical">): ImportChoiceResult;
+  choose(product: Pick<ImportProduct, "entity" | "predefinedType" | "objectType" | "generalEntities" | "physical" | "statedClassId">): ImportChoiceResult;
   /** The class and rule a group of the file comes in through: the best class of its entity whose rule converts groups (`convertGroup`). */
   chooseGroup(group: Pick<ImportGroup, "entity" | "predefinedType" | "objectType">): ImportChoiceResult;
 }
@@ -173,6 +173,12 @@ export function reverseClassMap(registry: Registry, rules: readonly ImportRuleDe
   return {
     candidates,
     choose(product) {
+      // The class the file itself names, when that class asks for its own back and the file writes it as that class is written.
+      const stated = product.statedClassId ? registry.getClass(product.statedClassId) : undefined;
+      if (stated?.ifc?.importsStated && !stated.abstract && stated.ifc.entity.toUpperCase() === product.entity.toUpperCase() && typeOf(product) === (stated.ifc.predefinedType?.toUpperCase() ?? null)) {
+        const own = first([stated], () => true);
+        if (own.ok) return own;
+      }
       // Its own entity first; then, nearest first, the more general entities it also is.
       const found = [...candidates(product), ...(product.generalEntities ?? []).flatMap((entity) => candidates({ ...product, entity }))];
       // No class takes it, and none names its entity but to let the rest go (`othersUnclassed`): the class that takes the

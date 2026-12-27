@@ -6,7 +6,7 @@ import ArrowLeft from 'lucide-react/icons/arrow-left'
 import ArrowRight from 'lucide-react/icons/arrow-right'
 import ArrowUp from 'lucide-react/icons/arrow-up'
 import type { WalkDriving } from '@permitzip/bim-viewer-3d'
-import { WALK_LETTERS, WALK_LIGHT_KEY, WALK_VIEW_KEY } from '@permitzip/bim-kernel/walk-keys'
+import { WALK_INSIDE_KEY, WALK_LETTERS, WALK_LIGHT_KEY, WALK_VIEW_KEY } from '@permitzip/bim-kernel/walk-keys'
 import { Button, cn } from '@permitzip/bim-ui'
 
 const WALK_KEYS = [
@@ -81,10 +81,11 @@ function KeyDock({ light, driving }: { readonly light: boolean; readonly driving
   // reserve the right side for actuators and keep auxiliary keys below steering.
   const view = { code: WALK_VIEW_KEY.code, label: 'View', at: driving ? 'col-start-2 row-start-3' : 'col-start-4 row-start-1' }
   const lamp = { code: WALK_LIGHT_KEY.code, label: 'Light', at: driving ? 'col-start-1 row-start-3' : 'col-start-4 row-start-2' }
-  const keys = [...WALK_KEYS, view, ...(light ? [lamp] : [])].filter(({ code }) => !parked || !STEERING.has(code))
+  const inside = { code: WALK_INSIDE_KEY.code, label: 'Inside', at: driving ? 'col-start-3 row-start-3' : 'col-start-5 row-start-1' }
+  const keys = [...WALK_KEYS, view, inside, ...(light ? [lamp] : [])].filter(({ code }) => !parked || !STEERING.has(code))
   const named = (label: string) => driving && label === 'Use' ? 'Get off' : driving && label === 'Jump' ? 'Brake' : label
   const buttons = (
-    <div className={cn('select-none', driving ? 'grid grid-cols-3 shrink-0 gap-1' : 'pointer-events-auto ml-3 hidden shrink-0 grid-cols-4 gap-1.5 self-start pointer-coarse:grid')} data-testid="walk-touch-keys">
+    <div className={cn('select-none', driving ? 'grid grid-cols-3 shrink-0 gap-1' : 'pointer-events-auto ml-3 hidden shrink-0 grid-cols-5 gap-1.5 self-start pointer-coarse:grid')} data-testid="walk-touch-keys">
       {keys.map(({ code, label, at, ...rest }) => <TouchKey key={code} code={code} label={named(label)} className={cn(driving ? 'size-11' : 'size-14', at)}>
         {'icon' in rest ? <rest.icon /> : named(label)}
       </TouchKey>)}

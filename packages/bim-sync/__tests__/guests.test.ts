@@ -156,6 +156,24 @@ test("only a walk goes in a guest's position, under the name and id the server g
   expect(a.heard).toEqual([{ type: "left", connectionId: "g" }]);
 });
 
+test("members and guests see where each other looks inside something, and only from a spot and a way to look that can be", async () => {
+  const { hub, a } = await start();
+  await a.say(walking(avery));
+  const g = await guest(hub, "g");
+  const inside = { x: 1, y: 1.5, z: -4, dx: 0, dy: 0, dz: -1 };
+  const heard = (one: typeof a) => { const activity = one.of("presence").at(-1)?.presence.activity; return activity?.kind === "idle" ? activity.walk?.inside : undefined; };
+  await g.say(walking(claimed, { inside: { ...inside, wall: "the one behind the bar" } }));
+  expect(heard(a)).toEqual(inside);
+  await a.say(walking(avery, { inside }));
+  expect(heard(g)).toEqual(inside);
+  // One that can't be costs the window, never the position.
+  for (const wrong of [{ ...inside, x: 1e9 }, { ...inside, dz: -3 }, { ...inside, dz: -0.2 }, { x: 1, y: 2, z: 3 }]) {
+    await g.say(walking(claimed, { inside: wrong }));
+    expect(heard(a)).toBeUndefined();
+    expect(a.of("presence").at(-1)?.presence.activity).toMatchObject({ kind: "idle", walk: { x: expect.any(Number) } });
+  }
+});
+
 test("members and guests see where each other's hands hold on while they climb, and nothing else said with it", async () => {
   const { hub, a } = await start();
   await a.say(walking(avery));

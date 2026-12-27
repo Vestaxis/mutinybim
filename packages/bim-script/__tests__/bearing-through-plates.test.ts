@@ -255,6 +255,18 @@ describe.each(ENDS)("what carries the plate under a rafter end %s", (_, y, gap, 
     expect(says("RF-1")).toEqual([expect.stringContaining("warning struct.beam_end_unsupported")]);
   });
 
+  it("keeps the warning when two nearby studs leave the load path unresolved", async () => {
+    const { says, carriedBy } = await frame((ctx, l) => { plateOn(ctx, l, [[33, 0, "A"], [39, 0, "B"]]); rafter(ctx, l); });
+    expect(carriedBy("RF-1")).toBeNull();
+    expect(says("RF-1")).toEqual([expect.stringContaining("warning struct.beam_end_unsupported")]);
+  });
+
+  it("still counts a stud just beside the end when the stud on the other side is another structure's", async () => {
+    const { says, carriedBy } = await frame((ctx, l) => { plateOn(ctx, l, [[33, 0, "A"], [44, 0, "B"]]); rafter(ctx, l); });
+    expect(carriedBy("RF-1")).toBe("ST-33");
+    expect(says("RF-1")).toEqual([]);
+  });
+
   it("measures the compatible pair even with a nearer stud in another structure", async () => {
     const { says, notes } = await frame((ctx, l) => { plateOn(ctx, l, [[20, 0, "A"], [28, 0, "B"], [44, 0, "A"]]); rafter(ctx, l); });
     expect(says("RF-1")).toEqual([]);
@@ -311,6 +323,16 @@ describe.each(ENDS)("what carries the plate under a rafter end %s", (_, y, gap, 
     expect(says("RF-1")).toEqual([]);
     expect(notes("PL-0")).toEqual([`1 beam end rests on PL-0 between supports up to ${words} bending isn't checked`]);
   });
+});
+
+it("warns when the stud just beside the end goes as the one on the other side is built", async () => {
+  const { says } = await frame((ctx, l) => {
+    plateOn(ctx, l, [[33], [44]]);
+    over(ctx, l, "RF-1", 0, 0, { slope: 1 / 3 });
+    building.setPhases(ctx, ctx.model.ofKind("beam").map((beam) => beam.id), { created: "phase-existing" });
+    for (const stud of ctx.model.ofKind("column")) building.setPhases(ctx, [stud.id], stud.values?.mark === "ST-33" ? { created: "phase-existing", demolished: "phase-new" } : { created: "phase-new" });
+  });
+  expect(says("RF-1")).toEqual([expect.stringContaining("no pair of supports stands together")]);
 });
 
 it("reports a gap over the stud of a single plate, which the load path still counts", async () => {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { meets, type Span } from "./masonry-coursing";
+import { baseUnder } from "./masonry-profile";
 import { horizontalSteelOf } from "./masonry-stack-bond";
 import type { MasonryLayout, MasonryWallResult } from "./masonry-wall-layout";
 
@@ -11,21 +12,26 @@ import type { MasonryLayout, MasonryWallResult } from "./masonry-wall-layout";
 
 export type MasonryCheckedPart =
   /** A length of wall checked as one piece: a segment, a pier or strip, a lintel with its bearings. */
-  | { readonly kind: "segment" | "strip" | "lintel"; readonly over: Span }
+  | { readonly kind: "segment" | "strip" | "lintel"; readonly over: Span; /** A lintel made in one piece. */ readonly onePiece?: boolean }
   /** The wall as a whole or its dowels, a junction, or stack bond's own rules. */
   | { readonly kind: "wall" | "junction" | "bond" };
 
 /** Why a check of this part doesn't hold for the wall as laid, or null when it does. */
 export function masonryNotApplicable(laid: MasonryWallResult, layout: MasonryLayout, part: MasonryCheckedPart): string | null {
-  if (laid.shaped) return "The wall's base steps, or its top steps or slopes, and these checks take one height. Not checked: state each level length as its own wall to check it.";
+  if (laid.shape) {
+    if (layout.bond === "stack") return "Laid in stack bond with a base that steps or a top that steps or slopes. What its bond beams leave unreinforced is read over one height. Not checked.";
+    if (part.kind === "junction") return "Its base steps, or its top steps or slopes, so the height the two walls share isn't read. Not checked.";
+    // Bending and sliding along the wall are at one base.
+    if ("over" in part && part.kind !== "lintel" && baseUnder(laid.shape, part.over) === null) return `The wall's base steps inside this ${part.kind === "segment" ? "segment" : "strip"}. Not checked: ${part.kind === "segment" ? "state the lengths each side of the step" : "move the opening or the step"}.`;
+  }
   if (part.kind === "bond") return null;
   if (layout.bond === "stack") {
-    if (part.kind === "lintel") return "Laid in stack bond, where a lintel's head joints line up. The lintel check is written for running bond. Not checked.";
-    if (part.kind === "junction") return "Laid in stack bond. Walls may share load across a junction only in running bond. Not checked.";
-    if (!layout.vertical) return "Laid in stack bond with no vertical bars. The unreinforced checks are written for running bond. Not checked.";
+    if (part.kind === "lintel") { if (!part.onePiece) return "Laid in stack bond, where a lintel's compression runs across head joints that line up. No published rule for its strength there was found. Not checked: use a lintel made in one piece, or lay the wall in running bond."; }
+    else if (part.kind === "junction") return "Laid in stack bond. Walls may share load across a junction only in running bond, 5.1.1.2.1. Not checked: keep the two apart with a joint.";
+    // Plain masonry that spans up the wall bends across its bed joints, which the bond doesn't change. Its shear is its own.
     // With bond beams this close a bar may count the same width as in running bond. Farther apart it may count one unit's length only.
     const apart = horizontalSteelOf(laid, layout).mostApartIn;
-    if (apart === null || apart > 48) return "Laid in stack bond without bond beams 48 in apart or less over its whole height and length, so each bar may count less wall than these checks take. Not checked.";
+    if (layout.vertical && part.kind !== "lintel" && (apart === null || apart > 48)) return "Laid in stack bond without bond beams 48 in apart or less over its whole height and length, so each bar may count less wall than these checks take. Not checked.";
   }
   if (!("over" in part)) return null;
   const joint = laid.joints.find((j) => meets([j.u0 / 25.4, j.u1 / 25.4], part.over));

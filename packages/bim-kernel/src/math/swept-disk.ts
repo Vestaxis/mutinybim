@@ -289,6 +289,64 @@ export function sweptDiskBends(path: SweptDiskPath) {
   return { verts, closed, filleted, filletAt };
 }
 
+/** For spatial indexing, expand a chord's bounds by sagittaMm on every axis.
+ * The arc remains available to refine a close call without retessellating. */
+export interface SweepChord {
+  readonly a: RunPoint;
+  readonly b: RunPoint;
+  readonly sagittaMm: number;
+  readonly arc?: { readonly at: (angle: number) => RunPoint; readonly radiusMm: number; readonly lo: number; readonly hi: number };
+}
+
+export function arcChord(at: (angle: number) => RunPoint, radiusMm: number, lo: number, hi: number): SweepChord {
+  const sagittaMm = 2 * radiusMm * Math.sin((hi - lo) / 4) ** 2;
+  return { a: at(lo), b: at(hi), sagittaMm, arc: { at, radiusMm, lo, hi } };
+}
+
+function* indexArc(at: (angle: number) => RunPoint, radiusMm: number, sweep: number) {
+  // Short spans keep the index local. This subdivision sets no accuracy limit.
+  const n = Math.ceil(sweep / (Math.PI / 8));
+  for (let i = 0; i < n; i++) yield arcChord(at, radiusMm, sweep * i / n, sweep * (i + 1) / n);
+}
+
+function onFillet(fillet: CornerFillet, a: number) {
+  return add(fillet.center, add(scale(fillet.uVec, Math.cos(a) * fillet.effRadius), scale(fillet.vVec, Math.sin(a) * fillet.effRadius)));
+}
+
+/** Straight spans and the actual circles for imported paths and native bends. */
+export function* sweptDiskChords(path: SweptDiskPath): Generator<SweepChord> {
+  const arcs = sweptDiskArcs(path);
+  if (arcs.length) {
+    const points = path.pointsMm;
+    const edges = points.length - (path.closed ? 0 : 1);
+    let index = 0;
+    for (let i = 0; i < edges;) {
+      const arc = arcs[index];
+      if (arc && i === arc.start) {
+        yield* indexArc(arc.at, arc.radiusMm, arc.sweepRad);
+        i = arc.end;
+        index++;
+      } else {
+        yield { a: geometryAt(points, i), b: geometryAt(points, (i + 1) % points.length), sagittaMm: 0 };
+        i++;
+      }
+    }
+    return;
+  }
+  const { verts, closed, filletAt } = sweptDiskBends(path);
+  let first: RunPoint | undefined;
+  let prev: RunPoint | undefined;
+  for (const [i, vertex] of verts.entries()) {
+    const bend = filletAt(i);
+    const start = bend?.tIn ?? vertex;
+    first ??= start;
+    if (prev && dist(prev, start) > EPS) yield { a: prev, b: start, sagittaMm: 0 };
+    if (bend) yield* indexArc(angle => onFillet(bend, angle), bend.effRadius, bend.sweepRad);
+    prev = bend?.tOut ?? vertex;
+  }
+  if (closed && first && prev && dist(first, prev) > EPS) yield { a: prev, b: first, sagittaMm: 0 };
+}
+
 // Bound the extra rings across the entire mesh, even for many long, thin arcs.
 // Sharing a split limit also makes refinement independent of path order.
 function arcSplitLimit(stations: number): number {
@@ -360,7 +418,7 @@ function sampleCenterline(path: SweptDiskPath, arcSegmentsPerQuarter: number, sp
     const steps = Math.max(2, Math.ceil((fillet.sweepRad / (Math.PI / 2)) * segPerQ));
     for (let s = 0; s <= steps; s++) {
       const a = (fillet.sweepRad * s) / steps;
-      const pt = add(fillet.center, add(scale(fillet.uVec, Math.cos(a) * fillet.effRadius), scale(fillet.vVec, Math.sin(a) * fillet.effRadius)));
+      const pt = onFillet(fillet, a);
       push(pt);
       // When a bend uses the full lead or tail, the tangent of the end cap
       // is still the original straight direction, not the last sampled chord.

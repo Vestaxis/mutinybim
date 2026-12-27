@@ -7,10 +7,15 @@
 import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { MESH_FILE_MAX_BYTES, meshFileOf } from "@permitzip/bim-kernel";
+import { asRevision, DEFAULT_SETTINGS, MESH_FILE_MAX_BYTES, meshFileNamed, meshFileOf, type Command, type ModelState } from "@permitzip/bim-kernel";
+import { InMemoryCommitStore, Sequencer } from "@permitzip/bim-sync";
 import { diskObjectStore } from "@permitzip/bim-object-store/disk";
-import { storedContent, type ModelContent } from "../src/model-content";
+import { smallCharacter } from "../__fixtures__/small-character";
+import { contentDigest, storedContent, type ModelContent } from "../src/model-content";
 import { copyMeshFiles, keepMeshFile } from "../src/model-mesh-files";
+import { OfferedFigures } from "@permitzip/bim-script/offered-figures";
+import { listOf, offered, smallFigure } from "../../../packages/bim-script/__tests__/support/small-figure";
+import { figureBringer } from "../src/offered-figures";
 import { hostedStandIn, type OnWrite } from "./hosted-content";
 
 const solid = (size: number) => meshFileOf({ positions: Float64Array.from([0, 0, 0, size, 0, 0, 0, size, 0, 0, 0, size]), indices: Uint32Array.from([0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2]) });
@@ -85,7 +90,7 @@ describe.each<[string, () => Host | Promise<Host>]>([
   ["hosted uploads, the included store", () => uploads(false)],
   ["hosted uploads, the owner's own bucket", () => uploads(true)],
   ["a server's own disk", disk],
-])("%s", (_name, make) => {
+])("%s", (name, make) => {
   let host: Host, content: ModelContent;
   let log: jest.SpyInstance;
   beforeEach(async () => {
@@ -113,10 +118,19 @@ describe.each<[string, () => Host | Promise<Host>]>([
   test("bytes that aren't the digest's, aren't a mesh file or are too big never reach the store", async () => {
     const text = new TextEncoder().encode("not a mesh file at all");
     await expect(keepMeshFile(content, "owner", "m1", digest, bench.bytes)).rejects.toThrow(/its digest names/);
-    await expect(content.keep("owner", "m1", "sha256:" + "0".repeat(64), stone.bytes)).rejects.toThrow(/its digest names/);
+    await expect(content.keep("owner", "m1", [{ digest: "sha256:" + "0".repeat(64), size: stone.bytes.length, read: async () => stone.bytes }])).rejects.toThrow(/its digest names/);
     await expect(keepMeshFile(content, "owner", "m1", digest, text)).rejects.toThrow(/isn't a mesh file/);
     await expect(keepMeshFile(content, "owner", "m1", digest, new Uint8Array(MESH_FILE_MAX_BYTES + 1))).rejects.toThrow(/at most/);
     expect(await host.stored()).toEqual([]);
+  });
+
+  test("a character is kept as a solid is; one that is damaged never reaches the store", async () => {
+    const reed = smallCharacter();
+    await expect(keepMeshFile(content, "editor", "m1", reed.info.digest, reed.bytes)).resolves.toBe("kept");
+    expect(Buffer.from((await content.read("m1", reed.info.digest))!).equals(Buffer.from(reed.bytes))).toBe(true);
+    const cut = reed.bytes.slice(0, -4);
+    await expect(keepMeshFile(content, "editor", "m1", contentDigest(cut), cut)).rejects.toThrow(/length doesn't match/);
+    expect(await host.stored()).toHaveLength(1);
   });
 
   test("someone who may not edit the model, and a model that is gone, store nothing", async () => {
@@ -134,6 +148,39 @@ describe.each<[string, () => Host | Promise<Host>]>([
     host.room(stone.bytes.length);
     await expect(content.hasRoom("owner", stone.bytes.length)).resolves.toBe(true);
     await expect(keep()).resolves.toBe("kept");
+  });
+
+  test("files that come together are all kept or none, and what the model had stays", async () => {
+    const had = solid(500), read = jest.fn();
+    const set = [stone, bench].map(({ info, bytes }) => ({ digest: info.digest, size: bytes.length, read: async () => { read(info.digest); return bytes; } }));
+    const keepSet = () => content.keep("editor", "m1", [...set, ...set]);
+    const onlyHad = async () => {
+      expect(await host.stored()).toHaveLength(1);
+      expect((await content.read("m1", had.info.digest))?.byteLength).toBe(had.bytes.length);
+      for (const one of set) await expect(content.read("m1", one.digest)).resolves.toBeNull();
+    };
+    expect(await keepMeshFile(content, "editor", "m1", had.info.digest, had.bytes)).toBe("kept");
+    if (host.room) {
+      // The hosted limit counts what is there; a disk says what is left.
+      const used = name.startsWith("hosted") ? had.bytes.length : 0;
+      host.room(used + stone.bytes.length + bench.bytes.length - 1);
+      await expect(keepSet()).resolves.toBe("full");
+      expect(read).not.toHaveBeenCalled();
+      await onlyHad();
+      host.room(used + stone.bytes.length + bench.bytes.length);
+    }
+    let writes = 0;
+    host.onWrite((bytes) => (++writes === 2 ? null : bytes));
+    await expect(keepSet()).rejects.toThrow();
+    await onlyHad();
+    writes = 0;
+    host.onWrite((bytes) => { if (++writes === 2) editors.delete("editor"); return bytes; });
+    await expect(keepSet()).resolves.toBe("denied");
+    await onlyHad();
+    editors.add("editor");
+    host.onWrite(null);
+    await expect(keepSet()).resolves.toBe("kept");
+    expect(await host.stored()).toHaveLength(3);
   });
 
   test("a write that fails, or that stores other bytes, or an access that ends meanwhile, keeps nothing", async () => {
@@ -201,6 +248,91 @@ describe("hosted uploads", () => {
     expect(await list("m1")).toEqual([]);
     expect(await find("m1", state.rows[0]!.id)).toBeNull();
     expect(await find("m1", state.rows[0]!.id, "owner")).toBeNull();
+  });
+
+  test("two people placed at once with room for one use no storage, and both fit once there is room", async () => {
+    const { state, open } = host();
+    const { content, usage } = open();
+    const [reed, sedge] = [smallFigure(1700), smallFigure(1500)];
+    const figures = new OfferedFigures([listOf(offered("firm.reed", reed), offered("firm.sedge", sedge))], { get: async (d) => [reed, sedge].find((f) => f.info.digest === d)?.bytes ?? null });
+    const bring = figureBringer(figures, content, { modelById: async (id: string) => ({ id, owner_id: "owner", name: id, created_at: "", updated_at: "", is_template: false }) });
+    const digests = [reed.info.digest, sedge.info.digest], both = reed.bytes.length + sedge.bytes.length;
+    state.quota = both - 1;
+    expect(await bring("m1", digests)).toEqual({ refused: expect.stringMatching(/isn't enough storage/) });
+    expect(await usage("owner")).toMatchObject({ used: 0, reserved: 0 });
+    state.quota = both;
+    expect(await bring("m1", digests)).toEqual(new Map([[reed.info.digest, reed.info], [sedge.info.digest, sedge.info]]));
+    expect(await usage("owner")).toMatchObject({ used: both, reserved: 0 });
+  });
+
+  test("a mismatch on the second publication leaves both placements, their quota and a previously kept file untouched", async () => {
+    const { state, open } = host();
+    const { content, usage } = open();
+    expect(await keepMeshFile(content, "owner", "m1", digest, stone.bytes)).toBe("kept");
+    const [reed, sedge] = [smallFigure(1700), smallFigure(1500)];
+    const figures = new OfferedFigures([listOf(offered("firm.reed", reed), offered("firm.sedge", sedge))], { get: async (d) => [reed, sedge].find((f) => f.info.digest === d)?.bytes ?? null });
+    const previewed = await figures.partTypes(["firm.reed", "firm.sedge"]);
+    if (!("partTypes" in previewed)) throw new Error("not offered");
+    const level = { id: "L1", kind: "level", version: 1, authoredRev: {}, name: "Level 1", elevationMm: 0 };
+    const sequencer = await Sequencer.start(new InMemoryCommitStore({ modelId: "m1", revision: asRevision(0), settings: DEFAULT_SETTINGS, connections: [], elements: { L1: level } } as unknown as ModelState));
+    sequencer.setUpgradePolicy(() => true);
+    sequencer.setFileBringer(figureBringer(figures, content, { modelById: async (id: string) => ({ id, owner_id: "owner", name: id, created_at: "", updated_at: "", is_template: false }) }));
+    const commands = ["firm.reed", "firm.sedge"].map((typeId, i) => ({ type: "place_part", partId: "figure-" + i, typeId, partType: previewed.partTypes[typeId], levelId: "L1", position: { x: i * 2000, y: 0 } }));
+    const save = (key: string) => sequencer.submit({ idempotencyKey: key, baseRevision: 0, actor: { id: "editor", name: "Ann", kind: "human" },
+      command: { type: "batch_edits", label: "Place two people", commands } as Command }, { fileAccountId: "editor" });
+    let writes = 0, attempts = 0;
+    state.onWrite = (bytes) => { writes++; return bytes; };
+    state.beforeCommit = (rows) => {
+      attempts++;
+      const secondPending = rows.filter((row) => !row.committed)[1];
+      if (secondPending) secondPending.content_digest = null;
+    };
+    expect(await save("refuse-pair")).toMatchObject({ status: "rejected" });
+    expect([writes, attempts]).toEqual([2, 1]);
+    expect(state.rows.map((row) => row.content_digest)).toEqual([digest]);
+    expect(await usage("owner")).toMatchObject({ used: stone.bytes.length, reserved: 0 });
+    expect((await sequencer.head()).revision).toBe(0);
+    expect(Object.keys((await sequencer.head()).elements)).toEqual(["L1"]);
+    state.beforeCommit = () => { editors.delete("editor"); };
+    expect(await save("revoke-editor")).toMatchObject({ status: "rejected" });
+    expect(writes).toBe(4);
+    expect(await usage("owner")).toMatchObject({ used: stone.bytes.length, reserved: 0 });
+    expect((await sequencer.head()).revision).toBe(0);
+    state.beforeCommit = null;
+    editors.add("editor");
+    expect(await save("retry-pair")).toMatchObject({ status: "committed" });
+    expect(await usage("owner")).toMatchObject({ used: stone.bytes.length + reed.bytes.length + sedge.bytes.length, reserved: 0 });
+    expect((await content.read("m1", digest))?.byteLength).toBe(stone.bytes.length);
+  });
+
+  test("somebody whose file is lost or damaged between the preview and the save is refused, and nothing changes", async () => {
+    const { open } = host();
+    const { content, usage } = open();
+    const log = jest.spyOn(console, "error").mockImplementation(() => undefined);
+    const reed = smallFigure(1700);
+    let stored: Uint8Array | null = reed.bytes;
+    const figures = new OfferedFigures([listOf(offered("firm.reed", reed))], { get: async () => stored });
+    const previewed = await figures.partTypes(["firm.reed"]);
+    if (!("partTypes" in previewed)) throw new Error("not offered");
+    const level = { id: "L1", kind: "level", version: 1, authoredRev: {}, name: "Level 1", elevationMm: 0 };
+    const sequencer = await Sequencer.start(new InMemoryCommitStore({ modelId: "m1", revision: asRevision(0), settings: DEFAULT_SETTINGS, connections: [], elements: { L1: level } } as unknown as ModelState));
+    sequencer.setUpgradePolicy(() => true);
+    sequencer.setFileBringer(figureBringer(figures, content, { modelById: async (id: string) => ({ id, owner_id: "owner", name: id, created_at: "", updated_at: "", is_template: false }) }));
+    let sent = 0;
+    const save = () => sequencer.submit({ idempotencyKey: `lost-file-${sent += 1}`, baseRevision: 0, actor: { id: "u1", name: "Ann", kind: "human" },
+      command: { type: "place_part", partId: "reed", typeId: "firm.reed", partType: previewed.partTypes["firm.reed"], levelId: "L1", position: { x: 0, y: 0 } } as Command });
+    for (const [bytes, why] of [[null, /doesn't have the file/], [reed.bytes.slice(1), /can't be used/]] as const) {
+      stored = bytes;
+      expect(await save()).toMatchObject({ status: "rejected", error: { message: expect.stringMatching(why) } });
+      const head = await sequencer.head();
+      expect(head.revision).toBe(0);
+      expect(Object.keys(head.elements)).toEqual(["L1"]);
+      expect(await usage("owner")).toMatchObject({ used: 0, reserved: 0 });
+    }
+    stored = reed.bytes;
+    expect(await save()).toMatchObject({ status: "committed" });
+    expect(meshFileNamed((await sequencer.head()).elements, reed.info.digest)).not.toBeNull();
+    log.mockRestore();
   });
 
   test("a file goes in the owner's own bucket, never in that of whoever brings it, and counts against nobody", async () => {

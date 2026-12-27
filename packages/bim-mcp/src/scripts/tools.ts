@@ -1196,7 +1196,10 @@ async function scriptInputFor(helpers: ScriptToolHelpers, extra: unknown, args: 
     const features = sliceFeatures(policy);
     // Parts the script names from the host's library ride in the slice, so the sealed runner can place them (the open server holds none of its own).
     const patterns = script.reads.partTypes ?? [];
-    const library = patterns.length > 0 ? libraryPartTypesFor(await (await helpers.library(extra)).partTypes(), patterns) : {};
+    const own = patterns.length > 0 ? libraryPartTypesFor(await (await helpers.library(extra)).partTypes(), patterns) : {};
+    const offered = patterns.length > 0 ? await helpers.offeredPartTypes?.(extra, patterns, (id) => head.elements[id] !== undefined || own[id] !== undefined) : undefined;
+    if (offered && "refused" in offered) throw new ScriptToolRefusal(offered.refused);
+    const library = { ...offered?.partTypes, ...own };
     // A shared-only script asks for less: the host never builds its slice with private notes, whoever runs it.
     const includePrivateNotes = script.reads.sharedOnly !== true && (await helpers.includePrivateNotes?.(extra, args.project_id, head.modelId)) === true;
     const branchesAvailable = typeof session.branchesAvailable === "function" && session.branchesAvailable();
@@ -2946,8 +2949,8 @@ export function oneClashCheckAtATime<T>(work: () => Promise<T>): Promise<T> {
  * time, whoever saved. Waiting counts toward a check's time limit: in a rush
  * of saves the later ones still compare what landed, and say what they left out.
  */
-export function oneLandedCheckAtATime<T>(check: (endsAt: number) => Promise<T>): Promise<T> {
-  const endsAt = performance.now() + LANDED_FINDINGS_MS;
+export function oneLandedCheckAtATime<T>(check: (endsAt: number) => Promise<T>, findingsMs = LANDED_FINDINGS_MS): Promise<T> {
+  const endsAt = performance.now() + findingsMs;
   return oneClashCheckAtATime(() => check(endsAt));
 }
 
@@ -2994,8 +2997,9 @@ function verificationAfterSave(
           linkedNote = "Clashes with linked models were not checked: the linked models could not be read.";
         }
       }
+      const { findingsMs, clashStepMs } = helpers.landedCheckLimits ?? {};
       const verified = await oneLandedCheckAtATime((endsAt) => verifyLandedInTurns(
-        { before: preview.base, after, preview, diff, rebased: saved.rebased, ...(linked ? { linked } : {}), ...(linkedNote ? { linkedNote } : {}) }, { endsAt }));
+        { before: preview.base, after, preview, diff, rebased: saved.rebased, ...(linked ? { linked } : {}), ...(linkedNote ? { linkedNote } : {}) }, { endsAt, ...(clashStepMs === undefined ? {} : { clashStepMs }) }), findingsMs);
       // Others were answered meanwhile, so access can have changed since the save.
       if (!await canReadLanding(helpers, extra, args, access)) return unavailable("Access changed during the save.");
       return { verification: { ...verified, evidence: {

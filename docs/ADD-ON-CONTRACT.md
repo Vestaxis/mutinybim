@@ -107,6 +107,9 @@ When a class needs authoring inputs that its IFC entity cannot supply, set
 `exportOnly: true` in its IFC mapping. The exporter still writes that entity.
 The reverse class lookup skips this mapping. For example, an `IfcCovering`
 alone cannot identify the two rafters supporting an insulation field.
+Add `importsStated: true` with an `import` rule when a file this app wrote,
+which names the class on the product, can bring its instances back. Saved
+steel joists do this. An `IfcBeam` from another program is never taken.
 
 For IFC relationships, contract 1.14.0 accepts `{ synthetic: key }` in either
 endpoint to name a synthetic object. Use that form for generated parts: a

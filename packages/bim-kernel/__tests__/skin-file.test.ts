@@ -2,8 +2,8 @@
 import { MeshCache, type RiggedBody } from "@permitzip/bim-geometry";
 import { nodeManifoldEngine } from "../../bim-geometry/testing/node-manifold";
 import {
-  DEFAULT_SETTINGS, asElementId, asRevision, executeCommand, meshFileBodies, meshFileDigestsOf, meshFileId, meshFileInfoOf, meshFileRecord, paintPart, partBodyMaterials, partBodyMeshes, partDrawnSkins, partFinishes, partTypeDefinitionSchema,
-  partTypeProtocolFeatures, readSkinFile, setPartMeshProvider, skinFileInfoOf, skinPicture, withModelInForce, writeSkinFile, type BimElement, type ModelState, type PartInstance, type PartTypeDefinition, type PartTypeElement, type SkinFile,
+  DEFAULT_SETTINGS, asElementId, asRevision, executeCommand, meshFileBodies, meshFileDigestsIn, meshFileDigestsOf, meshFileId, meshFileInfoOf, meshFileRecord, paintPart, partPictures, partWithoutPictures, partBodyMaterials, partBodyMeshes, partDrawnSkins, partFinishes, partTypeDefinitionSchema,
+  partTypeProtocolFeatures, readSkinFile, setPartMeshProvider, skinFileInfoOf, skinPicture, skinPictureDigests, withModelInForce, writeSkinFile, type BimElement, type ModelState, type PartInstance, type PartTypeDefinition, type PartTypeElement, type SkinFile,
 } from "../src";
 import { travelObstacles, unloadedMeshBoundsMm } from "../src/part-model/travel-obstacles";
 import { hasOutsideFile, playPartType } from "../src/play/part-type";
@@ -236,12 +236,37 @@ describe("a skin that takes its surface from a file", () => {
     expect(landed.ok && skinFileInfoOf(landed.model.elements[record.id])).toEqual(file.info);
   });
 
-  it("is counted as left out for a guest, who isn't told where its file is kept", () => {
+  it("reads the same while a page goes on drawing, its pictures' digests worked out beside it", async () => {
     const file = made();
-    expect(hasOutsideFile(reed(file), () => true)).toBe(true);
+    expect(await skinPictureDigests(file.bytes)).toEqual(file.info.pictures.map((p) => p.digest));
+    expect(await skinPictureDigests(file.bytes.slice(0, 40))).toBeNull();
+    expect(await meshFileBodies.addInSlices("m-1", file.info.digest, file.bytes, { turn: async () => undefined, wanted: () => true })).toBeNull();
+    expect(meshFileBodies.skin("m-1", file.info.digest)).toEqual(file);
+  });
+
+  it("goes to a guest when the model's own record names its file, and is counted as left out when none does", () => {
+    const file = made();
+    expect(meshFileDigestsIn(reed(file))).toEqual([file.info.digest]);
+    expect(hasOutsideFile(reed(file), (digest) => digest === file.info.digest)).toBe(false);
+    expect(hasOutsideFile(reed(file), () => false)).toBe(true);
     const sent = JSON.stringify(playPartType(reed(file), new Set()).definition);
     expect(sent).toContain(file.info.digest);
     expect(sent).not.toContain(meshFileId(file.info.digest));
+  });
+
+  it("brings its own pictures wherever the part type goes, and leaves the project's behind", () => {
+    const file = made();
+    const [own, others] = [skinPicture(file.info, 0), { fileId: "file-1", contentHash: `sha384:${"0".repeat(96)}` }];
+    const paint = (picture: object | null) => ({ id: "part.reed", name: "Reed", category: "generic", color: "#445544", roughness: 0.7, metalness: 0, textures: { fit: "wrap", paint: { color: { width: 64, height: 64, marks: [{ kind: "picture", x: 0, y: 0, width: 64, height: 64, picture }] } } } });
+    const def = partTypeDefinitionSchema.parse({ ...reed(file), materials: [paint(own), { ...paint(others), id: "part.sign" }] });
+    const kept = partWithoutPictures(def);
+    expect(kept.pictures).toBe(1);
+    expect(partPictures(kept.definition)).toEqual([]);
+    expect(partPictures(def)).toEqual([others]);
+    for (const { materials } of [kept.definition, playPartType(def, new Set()).definition]) {
+      expect(JSON.stringify(materials?.[0])).toContain(own?.fileId);
+      expect(JSON.stringify(materials?.[1])).not.toContain("file-1");
+    }
   });
 
   it("keeps which of its pictures are bumps, shine and an outline, and refuses one it doesn't have", () => {

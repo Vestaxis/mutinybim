@@ -45,6 +45,11 @@ test('P points at what is in view, with the keys shown or hidden, and never plac
   window.removeEventListener('keydown', shortcut)
 })
 
+test('says which key to hold to look inside something', () => {
+  render(<WalkControls onPoint={point} flying={false} />)
+  expect(screen.getByText('Look inside')).toHaveTextContent('Hold 3 Look inside')
+})
+
 test('only the keys the open view allows are shown', () => {
   const { rerender } = render(<WalkControls onPoint={point} flying={false} abilities={{ climb: false, sprint: false }} />)
   expect(screen.getByText('Jump · Double-tap to fly')).toBeInTheDocument()

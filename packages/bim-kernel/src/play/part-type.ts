@@ -1,4 +1,5 @@
 import { avatarOf, AVATAR_BEHAVIOR, partAvatarSchema, type AvatarPose } from "../part-model/avatar";
+import { broughtPictures } from "../materials/part-materials";
 import { MESH_FILE_FORMAT } from "../part-model/mesh-file";
 import { formulaNames, parseFormula } from "../part-model/formula";
 import type { AnyPartModel } from "../part-model/schema-3";
@@ -96,12 +97,12 @@ function playedBehaviors(stored: readonly PartBehavior[]): PartBehavior[] {
 }
 
 /**
- * Drawn all or partly from a file guests can't have. They get what travels inside the definition, and a mesh file the
- * model's own record names (`given`), which their page asks for by its digest. A surface file isn't given yet.
+ * Drawn all or partly from a file guests can't have. They get what travels inside the definition, and a stored file the
+ * model's own record names (`given`), a solid's or a surface's that bends, which their page asks for by its digest.
  */
 export function hasOutsideFile(def: PartTypeDefinition, given: (digest: string) => boolean): boolean {
   if (def.visualAsset !== undefined && !travels(def.visualAsset.uri)) return true;
-  return def.model?.features.some((f) => (f.kind === "skin" && f.surface !== undefined) || (f.kind === "imported" && !(f.body.format === MESH_FILE_FORMAT && given(f.body.contentHash)))) ?? false;
+  return def.model?.features.some((f) => (f.kind === "skin" ? f.surface !== undefined && !given(f.surface.contentHash) : f.kind === "imported" && !(f.body.format === MESH_FILE_FORMAT && given(f.body.contentHash)))) ?? false;
 }
 
 interface PlayedPartType {
@@ -124,6 +125,7 @@ export function playPartType(def: PartTypeDefinition, words: ReadonlySet<string>
   if (made?.words === words && made.packs === packs) return made.type;
   const { hosting, datumFrames, visualAsset, model, positions, interactions, behaviors, materials } = def;
   const does = behaviors && playedBehaviors(behaviors);
+  const brought = broughtPictures(def);
   const drawn = namedOnly(storedPartTypeDefinitionSchema, {
     // People pick who to walk as by name. Any other part shows what its interactions are called, never its product.
     ...(avatarOf(def) ? { familyName: def.familyName, typeName: def.typeName } : { familyName: "Part", typeName: "Part" }),
@@ -142,7 +144,7 @@ export function playPartType(def: PartTypeDefinition, words: ReadonlySet<string>
     ...(datumFrames ? { datumFrames } : {}),
     ...(positions ? { positions: positions.map((p) => ({ ...sentOf(p, POSITION), envelopes: [] })) } : {}),
     ...(interactions ? { interactions } : {}),
-    ...(materials ? { materials: materials.map(playMaterial) } : {}),
+    ...(materials ? { materials: materials.map((m) => playMaterial(m, brought)) } : {}),
   }) as PartTypeDefinition;
   const params = new Map([...def.typeParams, ...def.instanceParams].map((p) => [p.name, p]));
   const kept = new Set<string>();

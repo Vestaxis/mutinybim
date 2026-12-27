@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { readWhole } from "./hide-triangles";
 import { geometryRevision, isInstancedMesh, isMesh, type GeometryRevision } from "./scene-objects";
 import { SolidBatch } from "./solid-batch";
 
@@ -200,14 +201,15 @@ type Inside = { readonly bundles: readonly Bundle[] } | { readonly chunks: reado
 
 /**
  * Triangles nobody has been near yet: a whole mesh, or a run of it. Its bounds
- * hold all of them, so a query knows when it must look inside.
+ * hold all of them, so a query knows when it must look inside. It is read whole:
+ * what is out of the picture for a while is back long before the next rebuild.
  */
 class Bundle extends Entry {
   private inside: (() => Inside) | null;
 
   constructor(source: THREE.Mesh, instance: number, inside: () => Inside) {
     super(source, instance);
-    this.inside = inside;
+    this.inside = () => readWhole(source.geometry.getIndex(), inside);
   }
 
   get opened(): boolean {

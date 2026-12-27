@@ -1,6 +1,7 @@
 import type { AuthorRef, Command, LinkedSurfaceSource, ModelState, Registry, ScanCloud } from "@permitzip/bim-kernel";
 import type { PartTypeItem, ScriptItem } from "@permitzip/bim-library";
 import type { ScriptPullComment, ScriptPullRequest, LinkedPointSample, DiscoveryRequest, ScriptAnalysisRequest, ScriptExportRequest, ScriptRenderRequest, ScriptRunRequest, ScriptRunResult } from "@permitzip/bim-script";
+import type { OfferedPartTypes } from "@permitzip/bim-script/offered-figures";
 import type { AgentEditResult, AgentSession } from "@permitzip/bim-sync";
 import type { ApprovalGate } from "./approvals";
 import type { BranchActions } from "./branches";
@@ -273,6 +274,11 @@ export interface ScriptToolHost {
   runner(extra: unknown): ScriptRunnerHost;
   scope(extra: unknown, projectId: string): ScriptRunScope;
   library(extra: unknown): Promise<ScriptLibrary>;
+  /**
+   * The part types of figures this host offers by name (`OfferedFigures.partTypes`), for the ids a script's
+   * `reads.partTypes` name. `has` says which the model holds already. Absent: it offers none.
+   */
+  offeredPartTypes?(extra: unknown, patterns: readonly string[], has: (id: string) => boolean): Promise<OfferedPartTypes>;
   /** Who asks for the run: the agent, on behalf of the person. */
   author(extra: unknown, callerId: string): AuthorRef;
   /** Asked right before a script runs. */
@@ -354,6 +360,14 @@ export interface ScriptToolHost {
    * The apply carries on; the same call again reads its result.
    */
   readonly applyAnswerMs?: number;
+  /**
+   * How long the check after a save may look for findings: `findingsMs` in
+   * all (default `LANDED_FINDINGS_MS`), `clashStepMs` for the clash check of
+   * one side (default `LANDED_CLASH_STEP_MS`). Past either, the answer says in
+   * `findings.note` what was left out. A test of what the check finds passes
+   * wide ones, so it doesn't depend on how fast the machine is.
+   */
+  readonly landedCheckLimits?: { readonly findingsMs?: number; readonly clashStepMs?: number };
   /** Optional host-owned pending applies across transport reconnects. Bind the
    * scope to the authenticated grant. The ledger owns timing and settlement.
    * This does not share conversation history, approvals or branch checkouts. */

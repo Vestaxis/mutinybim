@@ -35,3 +35,11 @@ it("a light with no finish of its own is painted, not drawing orange", () => {
 it("a group with one look keeps it in both", () => {
   expect(surfaceGroupLook("wall", true)).toBe(surfaceGroupLook("wall"));
 });
+
+it("a lamp's frosted lens doesn't have the whole scene drawn twice, as clear glass does", () => {
+  const refracts = (materialId: string) => {
+    const made = drawing("realistic").material("electrical", undefined, { materialId });
+    return made instanceof THREE.MeshPhysicalMaterial && made.transmission > 0;
+  };
+  expect([refracts("architecture.clear_glazing"), refracts("electrical.luminaire_diffuser")]).toEqual([true, false]);
+});

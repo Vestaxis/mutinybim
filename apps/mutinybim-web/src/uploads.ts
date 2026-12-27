@@ -7,7 +7,7 @@ import { valueOrThrow } from "@permitzip/bim-object-store/result";
 import type { PersonalBuckets } from "./personal-buckets";
 import type { ManagedFiles } from "./managed-files";
 import { RestError, type WebRest } from "./db-supabase";
-import { isContentDigest, matching, mustMatch, type ContentKept, type ModelContent } from "./model-content";
+import { bytesOf, eachOnce, isContentDigest, matching, type ContentFile, type ContentKept, type ModelContent } from "./model-content";
 import type { StoredLibraryBlob } from "./library-asset-store";
 
 export const categories = { ifc: "IFC files", drawing: "CAD & PDF drawings", media: "Flythroughs & audio", asset: "3D assets & images" };
@@ -102,7 +102,7 @@ export function createUploads(db: WebRest, current: UploadBackend, previous: rea
     try { return await work(); }
     catch (error) {
       if (!(error instanceof RestError && MISSING.has(error.code))) throw error;
-      if (!toldOff) console.error("[mutinybim-web] imported 3D shapes can't be stored: the database is missing db/migrations/20261227000000_model_mesh_files.sql. Apply it; no restart is needed. Everything else works.");
+      if (!toldOff) console.error("[mutinybim-web] imported 3D shapes can't be stored: the database is missing db/migrations/20261227000000_model_mesh_files.sql or 20261227000001_model_files_together.sql. Apply what is missing; no restart is needed. Everything else works.");
       toldOff = true;
       return off;
     }
@@ -121,43 +121,61 @@ export function createUploads(db: WebRest, current: UploadBackend, previous: rea
     const bucket = found ? await personal?.active(z.object({ owner_id: z.string() }).parse(found).owner_id) : null;
     return bucket ? "personal-" + bucket.id : current.id;
   }
-  /** Writes a reserved file, reads it back and publishes it, or gives its room back. */
-  async function storeContent(id: string, backendId: string, actor: string, model: string, digest: string, bytes: Uint8Array): Promise<ContentKept> {
-    let kept = false;
-    try {
-      const { store, managed } = await backend(backendId);
-      const written = managed ? await managed.put(id, bytes.byteLength, (async function* () { yield bytes; })(), async () => true)
-        : !valueOrThrow(await store.put(id, bytes, { ifAbsent: true, contentType: "application/octet-stream" })).existed;
-      if (!written || !matching(await contentBytes({ id, size_bytes: bytes.byteLength, storage_backend_id: backendId }), model, digest)) throw new Error("The file wasn't stored whole.");
-      // Access is checked again here: it may have ended while the file was written.
-      kept = (await db.rpc("web_commit_model_content", { p_id: id, p_actor: actor, p_model: model, p_digest: digest })) === true;
-      return kept ? "kept" : "denied";
-    } finally {
-      // Gives the room back now and has the bytes cleaned up, so the next try isn't told "busy". If this fails too, it expires.
-      // Only one that isn't committed: when the answer to a commit was lost, the file stays.
-      if (!kept) await db.request("/rest/v1/storage_uploads?" + new URLSearchParams({ id: "eq." + id, committed: "is.false" }), { method: "DELETE" })
-        .catch((error: unknown) => console.error("[mutinybim-web] a file that wasn't stored still holds its room until it expires", { model, id, error }));
+  type Reserved = { readonly id: string; readonly backendId: string };
+  /** Takes a file's room, unless the model has it. The answer when neither can be. */
+  async function reserveContent(actor: string, model: string, { digest, size }: ContentFile): Promise<Reserved | ContentKept> {
+    // A second time only when the owner changed buckets just now, or what was stored is damaged and is replaced.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const id = randomUUID(), backendId = await contentBackend(model);
+      const reserved = z.enum(["reserved", "owned", "moved", "busy", "full", "denied"]).parse(await db.rpc("web_reserve_model_content", {
+        p_id: id, p_actor: actor, p_model: model, p_backend: backendId, p_digest: digest, p_size: size,
+      }));
+      if (reserved === "reserved") return { id, backendId };
+      if (reserved === "owned") {
+        const item = await contentRow(model, digest);
+        if (item && matching(await contentBytes(item), model, digest)) return "kept";
+        if (item) await db.request("/rest/v1/storage_uploads?id=eq." + item.id, { method: "DELETE" });
+      } else if (reserved !== "moved") return reserved;
     }
+    return "busy";
   }
+  /** Writes a reserved file and reads it back. */
+  async function writeContent({ id, backendId }: Reserved, model: string, file: ContentFile): Promise<void> {
+    const bytes = await bytesOf(file);
+    const { store, managed } = await backend(backendId);
+    const written = managed ? await managed.put(id, bytes.byteLength, (async function* () { yield bytes; })(), async () => true)
+      : !valueOrThrow(await store.put(id, bytes, { ifAbsent: true, contentType: "application/octet-stream" })).existed;
+    if (!written || !matching(await contentBytes({ id, size_bytes: bytes.byteLength, storage_backend_id: backendId }), model, file.digest)) throw new Error("The file wasn't stored whole.");
+  }
+  /**
+   * Gives the room back now and has the bytes cleaned up, so the next try isn't told "busy". If this fails too, it expires.
+   * Only one that isn't committed: when the answer to a commit was lost, the file stays.
+   */
+  const releaseContent = ({ id }: Reserved, model: string) => db.request("/rest/v1/storage_uploads?" + new URLSearchParams({ id: "eq." + id, committed: "is.false" }), { method: "DELETE" })
+    .catch((error: unknown) => console.error("[mutinybim-web] a file that wasn't stored still holds its room until it expires", { model, id, error }));
   /** Kept as uploads: the same stores, quota and cleanup. The model's owner is charged, once per model and digest. */
   const content: ModelContent = {
-    async keep(actor, model, digest, bytes) {
-      mustMatch(digest, bytes);
+    async keep(actor, model, files) {
+      const each = eachOnce(files);
       return orOff("off", async () => {
-        // A second time only when the owner changed buckets just now, or what was stored is damaged and is replaced.
-        for (let attempt = 0; attempt < 2; attempt++) {
-          const id = randomUUID(), backendId = await contentBackend(model);
-          const reserved = z.enum(["reserved", "owned", "moved", "busy", "full", "denied"]).parse(await db.rpc("web_reserve_model_content", {
-            p_id: id, p_actor: actor, p_model: model, p_backend: backendId, p_digest: digest, p_size: bytes.byteLength,
-          }));
-          if (reserved === "reserved") return storeContent(id, backendId, actor, model, digest, bytes);
-          if (reserved === "owned") {
-            const item = await contentRow(model, digest);
-            if (item && matching(await contentBytes(item), model, digest)) return "kept";
-            if (item) await db.request("/rest/v1/storage_uploads?id=eq." + item.id, { method: "DELETE" });
-          } else if (reserved !== "moved") return reserved;
+        const pending = new Map<ContentFile, Reserved>();
+        try {
+          for (const file of each) {
+            const reserved = await reserveContent(actor, model, file);
+            if (typeof reserved !== "string") pending.set(file, reserved);
+            else if (reserved !== "kept") return reserved;
+          }
+          for (const [file, reserved] of pending) await writeContent(reserved, model, file);
+          // One transaction rechecks access and every reservation before publishing or charging for any file.
+          if (pending.size) {
+            const batch = Array.from(pending, ([file, { id }]) => ({ id, digest: file.digest }));
+            if (await db.rpc("web_commit_model_content", { p_actor: actor, p_model: model, p_files: batch }) !== true) return "denied";
+            pending.clear();
+          }
+          return "kept";
+        } finally {
+          for (const reserved of pending.values()) await releaseContent(reserved, model);
         }
-        return "busy";
       });
     },
     async read(model, digest) {

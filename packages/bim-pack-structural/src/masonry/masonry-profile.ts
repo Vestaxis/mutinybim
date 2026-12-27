@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { EPS, type Span } from "./masonry-coursing";
+import { CELL_IN } from "./masonry-units";
 
 /**
  * The shape of a wall whose base steps or whose top steps or slopes, in inches
@@ -110,4 +111,48 @@ export function shapeOf(o: { readonly body: readonly BodyPoint[]; readonly steps
     return { shape: { base: used, top }, lowMm, highMm };
   }
   return { shape: { base, top }, lowMm, highMm };
+}
+
+export interface TopBeamRun { readonly k: number; readonly on: Span }
+/**
+ * A bond beam that follows a top that steps or slopes: in the highest whole
+ * course under each cell. Where it steps by one course its lower length runs on
+ * under the higher one by the lap stated.
+ */
+export function topBeamRuns(o: { readonly top: readonly Span[]; readonly lines: readonly number[]; readonly first: number; readonly last: number; readonly jointIn: number; readonly lapIn?: number | undefined }): { readonly runs: readonly TopBeamRun[]; readonly lapped: boolean; readonly untied: number } {
+  const J = o.jointIn, n = Math.max(1, Math.round((o.last - o.first + J) / CELL_IN));
+  const runs: { k: number; on: [number, number] }[] = [];
+  for (let c = 0; c < n; c++) {
+    const on: [number, number] = [o.first + c * CELL_IN, c === n - 1 ? o.last : o.first + (c + 1) * CELL_IN - J];
+    const z = lowest(topOver(o.top, on, Infinity));
+    let k = -1;
+    while (k + 2 < o.lines.length && (o.lines[k + 2] ?? Infinity) <= z + 0.05) k++;
+    const tail = runs[runs.length - 1];
+    if (tail && tail.k === k) tail.on[1] = on[1]; else runs.push({ k, on });
+  }
+  let [lapped, untied] = [false, 0];
+  const lap = o.lapIn, own = runs.map((r): Span => [r.on[0], r.on[1]]);
+  for (let i = 1; i < runs.length; i++) {
+    const [a, b] = [runs[i - 1], runs[i]];
+    if (!a || !b) continue;
+    const up = b.k > a.k, high = own[up ? i : i - 1] ?? [0, 0];
+    if (lap === undefined || Math.abs(a.k - b.k) !== 1 || high[1] - high[0] < lap) { untied++; continue; }
+    const cells = Math.ceil((lap + J) / CELL_IN) * CELL_IN;
+    if (up) a.on[1] = Math.min(high[1], a.on[1] + cells); else b.on[0] = Math.max(high[0], b.on[0] - cells);
+    lapped = true;
+  }
+  return { runs: runs.filter((r) => r.k >= 0), lapped, untied };
+}
+
+/** Where a wall steps, base or top, inside a length. */
+export const stepsIn = (s: MasonryShape, [a, b]: Span): number[] => [...new Set([...s.base.slice(1).map((x) => x.from), ...topSteps(s.top).map((x) => x.at)])].filter((u) => u > a + EPS && u < b - EPS).sort((x, y) => x - y);
+/**
+ * Heights to check a length of wall at: its tallest, its lowest, and some
+ * between where its top slopes. A tall strip bends more and a low one is
+ * lighter, so neither end of the range is taken to cover the other.
+ */
+export function heightsOver(s: MasonryShape, [a, b]: Span): number[] {
+  const near = 0.01, at = [a + near, b - near, ...[...stepsIn(s, [a, b]), ...s.top.map(([u]) => u).filter((u) => u > a && u < b)].flatMap((u) => [u - near, u + near]), ...[1, 2, 3].map((i) => a + ((b - a) * i) / 4)].filter((u) => u > a && u < b);
+  const z = at.map((u) => topAt(s.top, u) - (baseUnder(s, [u - near / 2, u + near / 2]) ?? 0)).sort((x, y) => y - x);
+  return z.filter((h, i) => i === 0 || (z[i - 1] ?? 0) - h > 0.1);
 }

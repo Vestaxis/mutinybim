@@ -144,6 +144,8 @@ export interface ConnectionPrincipal {
   readonly canManage?: boolean;
   /** Only a host that verified this person's account may establish private-note origin. */
   readonly verifiedNoteAccountId?: string;
+  /** Authenticated storage principal, including for an agent acting on this person's behalf. */
+  readonly fileAccountId?: string;
   /** Set by a host that withholds private record notes from this connection. */
   readonly privateNotesHidden?: true;
   /** Tell the editor its effective permissions for this copy. Defaults to on for role-aware hosts. */
@@ -895,6 +897,7 @@ export class SyncHub {
           const discard = request.command.type === "discard_branch_changes" ? await this.discardBase(request.command.ids) : {};
           const context = {
             ...restrictions, ...discard,
+            ...(principal.fileAccountId ? { fileAccountId: principal.fileAccountId } : {}),
             ...(readOnlyReason ? { readOnlyReason } : principal.verifiedNoteAccountId ? { verifiedNoteAccountId: principal.verifiedNoteAccountId } : {}),
           };
           outcome = await this.sequencer.submit(request, Object.keys(context).length ? context : undefined);

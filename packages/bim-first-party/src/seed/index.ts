@@ -8,6 +8,7 @@ export { adoptShowcaseTemplate, buildShowcaseTemplate, copyOfShowcase, prepareSh
 export { SHOWCASE_MOVES, SHOWCASE_MOVES_DRIVE } from "./showcase-moves";
 export { SHOWCASE_YARD } from "./showcase-yard";
 export { SHOWCASE_CARRY } from "./showcase-carry";
+export { SHOWCASE_INSIDE } from "./showcase-see-inside";
 export { SHOWCASE_DIGGER } from "./showcase-digger";
 export { SHOWCASE_SERVICE } from "./showcase-service";
 export { RED_OXIDE_STEEL, WINTER_LIGHT, winterBlocks, winterPines, winterSite, winterSiteOffice, type WinterSiteBounds, type WinterSiteOptions } from "./winter-site";

@@ -54,6 +54,7 @@ import { SolidBatch } from "./solid-batch";
  */
 
 const SKY_DOME_RADIUS = 1600;
+const EYE = new THREE.Vector3();
 /** Eyes get used to the color of daylight, as a camera's white balance does, so what the sky lights and mirrors looks less blue than the sky. */
 const SKY_LIGHT_BLUE = 0.4;
 
@@ -308,6 +309,9 @@ export class PhysicalSkyController {
       sky.scale.setScalar(SKY_DOME_RADIUS);
       sky.frustumCulled = false;
       sky.renderOrder = -100;
+      // It is a box, drawn behind everything. Around whoever looks, nobody can come near a side of it or leave it:
+      // a building can stand kilometres from the scene's origin.
+      sky.onBeforeRender = (_renderer, _scene, camera) => { sky.matrixWorld.setPosition(EYE.setFromMatrixPosition(camera.matrixWorld)); };
       sky.userData.nonPickable = true;
       sky.userData.isPhysicalSky = true;
       this.sky = sky;

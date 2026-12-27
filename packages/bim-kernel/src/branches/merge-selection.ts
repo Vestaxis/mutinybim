@@ -2,7 +2,8 @@ import { asElementId, type BimElement, type Connection, type ElementId } from ".
 import { treeNetwork } from "../tree-network";
 import type { BranchMergeIntoInput, BranchMergeIntoPlan } from "./merge-into";
 import { mergeDependencies } from "./merge-deps";
-import { landMergePart, sameMergeContent } from "./merge";
+import { sameMergeContent } from "./merge";
+import { tryLanding } from "./try-landing";
 import { mergeIncludeIdsSchema } from "./merge-types";
 
 export class MergeSelectionError extends Error {}
@@ -68,7 +69,7 @@ export function verifySelectedWrites(input: BranchMergeIntoInput, plan: BranchMe
   // derivation. Check only records the kernel reports changing on the target.
   const target = input.targetModel;
   if (!target || (!written.size && !plan.addConnections.length && !plan.removeConnections.length)) return;
-  const landed = landMergePart(target, plan.writes, { add: plan.addConnections, remove: plan.removeConnections });
+  const landed = tryLanding(target, plan.writes, { add: plan.addConnections, remove: plan.removeConnections });
   if (!landed.ok) throw new MergeSelectionError(`The selected changes cannot land together. ${landed.error.message}`);
   for (const id of [...landed.changedIds, ...landed.removedIds]) {
     if (written.has(id) || sameExceptTotals(target.elements[id] ?? null, landed.model.elements[id] ?? null)) continue;

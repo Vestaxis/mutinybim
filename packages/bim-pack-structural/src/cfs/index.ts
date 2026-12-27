@@ -24,3 +24,10 @@ export { cfsCutList, frameCfsWall, type CfsServicePassage, type CfsWallInput, ty
 export { CFS_WALL_CATEGORY, CFS_WALL_CLASS, cfsWallFramingIndex, cfsWallValues, isCfsWall, readCfsWallSettings, type CfsWallSettingsInput } from "./cfs-wall-settings";
 export { cfsSolids, cfsStrapPieces, cfsStrapSolids, cfsWallOf, cfsWallTrial, type CfsWallRead } from "./cfs-wall-from-model";
 export { CFS_SHEET_ID, cfsTakeoff, cfsWallCutList, type CfsTakeoffRow } from "./cfs-wall-views";
+export { CFS_FLOOR_CATEGORY, CFS_FLOOR_CLASS, CFS_ROOF_CATEGORY, CFS_ROOF_CLASS, cfsDeckDesignValues, cfsDeckIndex, cfsDeckKind, cfsDeckValues, isCfsDeck, readCfsDeckSettings, type CfsConnectionKind, type CfsDeckItemKind, type CfsDeckKind, type CfsFloorSettingsInput, type CfsRoofSettingsInput } from "./cfs-deck-settings";
+export { cfsDeckMemberId, cfsDeckOf, type CfsDeckRead } from "./cfs-deck-from-model";
+export { cfsDeckCutList, type CfsDeckCutRow, type CfsDeckMember, type CfsDeckRole, type CfsPiece } from "./cfs-deck-members";
+export { type CfsDeckItem, type CfsDeckRow, type CfsDeckSupportLoad } from "./cfs-deck-design";
+export { planCfsDeckSave, planCfsDeckUnsave, savedCfsDeckPartIds } from "./cfs-deck-save";
+export { CFS_DECK_SHEET_ID, cfsDeckTakeoff } from "./cfs-deck-views";
+export { CFS_DECK_FIELD_PROVIDER } from "./cfs-deck-fields";

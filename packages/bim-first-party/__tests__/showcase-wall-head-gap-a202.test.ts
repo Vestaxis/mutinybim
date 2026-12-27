@@ -12,6 +12,7 @@ import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { buildSheetSceneFor, lengthText, sceneToSvg, sheetProof, wallHeadStations, type Wall } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
+import { STEEL_DECKS, STEEL_DECK_SETTINGS } from "../src/seed/showcase-steel-decks";
 import { WALL_HEAD_GAP_FINDINGS, WALL_HEAD_GAP_IDS, WALL_HEAD_GAP_SHEET } from "../src/seed/showcase-wall-head-gap";
 
 const IN = 25.4;
@@ -46,7 +47,15 @@ describe("Showcase A-202: partition heads under the structure above", () => {
     // A-1077 intentionally leaves one partition 2 in. short. On A-1097 both
     // partitions are 10 ft tall. The 8 in. slab at 12 ft leaves a 16 in. slot
     // above one partition. Its twin under the stair opening has no slab above.
-    const elsewhere = found.filter((f) => f.rule === "wall-top-structure-gap" && !f.elementIds.some((id) => strip.has(id)));
+    const others = found.filter((f) => f.rule === "wall-top-structure-gap" && !f.elementIds.some((id) => strip.has(id)));
+    // The steel floors' walls stop at the joists they carry, 10 in. under the deck. The check reads beams and tees
+    // in that slot, not joists a framing set works out, so it warns about each of these bearing walls.
+    const floors = Object.entries(STEEL_DECK_SETTINGS).flatMap(([key, s]) => (s.kind === "floor" ? [STEEL_DECKS[key as keyof typeof STEEL_DECKS]] : []));
+    const bearing = floors.flatMap((d) => d.supports.filter((id) => model.elements[id]?.kind === "wall").map((id) => [d.host, id].sort().join()));
+    const steel = others.filter((f) => floors.some((d) => f.elementIds.includes(d.host)));
+    expect(steel.map((f) => [...f.elementIds].sort().join()).sort()).toEqual(bearing.sort());
+    for (const f of steel) expect([f.severity, f.message]).toEqual(["warning", expect.stringMatching(/stops 0'-10" short of/)]);
+    const elsewhere = others.filter((f) => !steel.includes(f));
     expect(elsewhere).toHaveLength(2);
     for (const [wallId, slabId, gap] of [
       ["showcase-heads-as-drawn", "showcase-heads-slab-l2", "0'-2\""],

@@ -160,7 +160,7 @@ Air and hydronic networks served by equipment; ventilation and pressurization.
 | Route constraints | 3 |
 | Schematic role glyphs | 33 |
 | Service inline codes | 8 |
-| Services | 16 |
+| Services | 18 |
 | Sheet chart kinds | 2 |
 | Space-use rate values | 26 |
 | Space-use rates | 2 |
@@ -200,16 +200,16 @@ Grids, walls, doors, windows, openings, floors, ceilings, roofs, columns and sta
 | Calculation sheets | 1 |
 | Commands | 1 |
 | Derived-zone rules | 1 |
-| Element classes | 18 |
+| Element classes | 19 |
 | Element kinds | 8 |
 | Field providers | 1 |
-| Form schedules | 3 |
+| Form schedules | 4 |
 | IFC import rules | 3 |
 | IFC relationships | 3 |
 | Linked model categories in plans | 5 |
 | Lint rules | 26 |
 | Material layer sets | 9 |
-| Materials | 42 |
+| Materials | 43 |
 | Measure rules | 1 |
 | Pack reads | 1 |
 | Parameter sets | 2 |
@@ -230,21 +230,21 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | What it contributes | Items |
 | --- | --- |
 | Add-on library rows | 19 |
-| Block dependencies | 16 |
-| Bodies by class | 20 |
-| Calculation sheets | 18 |
+| Block dependencies | 17 |
+| Bodies by class | 22 |
+| Calculation sheets | 19 |
 | Calculations | 43 |
 | Catalog record types | 1 |
 | Commands | 6 |
 | Derived-zone rules | 1 |
-| Element classes | 33 |
+| Element classes | 41 |
 | Element kinds | 3 |
-| Field providers | 3 |
+| Field providers | 4 |
 | Field resolvers | 4 |
 | IFC relationships | 1 |
 | Linked model categories in plans | 1 |
 | Linked model elements as reference geometry | 2 |
-| Lint rules | 48 |
+| Lint rules | 51 |
 | Materials | 8 |
 | Measure rules | 8 |
 | Network adapters | 1 |
@@ -252,7 +252,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Parameter sets | 1 |
 | Parametric detail components | 17 |
 | Part behaviours | 1 |
-| Plan graphics by class | 24 |
+| Plan graphics by class | 26 |
 | Section parameters | 1 |
 | Services | 1 |
 | Space uses | 1 |
@@ -261,7 +261,7 @@ Steel and precast concrete beams, columns and pad footings, wide-flange and prec
 | Surface faces | 1 |
 | Symbols | 17 |
 | Tag style presets | 6 |
-| Values a guest's walk reads | 9 |
+| Values a guest's walk reads | 11 |
 | View graphics | 1 |
 | Zone purposes | 1 |
 

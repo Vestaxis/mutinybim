@@ -17,7 +17,7 @@
 import { compareModels, compareModelSnapshots } from "../graph/model-diff";
 import { isLiveElement } from "../store";
 import { asElementId, type BimElement, type Connection, type ElementId, type ModelState } from "../types";
-import { landMergePart } from "./merge";
+import { tryLanding } from "./try-landing";
 import { mergeDependencies, topologyConnections } from "./merge-deps";
 import type { MergeWrite } from "./merge-types";
 import { withModelStatePacks } from "../packs/scope";
@@ -148,7 +148,7 @@ export function partialApplyPlan(input: PartialApplyInput): PartialApplyPlan {
     add: added.filter(keepsConnection),
     remove: removed.filter(keepsConnection),
   };
-  const landed = landMergePart(before, landing.writes, { add: landing.add, remove: landing.remove }, same ? after.settings : undefined);
+  const landed = tryLanding(before, landing.writes, { add: landing.add, remove: landing.remove }, same ? after.settings : undefined);
   if (!landed.ok) return refuse(base, `The kept changes can't be applied on their own: ${landed.error.message}`);
   // A kept host can move an existing opening during derivation even though
   // the landing never wrote the opening. Check only the rows marked dropped.

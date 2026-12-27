@@ -27,6 +27,8 @@ class EdgeLines {
   /** The first piece on each line and the next one after each piece, as places in `pieces` counted from 1. */
   readonly first: Int32Array;
   readonly next: Int32Array;
+  /** Whose each piece is, when the shape has several owners. */
+  readonly owners: Int32Array | null;
   private readonly last: Int32Array;
   /** Each line's direction and place, rounded: edges with the same six are on one line. */
   private readonly keys: Int32Array;
@@ -34,7 +36,8 @@ class EdgeLines {
   private readonly table: Int32Array;
   private used = 0;
 
-  constructor(edges: number) {
+  constructor(edges: number, owned: boolean) {
+    this.owners = owned ? new Int32Array(edges) : null;
     this.lines = new Float64Array(edges * LINE);
     this.pieces = new Float64Array(edges * PIECE);
     this.first = new Int32Array(edges);
@@ -45,7 +48,7 @@ class EdgeLines {
   }
 
   /** Put a triangle's edge from `a` to `b` on its line. */
-  add(ax: number, ay: number, az: number, bx: number, by: number, bz: number, nx: number, ny: number, nz: number): void {
+  add(ax: number, ay: number, az: number, bx: number, by: number, bz: number, nx: number, ny: number, nz: number, owner: number): void {
     let dx = bx - ax;
     let dy = by - ay;
     let dz = bz - az;
@@ -69,6 +72,7 @@ class EdgeLines {
     this.pieces[at + 2] = nx;
     this.pieces[at + 3] = ny;
     this.pieces[at + 4] = nz;
+    if (this.owners) this.owners[this.used] = owner;
     this.used++;
     const before = this.last[line] ?? 0;
     if (before === 0) this.first[line] = this.used;
@@ -151,11 +155,38 @@ function stretches({ first, next, pieces }: EdgeLines, line: number, cosThreshol
  * preserving every real opening jamb, sill, head, and corner edge.
  */
 export function cleanEdgesGeometry(geometry: THREE.BufferGeometry, thresholdDeg = 30): THREE.BufferGeometry {
+  return edgesOf(geometry, thresholdDeg).geometry;
+}
+
+/** A line of the outline that more than one owner's faces meet at. */
+export const SHARED_EDGE = -1;
+
+/** The same outline for a shape of several owners (`triangleOwner`), and whose each line is. */
+export function ownedEdgesGeometry(geometry: THREE.BufferGeometry, triangleOwner: ArrayLike<number>, thresholdDeg = 30): { readonly geometry: THREE.BufferGeometry; readonly owners: Int32Array } {
+  const { geometry: lines, owners } = edgesOf(geometry, thresholdDeg, triangleOwner);
+  return { geometry: lines, owners: Int32Array.from(owners) };
+}
+
+/** Whose faces meet along a stretch of a line. */
+function ownerAlong({ first, next, pieces, owners }: EdgeLines, line: number, from: number, to: number): number {
+  let owner: number | undefined;
+  const mid = (from + to) / 2;
+  for (let piece = first[line] ?? 0; piece !== 0; piece = next[piece - 1] ?? 0) {
+    const p = (piece - 1) * PIECE;
+    if ((pieces[p] ?? 0) > mid || (pieces[p + 1] ?? 0) < mid) continue;
+    const own = owners?.[piece - 1] ?? 0;
+    if (owner !== undefined && owner !== own) return SHARED_EDGE;
+    owner = own;
+  }
+  return owner ?? SHARED_EDGE;
+}
+
+function edgesOf(geometry: THREE.BufferGeometry, thresholdDeg: number, owners?: ArrayLike<number>): { readonly geometry: THREE.BufferGeometry; readonly owners: readonly number[] } {
   const pos = geometry.getAttribute("position");
-  if (!pos) return new THREE.BufferGeometry();
+  if (!pos) return { geometry: new THREE.BufferGeometry(), owners: [] };
   const idx = geometry.getIndex();
   const triCount = Math.floor((idx ? idx.count : pos.count) / 3);
-  const edges = new EdgeLines(triCount * 3);
+  const edges = new EdgeLines(triCount * 3, owners !== undefined);
   for (let t = 0; t < triCount; t++) {
     const a = idx ? idx.getX(t * 3) : t * 3;
     const b = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
@@ -171,11 +202,12 @@ export function cleanEdgesGeometry(geometry: THREE.BufferGeometry, thresholdDeg 
     nx /= len;
     ny /= len;
     nz /= len;
-    edges.add(ax, ay, az, bx, by, bz, nx, ny, nz);
-    edges.add(bx, by, bz, cx, cy, cz, nx, ny, nz);
-    edges.add(cx, cy, cz, ax, ay, az, nx, ny, nz);
+    const owner = owners?.[t] ?? 0;
+    edges.add(ax, ay, az, bx, by, bz, nx, ny, nz, owner);
+    edges.add(bx, by, bz, cx, cy, cz, nx, ny, nz, owner);
+    edges.add(cx, cy, cz, ax, ay, az, nx, ny, nz, owner);
   }
-  const out: number[] = [];
+  const out: number[] = [], whose: number[] = [];
   const cosThreshold = Math.cos((thresholdDeg * Math.PI) / 180);
   for (let line = 0; line < edges.count; line++) {
     stretches(edges, line, cosThreshold, (from, to) => {
@@ -183,7 +215,8 @@ export function cleanEdgesGeometry(geometry: THREE.BufferGeometry, thresholdDeg 
       const ox = lines[at] ?? 0, oy = lines[at + 1] ?? 0, oz = lines[at + 2] ?? 0;
       const dx = lines[at + 3] ?? 0, dy = lines[at + 4] ?? 0, dz = lines[at + 5] ?? 0;
       out.push(ox + dx * from, oy + dy * from, oz + dz * from, ox + dx * to, oy + dy * to, oz + dz * to);
+      if (owners) whose.push(ownerAlong(edges, line, from, to));
     });
   }
-  return new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(out, 3));
+  return { geometry: new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(out, 3)), owners: whose };
 }

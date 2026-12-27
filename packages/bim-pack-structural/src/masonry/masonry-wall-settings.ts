@@ -4,7 +4,9 @@ import type { PackParameterSet } from "@permitzip/bim-pack/runtime";
 import { z } from "zod";
 import { jsonParameters, partKeys, readJson, writeJson, type JsonField } from "../json-parts";
 import { masonryMaterialSchema } from "./masonry-strength";
+import { SEISMIC_CATEGORIES } from "./masonry-interfaces";
 import { barSizeSchema, masonryUnitSchema } from "./masonry-units";
+import { FLASHING_PLACES } from "./masonry-veneer-edges";
 
 /**
  * What a masonry wall set stores: the wall it builds, the units, bond beams,
@@ -62,8 +64,10 @@ const veneer = z.strictObject({
   side: z.enum(["left", "right"]),
   unit: z.strictObject({ thicknessIn: z.number().finite().min(1.5).max(8), highIn: z.number().finite().min(1.5).max(16), lengthIn: z.number().finite().min(4).max(24), /** The veneer as laid, with its mortar. */ weightPsf: z.number().finite().positive().max(200).optional(), source: words }),
   jointIn: z.number().finite().min(0.25).max(0.5).default(0.375), cavityIn: z.number().finite().min(0.5).max(12),
-  ties: z.strictObject({ product: words, acrossIn: inches.min(4).max(48), upIn: inches.min(4).max(48), attachment: z.enum(["bed_joint", "fastened"]), adjustIn: non.max(3).optional(), source: words }),
-  support: words, overOpenings: words.optional(), flashing: z.strictObject({ detail: words, weepIn: inches.min(4).max(48) }).optional(),
+  ties: z.strictObject({ product: words, acrossIn: inches.min(4).max(48), upIn: inches.min(4).max(48), attachment: z.enum(["bed_joint", "fastened"]), adjustIn: non.max(3).optional(),
+    /** Ties added beside openings, ends and movement joints: how near the edge, and how far apart along it. */
+    edges: z.strictObject({ withinIn: inches.min(3).max(24), apartIn: inches.min(4).max(48), openingsOverIn: non.max(48).optional(), source: words }).optional(), source: words }),
+  support: words, overOpenings: words.optional(), flashing: z.strictObject({ detail: words, weepIn: inches.min(4).max(48), at: z.array(z.enum(FLASHING_PLACES)).min(1).max(4).optional(), pastIn: non.max(24).optional(), damIn: inches.min(0.5).max(12).optional(), upIn: inches.min(2).max(24).optional() }).optional(),
   jointsAt: z.array(z.number().finite().positive().max(12_000)).max(40).optional(), jointWidthIn: z.number().finite().min(0.25).max(1).optional(), pastStartIn: past.optional(), pastEndIn: past.optional(),
 });
 
@@ -127,15 +131,30 @@ const anchorDesign = z.strictObject({
   threadsPerIn: z.number().finite().positive().max(40).optional(), /** Bent bolts: the leg past the inside of the bend. */ legIn: inches.max(12).optional(), groutKind: z.enum(["fine", "coarse"]).optional(),
   upliftPlf: non, alongPlf: non, acrossPlf: non, source: words,
 });
+/** The strip footing under the wall, for the wall footing calculation. Its width and thickness are read from the model. Loads at the wall's base, on each foot. */
+const stripFooting = z.strictObject({
+  deadPlf: non, livePlf: non, /** Left out: the larger of 1.4D and 1.2D + 1.6L. */ factoredPlf: z.number().finite().positive().optional(), allowableBearingPsf: z.number().finite().positive().max(100_000), soilDepthFt: non.max(50).default(0), fyPsi: z.number().finite().min(40_000).max(100_000),
+  transverse: z.strictObject({ size: barSizeSchema, spacingIn: inches.min(3).max(48) }), longitudinal: z.strictObject({ size: barSizeSchema, count: z.number().int().min(2).max(200) }).optional(), source: words,
+});
 /** The concrete the dowels go into. The footing's size and bars are read from the model. */
-const baseDesign = z.strictObject({
+const concreteBase = z.strictObject({
   concrete: z.literal("ACI 318-19"), fcPsi: z.number().finite().min(2500).max(10_000), lambda: z.number().finite().min(0.75).max(1).optional(), coverIn: inches.min(0.75).max(12),
   /** The dowels carry compression too. */
   compression: z.boolean().optional(),
   /** Factored load on each foot of footing. Read from the wall's loads for strength design; allowable stress design has none, so it is stated. */
   factoredAxialPlf: non.optional(),
   /** Factored shear across the wall on each foot of its base. As factoredAxialPlf. */
-  factoredShearPlf: non.optional(), source: words,
+  factoredShearPlf: non.optional(), footing: stripFooting.optional(), source: words,
+});
+/** A masonry wall under this one: its bars, grout and strength are read from its own set. */
+const masonryBase = z.strictObject({ masonry: z.literal(true), source: words });
+const baseDesign = z.union([concreteBase, masonryBase]);
+const topLoads = { upliftPlf: non, alongPlf: non, acrossPlf: non };
+/** What holds the wall's top, on each foot, and the strength its source states at the design's own level: design strength for factored loads, allowable for service. */
+const topDesign = z.strictObject({
+  ...topLoads, strength: z.strictObject({ ...topLoads, source: words }),
+  /** What the plate, its bolt holes and washers carry at one bolt. */
+  plate: z.strictObject({ upliftLb: non, alongLb: non, acrossLb: non, source: words }).optional(), source: words,
 });
 /** A wall that meets this one and works with it: the bars that cross in their shared bond beams, and the factored shear along the junction. */
 const junctionDesign = z.strictObject({ bars: bars(4), legIn: inches.max(240), hooked: z.boolean().optional(), factoredShearLb: non, source: words });
@@ -163,6 +182,9 @@ const designFields = z.strictObject({
   strips: z.strictObject({ widthIn: inches.min(8).max(144), source: words }).optional(),
   anchors: anchorDesign.optional(),
   base: baseDesign.optional(),
+  top: topDesign.optional(),
+  /** The building's seismic design category, and whether this wall is part of what resists earthquakes. */
+  seismic: z.strictObject({ category: z.enum(SEISMIC_CATEGORIES), resists: z.boolean(), source: words }).optional(),
   /** By the other wall's id. */
   junctions: z.record(z.string(), junctionDesign).optional(),
   /** A wall with no vertical bars, checked as plain masonry: the tension it may take across its bed joints, with the table and row it was read from. */
@@ -179,7 +201,7 @@ const design = designFields.superRefine((d, ctx) => {
   const say = (path: string[], message: string) => ctx.addIssue({ code: "custom", path, message });
   if (d.method === "strength" && d.loads === "service") say(["loads"], "strength design takes factored loads. State them, or use method allowable.");
   if (d.method !== "allowable") {
-    if (d.base?.factoredAxialPlf !== undefined || d.base?.factoredShearPlf !== undefined) say(["base"], "a strength design reads the factored load on the footing from wall. Leave factoredAxialPlf and factoredShearPlf out.");
+    if (d.base && "concrete" in d.base && (d.base.factoredAxialPlf !== undefined || d.base.factoredShearPlf !== undefined)) say(["base"], "a strength design reads the factored load on the footing from wall. Leave factoredAxialPlf and factoredShearPlf out.");
     return;
   }
   if (d.loads !== "service") say(["loads"], 'allowable stress design takes service loads. Say loads: "service" once every load here is one.');
@@ -193,7 +215,7 @@ const LAYOUT: JsonField<StoredLayout> = {
   description: "JSON: { unit: { nominalThicknessIn, faceShellIn, webIn, densityPcf?, maker?, source, status }, bearing (bearing | non_bearing), grout (solid | partial), bond? (running | stack, with bondSource), vertical?, jambCells?, bondBeams?, beamHooks?, cornerBars?, junctions?, lintel?, openings?, supportId?, dowels?, aboveId?, anchors?, lapIn?, longestBarFt?, groutPcf?, wastePct?, movementJoints?, halfHigh?, jointReinforcement?, steps?, veneer? }. The engineer states every size.",
 };
 const DESIGN: JsonField<MasonryWallDesign> = {
-  key: "struct.masonry_design", max: 4800, label: "Masonry loads", property: "DesignLoads", schema: design,
+  key: "struct.masonry_design", max: 6400, label: "Masonry loads", property: "DesignLoads", schema: design,
   description: "JSON: the method, the material strengths and the loads the wall is checked for, each with its source. A load left out is reported as not checked.",
 };
 
@@ -262,7 +284,7 @@ export function masonryGuestValues(el: BimElement, elements: Readonly<Record<str
     ...rest, unit: { ...unit, source: UNSHARED }, openings: Object.fromEntries(mine), ...(every ? { lintel: bare(every) } : {}),
     junctions: Object.fromEntries(Object.entries(junctions).filter(([id]) => known(id)).map(([id, j]) => [id, { ...j, detail: UNSHARED }])),
     ...(steps ? { steps: steps.map(({ supportId: s, ...x }) => ({ ...x, ...(known(s) ? { supportId: s } : {}) })) } : {}), ...(bondSource ? { bondSource: UNSHARED } : {}),
-    ...(veneer ? { veneer: { ...veneer, unit: { thicknessIn: veneer.unit.thicknessIn, highIn: veneer.unit.highIn, lengthIn: veneer.unit.lengthIn, source: UNSHARED }, ties: { ...veneer.ties, product: UNSHARED, source: UNSHARED }, support: UNSHARED, ...(veneer.overOpenings ? { overOpenings: UNSHARED } : {}), ...(veneer.flashing ? { flashing: { ...veneer.flashing, detail: UNSHARED } } : {}) } } : {}), ...(anchors ? { anchors: { ...anchors, source: UNSHARED } } : {}), ...(movementJoints ? { movementJoints: { ...movementJoints, source: UNSHARED } } : {}), ...(jointReinforcement ? { jointReinforcement: { ...jointReinforcement, product: UNSHARED, source: UNSHARED } } : {}), ...(known(supportId) ? { supportId } : {}), ...(known(aboveId) ? { aboveId } : {}),
+    ...(veneer ? { veneer: { ...veneer, unit: { thicknessIn: veneer.unit.thicknessIn, highIn: veneer.unit.highIn, lengthIn: veneer.unit.lengthIn, source: UNSHARED }, ties: { ...veneer.ties, product: UNSHARED, source: UNSHARED, ...(veneer.ties.edges ? { edges: { ...veneer.ties.edges, source: UNSHARED } } : {}) }, support: UNSHARED, ...(veneer.overOpenings ? { overOpenings: UNSHARED } : {}), ...(veneer.flashing ? { flashing: { ...veneer.flashing, detail: UNSHARED } } : {}) } } : {}), ...(anchors ? { anchors: { ...anchors, source: UNSHARED } } : {}), ...(movementJoints ? { movementJoints: { ...movementJoints, source: UNSHARED } } : {}), ...(jointReinforcement ? { jointReinforcement: { ...jointReinforcement, product: UNSHARED, source: UNSHARED } } : {}), ...(known(supportId) ? { supportId } : {}), ...(known(aboveId) ? { aboveId } : {}),
   }, out);
   return refused ? {} : Object.fromEntries(Object.entries(out).flatMap(([k, v]) => (v === null ? [] : [[k, v]])));
 }

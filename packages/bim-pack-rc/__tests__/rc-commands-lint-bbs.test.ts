@@ -981,6 +981,19 @@ describe("Reinforcement edit and geometry invariants", () => {
     expect(runPackLint(model, PACK_SET).filter(f => f.rule === RC_LINT.barClashCongestion)).toHaveLength(expected);
   });
 
+  // Halfway between the previous display chords. Their 1.205 mm sagitta
+  // hides the outside crossing and invents one at inside tangency.
+  it.each([[1015, 1], [1016, 0], [985, 1], [984, 0]])("measures the actual 1000 mm bend at a radius of %d mm", (radius, expected) => {
+    const angle = Math.PI / 64;
+    const bent = { ...bar, shapeCode: "11", dims: { A: 2000, B: 2000 }, bendRadiusMm: 992 };
+    const cross = { ...bar, id: "cross", barMark: "B2", dims: { A: 200 }, frame: {
+      originMm: pt(1000 + radius * Math.sin(angle), -100, 1000 - radius * Math.cos(angle)),
+      uAxis: pt(0, 1), vAxis: pt(0, 0, 1), distributionAxis: pt(1),
+    } };
+    const model = applyOk(applyOk(empty(), bent), cross);
+    expect(runPackLint(model, PACK_SET).filter(f => f.rule === RC_LINT.barClashCongestion)).toHaveLength(expected);
+  });
+
   it.each([[15.49, 1], [15.5, 1], [15.999, 1], [16, 0], [35, 0]])("checks adjacent layers %f mm apart across a bucket boundary", (gap, expected) => {
     const upper = { ...bar, id: "a", barMark: "B2", frame: { ...bar.frame, originMm: pt(0, 0, 192 + gap) } };
     const lower = { ...bar, id: "z", frame: { ...bar.frame, originMm: pt(0, 0, 192) } };

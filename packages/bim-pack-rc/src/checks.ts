@@ -1,4 +1,4 @@
-import { closestSegmentPair3, geometryAt, fineLengthText, unitSystemOf, type RunPoint } from "@permitzip/bim-kernel";
+import { closestSegmentPair3, sweepContact3, sweptDiskChords, type SweepChord, geometryAt, fineLengthText, unitSystemOf, type RunPoint } from "@permitzip/bim-kernel";
 import { qty, to } from "@permitzip/bim-units";
 import { sampleSweptDiskCenterline, sweptDiskArcs, sweptDiskBends, type BimElement, type RuleContext, type RuleDef, type SweptDiskPath } from "@permitzip/bim-pack/runtime";
 import { nearestExterior, concreteGap, HOST_TOLERANCE_MM } from "./exterior";
@@ -41,7 +41,10 @@ function emitAt(ctx: RuleContext, el: BimElement, rule: string, severity: "error
 
 /** Exact minimum Euclidean distance between two 3D line segments `[a0, a1]` and `[b0, b1]` in mm. */
 export function segmentDistance3dMm(a0: RunPoint, a1: RunPoint, b0: RunPoint, b1: RunPoint): { readonly distMm: number; readonly midMm: RunPoint } {
-  const { first: pa, second: pb, distanceSquared } = closestSegmentPair3(a0, a1, b0, b1);
+  return measuredPair(closestSegmentPair3(a0, a1, b0, b1));
+}
+
+function measuredPair({ first: pa, second: pb, distanceSquared }: { first: RunPoint; second: RunPoint; distanceSquared: number }) {
   return {
     distMm: Math.sqrt(distanceSquared),
     midMm: { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2, z: (pa.z + pb.z) / 2 },
@@ -52,8 +55,7 @@ interface BarSeg {
   readonly setId: string;
   readonly barMark: string;
   readonly radiusMm: number;
-  readonly a: RunPoint;
-  readonly b: RunPoint;
+  readonly chord: SweepChord;
   /** Padded bounds used by both bucket insertion and candidate lookup. */
   readonly min: RunPoint;
   readonly max: RunPoint;
@@ -67,7 +69,7 @@ interface ClashIndex {
 }
 
 // Two chords per right angle cut more than 3 mm off a standard B16 bend.
-// Use the kernel's fine sampling for all geometry checks. Straight runs remain single segments.
+// Host checks use the fine path. Bar pairs refine their true circular spans separately.
 const detailPath = (path: SweptDiskPath) => sampleSweptDiskCenterline(path, 16);
 
 const clashCache = new WeakMap<Elements, ClashIndex>();
@@ -84,14 +86,12 @@ function clashIndexOf(elements: Elements): ClashIndex {
     const paths = rebarPathsOf(rec);
     const setSegs: BarSeg[] = [];
     for (const p of paths) {
-      const pts = detailPath(p);
-      for (let i = 0; i + 1 < pts.length; i++) {
-        const a = geometryAt(pts, i);
-        const b = geometryAt(pts, i + 1);
-        const r = p.radiusMm + 2;
+      for (const chord of sweptDiskChords(p)) {
+        const { a, b } = chord;
+        const r = p.radiusMm + chord.sagittaMm;
         const min = { x: Math.min(a.x, b.x) - r, y: Math.min(a.y, b.y) - r, z: Math.min(a.z, b.z) - r };
         const max = { x: Math.max(a.x, b.x) + r, y: Math.max(a.y, b.y) + r, z: Math.max(a.z, b.z) + r };
-        const seg: BarSeg = { setId: rec.id, barMark: rec.spec.barMark, radiusMm: p.radiusMm, a, b, min, max };
+        const seg: BarSeg = { setId: rec.id, barMark: rec.spec.barMark, radiusMm: p.radiusMm, chord, min, max };
         setSegs.push(seg);
         const x0 = Math.floor(min.x / cellMm), x1 = Math.floor(max.x / cellMm);
         const y0 = Math.floor(min.y / cellMm), y1 = Math.floor(max.y / cellMm);
@@ -295,7 +295,7 @@ export const RC_PENETRATION_CLASH_RULE: RuleDef = {
 
 export const RC_BAR_CLASH_CONGESTION_RULE: RuleDef = {
   id: RC_LINT.barClashCongestion,
-  version: 1,
+  version: 2,
   pack: RC_PACK_ID,
   severity: "warning",
   title: "Reinforcing bars physically overlap between distinct bar sets",
@@ -343,9 +343,10 @@ export const RC_BAR_CLASH_CONGESTION_RULE: RuleDef = {
       }
       for (const other of candidates) {
         if (reportedPairs.has(other.setId)) continue;
-        const { distMm, midMm } = segmentDistance3dMm(seg.a, seg.b, other.a, other.b);
         const minCenterDist = seg.radiusMm + other.radiusMm;
-        if (distMm < minCenterDist - DETAIL_EPS_MM) {
+        const hit = sweepContact3(seg.chord, other.chord, minCenterDist - DETAIL_EPS_MM);
+        if (hit) {
+          const { distMm, midMm } = measuredPair(hit);
           reportedPairs.add(other.setId);
           emitAt(
             ctx,

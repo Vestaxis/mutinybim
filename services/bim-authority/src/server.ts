@@ -445,6 +445,7 @@ async function createRuntime(modelId: string): Promise<ModelRuntime> {
   // #1339: branch-to-branch merges read each copy's line and land on the target's own runtime (one revision, recording the source's head).
   const mergeInto: BranchMergeIntoHost = {
     line: (branchId) => copyLine(pgLineages, baseModelId, branchId, lineageSourceFor),
+    upgradePolicy: async (branchId) => models.get(branchModelId(baseModelId, branchId))?.sequencer.upgradePolicy(),
     // A branch served elsewhere is read from the database, where a rebase is one transaction.
     decided: async (branchId) => models.get(branchModelId(baseModelId, branchId))?.sequencer.decided(),
     closeSource: async (source, revision, mayClose) => {

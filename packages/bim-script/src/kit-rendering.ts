@@ -339,7 +339,7 @@ export interface RealisticViewSpec {
   readonly atmosphere?: ViewAtmosphere;
   /** Optional associated level name or id. */
   readonly level?: string;
-  /** Optional discipline tag stored on the view (e.g. `"architecture"`, `"mechanical"`). */
+  /** Optional discipline stored on the view (e.g. `"architecture"`, `"mechanical"`). The others draw see-through, but solid while someone walks. */
   readonly discipline?: string;
 }
 
@@ -410,7 +410,7 @@ export interface WalkthroughPresetSpec {
   readonly atmosphere?: ViewAtmosphere;
   /** Perspective vertical field of view in degrees (`5–120°`, default `60°`). */
   readonly fovDeg?: number;
-  /** Optional discipline tag stored on the view. */
+  /** Optional discipline stored on the view. The others draw see-through, but solid while someone walks. */
   readonly discipline?: string;
 }
 

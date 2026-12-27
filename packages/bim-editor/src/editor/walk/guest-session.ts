@@ -1,4 +1,4 @@
-import { elementsOfKind, playDisplayContext, siteOf, viewCropBox3d, type Actor, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
+import { elementsOfKind, meshFileBodies, PLAY_MODEL_ID, playDisplayContext, siteOf, viewCropBox3d, type Actor, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import { GuestClient } from '@permitzip/bim-sync/guest-client'
 import { loadAddOns } from '../../contracts/building-model/add-ons'
@@ -113,7 +113,15 @@ export class GuestSession {
       const [module] = await Promise.all([import('@permitzip/bim-viewer-3d'), loadAddOns(), geometry])
       if (this.over) return
       this.module = module
-      const viewer = new module.ModelViewer3D(this.container, { workerUrl: '/api/building-model/fragments-worker' })
+      const viewer = new module.ModelViewer3D(this.container, {
+        workerUrl: '/api/building-model/fragments-worker',
+        // Only the pictures a character's own file brings. The project's stay in the project.
+        pictures: async ({ fileId }) => {
+          const picture = meshFileBodies.picture(PLAY_MODEL_ID, fileId)
+          if (!picture) throw new Error('a guest has no such picture')
+          return picture
+        },
+      })
       viewer.setPaused(true)
       this.change({ viewer })
       this.draw()

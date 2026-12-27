@@ -123,6 +123,15 @@ describe("unreinforced walls", () => {
     expect(at(r, "shear").demand!).toBeCloseTo(128.75, 2);
     expect(at(r, "shear").capacity!).toBeCloseTo(6912, 0);
   });
+  it("takes stack bond's own shear when grouted solid, and none when it isn't", () => {
+    const [run2, stack] = [good(run({ ...SD, grout: "solid" })), good(run({ ...SD, grout: "solid", bond: "stack" }))];
+    // 7.625 x 12 = 91.5 in2, 0.8 x 23 x 91.5 with nothing for the load down.
+    expect(at(stack, "shear").capacity!).toBeCloseTo(1683.6, 1);
+    expect(at(good(run({ grout: "solid", bond: "stack" })), "shear").capacity).toBe(15);
+    // Bending across the bed joints doesn't change with the bond.
+    for (const key of ["axial", "compression", "tension"]) expect(at(stack, key)).toEqual(at(run2, key));
+    for (const more of [{}, SD]) expect(at(good(run({ ...more, grout: "none", bond: "stack" })), "shear")).toMatchObject({ status: "not_checked", capacity: null });
+  });
   it("fails in tension, more so with none allowed", () => {
     expect(at(good(run({ ...SD, wall: { ...SD.wall, transversePsf: 60 } })), "tension").status).toBe("over");
     expect(at(good(run({ tensionPsi: 0 })), "tension").status).toBe("over");

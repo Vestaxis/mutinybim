@@ -14,6 +14,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import type { LinkedSurfaceSource } from "@permitzip/bim-kernel";
 import { LOCAL_SCHEMAS, createBimToolServer } from "@permitzip/bim-mcp";
 import { LOCAL_RUNS_WHERE, createLocalHost, startInMemoryModelServer, starterModel, type LocalModelServer } from "@permitzip/bim-mcp/local";
+import { UNTIMED_LANDED_CHECK } from "../testing/local-runner";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 const MODEL = "linked-host-clash-demo";
@@ -72,7 +73,7 @@ describe("a part hosted on a linked wall face and the linked clash check", () =>
     await models.seed(starterModel(MODEL));
     const host = createLocalHost({ server: models, repoRoot: REPO_ROOT, approve: "auto", linkedSurfaces: async () => ({ sources: SOURCES, note: null }) });
     disposeHost = () => host.dispose();
-    const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
+    const server = createBimToolServer({ host: { ...host, landedCheckLimits: UNTIMED_LANDED_CHECK }, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await server.connect(serverTransport);
     client = new Client({ name: "script-linked-host-clash-test", version: "0.1.0" });
@@ -99,7 +100,8 @@ describe("a part hosted on a linked wall face and the linked clash check", () =>
 
     const applied = await call("bim_apply_output", (preview.apply_with as { args: Body }).args);
     expect(applied.status).toBe("saved");
-    const verification = applied.verification as { verdict: string; findings: { introduced: { id: string; rule: string }[] } };
+    const verification = applied.verification as { verdict: string; findings: { introduced: { id: string; rule: string }[]; note?: string } };
+    expect(verification.findings.note).toBeUndefined();
     expect(verification.findings.introduced.filter(f => f.rule.startsWith("clash-"))).toEqual([]);
     // The heater's body is centred on its insertion point, so its service zone still reaches the wall: a clearance warning, not a clash.
     expect(verification.findings.introduced.map(f => f.rule)).toEqual(other);
@@ -130,7 +132,8 @@ describe("a part hosted on a linked wall face and the linked clash check", () =>
 
     const applied = await call("bim_apply_output", (preview.apply_with as { args: Body }).args);
     expect(applied.status).toBe("saved");
-    const verification = applied.verification as { verdict: string; findings: { introduced: { id: string; rule: string }[] } };
+    const verification = applied.verification as { verdict: string; findings: { introduced: { id: string; rule: string }[]; note?: string } };
+    expect(verification.findings.note).toBeUndefined();
     expect(verification.findings.introduced.filter(f => f.rule === "clash-hard").map(f => f.id)).toEqual([expect.stringContaining("linked:post")]);
     expect(verification.verdict).toBe("verified with new findings");
   }, 120_000);

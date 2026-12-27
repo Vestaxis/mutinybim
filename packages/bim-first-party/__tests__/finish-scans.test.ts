@@ -5,6 +5,8 @@ import path from "node:path";
 import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { allMaterials, parseHexColor, type MaterialDef } from "@permitzip/bim-kernel";
 import { installFirstPartyAddOns } from "../src";
+import { CURATED_VISUAL_ASSETS } from "../src/curated-visual-assets";
+import { SHOWCASE_OLIVE_TREE_VISUAL } from "../src/seed/showcase-visual-assets";
 
 installFirstPartyAddOns();
 
@@ -17,7 +19,7 @@ const pictures = (m: MaterialDef) => [m.textures?.albedo, m.textures?.normal, m.
 
 it("puts scans on the finishes people see most", () => {
   expect(wearing.map((m) => m.id)).toEqual(expect.arrayContaining([
-    "architecture.gypsum_partition", "architecture.wood_oak", "architecture.walnut_wood", "architecture.terrazzo",
+    "architecture.gypsum_partition", "architecture.wood_oak", "architecture.wood_oak_planks", "architecture.walnut_wood", "architecture.terrazzo",
     "architecture.concrete", "architecture.brick_red", "architecture.ceramic_tile", "civil.asphalt_paving",
   ]));
 });
@@ -27,6 +29,25 @@ it("puts cut-outs on leaves, with a material for the trunk and for the blades on
   for (const id of ["civil.foliage_deciduous", "civil.foliage_evergreen", "civil.foliage_shrub", "civil.foliage_palm", "civil.foliage_olive"]) expect(by.get(id)?.tufts).toBeDefined();
   for (const textures of by.values()) for (const id of [textures?.tufts?.stem, textures?.topped]) if (id !== undefined) expect(by.has(id)).toBe(true);
   expect(by.get(by.get("civil.turf_lawn")?.topped ?? "")?.tufts).toBeDefined();
+});
+
+it("puts leaves and bark on the built-in trees made as 3D files", () => {
+  /** The material each of a file's own materials wears. */
+  const worn = (uri: string): Record<string, string | undefined> => {
+    const glb = Buffer.from(uri.slice(uri.indexOf(",") + 1), "base64");
+    const { materials } = JSON.parse(glb.toString("utf8", 20, 20 + glb.readUInt32LE(12))) as { materials: { name: string; extras?: { finish?: string } }[] };
+    return Object.fromEntries(materials.map((m) => [m.name, m.extras?.finish]));
+  };
+  const trees = CURATED_VISUAL_ASSETS.filter((a) => a.category === "vegetation").map(({ id, uri, materialIds }) => {
+    const finishes = worn(uri);
+    expect([id, new Set(Object.values(finishes))]).toEqual([id, new Set(materialIds)]);
+    return finishes;
+  });
+  trees.push(worn(SHOWCASE_OLIVE_TREE_VISUAL().uri));
+  expect(trees).toHaveLength(5);
+  const by = new Map(wearing.map((m) => [m.id, m.textures]));
+  for (const tree of trees) expect(Object.values(tree).some((id) => id !== undefined && by.get(id)?.tufts)).toBe(true);
+  for (const id of trees.flatMap((tree) => Object.values(tree))) if (id !== undefined) expect([id, by.has(id)]).toEqual([id, true]);
 });
 
 it("has a color picture for each, and a normal picture unless it is cut out, with its hash in its name, and no picture nobody wears", () => {

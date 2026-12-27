@@ -26,7 +26,7 @@ import {
   type RecordedLineageAct,
 } from "@permitzip/bim-kernel/lineages";
 import { SyncHub, type HubOptions } from "../hub";
-import { Sequencer } from "../sequencer";
+import { Sequencer, type FileBringer } from "../sequencer";
 import { InMemoryCommitStore } from "../store";
 import { SavedInMemoryCommitStore } from "../saved-store";
 import { branchHistory, lazyHistory, storeHistory, type HistoryReader, type MergeFork } from "./history";
@@ -88,6 +88,8 @@ export class InMemoryLineageActs implements LineageActRecorder {
 }
 
 export interface InMemoryLineageOptions {
+  /** Where the files of part types a model doesn't have yet come from, for Main and its copies (`Sequencer.setFileBringer`). */
+  readonly bringFiles?: FileBringer;
   /** Latest server-owned rules. Read in the decision queue, even on open sockets. */
   readonly pullRules?: () => PullRules | undefined;
   /** Where copies' checkpoints live; absent: copies replay from their fork. */
@@ -159,6 +161,7 @@ export class InMemoryBranchHost {
   static async start(initial: ModelState, hubOptions: Omit<HubOptions, "branches"> = {}, mergeSource: MergeApprovalSource | InMemoryMergeSession | null = null, lineageOptions: InMemoryLineageOptions = {}, restored?: InMemoryHostSnapshot, persistence: InMemoryHostPersistence | null = null): Promise<InMemoryBranchHost> {
     const store = InMemoryBranchHost.storeFor(restored ? restored.main.head : initial, restored ? restored.main.history : [], persistence);
     const sequencer = await Sequencer.start(store);
+    if (lineageOptions.bringFiles) sequencer.setFileBringer(lineageOptions.bringFiles);
     sequencer.setWriteGate(write => branchWriteRefusal(pullRuleFor(lineageOptions.pullRules?.(), ROOT_LINEAGE_ID), write));
     const registry = new InMemoryBranchRegistry(undefined, restored?.registry,
       persistence ? (snapshot, replacement) => host.saveRecords(snapshot, replacement) : undefined);
@@ -259,6 +262,7 @@ export class InMemoryBranchHost {
     };
     return {
       line: (branchId) => hostOf().line(branchId),
+      upgradePolicy: async (branchId) => (await hostOf().servedLineage(branchId)).sequencer.upgradePolicy(),
       decided: async (branchId) => (await hostOf().servedLineage(branchId)).sequencer.decided(),
       closeSource: async (source, revision, mayClose) => {
         const host = hostOf();
@@ -481,6 +485,7 @@ export class InMemoryBranchHost {
     const ref = this.registry.getNow(modelId);
     if (!ref || ref.baseModelId !== base) return null;
     sequencer.onCommit(() => this.changed("edit"));
+    if (this.lineageOptions.bringFiles) sequencer.setFileBringer(this.lineageOptions.bringFiles);
     const rule = () => pullRuleFor(this.lineageOptions.pullRules?.(), ref.branchId);
     sequencer.setWriteGate(write => {
       const state = this.registry.stateOf(modelId) ?? "closed";

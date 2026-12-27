@@ -55,17 +55,19 @@ const lines = (geometry: THREE.BufferGeometry) => [...geometry.getAttribute("pos
 
 test.each([10, 60])("after an edit to a building of %i shapes, only what it touched is outlined again", (count) => {
   const real = edges.cleanEdgesGeometry;
-  const worked = jest.spyOn(edges, "cleanEdgesGeometry");
+  // One element's outline, and one of many elements in a mesh.
+  const both = [jest.spyOn(edges, "cleanEdgesGeometry"), jest.spyOn(edges, "ownedEdgesGeometry")];
+  const worked = () => both.reduce((n, one) => n + one.mock.calls.length, 0);
   try {
     const { view, drawn } = viewer();
     const { m, wall } = building(count);
     view.setAuthored(m.head);
-    expect(worked.mock.calls.length).toBeGreaterThanOrEqual(count);
+    expect(worked()).toBeGreaterThanOrEqual(count);
     const calls = (edit: () => void) => {
-      worked.mockClear();
+      for (const one of both) one.mockClear();
       edit();
       view.setAuthored(m.head);
-      return worked.mock.calls.length;
+      return worked();
     };
     // The walls of a level are one shape.
     expect(calls(() => wall("w2", { x: 0, y: -2000 }, { x: 0, y: -6000 }))).toBe(1);
@@ -76,7 +78,7 @@ test.each([10, 60])("after an edit to a building of %i shapes, only what it touc
     expect(drawn()).toHaveLength(count);
     for (const { body, line } of drawn()) expect(lines(line)).toEqual(lines(real(body, 30)));
   } finally {
-    worked.mockRestore();
+    for (const one of both) one.mockRestore();
   }
 });
 
