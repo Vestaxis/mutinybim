@@ -3,6 +3,7 @@ import type { AuthorRef } from "../authorship/types";
 import type { Changeset } from "../changeset";
 import type { ExecuteResult } from "../command-core";
 import { landMergePart, threeWayMerge } from "../branches/merge";
+import { mergeDependencies } from "../branches/merge-deps";
 import type { ConnectionChanges, ElementAt, MergeConflict } from "../branches/merge-types";
 import { changesetTouchedIds, stateAt } from "../branches/state-at";
 import type { SignoffKind } from "../responsibility/signoff-chain";
@@ -10,6 +11,7 @@ import { asElementId, type Connection, type ElementId } from "../types";
 import { ancestorAnchor, assertActAllowed, lineageChain, type LineageLookup } from "./chain";
 import { lineageDelta, lineageDeltaDigest, type LineageSide } from "./compare";
 import { LINEAGE_WORDS, LineageError, type LineageAct, type LineageAnchor, type ReviewOutcomeId } from "./types";
+import { withModelStatePacks } from "../packs/scope";
 
 /**
  * Review and accept back (D1), as signed sign-off chain events. Both target
@@ -219,16 +221,36 @@ export function acceptBack(input: AcceptBackInput): AcceptBackResult {
   const childRecord: ElementAt = (id) => child.head.elements[id] ?? null;
   const deltaDigest = lineageDeltaDigest(ids, anchor.revision, childRecord);
   if (input.deltaDigest !== undefined && input.deltaDigest !== deltaDigest) throw new LineageError(LINEAGE_WORDS.staleDigest);
-  const base = stateAt(child.head, anchor.revision, child.changes, ids);
+  const onTarget = touchedIn(target.changes, anchor.revision, target.head.revision);
+  // A chosen record can name something the ancestor removed after the fork.
+  const base = stateAt(child.head, anchor.revision, child.changes, [...ids, ...onTarget]);
   const baseAt: ElementAt = (id) => base[id] ?? null;
   const targetAt: ElementAt = (id) => target.head.elements[id] ?? null;
-  const onTarget = touchedIn(target.changes, anchor.revision, target.head.revision);
   const chosen = new Set<string>(ids);
-  const merge = threeWayMerge(baseAt, targetAt, childRecord, ids, onTarget, {
+  // The ancestor keeps its own copies of omitted records. They can still depend on a chosen removal.
+  const dependencyRecords = new Map<ElementId, ReturnType<ElementAt>>();
+  for (const id of onChild) {
+    if (chosen.has(id)) continue;
+    if (targetAt(id)) onTarget.add(id);
+    else {
+      const record = childRecord(id);
+      if (record?.kind === "service_catalog" && !baseAt(id)) dependencyRecords.set(id, record);
+    }
+  }
+  const merge = withModelStatePacks(target.head, () => threeWayMerge(baseAt, targetAt, childRecord, ids, onTarget, {
     branch: touching(netConnectionChanges(child.changes, anchor.revision, child.head.revision), chosen),
     main: netConnectionChanges(target.changes, anchor.revision, target.head.revision),
-  });
+  }));
   if (merge.conflicts.length > 0) return { ok: false, conflicts: merge.conflicts, anchor };
+  // A chosen write needs any new catalog record it names. Existing records can be edited separately.
+  if (dependencyRecords.size && merge.writes.length) {
+    for (const w of merge.writes) dependencyRecords.set(w.elementId, w.record);
+    const needs = withModelStatePacks(target.head, () => mergeDependencies(dependencyRecords, { targetOf: targetAt, connectionsOf: () => [] }));
+    for (const w of merge.writes) {
+      const missing = needs.get(w.elementId)?.find((id) => !chosen.has(id));
+      if (missing) throw new LineageError(`${w.elementId} needs ${missing}. Select both records and try again.`);
+    }
+  }
   const landing = landMergePart(target.head, merge.writes, { add: merge.addConnections, remove: merge.removeConnections });
   return { ok: true, anchor, landing, act: { kind: "accept_back", from: child.lineageId, to: target.lineageId, deltaDigest, recordIds: ids } };
 }

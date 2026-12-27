@@ -1,12 +1,13 @@
 'use client'
 
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
+import { z } from 'zod'
 import { Camera, Play, Square, X } from 'lucide-react'
 import { elementsOfKind, isBuildingStoryLevel, modelLevels, runLabel, type ModelState } from '@permitzip/bim-kernel'
 import { Button, Card, Input, Label, NativeSelect } from '@permitzip/bim-ui'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import { advanceWalker, walkFloor, walkingPose } from './floor-walk'
-import { defaultFlight, flightPose, pointAlong, traceCameraRoute, trackingPose, validFlight, type CameraPose, type RunEnd, type Waypoint } from './camera-paths'
+import { defaultFlight, flightPose, pointAlong, traceCameraRoute, trackingPose, validFlight, waypointSchema, type CameraPose, type RunEnd, type Waypoint } from './camera-paths'
 
 const modes = [
   { id: 'walk', title: 'Floor walk' },
@@ -20,8 +21,8 @@ type Viewer = Pick<ModelViewer3D, 'camera3dState' | 'beginCameraMotion' | 'setCa
 
 function readFlight(key: string, camera: CameraPose | null): Waypoint[] {
   try {
-    const saved = JSON.parse(sessionStorage.getItem(key) ?? 'null') as Waypoint[] | null
-    if (Array.isArray(saved) && validFlight(saved)) return saved
+    const saved = z.array(waypointSchema).safeParse(JSON.parse(sessionStorage.getItem(key) ?? 'null'))
+    if (saved.success && validFlight(saved.data)) return saved.data
   } catch { /* An old or unavailable session store still allows a fresh flight. */ }
   return camera ? defaultFlight(camera) : []
 }

@@ -19,7 +19,7 @@ import type { CalcCheckResult, CalcLookupMatch, CalcSheetEvaluation, CalcSheetLo
  * guessed: a missing input, table or limit leaves its line empty and says
  * what to add.
  *
- * `dependsOn` is the elements the bound inputs read, widened through
+ * `dependsOn` is the elements the bound inputs and the spec's `reads` name, widened through
  * `BLOCK_DEPENDENCY_POINT` exactly as a field block's (a board's loads read
  * every link it feeds), so a session re-runs a sheet only when one of them
  * changed.
@@ -235,6 +235,8 @@ export function evaluateSheet(model: Pick<ModelState, "elements">, spec: CalcShe
     return { key: c.key, pass: r.pass, ...(r.limit ? { limitId: r.limit.limit.id } : {}), message: r.words };
   });
 
+  // What the template measured directly (a set of elements, not one subject), here or not, so an undo redraws too.
+  for (const id of spec.reads ?? []) addDependencies(elements, id, deps);
   const out: Record<string, number | null> = {};
   for (const [k, v] of values) out[k] = v;
   return { values: out, governing, checks, missing, dependsOn: [...deps].sort() };

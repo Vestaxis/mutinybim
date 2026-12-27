@@ -26,6 +26,7 @@ import {
   derivedZoneRuleOwner,
   fieldProviderRegistry,
   networkAdapterOwner,
+  networkSurfaceProblems,
   packClassRegistry,
   serviceRowOwner,
   symbolOwner,
@@ -64,7 +65,7 @@ import { CLASS_SOLIDS_POINT, classSolidsRowProblems } from "@permitzip/bim-kerne
 import { STARTER_ELEMENT_TYPE_POINT, starterElementTypeRowProblems } from "@permitzip/bim-kernel";
 import { LINKED_PLAN_DISPLAY_POINT, linkedPlanDisplayRowProblems } from "@permitzip/bim-kernel";
 import { LINKED_REFERENCE_POINT, linkedReferenceRowProblems } from "@permitzip/bim-kernel";
-import { SURFACE_FACE_POINT, surfaceFaceRowProblems, MATERIAL_POINT, materialRowProblems, MATERIAL_LAYER_SET_POINT, materialLayerSetRowProblems, VISUAL_ASSET_POINT, visualAssetRowProblems, DETAIL_ASSEMBLY_POINT, COMPONENT_FORM_POINT, componentFormRowProblems, WALK_WORD_POINT, walkWordRowProblems, USABLE_SOURCE_POINT, usableSourceRowProblems, PLAY_VALUES_POINT, playValuesRowProblems, EFFECT_SOURCE_POINT, effectSourceRowProblems } from "@permitzip/bim-kernel";
+import { SURFACE_FACE_POINT, surfaceFaceRowProblems, MATERIAL_POINT, materialRowProblems, MATERIAL_LAYER_SET_POINT, materialLayerSetRowProblems, VISUAL_ASSET_POINT, visualAssetRowProblems, DETAIL_ASSEMBLY_POINT, COMPONENT_FORM_POINT, componentFormRowProblems, WALK_WORD_POINT, walkWordRowProblems, USABLE_SOURCE_POINT, usableSourceRowProblems, PLAY_VALUES_POINT, playValuesRowProblems, LAMP_SOURCE_POINT, lampSourceRowProblems, EFFECT_SOURCE_POINT, effectSourceRowProblems } from "@permitzip/bim-kernel";
 import { BOUNDING_ELEMENT_POINT, CONNECTION_FIELD_POINT, CONNECTOR_FACE_POINT, DATUM_POINT, GRAVITY_OUTFALL_POINT, HOST_VOID_POINT, IFC_RELATION_POINT, LINE_JOIN_POINT, boundingElementRowProblems, connectionFieldRowProblems, connectorFaceRowProblems, datumRowProblems, gravityOutfallRowProblems, hostVoidRowProblems, ifcRelationRowProblems, lineJoinRowProblems } from "@permitzip/bim-kernel";
 import { DESIGN_LIMIT_DEFAULT_POINT, DESIGN_LIMIT_MEASURE_POINT, designLimitMeasureProblems, designLimitProblems } from "@permitzip/bim-kernel/policy";
 import { INTAKE_COLUMN_POINT, intakeColumnRowProblems } from "@permitzip/bim-kernel/intake";
@@ -108,13 +109,17 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
   known(SERVICE_POINT, (_items, set) => caught("Services", () => withPackServices(BUILTIN_SERVICE_REGISTRY, set)), (row) => serviceRowOwner(row)),
   known(
     NETWORK_ADAPTER_POINT,
-    (items) =>
+    (items, set) =>
       items.flatMap((item) => {
         const out: string[] = [];
-        if (!item.adapter && !item.aggregation && !item.tree && !item.sourcesFor && !item.translate) out.push(`network adapter ${item.id} has neither link rules (adapter), a network to total (aggregation), a connected-element tree (tree), source candidates (sourcesFor) nor a move rule (translate)`);
+        if (!item.adapter && !item.aggregation && !item.tree && !item.sourcesFor && !item.translate && !item.surfaces) out.push(`network adapter ${item.id} has neither link rules (adapter), a network to total (aggregation), a connected-element tree (tree), source candidates (sourcesFor), a move rule (translate) nor default finishes (surfaces)`);
         if (item.sourcesFor !== undefined && !isFunction(item.sourcesFor)) out.push(`network adapter ${item.id}: sourcesFor must be a function`);
         if (item.translate !== undefined && !isFunction(item.translate)) out.push(`network adapter ${item.id}: translate must be a function`);
         if (item.connect !== undefined && !isFunction(item.connect)) out.push(`network adapter ${item.id}: connect must be a function`);
+        if (item.surfaces) {
+          const groups = new Set(set.items(NETWORK_ADAPTER_POINT).flatMap((other) => Object.keys(other.surfaces?.groups ?? {})));
+          out.push(...networkSurfaceProblems(item.surfaces, groups).map((problem) => `network adapter ${item.id}: ${problem}`));
+        }
         if (item.adapter) {
           const missing = ADAPTER_FUNCTIONS.filter((name) => !isFunction(item.adapter?.[name]));
           if (missing.length > 0) out.push(`network adapter ${item.id} is missing ${missing.join(", ")}`);
@@ -236,7 +241,7 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
     COMMAND_POINT,
     (items) =>
       items.flatMap((def) => {
-        const literal = def.schema.shape.type;
+        const literal: unknown = def.schema.shape.type;
         const out: string[] = [];
         if (!(literal instanceof z.ZodLiteral) || literal.value !== def.type) out.push(`command ${def.type}: its schema's type must be z.literal("${def.type}")`);
         if (!isFunction(def.execute)) out.push(`command ${def.type} has no execute`);
@@ -460,6 +465,8 @@ export const KNOWN_POINTS: readonly KnownPoint[] = [
   known(PLAY_VALUES_POINT, (items) => playValuesRowProblems(items), null),
   // Contract 1.31.0: what is on and off in a model, and what follows it.
   known(EFFECT_SOURCE_POINT, (items) => effectSourceRowProblems(items), null),
+  // Contract 1.38.0: the lamps a 3D view is lit by.
+  known(LAMP_SOURCE_POINT, (items) => lampSourceRowProblems(items), null),
 ];
 
 export function knownPoint(id: string, declared: readonly KnownPoint[] = []): KnownPoint | null {

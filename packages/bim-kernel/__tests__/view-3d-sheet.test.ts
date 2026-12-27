@@ -23,7 +23,7 @@ import {
 import { createDemoModel } from "@permitzip/bim-pack-mechanical/seed";
 import { cameraProjector, clipPolygon3, clipSegment3, projectSolidInBox } from "../src/drawing/view3d-drawing";
 import { elementSolid } from "../src/drawing/solids";
-import { FaceIndex, splitHidden } from "../src/drawing/projection";
+import { FaceIndex, atDrawingScale, projectSolid, splitHidden } from "../src/drawing/projection";
 import { boxKeepPlanes } from "../src/view3d";
 
 type RawCommand = { readonly type: string } & Record<string, unknown>;
@@ -71,6 +71,26 @@ function place(m: ModelState, viewCmd: RawCommand): ModelState {
 
 describe("3D clipping primitives", () => {
   const planes = boxKeepPlanes(box({ x: 0, y: 0, z: 0 }, { x: 1000, y: 1000, z: 1000 }));
+  test("fine close-ups retain small hardware edges through projection, clipping and hidden-line removal", () => {
+    const ring = (z: number) => [0, 1, 2, 3].map(i => ({ x: i === 1 || i === 2 ? 1 : 0, y: i >= 2 ? 1 : 0, z }));
+    const solid = {
+      owner: "fastener", category: null, role: "equipment" as const,
+      pieces: [{ r0: ring(0), r1: ring(1), edge0: true, edge1: true, smooth: false }],
+    };
+    const camera = cameraProjector(TOP);
+    const fine = atDrawingScale(camera, 1, "fine");
+    expect(projectSolid(solid, fine).edges.length).toBeGreaterThanOrEqual(4);
+    const clipped = projectSolidInBox(solid, fine, planes);
+    expect(clipped.edges.length).toBeGreaterThanOrEqual(4);
+    const index = new FaceIndex();
+    for (const face of clipped.faces) index.add(face);
+    const shown = clipped.edges.filter(e => splitHidden(e.a, e.b, index, undefined, undefined, fine.minEdgeMm).visible.length);
+    expect(shown.length).toBeGreaterThanOrEqual(4);
+    for (const ordinary of [atDrawingScale(camera, 1, "medium"), atDrawingScale(camera, 48, "fine")]) {
+      expect(projectSolid(solid, ordinary).edges).toHaveLength(0);
+      expect(projectSolidInBox(solid, ordinary, planes).edges).toHaveLength(0);
+    }
+  });
   test("a segment through the box keeps only its inside part", () => {
     const c = clipSegment3({ x: -500, y: 500, z: 500 }, { x: 1500, y: 500, z: 500 }, planes);
     expect(c?.[0].x).toBeCloseTo(0, 6);

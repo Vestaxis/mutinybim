@@ -70,7 +70,7 @@ interface Declared {
 
 const IDENT = /[A-Za-z_$][\w$]*/y;
 const NUMBER = /-?(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\d[\d_]*\.?[\d_]*|\.\d[\d_]*)(?:[eE][+-]?\d+)?)/y;
-const UNIT_MAKERS = new Set(["mm", "m", "in", "ft", "ftUS", "acFt"]);
+const UNIT_MAKERS = ["mm", "m", "in", "ft", "ftUS", "acFt"] as const;
 
 /** Reads plain-value literals from a script's source; `code` is the source with comments and string bodies blanked at the same offsets. */
 class LiteralReader {
@@ -157,9 +157,10 @@ class LiteralReader {
       if (word === "undefined") return this.finish(undefined, end);
       // units.ft(12): a measure, made by the kit's own `units`.
       const call = /^\s*\.\s*([A-Za-z_$][\w$]*)\s*\(\s*(-?[\d.eE_+-]+)\s*\)/.exec(this.code.slice(end, end + 80));
-      if (word === "units" && call && UNIT_MAKERS.has(call[1]!)) {
+      const maker = UNIT_MAKERS.find((name) => name === call?.[1]);
+      if (word === "units" && call && maker) {
         const n = Number(call[2]!.replace(/_/g, ""));
-        if (Number.isFinite(n)) return this.finish((units as unknown as Record<string, (v: number) => Measure>)[call[1]!]!(n), end + call[0].length);
+        if (Number.isFinite(n)) return this.finish(units[maker](n), end + call[0].length);
       }
       end = this.skip(end);
       return { value: UNKNOWN, end };

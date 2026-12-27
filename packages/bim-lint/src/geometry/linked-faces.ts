@@ -4,15 +4,20 @@ import { aabbOfPoints, p3, triangleNormal, type Aabb, type Convex, type P3 } fro
 
 const dot = (p: P3, n: P3) => p.x * n.x + p.y * n.y + p.z * n.z;
 
+function pointAt(xyz: readonly number[], i: number): P3 | undefined {
+  const x = xyz[i], y = xyz[i + 1], z = xyz[i + 2];
+  return x === undefined || y === undefined || z === undefined ? undefined : p3(x, y, z);
+}
+
 // Slices supply immutable occurrence arrays. Validate the whole occurrence
 // once, including triangles outside this particular candidate run.
 const usable = new WeakMap<readonly number[], boolean>();
 function validFaces(xyz: readonly number[]): boolean {
   const known = usable.get(xyz);
   if (known !== undefined) return known;
-  const point = (i: number) => p3(xyz[i]!, xyz[i + 1]!, xyz[i + 2]!);
   for (let i = 0; i < xyz.length; i += 9) {
-    if (!isReferenceTriangle([point(i), point(i + 3), point(i + 6)])) {
+    const a = pointAt(xyz, i), b = pointAt(xyz, i + 3), c = pointAt(xyz, i + 6);
+    if (!a || !b || !c || !isReferenceTriangle([a, b, c])) {
       usable.set(xyz, false);
       return false;
     }
@@ -40,12 +45,17 @@ export function linkedFaceCrossing(pieces: readonly Convex[], box: Aabb, xyz: re
       { normal: n, constant: -lo }, { normal: p3(-n.x, -n.y, -n.z), constant: hi },
     ]);
     for (let i = 0; i < xyz.length; i += 9) {
-      const x = xyz[i]!, y = xyz[i + 1]!, z = xyz[i + 2]!;
-      const bx = xyz[i + 3]!, by = xyz[i + 4]!, bz = xyz[i + 5]!;
-      const cx = xyz[i + 6]!, cy = xyz[i + 7]!, cz = xyz[i + 8]!;
-      if (Math.max(x, bx, cx) <= min.x || Math.min(x, bx, cx) >= max.x ||
-          Math.max(y, by, cy) <= min.y || Math.min(y, by, cy) >= max.y ||
-          Math.max(z, bz, cz) <= min.z || Math.min(z, bz, cz) >= max.z) continue;
+      // Most faces are clear on the first axis, so read one axis at a time.
+      // A missing number is incomplete evidence, as above: the review must stand.
+      const x = xyz[i], bx = xyz[i + 3], cx = xyz[i + 6];
+      if (x === undefined || bx === undefined || cx === undefined) return undefined;
+      if (Math.max(x, bx, cx) <= min.x || Math.min(x, bx, cx) >= max.x) continue;
+      const y = xyz[i + 1], by = xyz[i + 4], cy = xyz[i + 7];
+      if (y === undefined || by === undefined || cy === undefined) return undefined;
+      if (Math.max(y, by, cy) <= min.y || Math.min(y, by, cy) >= max.y) continue;
+      const z = xyz[i + 2], bz = xyz[i + 5], cz = xyz[i + 8];
+      if (z === undefined || bz === undefined || cz === undefined) return undefined;
+      if (Math.max(z, bz, cz) <= min.z || Math.min(z, bz, cz) >= max.z) continue;
       const contact = clippedFaceContact([p3(x, y, z), p3(bx, by, bz), p3(cx, cy, cz)], planes);
       if (contact?.kind === "interior") return contact.pointMm;
     }
@@ -61,10 +71,10 @@ const closedBounds = new WeakMap<readonly number[], Aabb | null>();
 function shellBounds(xyz: readonly number[]): Aabb | null {
   const edges = new Map<string, P3>();
   const points: P3[] = [];
-  const point = (i: number) => p3(xyz[i]!, xyz[i + 1]!, xyz[i + 2]!);
   const vertex = (p: P3) => `${p.x},${p.y},${p.z}`;
   for (let i = 0; i < xyz.length; i += 9) {
-    const a = point(i), b = point(i + 3), c = point(i + 6);
+    const a = pointAt(xyz, i), b = pointAt(xyz, i + 3), c = pointAt(xyz, i + 6);
+    if (!a || !b || !c) return null;
     const normal = triangleNormal(a, b, c);
     if (!normal) return null;
     for (const [from, to] of [[a, b], [b, c], [c, a]] as const) {
@@ -104,15 +114,20 @@ export function linkedTopAt(xyz: readonly number[], x: number, y: number): numbe
   if (!xyz.length || xyz.length % 9 || !validFaces(xyz)) return undefined;
   let top: number | undefined;
   for (let i = 0; i < xyz.length; i += 9) {
-    const ax = xyz[i]!, ay = xyz[i + 1]!, az = xyz[i + 2]!;
-    const bx = xyz[i + 3]! - ax, by = xyz[i + 4]! - ay;
-    const cx = xyz[i + 6]! - ax, cy = xyz[i + 7]! - ay;
+    const ax = xyz[i], ay = xyz[i + 1];
+    const x1 = xyz[i + 3], y1 = xyz[i + 4];
+    const x2 = xyz[i + 6], y2 = xyz[i + 7];
+    if (ax === undefined || ay === undefined || x1 === undefined || y1 === undefined || x2 === undefined || y2 === undefined) return undefined;
+    const bx = x1 - ax, by = y1 - ay;
+    const cx = x2 - ax, cy = y2 - ay;
     const det = bx * cy - cx * by;
     if (Math.abs(det) < 1e-9) continue;
     const u = ((x - ax) * cy - (y - ay) * cx) / det;
     const v = (bx * (y - ay) - by * (x - ax)) / det;
     if (!(u >= -1e-9 && v >= -1e-9 && u + v <= 1 + 1e-9)) continue;
-    const z = az + u * (xyz[i + 5]! - az) + v * (xyz[i + 8]! - az);
+    const az = xyz[i + 2], z1 = xyz[i + 5], z2 = xyz[i + 8];
+    if (az === undefined || z1 === undefined || z2 === undefined) return undefined;
+    const z = az + u * (z1 - az) + v * (z2 - az);
     if (top === undefined || z > top) top = z;
   }
   return top;

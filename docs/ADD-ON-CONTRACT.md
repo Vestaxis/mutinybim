@@ -9,7 +9,7 @@ For a runnable, step-by-step example, start with [Your first add-on: a planter](
 The contract lives in `@permitzip/bim-pack`. Its full, versioned reference is
 `packages/bim-pack/PACK-CONTRACT.md`; this page is the short version.
 
-> **Status.** The contract is at version 1.15.0. It is versioned and enforced
+> **Status.** The contract is at version 1.41.0. It is versioned and enforced
 > by tests, and changes within a major version are additive. Until the first
 > tagged public release it may still change; we will say so in the changelog
 > of `PACK-CONTRACT.md` when it does.
@@ -234,6 +234,8 @@ one.
   installs a **data** add-on only after the checks pass and a person approves
   that exact version. **Code** add-ons are refused by default by the host's
   trust policy; an operator who trusts one installs it as ordinary software.
+  [Release a data pack](PACK-SDK.md) walks a data add-on from `mutiny pack init`
+  to a signed package in a static registry.
 
 The demo server loads only the first-party add-ons today. Use the test
 harness above to exercise your pack.

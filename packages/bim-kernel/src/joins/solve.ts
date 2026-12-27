@@ -102,6 +102,8 @@ function lineOf(row: LineJoinRow, el: BimElement, elements: Elements, looked?: L
   const l = looked ? looked.note(el.id, elements, (view) => row.line(el, view)) : row.line(el, elements);
   if (!l || !Number.isFinite(l.start.x + l.start.y + l.end.x + l.end.y + l.widthMm)) return null;
   if (Math.hypot(l.end.x - l.start.x, l.end.y - l.start.y) < 1e-6) return null;
+  // Past the safe integers, adding 1 changes nothing: going through the cells of a line that far off never ends. It joins nothing.
+  if (![l.start.x, l.start.y, l.end.x, l.end.y].every((mm) => Math.abs(mm) < Number.MAX_SAFE_INTEGER)) return null;
   return { id: el.id, kind: el.kind, start: l.start, end: l.end, widthMm: Math.max(0, l.widthMm), levelId: l.levelId };
 }
 

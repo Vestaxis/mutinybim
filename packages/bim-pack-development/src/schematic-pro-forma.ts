@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import {
+  storedField,
   constructionStageIdOf,
   constructionStages,
   elementLevel,
@@ -235,7 +236,7 @@ const ALL = "all";
 type Raw = Readonly<Record<string, unknown>>;
 
 function valuesOf(el: BimElement): Raw {
-  const v: unknown = (el as unknown as Raw).values;
+  const v = storedField(el, "values");
   return typeof v === "object" && v !== null && !Array.isArray(v) ? (v as Raw) : {};
 }
 

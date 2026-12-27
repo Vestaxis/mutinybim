@@ -73,6 +73,7 @@ export const wallTopStructureGapRule: RuleDef = {
   title: "A wall top stops short of the slab or flat roof over it",
   version: 1,
   pack: "coordination",
+  constructability: "gap at structure",
   severity: "warning",
   scope: "element",
   kinds: ["wall"],

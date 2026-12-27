@@ -10,6 +10,7 @@ import { LINKS_DESIGN_FEATURE } from "../services/types";
 import { DEFAULT_SETTINGS, asElementId, asRevision, type BimElement, type ElementId, type ModelState, type PartInstance } from "../types";
 import { resolveConnectors } from "../parts";
 import type { MemberCandidate, TradeAdapter } from "./adapter";
+import { SINGLE_DESTINATION_GUIDANCE } from "./links";
 import { serviceHasMember, linkServing, occupiedPositions, serviceFingerprint, serviceLinkName, sourceTradeOf, connectionPartName } from "./model";
 import { CONDUCTOR_MATERIALS, SERVICE_TRADES, isKnownServiceRole, isKnownServiceTrade, linkAdapterId, type ServiceEnd, type ServiceLink, type ServiceRole, type ServiceTrade } from "./types";
 import { ELEMENT_ID_MAX_LENGTH } from "../ids";
@@ -213,9 +214,11 @@ function roleOf(elements: Readonly<Record<string, BimElement>>, adapter: TradeAd
     return s !== null && (s.input === m.connector || (s.alternateInputs ?? []).includes(m.connector));
   });
   if (feeders.length === 0) return members.length > 0 ? "branch" : fallback;
-  if (feeders.length !== members.length || members.length > 1) {
+  const mixed = feeders.length !== members.length;
+  if (mixed || members.length > 1) {
     const first = feeders[0];
-    refuse("invalid_value", `${first ? nameOf(elements, first.part) : "Distribution equipment"} takes its own feeder; feed it on its own, not on a circuit with other things`, members.map((m) => m.part.id));
+    const advice = mixed ? "Connect other loads on a separate branch circuit." : SINGLE_DESTINATION_GUIDANCE;
+    refuse("invalid_value", `${first ? nameOf(elements, first.part) : "Distribution equipment"} takes its own feeder. ${advice}`, members.map((m) => m.part.id));
   }
   return "feeder";
 }
@@ -335,6 +338,7 @@ type CreateLinkCommand = Extract<ServiceLinkCommand, { type: "create_service_lin
 function newLogicalLink(
   reader: TrackedReader,
   command: CreateLinkCommand,
+  adapterId: string,
 ): { readonly link: ServiceLink; readonly sourcePart: PartInstance; readonly members: readonly MemberCandidate[] } {
   if (!peerReads(LINKS_DESIGN_FEATURE)) {
     refuse("invalid_value", "Logical service links with custom adapter/design can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated", []);
@@ -342,7 +346,6 @@ function newLogicalLink(
   const linkId = asElementId(command.linkId);
   if (reader.find(linkId)) refuse("already_exists", `${command.linkId} already exists; choose a new id`, [linkId]);
   const sourcePart = requirePart(reader, command.sourceId, "What a link is fed from");
-  const adapterId = command.adapter!;
   const trade: ServiceTrade = isKnownServiceTrade(adapterId) ? adapterId : SERVICE_TRADES[2];
   const role = (command.role ?? "branch") as ServiceRole;
   const sourcePort = command.sourcePort ?? "out";
@@ -387,7 +390,7 @@ function newLink(reader: TrackedReader, command: CreateLinkCommand): { readonly 
     const part = requirePart(reader, command.sourceId, "What a link is fed from");
     const found = sourceTradeOf(reader.model.elements, part);
     if (!found || found.adapter.trade !== command.adapter) {
-      return newLogicalLink(reader, command);
+      return newLogicalLink(reader, command, command.adapter);
     }
   }
   const model = reader.model;
@@ -395,7 +398,13 @@ function newLink(reader: TrackedReader, command: CreateLinkCommand): { readonly 
   if (reader.find(linkId)) refuse("already_exists", `${command.linkId} already exists; choose a new id`, [linkId]);
   const ctx = sourceContext(reader, command.sourceId);
   const members = resolveMembers(reader, ctx, command.members, command.linkId);
-  const role = (command.role ?? roleOf(model.elements, ctx.adapter, members, "branch")) as ServiceRole;
+  // An explicit branch can serve one distribution input, but it must pass
+  // the same member check as add_link_members. Leave custom roles to their adapter.
+  const explicit = command.role as ServiceRole | undefined;
+  if (explicit && isKnownServiceRole(explicit) && members.length > 1) {
+    roleOf(model.elements, ctx.adapter, members, explicit);
+  }
+  const role = explicit ?? roleOf(model.elements, ctx.adapter, members, "branch");
   const positions = choosePositions(reader, ctx, command.positions, members, role, command.linkId);
   checkMembers(reader, ctx, positions, members, role);
   const defaults = ctx.adapter.defaultDesign?.(model.elements, members, role, positions) ?? {};

@@ -1,8 +1,9 @@
 import { clipPolygon3, mix, planeCrossing, side } from "../polygon-clip3";
+import type { SurfacePiece } from "../materials/surface";
 import type { RunPoint } from "../routing/types";
 import { cameraFrame, type KeepPlane, type View3dCamera } from "../view3d";
-import { centroid, hullProj, outwardNormal, pieceFaces, planeOf, signedArea, type Face, type ProjEdge, type ProjPoint, type ProjectedSolid, type Projector } from "./projection";
-import { evenOddStrips, meshCutLoops, vertex, worldTriNormal, type WorldMesh } from "./mesh-projection";
+import { MIN_EDGE_MM, centroid, hullProj, outwardNormal, pieceFaces, planeOf, signedArea, type Face, type ProjEdge, type ProjPoint, type ProjectedSolid, type Projector } from "./projection";
+import { evenOddStrips, meshCutLoops, meshCutSegments, triangleSurface, vertex, worldTriNormal, type WorldMesh } from "./mesh-projection";
 import { pieceEdgeStretches } from "./piece-seams";
 import type { ElementSolid } from "./solids";
 
@@ -15,8 +16,6 @@ import type { ElementSolid } from "./solids";
  * as for sections (`drawProjected`).
  */
 
-/** Projected edges shorter than this (model mm in the picture plane) are dropped, as in `projectSolid`. */
-const MIN_EDGE_MM = 3;
 const EPS = 1e-6;
 
 /** The 3D view's projector: parallel, from its camera, nothing kept or dropped by depth. */
@@ -72,11 +71,11 @@ function norm(a: RunPoint): RunPoint {
   return { x: a.x / len, y: a.y / len, z: a.z / len };
 }
 
-function faceFrom(owner: string, piece: number, worldPoly: readonly RunPoint[], proj: Projector, light: number): Face | null {
-  return projectedFace(owner, piece, worldPoly.map((q) => proj.project(q)), light);
+function faceFrom(owner: string, piece: number, worldPoly: readonly RunPoint[], proj: Projector, light: number, surface?: SurfacePiece): Face | null {
+  return projectedFace(owner, piece, worldPoly.map((q) => proj.project(q)), light, surface);
 }
 
-function projectedFace(owner: string, piece: number, poly: ProjPoint[], light: number): Face | null {
+function projectedFace(owner: string, piece: number, poly: ProjPoint[], light: number, surface?: SurfacePiece): Face | null {
   if (poly.length < 3) return null;
   const area = signedArea(poly);
   if (Math.abs(area) < 1e-6) return null;
@@ -87,15 +86,13 @@ function projectedFace(owner: string, piece: number, poly: ProjPoint[], light: n
   let minV = Infinity;
   let maxU = -Infinity;
   let maxV = -Infinity;
-  let sum = 0;
   for (const q of poly) {
     minU = Math.min(minU, q.u);
     maxU = Math.max(maxU, q.u);
     minV = Math.min(minV, q.v);
     maxV = Math.max(maxV, q.v);
-    sum += q.near;
   }
-  return { owner, piece, poly, ...plane, minU, minV, maxU, maxV, light, meanNear: sum / poly.length };
+  return { owner, piece, poly, ...plane, minU, minV, maxU, maxV, light, ...(surface ? { surface } : {}) };
 }
 
 /**
@@ -128,7 +125,7 @@ function projectMeshInBox(
     if (toward <= 1e-6) continue;
     const tri = [0, 1, 2].map((k) => corners[mesh.indices[3 * t + k] ?? 0] as RunPoint);
     const clipped = active.length > 0 ? clipPolygon3(tri, active) : tri;
-    const face = faceFrom(owner, MESH_PIECE, clipped, proj, toward);
+    const face = faceFrom(owner, MESH_PIECE, clipped, proj, toward, triangleSurface(mesh, t));
     if (face) faces.push(face);
   }
   for (const e of mesh.edges) {
@@ -139,21 +136,30 @@ function projectMeshInBox(
     const front = facing[e.t0] || (e.t1 >= 0 && facing[e.t1]);
     keep(corners[e.a] as RunPoint, corners[e.b] as RunPoint, MESH_PIECE, front ? undefined : "back");
   }
-  if (!mesh.closed) return;
+  if (!mesh.closed && !mesh.surface) return;
+  const crossing = (a: RunPoint, b: RunPoint, t: number) => {
+    const point = mix(a, b, t);
+    return { ...proj.project(point), point };
+  };
   for (const pl of active) {
+    // A crop entirely inside one face still has a perimeter. Keep only the
+    // surface crossings, clipped to the other planes, without a solid cap.
+    if (mesh.surface) {
+      const segments = meshCutSegments(mesh.indices, corners, (p) => side(pl, p), crossing);
+      for (const [a, b] of segments) keep(a.point, b.point, MESH_PIECE);
+      continue;
+    }
     const toward = -(pl.normal.x * tv.x + pl.normal.y * tv.y + pl.normal.z * tv.z);
     if (toward <= 1e-6) continue;
     // As for sections, stroke only the true contours. Fill and occlude
     // convex strips between them so a hole in the cap stays open.
-    const rings = meshCutLoops(mesh.indices, corners, (p) => side(pl, p), (a, b, t) => {
-      const point = mix(a, b, t);
-      return { ...proj.project(point), point };
-    });
+    const rings = meshCutLoops(mesh.indices, corners, (p) => side(pl, p), crossing);
     const others = active.filter((p) => p !== pl);
     const loops = rings.map((r) => clipPolygon3(r.map((q) => q.point), others).map(proj.project))
       .filter((loop) => Math.abs(signedArea(loop)) > 1);
-    if (!loops.length) continue;
-    const plane = planeOf(loops[0]!);
+    const [firstLoop] = loops;
+    if (!firstLoop) continue;
+    const plane = planeOf(firstLoop);
     if (!plane) continue;
     cutOutlines.push(...loops);
     for (const strip of evenOddStrips(loops, (u, v) => ({ u, v, near: plane.a * u + plane.b * v + plane.c }))) {
@@ -186,7 +192,7 @@ export function projectSolidInBox(solid: ElementSolid, proj: Projector, planes: 
     if (!c) return;
     const pa = proj.project(c[0]);
     const pb = proj.project(c[1]);
-    if (Math.hypot(pb.u - pa.u, pb.v - pa.v) < MIN_EDGE_MM) return;
+    if (Math.hypot(pb.u - pa.u, pb.v - pa.v) < (proj.minEdgeMm ?? MIN_EDGE_MM)) return;
     edges.push({ a: pa, b: pb, owner: solid.owner, piece, facing });
     nearest = Math.max(nearest, pa.near, pb.near);
     farthest = Math.min(farthest, pa.near, pb.near);
@@ -208,7 +214,7 @@ export function projectSolidInBox(solid: ElementSolid, proj: Projector, planes: 
       facing.push(toward > 1e-6);
       if (toward <= 1e-6) return;
       const clipped = active.length > 0 ? clipPolygon3(wf, active) : wf;
-      const face = faceFrom(solid.owner, pi, clipped, proj, toward);
+      const face = faceFrom(solid.owner, pi, clipped, proj, toward, piece.surface);
       if (face) faces.push(face);
     });
     // Each edge's two faces: lateral face i with end cap n (ring 0) or n + 1 (ring 1); lengthwise edge i between laterals i - 1 and i.
@@ -234,7 +240,7 @@ export function projectSolidInBox(solid: ElementSolid, proj: Projector, planes: 
       if (toward <= 1e-6) continue;
       const cap = capOf(corners, pieceEdges, pl, planes.filter((o) => o !== pl));
       if (cap.length < 3) continue;
-      const face = faceFrom(solid.owner, pi, cap, proj, toward);
+      const face = faceFrom(solid.owner, pi, cap, proj, toward, piece.surface);
       if (!face) continue;
       faces.push(face);
       cuts.push([...face.poly]);

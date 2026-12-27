@@ -1,4 +1,5 @@
 import { p3 } from "../routing/geometry";
+import type { SurfacePiece } from "../materials/surface";
 import type { RunPoint } from "../routing/types";
 
 /**
@@ -11,11 +12,20 @@ import type { RunPoint } from "../routing/types";
 export interface WorldMesh {
   /** A watertight body can be capped at the faces of a 3D crop box. */
   readonly closed?: boolean;
+  /** A height surface has a cut profile but no enclosed volume to fill. */
+  readonly surface?: boolean;
   /** World millimetres, x, y, z per vertex. */
   readonly positions: Float64Array;
   readonly indices: Uint32Array;
   /** Edges with their two triangles (t1 = -1 on an open boundary) and whether the faces meet at a crease. */
   readonly edges: readonly MeshEdge[];
+  /** What its triangles show, by triangle where they differ: `of[t]` is a place in `list`. Without `of`, all show the first. */
+  readonly surfaces?: { readonly list: readonly SurfacePiece[]; readonly of?: Uint16Array };
+}
+
+/** What a mesh's triangle says of its surface. */
+export function triangleSurface(mesh: WorldMesh, t: number): SurfacePiece | undefined {
+  return mesh.surfaces?.list[mesh.surfaces.of?.[t] ?? 0];
 }
 
 export interface MeshEdge {
@@ -99,30 +109,49 @@ interface P2 {
 }
 
 /**
- * A plane through a triangle mesh. Locate crossings in the caller's frame
- * and join them in the cut's 2D projection, retaining the caller's depth
+ * A plane through a triangle mesh. Locate crossings in the caller's frame,
+ * retaining open profiles as well as closed cuts and the caller's depth
  * or world coordinates for clipping. Count an on-plane vertex on one side
  * only so neighbouring triangles meet there.
  */
+export function meshCutSegments<T, Q extends P2>(
+  indices: Uint32Array,
+  vertices: readonly T[],
+  distance: (point: T) => number,
+  crossing: (a: T, b: T, t: number) => Q,
+): Array<[Q, Q]> {
+  const corner = (at: number): T => {
+    const index = indices[at];
+    const point = index === undefined ? undefined : vertices[index];
+    if (point === undefined) throw new Error("A mesh triangle is missing one of its corners.");
+    return point;
+  };
+  const segments: Array<[Q, Q]> = [];
+  for (let i = 0; i < indices.length; i += 3) {
+    const a = corner(i);
+    const b = corner(i + 1);
+    const c = corner(i + 2);
+    const da = distance(a);
+    const db = distance(b);
+    const dc = distance(c);
+    const hits: Q[] = [];
+    if ((da < 0) !== (db < 0)) hits.push(crossing(a, b, da / (da - db)));
+    if ((db < 0) !== (dc < 0)) hits.push(crossing(b, c, db / (db - dc)));
+    if ((dc < 0) !== (da < 0)) hits.push(crossing(c, a, dc / (dc - da)));
+    const from = hits[0];
+    const to = hits[1];
+    if (hits.length === 2 && from && to && Math.hypot(from.u - to.u, from.v - to.v) > 1e-6) segments.push([from, to]);
+  }
+  return segments;
+}
+
 export function meshCutLoops<T, Q extends P2>(
   indices: Uint32Array,
   vertices: readonly T[],
   distance: (point: T) => number,
   crossing: (a: T, b: T, t: number) => Q,
 ): Q[][] {
-  const segments: Array<[Q, Q]> = [];
-  for (let i = 0; i < indices.length; i += 3) {
-    const hits: Q[] = [];
-    for (let k = 0; k < 3; k++) {
-      const a = vertices[indices[i + k]!]!;
-      const b = vertices[indices[i + ((k + 1) % 3)]!]!;
-      const da = distance(a);
-      const db = distance(b);
-      if ((da < 0) !== (db < 0)) hits.push(crossing(a, b, da / (da - db)));
-    }
-    if (hits.length === 2 && Math.hypot(hits[0]!.u - hits[1]!.u, hits[0]!.v - hits[1]!.v) > 1e-6) segments.push([hits[0]!, hits[1]!]);
-  }
-  return chainLoops(segments, 0.01);
+  return chainLoops(meshCutSegments(indices, vertices, distance, crossing), 0.01);
 }
 
 /** Chain unordered segments into closed loops (endpoints matched within `tol`). Open chains are dropped. */

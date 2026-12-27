@@ -10,7 +10,8 @@ import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { planRequest, type CutInput } from "./ifc-plan-input";
-import { isReferencePlan, modelLevels, type ModelState, type ReferencePlan, type SheetReference, type ViewElement } from "@permitzip/bim-kernel";
+import { z } from "zod";
+import { BRANCH_SEPARATOR, isReferencePlan, modelLevels, type ModelState, type ReferencePlan, type SheetReference, type ViewElement } from "@permitzip/bim-kernel";
 import { backgroundCutFor, sheetReferenceOf } from "@permitzip/bim-editor/contracts/building-model/view-background-request";
 import type { IfcReference } from "@permitzip/bim-script/model-files";
 import { packagePlanWorker } from "./ifc-plan-package";
@@ -20,6 +21,16 @@ import type { HostedUploads } from "./uploads";
 type Skipped = { referenceId: string; label: string; reason: string; levelChoice?: { linkId: string; level: string; options: string[] } };
 type Drawn = { label: string; plan: ReferencePlan };
 type WorkerFailure = { failure: "frame" | "cut" };
+/** The one answer a plan worker prints: the drawn plan, why it drew none, or which step failed. */
+const workerAnswerSchema: z.ZodType<Drawn | Skipped | WorkerFailure> = z.union([
+  z.looseObject({ failure: z.enum(["frame", "cut"]) }),
+  // `failure` and `plan` say which answer it is, so neither may ride along on another kind.
+  z.looseObject({ label: z.string(), plan: z.custom<ReferencePlan>(isReferencePlan), failure: z.never().exactOptional() }),
+  z.looseObject({
+    referenceId: z.string(), label: z.string(), reason: z.string(), plan: z.never().exactOptional(), failure: z.never().exactOptional(),
+    levelChoice: z.looseObject({ linkId: z.string(), level: z.string(), options: z.array(z.string()) }).exactOptional(),
+  }),
+]);
 // Only these fixed strings may cross the worker boundary. Never forward subprocess errors.
 const planMessages = {
   frame: "Could not verify the linked IFC placement. Check its units, levels and placed geometry.",
@@ -29,11 +40,15 @@ const planMessages = {
   bytes: "The visible IFC files exceed 150 MiB for this plan. Hide unneeded links in the view and retry.",
   output: "The linked plan worker reached its output limit. Reduce the linked detail or view range and retry.",
   timeout: "The linked plan worker reached its time limit. Reduce the linked detail or view range and retry.",
+  copy: "Linked plans are drawn on Main or on an open proposal you can edit, with every copy up to Main an open proposal.",
+  connection: "This connection can't read linked plans. Use a web assistant.",
 };
 export class PlanCutFailure extends Error {
-  constructor(phase: keyof typeof planMessages) {
+  constructor(readonly phase: keyof typeof planMessages) {
     super(planMessages[phase]);
   }
+  /** The caller may not read any linked plan here, whatever the view asks for. */
+  get notAdmitted(): boolean { return this.phase === "copy" || this.phase === "connection"; }
 }
 type Allowed = () => Promise<boolean>;
 const imageWorker = fileURLToPath(new URL("./ifc-plan-worker.mjs", import.meta.url));
@@ -44,6 +59,8 @@ export function hostedPlans(list: (model: string) => Promise<readonly IfcReferen
   let active = 0;
   return async (model: string, input: unknown, allowed: Allowed, expected?: readonly string[]) => {
     const cut = planRequest.parse(input);
+    // Files are registered on Main. A copy's own id would match none and read as "nothing linked".
+    if (model.includes(BRANCH_SEPARATOR)) throw new Error("Cut a copy's linked plans from its Main model.");
     if (!await allowed()) throw new Error("Plan unavailable.");
     if (active >= 2) throw new PlanCutFailure("busy");
     const refs = await list(model);
@@ -90,10 +107,12 @@ export function hostedPlans(list: (model: string) => Promise<readonly IfcReferen
               throw error;
             });
           if (typeof output === "string") { failure = output; break; }
-          const result = JSON.parse(output.stdout) as Drawn | Skipped | WorkerFailure;
+          const answer = workerAnswerSchema.safeParse(JSON.parse(output.stdout));
+          if (!answer.success) throw new Error("Invalid drawing.");
+          const result = answer.data;
           if ("failure" in result) { failure = result.failure; break; }
           if ("plan" in result) {
-            if (!isReferencePlan(result.plan) || result.plan.id !== ref.id) throw new Error("Invalid drawing.");
+            if (result.plan.id !== ref.id) throw new Error("Invalid drawing.");
             backgrounds.push(result);
           } else skipped.push(result);
         } finally { await rm(folder, { recursive: true, force: true }); }
