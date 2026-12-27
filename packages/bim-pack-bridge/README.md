@@ -45,4 +45,4 @@ node node_modules/tsx/dist/cli.mjs packages/bim-pack-bridge/examples/run-demo.ts
 
 See [`examples/README.md`](examples/README.md) for the full walkthrough.
 
-> All demo models and example limits are synthetic drafting examples. Engineering calculations and checks require licensed review before design or construction use.
+> All demo models and example limits are synthetic drafting examples. Verify loads, material properties and foundation conditions against the site investigation and governing design criteria before use.

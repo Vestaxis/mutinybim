@@ -307,7 +307,7 @@ export function bridgeDemoText(report: BridgeDemoReport = runBridgeDemo()): stri
   const { summary, baselineFindings, steps } = report;
 
   lines.push("Curved 3-span viaduct demo (@permitzip/bim-pack-bridge)");
-  lines.push("Synthetic drafting example only; every check needs licensed review.");
+  lines.push("Synthetic drafting example only. Verify loads, bearing reactions and rock data for the project.");
   lines.push("");
   lines.push(
     `Baseline: ${summary.deckSegmentCount} deck spans, ${summary.substructureCount} piers/abutments, ` +

@@ -7,8 +7,8 @@
  * bored piles, pot bearings, and draped 19-strand post-tensioning tendons — plus
  * named check-scenario elements covering every `bridge.*` lint rule.
  *
- * Every value is synthetic and for demonstration only; engineering checks and
- * calculations require licensed review before design or construction use.
+ * Every value is synthetic. Check loads, bearing reactions and rock data
+ * against the project criteria before use.
  */
 import { BRIDGE_COMMAND } from "./ids";
 
