@@ -99,7 +99,7 @@ export * from "./drawing/insulation";
 export { FaceIndex, planeOf, sectionProjector, signedArea, splitHidden, type Face, type ProjPoint } from "./drawing/projection";
 export * from "./crop";
 export * from "./view3d";
-export { closestSegmentPair3, convexFaceDistance3 } from "./segment-distance3";
+export { closestSegmentPair3, convexFaceDistance3, sweepContact3 } from "./segment-distance3";
 export { firstSegmentGap3 } from "./polygon-clip3";
 export * from "./walk/place";
 export * from "./walk/aisles";
@@ -436,7 +436,7 @@ export * from "./diagrams/schematic-glyphs";
 // Generic 3D swept-disk geometry (filleted 3D polylines -> watertight tube meshes).
 export {
   type SweptDiskArc, type SweptDiskPath, validSweptDiskRadii, type SweptDiskMesh,
-  type SweptDiskTessellationOptions, sweptDiskArcs, sweptDiskBends, sampleSweptDiskCenterline,
+  type SweptDiskTessellationOptions, type SweepChord, sweptDiskChords, sweptDiskArcs, sweptDiskBends, sampleSweptDiskCenterline,
   sweptDiskPathLengthMm, sweptDiskBoundsMm, tessellateSweptDisk,
 } from "./math/swept-disk";
 // Generic 3D infrastructure alignment geometry (clothoids, vertical curves, cant, linear placements).
