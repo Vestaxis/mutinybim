@@ -2,7 +2,8 @@ import { GeometryWriter } from "../src/geometry";
 import { boundsOf, GeometryReader } from "../src/import/geometry";
 import { readStep } from "../src/read";
 import { serializeStep, StepGraph } from "../src/step";
-import { readIfcSource } from "../src";
+import { asElementId, asRevision, DEFAULT_SETTINGS, type ModelState } from "@permitzip/bim-kernel";
+import { exportIfc, importIfc, readIfcSource } from "../src";
 
 const LINEAR_PLACEMENT_IFC = `ISO-10303-21;
 HEADER;
@@ -289,14 +290,44 @@ describe("alignment placement evidence", () => {
 });
 
 describe("indexed alignment stationing", () => {
-  function pier(segments: string) {
-    const text = LINEAR_PLACEMENT_IFC
+  function indexedPier(segments: string) {
+    return LINEAR_PLACEMENT_IFC
+      .replace(/^#25=.*\n/m, "")
       .replace("#26=IFCCOMPOSITECURVE((#25),.F.);", `#27=IFCCARTESIANPOINTLIST2D(((0.,0.),(100.,0.),(0.,100.)),$);
 #26=IFCINDEXEDPOLYCURVE(#27,${segments},.F.);`)
       .replace("2.,-1.,0.,#36", "0.,0.,0.,#26");
-    return readIfcSource(text, { sourceId: "indices", label: "Indices", disciplines: ["structural"] })
+  }
+
+  function pier(segments: string) {
+    return readIfcSource(indexedPier(segments), { sourceId: "indices", label: "Indices", disciplines: ["structural"] })
       .products.find((p) => p.entity === "IfcColumn")!;
   }
+
+  it("keeps the stated subtype and indexed location through native conversion without inventing a subclass", () => {
+    const model: ModelState = {
+      modelId: "pier", revision: asRevision(0), settings: DEFAULT_SETTINGS, connections: [],
+      elements: { lv: { id: asElementId("lv"), kind: "level", version: 1, authoredRev: {}, name: "Level 1", elevationMm: 0 } },
+    };
+    const input = indexedPier("(IFCLINEINDEX((1,3)),IFCLINEINDEX((3,2)))");
+    const read = { sourceId: "piers", label: "Piers", disciplines: ["structure"] };
+    const result = importIfc(input, { model, sourceKey: "m", referenceId: "link", ...read });
+    const column = result.records.find(r => r.kind === "column");
+    if (!column?.provenance?.ifcSubtype) throw new Error("Missing imported column subtype");
+    expect(column.classId).toBeUndefined();
+    const write = (record: typeof column) => {
+      const file = exportIfc({ model: { ...model, elements: { ...model.elements, [record.id]: record } }, timeStamp: "2026-12-11T09:00:00Z", project: { id: "piers", name: "Piers" } });
+      return readIfcSource(file.text, read).products.find(p => p.entity === "IfcColumn")!;
+    };
+    const output = write(column);
+    expect(output.predefinedType).toBe("PIERSTEM");
+    expect(output.geometry.bounds).toEqual({ min: { x: expect.closeTo(-500, 8), y: 49500, z: 0 }, max: { x: expect.closeTo(500, 8), y: 50500, z: 4000 } });
+    const subtype = column.provenance.ifcSubtype;
+    for (const mismatch of [{ entity: "IfcBeam" }, { classId: "another.class" }, { predefinedType: "INVALID" }]) {
+      const changed = write({ ...column, provenance: { ...column.provenance, ifcSubtype: { ...subtype, ...mismatch } } });
+      expect(changed.predefinedType).toBeNull();
+    }
+    expect(write({ ...column, classId: "struct.column_steel" }).predefinedType).toBe("COLUMN");
+  });
 
   it("measures station and heading along the indexed path, using storage order only if omitted", () => {
     expect(pier("$").placement?.origin).toEqual({ x: 50_000, y: 0, z: 0 });

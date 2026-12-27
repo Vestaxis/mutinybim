@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { isViewOffsetCamera } from "./view-offset-camera";
 import {
   registerRenderBackend,
   type RenderBackend,
@@ -94,32 +95,12 @@ function isWebGL2Renderer(renderer: THREE.WebGLRenderer): boolean {
   }
 }
 
-interface ViewOffsetCamera {
-  setViewOffset(
-    fullWidth: number,
-    fullHeight: number,
-    x: number,
-    y: number,
-    width: number,
-    height: number,
-  ): void;
-  clearViewOffset(): void;
-}
-
-function isViewOffsetCamera(camera: THREE.Camera): camera is THREE.Camera & ViewOffsetCamera {
-  const candidate = camera as unknown as Partial<ViewOffsetCamera>;
-  return (
-    typeof candidate.setViewOffset === "function" &&
-    typeof candidate.clearViewOffset === "function"
-  );
-}
-
 interface TargetSamplesConfigurable {
   setTargetSamples(samples: number): void;
 }
 
 function hasSetTargetSamples(backend: RenderBackend): backend is RenderBackend & TargetSamplesConfigurable {
-  return typeof (backend as unknown as Partial<TargetSamplesConfigurable>).setTargetSamples === "function";
+  return "setTargetSamples" in backend && typeof backend.setTargetSamples === "function";
 }
 
 function findPrimaryDirectionalLight(scene: THREE.Scene): THREE.DirectionalLight | null {
@@ -139,8 +120,7 @@ function findPrimaryDirectionalLight(scene: THREE.Scene): THREE.DirectionalLight
 }
 
 function hasEnvironmentRotation(scene: THREE.Scene): boolean {
-  const rot = (scene as unknown as { environmentRotation?: unknown }).environmentRotation;
-  return rot instanceof THREE.Euler;
+  return scene.environmentRotation instanceof THREE.Euler;
 }
 
 const QUAD_VERTEX_SHADER = /* glsl */ `

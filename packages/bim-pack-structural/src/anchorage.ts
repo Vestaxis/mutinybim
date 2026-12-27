@@ -186,7 +186,9 @@ export function encodePattern(pattern: RodPattern): string {
 export function parsePattern(value: unknown): RodPattern | null {
   if (typeof value !== "string") return null;
   try {
-    const raw = JSON.parse(value) as { kind?: unknown; nx?: unknown; ny?: unknown; spacingX?: unknown; spacingY?: unknown };
+    const parsed: unknown = JSON.parse(value);
+    if (typeof parsed !== "object" || parsed === null) return null;
+    const raw: { kind?: unknown; nx?: unknown; ny?: unknown; spacingX?: unknown; spacingY?: unknown } = parsed;
     if (raw.kind === "custom") return { kind: "custom" };
     if (raw.kind === "rectangular" && finite(raw.nx) && finite(raw.ny)) return { kind: "rectangular", nx: raw.nx, ny: raw.ny, spacingXMm: finite(raw.spacingX) ? raw.spacingX : null, spacingYMm: finite(raw.spacingY) ? raw.spacingY : null };
   } catch {

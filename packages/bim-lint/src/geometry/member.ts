@@ -33,6 +33,11 @@ export interface MemberFrame {
   readonly ranges: Ranges;
 }
 
+/** `ranges` with one axis set to [a, b]. */
+function withRange(ranges: Ranges, axis: Axis, a: number, b: number): Ranges {
+  return [axis === 0 ? [a, b] : ranges[0], axis === 1 ? [a, b] : ranges[1], axis === 2 ? [a, b] : ranges[2]];
+}
+
 const dot = (a: P3, b: P3): number => a.x * b.x + a.y * b.y + a.z * b.z;
 
 const FRAME_AXES = [0, 1, 2] as const;
@@ -191,7 +196,7 @@ export function engagedInterval(f: MemberFrame, axis: Axis, others: readonly Con
 export function engagedEdge(f: MemberFrame, axis: Axis, others: readonly Convex[], edge: "first" | "last", ranges: Ranges = f.ranges, depthMm = 0, from?: number): number | null {
   const [lo, hi] = ranges[axis];
   if (!(hi - lo > RESOLUTION_MM)) return null;
-  const sub = (a: number, b: number): Ranges => ranges.map((r, k) => (k === axis ? [a, b] : r)) as unknown as Ranges;
+  const sub = (a: number, b: number): Ranges => withRange(ranges, axis, a, b);
   const engaged = (a: number, b: number) => deepestOverlap(frameBox(f, sub(a, b)), others) > depthMm;
   if (from === undefined && !engaged(lo, hi)) return null;
   // The engagement lies within the stations the other solid covers: search only there.

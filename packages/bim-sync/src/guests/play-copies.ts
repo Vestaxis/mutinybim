@@ -1,4 +1,4 @@
-import { makePlayCopy, updatePlayCopy, type ModelState, type PlayCopy, type PlayLeftOut } from "@permitzip/bim-kernel";
+import { GuestViewUnavailable, makePlayCopy, updatePlayCopy, type ModelState, type PlayCopy, type PlayLeftOut } from "@permitzip/bim-kernel";
 import type { GuestServerMessage } from "./protocol";
 
 /** How long the copy may be worked on before everyone else's messages get their turn. */
@@ -122,19 +122,33 @@ export class PlayCopies {
 
   constructor(private readonly port: PlayCopiesPort) {}
 
-  /** Guests may come in, and start in this view (or the one the model has for them). Done once their copy is made. */
-  async open(startViewId: string | null): Promise<void> {
+  /** Guests may come in, and start in this view (or the one the model has for them). Answers which, once their copy is made. */
+  async open(startViewId: string | null): Promise<string | null> {
     this.opened = true;
     if (startViewId !== this.view) {
       this.view = startViewId;
       this.restart();
     }
-    await this.made();
+    return (await this.made()).startViewId;
+  }
+
+  /** Whether guests have this record. Nothing said about one they don't have reaches them. */
+  has(id: string): boolean {
+    return this.copy !== null && Object.hasOwn(this.copy.model.elements, id);
   }
 
   /** What stays out of their copy as it is now, edits included. */
   async leftOut(): Promise<PlayLeftOut> {
     return (await this.made()).leftOut;
+  }
+
+  /** Whether the building guests have now is drawn from this mesh file. Never once the link is closed. */
+  async names(digest: string): Promise<boolean> {
+    try { return (await this.made()).meshFiles.has(digest); }
+    catch (err) {
+      if (err instanceof GuestsClosed || err instanceof GuestViewUnavailable) return false;
+      throw err;
+    }
   }
 
   /** Nobody may come in. What was under way ends unfinished, and whoever waits for it gets `GuestsClosed`. */
@@ -244,6 +258,9 @@ export class PlayCopies {
       let since = performance.now();
       for (let step = making.next(); ; step = making.next()) {
         if (step.done) {
+          // Pin the arrival view a script supplied, too. If it disappears when
+          // a branch is replaced, never reopen the link on the whole model.
+          this.view = step.value.startViewId;
           this.copy = step.value;
           this.upTo = upTo;
           return step.value;

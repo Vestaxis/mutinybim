@@ -214,8 +214,11 @@ export interface TagStyleEntry {
 /** Peers that store model-wide Text Types (`text_style`) and `TagStyleEntry.mask` / `textStyleId`. */
 export const ANNOTATION_TEXT_STYLES_FEATURE = "annotation:text_styles";
 
+/** Peers that store a Text Type as the default for view titles (`view_title` in `TextStyleEntry.defaultFor`). */
+export const VIEW_TITLE_TEXT_STYLE_FEATURE = "annotation:view_title_style";
+
 /** Drawing label roles that can inherit a model Text Type by default. */
-export const TEXT_STYLE_ROLES = ["part_mark", "link_label", "tag", "dimension", "note", "space_label"] as const;
+export const TEXT_STYLE_ROLES = ["part_mark", "link_label", "tag", "dimension", "note", "space_label", "view_title"] as const;
 export type TextStyleRole = (typeof TEXT_STYLE_ROLES)[number];
 
 /** Whether a Text Type paints an opaque white background behind its letters so crossing linework stays readable. */
@@ -340,8 +343,10 @@ export const DEFAULT_PHASE_FILTER_ID = "pf-all";
 export const ORGANIZATION_SETTINGS_ID = "organization-settings";
 export const ORGANIZATION_ROUTING_ZONES_ID = "organization-routing-zones";
 
+const GENERAL_ENTRY: GroupEntry = { type: "group", name: "General", color: "#64748b", description: "Everything not put in another group.", locked: false, defaultVisibility: "show", order: 0 };
+
 export const DEFAULT_GROUPS: ReadonlyArray<{ readonly id: string; readonly entry: GroupEntry }> = [
-  { id: DEFAULT_GROUP_ID, entry: { type: "group", name: "General", color: "#64748b", description: "Everything not put in another group.", locked: false, defaultVisibility: "show", order: 0 } },
+  { id: DEFAULT_GROUP_ID, entry: GENERAL_ENTRY },
   { id: "grp-existing", entry: { type: "group", name: "Existing to remain", color: "#a16207", description: "Existing work that stays.", locked: false, defaultVisibility: "show", order: 1 } },
   { id: "grp-new", entry: { type: "group", name: "New work", color: "#2563eb", description: "Work this project adds.", locked: false, defaultVisibility: "show", order: 2 } },
   { id: "grp-demolition", entry: { type: "group", name: "Demolition", color: "#dc2626", description: "Work this project removes.", locked: false, defaultVisibility: "show", order: 3 } },
@@ -609,7 +614,7 @@ export function groupIdOf(org: Organization, el: BimElement): string {
 
 /** The element's group record. */
 export function groupOf(org: Organization, el: BimElement): Resolved<GroupEntry> {
-  return org.groupById.get(groupIdOf(org, el)) ?? org.groups[0] ?? { id: DEFAULT_GROUP_ID, entry: DEFAULT_GROUPS[0]!.entry, builtIn: true };
+  return org.groupById.get(groupIdOf(org, el)) ?? org.groups[0] ?? { id: DEFAULT_GROUP_ID, entry: GENERAL_ENTRY, builtIn: true };
 }
 
 export function phaseCreatedOf(org: Organization, el: BimElement): string {
@@ -713,7 +718,7 @@ export interface DisplayContext {
   readonly followPlannedPhase?: boolean;
 }
 
-export function displayContextOf(view: ViewElement | null | undefined): DisplayContext {
+export function displayContextOf(view: Pick<ViewElement, "props"> | null | undefined): DisplayContext {
   const props = view?.props;
   return {
     ...(props?.phaseId ? { phaseId: props.phaseId } : {}),

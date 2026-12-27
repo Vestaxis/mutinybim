@@ -8,12 +8,14 @@
 import {
   asElementId,
   composePartSchematic,
+  connectorRoleOf,
   deriveRuns,
   DIAGRAM_GRAPH_POINT,
   DIAGRAM_LAYOUT_POINT,
   diagramLayoutRowProblems,
   evaluateDiagram,
   NETWORK_COUPLING_POINT,
+  oneLineItemsExtent,
   SCHEMATIC_ROLE_GLYPH_POINT,
   type BimElement,
   type ElementId,
@@ -44,6 +46,7 @@ import {
   HYDRONIC_SCHEMATIC_KIND,
   HYDRONIC_SCHEMATIC_LAYOUT_ROW,
   hydronicSchematicGraph,
+  layoutHydronicSchematic,
 } from "../src/diagrams/hydronic-schematic";
 import {
   HVAC_SYSTEM_SCHEMATIC_GRAPH_ROW,
@@ -118,7 +121,7 @@ function makePipeSegment(
   systemId: string,
   nominalMm: number,
   startLink: { readonly elementId: ElementId; readonly port: string },
-  endLink: { readonly elementId: ElementId; readonly port: string },
+  endLink?: { readonly elementId: ElementId; readonly port: string },
   flow = 0,
 ): RunSegment {
   return {
@@ -132,7 +135,7 @@ function makePipeSegment(
     start: { x: 0, y: 0, z: 3000 },
     end: { x: 4000, y: 0, z: 3000 },
     size: { shape: "pipe", nominalMm, material: "steel" },
-    links: { start: startLink, end: endLink },
+    links: { start: startLink, ...(endLink ? { end: endLink } : {}) },
     branches: [],
     flow,
   };
@@ -541,6 +544,57 @@ describe("Track A1: Composable HVAC & hydronic schematics, glyphs, and couplings
     });
   });
 
+  it.each([
+    { coilGpm: 0, coupled: true, condenserGpm: 200 },
+    { coilGpm: 60, coupled: true, condenserGpm: 60 },
+    { coilGpm: 60, coupled: false, condenserGpm: 200 },
+  ])("counts coil demand without counting valve ratings ($coilGpm GPM, coupled: $coupled)", ({ coilGpm, coupled, condenserGpm }) => {
+    const elements: Record<string, BimElement> = {};
+    const add = (el: BimElement) => { elements[el.id] = el; };
+    const ref = (id: string, port: string) => ({ elementId: asElementId(id), port });
+    const def = chillerDef();
+    const ports = def.connectors.map(c => ({ ...c, flow: c.systemKind.startsWith("chilled_water_") ? 80 : 200 }));
+    add(makePartType("chiller", {
+      ...def, connectors: ports,
+      typeParams: coupled ? [] : [{ name: "network_coupling", label: "Couple circuits", kind: "boolean" }],
+      typeValues: coupled ? {} : { network_coupling: false },
+    }));
+    const unit = makePart("unit", "chiller", "Unit", {},
+      Object.fromEntries(ports.map(c => [c.id, ref(c.id, "start")])));
+    add(unit);
+    if (coilGpm) {
+      add(makePartType("pt-ahu", modularAhuDef()));
+      add(makePart("ahu", "pt-ahu", "AHU", { cooling_tons: 25 }, { chw_in: ref("stub-chw_out", "end") }));
+    }
+    // A valve on each leg. All far ends are open except the optional 25 ton, 10°F ΔT coil (60 GPM).
+    for (const c of ports) {
+      add(makeSystem(c.systemKind, c.systemKind, "pipe", c.systemKind));
+      const valve = "valve-" + c.id, stub = "stub-" + c.id;
+      const near = c.flowDirection === "out" ? "in" : "out";
+      const far = near === "in" ? "out" : "in";
+      add(makePartType("pt-" + valve, {
+        ...def, familyName: "Valve", typeName: "Inline", category: "pipe_accessory",
+        typeParams: [], typeValues: {}, instanceParams: [], sections: [], sectionLinks: [],
+        connectors: [{ ...c, id: "in", flowDirection: "in" }, { ...c, id: "out", flowDirection: "out" }],
+      }));
+      add(makePart(valve, "pt-" + valve, valve, {}, { [near]: ref(c.id, "end"), [far]: ref(stub, "start") }));
+      add(makePipeSegment(c.id, c.systemKind, 100, ref(unit.id, c.id), ref(valve, near)));
+      const end = coilGpm && c.id === "chw_out" ? ref("ahu", "chw_in") : undefined;
+      add(makePipeSegment(stub, c.systemKind, 100, ref(valve, far), end));
+    }
+    withPackSet(testPackSet(), () => {
+      expect(connectorRoleOf(elements, unit, "chw_in")).toBe("source");
+      expect(connectorRoleOf(elements, unit, "cw_in")).toBe("load");
+      expect(connectorRoleOf(elements, elements["valve-chw_out"] as PartInstance, "in")).toBe("passthrough");
+      deriveRuns(elements, ports.map(c => asElementId(c.id)));
+    });
+    const flows = (port: string) => [port, "stub-" + port].map(id => (elements[id] as RunSegment).flow);
+    expect(flows("cw_in")).toEqual([condenserGpm, condenserGpm]);
+    expect(flows("cw_out")).toEqual([200, 200]);
+    expect(flows("chw_in")).toEqual([0, 0]);
+    expect(flows("chw_out")).toEqual([coilGpm, coilGpm]);
+  });
+
   it("propagates derived CHW GPM and condenser GPM through AIR_HYDRONIC_COUPLING and HYDRONIC_PLANT_COUPLING in deriveRuns", () => {
     const elements: Record<string, BimElement> = {};
     const add = (el: BimElement) => {
@@ -603,6 +657,43 @@ describe("Track A1: Composable HVAC & hydronic schematics, glyphs, and couplings
     expect((elements["seg-cws-1"] as RunSegment).flow).toBe(60);
     // Condenser water pipe feeding CH-1 carries the coupled chilled-water load across CH-1
     expect((elements["seg-cw-1"] as RunSegment).flow).toBe(60);
+  });
+
+  it.each(["into", "out of"])("keeps labels and arrows on separate pump branches for flow %s a common plant", (direction) => {
+    const elements: Record<string, BimElement> = {};
+    const parts = [
+      makePartType("pump", pumpDef()),
+      makePartType("plant", chillerDef()),
+      makePart("ch", "plant", "CH-1"),
+      makePart("p1", "pump", "P-1"),
+      makePart("p2", "pump", "P-2"),
+    ];
+    for (const part of parts) elements[part.id] = part;
+    for (const id of ["p1", "p2"]) {
+      const design = { kind: "flow", service: "chilled_water_supply", label: id };
+      elements[id + "-link"] = direction === "into"
+        ? makeMechLink(id + "-link", id, "out", "ch", id, id, design)
+        : makeMechLink(id + "-link", "ch", id, id, "in", id, design);
+    }
+    withPackSet(testPackSet(), () => {
+      const graph = hydronicSchematicGraph(elements);
+      const { items } = layoutHydronicSchematic({ elements, graph, roots: graph.roots, hints: { showInternalSections: false } });
+      const labels = items.filter((item) => item.shape === "text" && item.role === "conductor");
+      expect(labels).toHaveLength(2);
+      const rows = new Set<number>();
+      for (const label of labels) {
+        if (label.shape !== "text") throw new Error("Missing branch label");
+        const branch = items.filter((item) => item.shape === "polyline" && item.nodeId === label.nodeId);
+        const [pipe, arrow] = branch;
+        if (pipe?.shape !== "polyline" || arrow?.shape !== "polyline") throw new Error("Missing branch or arrow");
+        const pump = pipe.points[direction === "into" ? 0 : pipe.points.length - 1]!;
+        expect(label.at.y).toBe(pump.y + 5);
+        expect(arrow.points[1]!.y).toBe(pump.y);
+        expect(arrow.points[1]!.x > arrow.points[0]!.x).toBe(direction === "out of");
+        rows.add(label.at.y);
+      }
+      expect(rows.size).toBe(2);
+    });
   });
 
   it("evaluates live closed-loop hydronic_schematic with routed supply/return pipes, cutaway equipment, controls, and scope filters", () => {
@@ -701,6 +792,96 @@ describe("Track A1: Composable HVAC & hydronic schematics, glyphs, and couplings
         }, "imperial"
       );
       expect(evalAgain!.items).toEqual(evalFull!.items);
+    });
+  });
+
+  it.each([
+    { pumpWidth: 36, strainerWidth: 80, above: "p" },
+    { pumpWidth: 36, strainerWidth: 132, above: "p" },
+    { pumpWidth: 108, strainerWidth: 36, above: "s" },
+  ])("keeps stacked returns clear of equipment and tags with widths $pumpWidth and $strainerWidth", ({ pumpWidth, strainerWidth, above }) => {
+    const elements: Record<string, BimElement> = {};
+    const base = pumpDef();
+    const service = "chilled_water_return" as const;
+    const connectors = base.connectors.map((c) => ({ ...c, systemKind: service }));
+    const pump = makePartType("pump", {
+      ...base, category: "mechanical_equipment", connectors, typeValues: { head_ft: 65, motor_hp: 25 },
+      schematic: { mode: "auto", widthMm: pumpWidth, heightMm: 24, ports: [
+        { connectorId: "suction", side: "left", at: [-pumpWidth / 2, 0], label: "Suction" },
+        { connectorId: "discharge", side: "right", at: [pumpWidth / 2, 0], label: "Discharge" },
+      ] },
+    });
+    const strainer = makePartType("strainer", {
+      ...base, familyName: "Strainer", typeName: "Inline", typeParams: [], typeValues: {}, sections: [], sectionLinks: [],
+      connectors: connectors.map((c) => ({ ...c, role: "passthrough" })),
+      schematic: { mode: "auto", widthMm: strainerWidth, heightMm: 24, ports: [
+        { connectorId: "suction", side: "left", at: [-strainerWidth / 2, 0] },
+        { connectorId: "discharge", side: "right", at: [strainerWidth / 2, 0] },
+      ] },
+    });
+    const design = { kind: "return", service, gpm: 1000 };
+    const links = [
+      makeMechLink("a", "p", "discharge", "s", "suction", "Reducer", { ...design, label: "5 to 6 in" }),
+      makeMechLink("b", "s", "discharge", "ch", "chw_in", "Strainer outlet", { ...design, label: "6 in" }),
+    ];
+    for (const el of [pump, strainer, makePartType("plant", chillerDef()), makePart("ch", "plant", "CH"),
+      makePart("p", "pump", above === "p" ? "P" : "Z-P"), makePart("s", "strainer", "STR"), ...links]) elements[el.id] = el;
+    withPackSet(testPackSet(), () => {
+      const graph = hydronicSchematicGraph(elements);
+      expect(graph.edges).toHaveLength(2);
+      const { items } = layoutHydronicSchematic({ elements, graph, roots: graph.roots, hints: { showInternalSections: false } });
+      const piece = "piece:" + graph.edges?.find((e) => e.fromNodeId === "p")?.id;
+      const [pipe, arrow] = items.filter((i) => i.shape === "polyline" && i.nodeId === piece);
+      if (pipe?.shape !== "polyline" || arrow?.shape !== "polyline") throw new Error("Missing return or arrow");
+      const [, drop, laneStart, laneEnd, rise] = pipe.points;
+      const label = (id: string) => items.flatMap(i => i.shape === "text" && i.nodeId === id ? i.lines.map(l => l.text) : []).join(" ");
+      expect(label("p")).toContain("65 FT HD · 25 HP");
+      expect(label(piece)).toContain("5 to 6 in · 1000 GPM");
+      expect(pipe.dashed).toBe(true);
+      expect(arrow.points[1]!.x).toBeLessThan(arrow.points[0]!.x);
+      expect(laneStart!.x).toBe(drop!.x);
+      expect(laneEnd!.x).toBe(rise!.x);
+      for (const id of ["p", "s"]) {
+        const bounds = oneLineItemsExtent(items.filter(i => i.nodeId === id));
+        if (id === "p" || above === "p") expect(drop!.x).toBeGreaterThan(bounds.max.x);
+        expect(laneStart!.y).toBeLessThan(bounds.min.y);
+        if (id === "s" || above === "s") expect(rise!.x).toBeLessThan(bounds.min.x);
+      }
+    });
+  });
+
+  it.each(["right", "left"] as const)("routes a return outside the equipment with a %s-facing outlet", (side) => {
+    const elements: Record<string, BimElement> = {};
+    const unit = makePartType("unit", {
+      ...modularAhuDef(),
+      schematic: { mode: "auto", widthMm: 24, heightMm: 32, ports: [
+        { connectorId: "chw_out", side, at: [side === "right" ? 12 : -12, 0], label: "CWR" },
+      ] },
+    });
+    const link = makeMechLink("return", "ahu", "chw_out", "ch", "chw_in", "Return", { kind: "return", service: "chilled_water_return", gpm: 40 });
+    for (const part of [unit, makePartType("plant", chillerDef()), makePart("ch", "plant", "CH-1"), makePart("ahu", "unit", "AHU-1"), link]) {
+      elements[part.id] = part;
+    }
+    withPackSet(testPackSet(), () => {
+      const graph = hydronicSchematicGraph(elements);
+      const { items } = layoutHydronicSchematic({ elements, graph, roots: graph.roots, hints: { showInternalSections: false } });
+      const [pipe, arrow] = items.filter((i) => i.shape === "polyline" && i.nodeId === `piece:${graph.edges?.[0]?.id}`);
+      if (pipe?.shape !== "polyline" || arrow?.shape !== "polyline") throw new Error("Missing return or arrow");
+      const [start, drop, laneStart, laneEnd, rise, end] = pipe.points;
+      expect(pipe.dashed).toBe(true);
+      expect(start!.x).toBeGreaterThan(end!.x);
+      expect(drop!.x > start!.x).toBe(side === "right");
+      expect(rise!.x).toBeLessThan(end!.x);
+      expect(laneStart!.x).toBe(drop!.x);
+      expect(laneEnd!.x).toBe(rise!.x);
+      expect(arrow.points[1]!.x).toBeLessThan(arrow.points[0]!.x);
+      for (const text of items) {
+        if (text.shape !== "text") continue;
+        if (text.nodeId === "ch") expect(rise!.x).toBeLessThan(text.at.x);
+        if (text.nodeId !== "ahu") continue;
+        if (side === "right") expect(drop!.x).toBeGreaterThan(text.at.x + text.widthMm);
+        else expect(drop!.x).toBeLessThan(text.at.x);
+      }
     });
   });
 

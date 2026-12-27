@@ -231,6 +231,9 @@ export function extractMassBearingMaterialProps(mat: MaterialDef | null | undefi
   };
 }
 
+/** What an assembly is worked out from: an analytical surface, or an element being inspected without one. */
+export type AssemblySurface = Pick<AnalyticalSurface, "id" | "category" | "sourceElementId" | "materialLayerSetId" | "uValue" | "rValue">;
+
 /**
  * Resolve an explicitly authored `material.id` for an analytical surface from:
  * 1. `surface.materialId` (when attached directly on the analytical surface)
@@ -241,7 +244,7 @@ export function extractMassBearingMaterialProps(mat: MaterialDef | null | undefi
  */
 export function resolveSurfaceAuthoredMaterialId(
   model: Pick<ModelState, "elements">,
-  surface: AnalyticalSurface,
+  surface: Pick<AnalyticalSurface, "sourceElementId">,
 ): string | null {
   const directSurfaceMat = (surface as { readonly materialId?: unknown }).materialId;
   if (typeof directSurfaceMat === "string" && directSurfaceMat.trim().length > 0) {
@@ -280,7 +283,7 @@ function layerSetOfSurface(model: Pick<ModelState, "elements">, id: string, laye
  */
 export function resolveSurfaceThicknessMm(
   model: Pick<ModelState, "elements">,
-  surface: AnalyticalSurface,
+  surface: AssemblySurface,
   layerSets?: ReadonlyMap<string, MaterialLayerSet>,
 ): number | null {
   if (surface.materialLayerSetId) {
@@ -439,7 +442,7 @@ function buildEpNoMassLayer(epMaterialName: string, thermalResistanceSi: number)
   };
 }
 
-function extractExplicitTargetMaterialRSi(surface: AnalyticalSurface): number | null {
+function extractExplicitTargetMaterialRSi(surface: AssemblySurface): number | null {
   if (surface.rValue?.parsedNumericSi !== undefined && surface.rValue.parsedNumericSi > 0) {
     return surface.rValue.parsedNumericSi;
   }
@@ -478,7 +481,7 @@ function extractExplicitTargetMaterialRSi(surface: AnalyticalSurface): number | 
  */
 export function resolveSurfaceThermalAssembly(
   model: Pick<ModelState, "elements">,
-  surface: AnalyticalSurface,
+  surface: AssemblySurface,
   opts?: { readonly layerSets?: ReadonlyMap<string, MaterialLayerSet> },
 ): ResolvedSurfaceThermalAssembly {
   const warnings: string[] = [];

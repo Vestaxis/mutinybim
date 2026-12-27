@@ -691,7 +691,7 @@ export function compilePartSectionsToEpJson(
     const sched = lookupInLibrary(options?.scheduleLibrary, key);
     if (!sched) return undefined;
     const compiled = compileOperatingScheduleToEpJson(sched);
-    fragments.push(compiled.epJson as unknown as Readonly<Record<string, unknown>>);
+    fragments.push({ ...compiled.epJson });
     for (const w of compiled.warnings) warnings.push(`${compiled.scheduleName}: ${w}`);
     compiledScheduleByKey.set(key, compiled.scheduleName);
     return compiled.scheduleName;

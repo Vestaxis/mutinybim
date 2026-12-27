@@ -40,7 +40,7 @@ function emptyModel(modelId: string): ModelState {
   return { modelId, revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
 }
 
-export interface InMemoryModelServerOptions extends Pick<HubOptions, "protocol"> {
+export interface InMemoryModelServerOptions extends Pick<HubOptions, "protocol" | "authorize"> {
   /** Only sessions on seeded models can open. File-backed servers use this to hold one model. */
   readonly seededModelsOnly?: boolean;
   /** Enable hosted branches (`branch_list`, `branch_create`, `branch_close`, branch sessions) via `InMemoryBranchHost`. */

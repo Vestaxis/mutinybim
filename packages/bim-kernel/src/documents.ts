@@ -34,6 +34,27 @@ import type { TitleBlockRow } from "./drawing/title-block-definition";
 
 export type ViewType = "floor_plan" | "ceiling_plan" | "section" | "elevation" | "three_d" | "schedule" | "detail" | "profile" | "chart";
 
+/**
+ * Whether a view of each type may be on several sheets at once. A drawing that
+ * callouts and section marks refer to may not: its number and sheet would no
+ * longer be one answer. Before a type is turned on, check what reads
+ * `viewPlacement` for it.
+ */
+export const MAY_BE_ON_SEVERAL_SHEETS: Readonly<Record<ViewType, boolean>> = {
+  floor_plan: false,
+  ceiling_plan: false,
+  section: false,
+  elevation: false,
+  three_d: false,
+  detail: false,
+  profile: false,
+  schedule: false,
+  chart: true,
+};
+
+/** Peers that keep a view's placement on each of several sheets. */
+export const VIEW_PLACEMENTS_FEATURE = "views:placements";
+
 /** Peers that store and render station-elevation profile views with differential horizontal/vertical scales. */
 export const VIEW_PROFILE_FEATURE = "views:profile";
 
@@ -200,9 +221,16 @@ export type DetailLevel = "coarse" | "medium" | "fine";
 export const VISUAL_STYLES = ["wireframe", "hidden_line", "shaded", "shaded_edges", "realistic"] as const;
 export type VisualStyle = (typeof VISUAL_STYLES)[number];
 
+/** A style that fills the surfaces it shows, rather than only drawing their edges. */
+export const fillsFaces = (style: VisualStyle): boolean => style === "shaded" || style === "shaded_edges" || style === "realistic";
+
 /** How a cut duct or pipe is filled in a section: an X across the shape, solid, or 45° hatch. */
 export const CUT_PATTERNS = ["cross", "solid", "hatch"] as const;
 export type CutPattern = (typeof CUT_PATTERNS)[number];
+
+/** Sections and elevations: how cut walls, slabs and roofs are filled. `material`: each layer by its own material. */
+export const CUT_FILLS = ["solid", "material"] as const;
+export type CutFill = (typeof CUT_FILLS)[number];
 
 /** Pen names, thinnest first (the sheet scene's pens). */
 export const LINE_WEIGHTS = ["thin", "medium", "wide", "heavy"] as const;
@@ -242,7 +270,10 @@ export interface ReferenceDisplay {
 export interface SectionCut {
   readonly start: Vec2;
   readonly end: Vec2;
-  /** +1 looks to the left of start→end, -1 to the right. */
+  /**
+   * +1 looks to the left of start→end, so `start` is at the drawing's left. -1 looks to the right, so `end` is.
+   * The crop and the view's own notes measure from that left end (`seenCut`).
+   */
   readonly direction: 1 | -1;
   /** How far beyond the cut line the section sees, in model mm. */
   readonly depthMm: number;
@@ -274,6 +305,9 @@ export const VIEW_SITE_IMAGERY_FEATURE = "views:site_imagery";
 /** Peers that store and draw a plan's grid head settings (`ViewProps.gridHeads`: automatic jogs and hand-placed heads). */
 export const VIEW_GRID_HEADS_FEATURE = "views:grid_heads";
 
+/** Peers that store and draw cut walls, slabs and roofs by material (`ViewProps.cutFill`). */
+export const VIEW_CUT_FILL_FEATURE = "views:cut_fill";
+
 /** Peers whose plans store and draw furniture and casework footprints (`ViewProps.componentFootprints`, an add-on's record). */
 export const VIEW_COMPONENT_FOOTPRINTS_FEATURE = "views:component_footprints";
 
@@ -284,6 +318,13 @@ export const VIEW_COMPONENT_FOOTPRINTS_FEATURE = "views:component_footprints";
  * fields, and it would print the view without them.
  */
 export const VIEW_3D_ANNOTATIONS_FEATURE = "views:annotated_3d";
+
+/** Peers that store and draw a shaded view's choice of color or gray surfaces (`ViewProps.surfaceColors`). */
+export const VIEW_SURFACE_COLORS_FEATURE = "views:surface_colors";
+
+/** What a shaded, shaded with edges or realistic view fills surfaces with: their own materials' colors, or grays as light as those colors. */
+export const SURFACE_COLORS = ["material", "gray"] as const;
+export type SurfaceColors = (typeof SURFACE_COLORS)[number];
 
 /** How a floor plan shows the site's aerial imagery (`ViewProps.siteImagery`). */
 export interface ViewSiteImagery {
@@ -302,8 +343,8 @@ export const VIEW_TEMPLATES_FEATURE = "views:templates";
  * Property groups a `view_template` can control and lock across all bound views.
  * - `view_range`: `cutHeightMm`, `viewTopMm`, `viewTopRef`, `viewBottomMm`, `viewDepthMm`, `showFloorUnderlay`
  * - `category_overrides`: `categoryOverrides`, `hiddenCategories`, `hiddenDraftingCategories`, `lineWeights`
- * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`
- * - `visual_style`: `visualStyle`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`, `siteImagery`
+ * - `detail_level`: `detailLevel`, `scale`, `symbolScale`, `showLineCodes`, `offsetStackedRuns`, `stackedRunSpacingMm`, `stackedRunCallout`, `cutPattern`, `cutFill`
+ * - `visual_style`: `visualStyle`, `surfaceColors`, `showHiddenLines`, `hiddenLineCategories`, `atmosphere`, `siteImagery`
  * - `discipline`: `discipline`, `browserGroup`, `showReferenceDisciplines`
  * - `annotations`: `hideDeviceMarks`, `showClearanceLabels`
  * - `pack_props`: any add-on `ViewGraphicsHints` records stored on the template
@@ -323,8 +364,8 @@ export type ViewTemplateLockKey = (typeof VIEW_TEMPLATE_LOCK_KEYS)[number];
 export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey, readonly (keyof ViewProps)[]>> = {
   view_range: ["cutHeightMm", "viewTopMm", "viewTopRef", "viewBottomMm", "viewDepthMm", "showFloorUnderlay"],
   category_overrides: ["categoryOverrides", "hiddenCategories", "hiddenDraftingCategories", "lineWeights"],
-  detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern"],
-  visual_style: ["visualStyle", "showHiddenLines", "hiddenLineCategories", "atmosphere", "siteImagery"],
+  detail_level: ["detailLevel", "scale", "symbolScale", "showLineCodes", "offsetStackedRuns", "stackedRunSpacingMm", "stackedRunCallout", "cutPattern", "cutFill"],
+  visual_style: ["visualStyle", "surfaceColors", "showHiddenLines", "hiddenLineCategories", "atmosphere", "siteImagery"],
   discipline: ["discipline", "browserGroup", "showReferenceDisciplines"],
   annotations: ["hideDeviceMarks", "showClearanceLabels", "gridHeads", "gridHeadOffsetsMm"],
   pack_props: [],
@@ -372,6 +413,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "viewTopRef",
   "showFloorUnderlay",
   "siteImagery",
+  "surfaceColors",
   "browserGroup",
   "sortOrder",
   "discipline",
@@ -401,6 +443,7 @@ export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "lineWeights",
   "categoryOverrides",
   "cutPattern",
+  "cutFill",
   "section",
   "profile",
   "chart",
@@ -668,6 +711,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly symbolScale?: number;
   /** Absent: hidden line. */
   readonly visualStyle?: VisualStyle;
+  /** Shaded styles: surfaces in their materials' colors, or gray. Absent: `material`. */
+  readonly surfaceColors?: SurfaceColors;
   /** Draw edges hidden behind nearer elements dashed, for every category. Absent: off (hidden edges are removed). */
   readonly showHiddenLines?: boolean;
   /** Categories whose hidden edges draw dashed even with `showHiddenLines` off. */
@@ -685,6 +730,8 @@ export interface ViewProps extends ViewGraphicsHints {
   readonly categoryOverrides?: CategoryOverrides;
   /** Sections: how cut duct and pipe are filled. Absent: cross. */
   readonly cutPattern?: CutPattern;
+  /** Sections and elevations: how cut walls, slabs and roofs are filled, at fine detail and 1:50 or larger (`drawing/cut-materials.ts`). Absent: solid. */
+  readonly cutFill?: CutFill;
   readonly section?: SectionCut;
   /** Profile views only: station-elevation plot definition and differential H:V scales. */
   readonly profile?: ProfileViewSpec;
@@ -860,7 +907,7 @@ export interface SheetProps {
   readonly sortOrder?: number;
 }
 
-/** A view placed on a sheet at a scale. One view sits on at most one sheet. */
+/** A view placed on a sheet at a scale: at most once on a sheet, and on one sheet unless its type says otherwise (`MAY_BE_ON_SEVERAL_SHEETS`). */
 export interface Viewport {
   readonly id: ElementId;
   readonly version: number;
@@ -985,6 +1032,37 @@ export function sheetTitleBlock(sheet: { readonly props?: Pick<SheetProps, "titl
   if (row) return { source: "library", name: row.name, rowId: row.id, revision: row.revision, paperMm: row.definition.paperMm };
   const name = sheet.props?.titleBlock ?? "arch_d_mutinybim";
   return { source: "built_in", name, paperMm: PAPER_SIZES[name] };
+}
+
+/** One title block and the sheets that print with it, as `create_sheet` takes it. */
+export interface TitleBlockUse {
+  readonly titleBlock: TitleBlockType;
+  /** Absent: the built-in `titleBlock`. */
+  readonly titleBlockRow?: TitleBlockRow;
+  readonly sheetNumbers: readonly string[];
+}
+
+/**
+ * The title blocks these sheets print with, most used first, then in sheet
+ * order. The first is what the next sheet of the set should start with. A
+ * library title block saved at two revisions is one entry, at the newer.
+ */
+export function titleBlocksInUse(sheets: Iterable<{ readonly number: string; readonly props?: Pick<SheetProps, "titleBlock" | "titleBlockRow">; readonly deleted?: boolean }>): readonly TitleBlockUse[] {
+  const uses = new Map<string, { titleBlock: TitleBlockType; titleBlockRow?: TitleBlockRow; sheetNumbers: string[] }>();
+  for (const { number, props, deleted } of sheets) {
+    if (deleted) continue;
+    const row = props?.titleBlockRow;
+    const titleBlock = props?.titleBlock ?? "arch_d_mutinybim";
+    const key = row ? `row:${row.id}` : `built_in:${titleBlock}`;
+    const use = uses.get(key);
+    if (!use) {
+      uses.set(key, { titleBlock, ...(row ? { titleBlockRow: row } : {}), sheetNumbers: [number] });
+      continue;
+    }
+    use.sheetNumbers.push(number);
+    if (row && use.titleBlockRow && row.revision > use.titleBlockRow.revision) use.titleBlockRow = row;
+  }
+  return [...uses.values()].sort((a, b) => b.sheetNumbers.length - a.sheetNumbers.length);
 }
 
 export const DEFAULT_PLAN_SCALE = 48;

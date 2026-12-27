@@ -3,7 +3,7 @@ import { statedBeamDimensions } from "../elements/read";
 import { elementTypeValue } from "../elements/types";
 import { elementsOfKind } from "../store";
 import { activePackSet } from "../packs/scope";
-import type { PackSet } from "../packs/set";
+import { packSetReadsRecorded, type PackSet } from "../packs/set";
 import { lineLengthsMm, polygonAreaAndCentroid, profileAreaMm2 } from "../placement/geometric-math";
 import { measuredPlanRings } from "../placement/plan-rings";
 import { slabSlopeGradient } from "../placement/slab-top";
@@ -79,7 +79,10 @@ function wallFaceAreaM2(wall: Wall, lengthM: number): number | null {
   }
   // Imported plan endpoints and station distances round independently to
   // mm. A larger discrepancy means the profile no longer fits the line.
-  if (profile[0]!.atMm !== 0 || Math.abs(profile[profile.length - 1]!.atMm - lengthM * MM_PER_M) > 2) return null;
+  const first = profile[0];
+  const last = profile[profile.length - 1];
+  if (first === undefined || last === undefined) throw new Error(`Wall ${wall.id}'s profile is missing its first or last station.`);
+  if (first.atMm !== 0 || Math.abs(last.atMm - lengthM * MM_PER_M) > 2) return null;
   const areaMm2 = profileAreaMm2(profile, (s) => s.topMm - s.baseMm);
   return areaMm2 === null ? null : areaMm2 / MM2_PER_M2;
 }
@@ -448,6 +451,13 @@ function readIdsOf(rule: MeasureRuleDef | null, el: BimElement, elements: Elemen
     }
   }
   return ids;
+}
+
+/** The records an element's measure reads beyond itself (its type, then what its rule names), without measuring it. */
+export function measureReadIds(elements: Elements, el: BimElement, set: PackSet = activePackSet()): readonly string[] {
+  const hit = cache.get(el);
+  const rule = hit?.set === set && !packSetReadsRecorded() && hit.measure ? hit.measure.rule : measureRuleFor(elements, el, set);
+  return readIdsOf(rule, el, elements);
 }
 
 function stillValid(hit: Cached, set: PackSet, el: BimElement, elements: Elements): boolean {

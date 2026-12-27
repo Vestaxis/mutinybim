@@ -95,7 +95,7 @@ function resolveLocalDefinition(
     }
     return { viewId: target.viewId, definition: def }
   }
-  return { viewId: `adhoc:${target.definition.name}`, definition: target.definition as unknown as ScheduleDefinitionV2 }
+  return { viewId: `adhoc:${target.definition.name}`, definition: target.definition }
 }
 
 function evaluateSub(sub: LocalSub, getModel: () => ModelState | null): void {

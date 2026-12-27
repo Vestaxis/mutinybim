@@ -59,8 +59,8 @@ export type PlanTextAnchor = "start" | "middle" | "end";
  * tags or the record carries a tag of its own.
  */
 export type PlanGraphic =
-  | { readonly form: "line"; readonly a: Vec2; readonly b: Vec2; readonly pen: PlanPen; readonly dash?: string; readonly tone?: PlanTone }
-  | { readonly form: "polyline"; readonly points: readonly Vec2[]; readonly closed: boolean; readonly pen: PlanPen | "none"; readonly dash?: string; readonly fill?: string; readonly tone?: PlanTone }
+  | { readonly form: "line"; readonly a: Vec2; readonly b: Vec2; readonly pen: PlanPen; readonly dash?: string; readonly tone?: PlanTone; readonly colour?: string }
+  | { readonly form: "polyline"; readonly points: readonly Vec2[]; readonly closed: boolean; readonly pen: PlanPen | "none"; readonly dash?: string; readonly fill?: string; readonly tone?: PlanTone; readonly colour?: string }
   /** An axis-aligned box about `center`, `size` across (a unit's outline). */
   | { readonly form: "rect"; readonly center: Vec2; readonly size: Vec2; readonly pen: PlanPen }
   | { readonly form: "arc"; readonly center: Vec2; readonly radiusMm: number; readonly startDeg: number; readonly sweepDeg: number; readonly pen: PlanPen; readonly dash?: string }
@@ -153,6 +153,8 @@ export interface SectionGraphicsContext {
   readonly look: Vec2;
   /** Far clip depth beyond the cut plane in model mm. */
   readonly depthMm: number;
+  /** The model's display units, for any lengths printed. */
+  readonly unitSystem?: UnitSystem;
 }
 
 /** Section/elevation graphics for one record in `(u, z)` coordinates, or null to fall back to projected 3D solid geometry. */
@@ -399,5 +401,8 @@ function createValuesProblems(kind: string, values: unknown): string[] {
 /** The most characters `key`'s text may hold when `create_element` makes a record of a kind with this create face: what the face declares, else `fallback`. */
 export function kindCreateValueMax(face: Pick<KindCreateFace, "values"> | undefined, key: string, fallback: number): number {
   const values = face?.values;
-  return values !== undefined && Object.hasOwn(values, key) ? values[key]!.maxLength : fallback;
+  if (values === undefined || !Object.hasOwn(values, key)) return fallback;
+  const declared = values[key];
+  if (!declared) throw new Error(`create.values["${key}"] must be { maxLength }.`);
+  return declared.maxLength;
 }

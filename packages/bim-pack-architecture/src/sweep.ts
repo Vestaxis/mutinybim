@@ -1,4 +1,4 @@
-import { SWEEP_SECTION_MAX_CORNERS, sectionSweepProblem, sweepOffsetLine, sweepSection, type BimElement, type ElementKindItem, type KindSolidShape, type PlanGraphic, type Vec2 } from "@permitzip/bim-kernel";
+import { SWEEP_SECTION_MAX_CORNERS, asElementId, sectionSweepProblem, sweepOffsetLine, sweepSection, type BimElement, type ElementKindItem, type KindSolidShape, type ParamValue, type PlanGraphic, type StoredAddOnElement, type Vec2 } from "@permitzip/bim-kernel";
 import { creationOnlyValueRefusal } from "./creation-only";
 import { encodeRailingPath, parseRailingPath } from "./railing";
 
@@ -46,6 +46,12 @@ export interface SweepRecord {
   /** The path's height above its level, mm. */
   readonly baseOffsetMm?: number;
   readonly values?: Readonly<Record<string, unknown>>;
+}
+
+declare module "@permitzip/bim-kernel/types" {
+  interface AddOnElementTypes {
+    "architecture.sweep": StoredAddOnElement<SweepRecord>;
+  }
 }
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -106,11 +112,10 @@ export function trimProfileSection(shape: TrimProfileShape, projectionMm?: numbe
 
 /** A stored record as a sweep, or null when it isn't one in this shape (kept as stored). */
 export function asSweep(el: BimElement): SweepRecord | null {
-  const r = el as unknown as Record<string, unknown>;
-  if (r.kind !== SWEEP_KIND || typeof r.levelId !== "string" || !isPoint(r.start) || !isPoint(r.end)) return null;
-  if (!Array.isArray(r.sectionOutline) || r.sectionOutline.length < 3 || !r.sectionOutline.every(isPoint)) return null;
-  if (r.points !== undefined && (!Array.isArray(r.points) || !r.points.every(isPoint))) return null;
-  return r as unknown as SweepRecord;
+  if (el.kind !== SWEEP_KIND || typeof el.levelId !== "string" || !isPoint(el.start) || !isPoint(el.end)) return null;
+  if (!Array.isArray(el.sectionOutline) || el.sectionOutline.length < 3 || !el.sectionOutline.every(isPoint)) return null;
+  if (el.points !== undefined && (!Array.isArray(el.points) || !el.points.every(isPoint))) return null;
+  return el;
 }
 
 /** The sweep's plan path: its points, else its two ends. */
@@ -210,7 +215,7 @@ export const SWEEP_KIND_ROW: ElementKindItem = {
       // The line placement runs from the first point to the last different one (a loop's last corner).
       const end = closed ? path[path.length - 2]! : path[path.length - 1]!;
       const { [SWEEP_PATH_KEY]: _path, [SWEEP_SECTION_KEY]: _section, ...values } = input.values ?? {};
-      const rec: SweepRecord = {
+      const rec: SweepRecord & { readonly values?: Readonly<Record<string, ParamValue>> } = {
         id: input.id,
         kind: SWEEP_KIND,
         levelId: input.levelId,
@@ -223,11 +228,12 @@ export const SWEEP_KIND_ROW: ElementKindItem = {
       };
       return {
         ...rec,
+        id: asElementId(rec.id),
         ...(input.typeId ? { typeId: input.typeId } : {}),
         partition: { level: levelName, zone: "*", discipline: "architecture" },
         version: 0,
         authoredRev: {},
-      } as unknown as BimElement;
+      };
     },
   },
   planGraphics(el, ctx) {

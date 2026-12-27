@@ -19,6 +19,8 @@ import {
   sheetProof,
   storedViewportOverhangs,
 } from "@permitzip/bim-kernel";
+import { layerThicknessRule } from "@permitzip/bim-pack-architecture";
+import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { createShowcaseDemoModel } from "../src/seed/showcase";
 import { PROJECT_MATERIALS_SHOWCASE_SHEET, showcaseProjectMaterialsSheet } from "../src/seed/showcase-project-materials";
 
@@ -32,7 +34,7 @@ describe("Showcase A-501: project materials and envelope assemblies", () => {
     const a501 = ["project.cement_tile_terrace", "project.cool_roof_polyiso", "project.cypress_cmu_ci", "project.shellstone_cmu_ci", "project.stucco_cmu_ci"];
     // G-917's two came in from a synthetic IFC file, with no thermal data (an IFC layer set gives none).
     const sets = projectLayerSets(model).map((s) => s.id).sort();
-    expect(sets).toEqual([...a501, "project.brick_cavity_wall_300", "project.concrete_floor_with_screed"].sort());
+    expect(sets).toEqual([...a501, "project.a207_wall", "project.brick_cavity_wall_300", "project.concrete_floor_with_screed"].sort());
     for (const set of projectLayerSets(model).filter((s) => a501.includes(s.id))) expect(assemblyThermalSummary(set, { elements: model.elements }).missingThermalMaterials).toEqual([]);
   });
 
@@ -76,10 +78,37 @@ describe("Showcase A-501: project materials and envelope assemblies", () => {
     if (t.rImperial === null || t.uValueImperial === null) throw new Error("incomplete Showcase wall");
     const note = model.elements["note-a501-project-materials"] as unknown as { note: { paragraphs: { runs: { text: string }[] }[] } };
     const lines = note.note.paragraphs.map((p) => p.runs.map((r) => r.text).join(""));
-    expect(lines).toContain(`White stucco, 1.5 in. XPS ci, 8 in. CMU (project.stucco_cmu_ci): R-${t.rImperial.toFixed(1)} overall, U-${t.uValueImperial.toFixed(3)}, insulation R-7.5, surface SR 0.78 / TE 0.90, 271 mm.`);
+    expect(lines).toContain(`White stucco, 38.1 mm XPS ci, 194 mm CMU (project.stucco_cmu_ci): R-${t.rImperial.toFixed(1)} overall, U-${t.uValueImperial.toFixed(3)}, insulation R-7.5, surface SR 0.78 / TE 0.90, 271 mm.`);
     expect(lines.some((l) => l.includes("no code value is built in"))).toBe(true);
     const svg = sceneToSvg(buildSheetSceneFor(model, sheetId, { projectName: "Showcase" }));
     expect(svg).toContain('data-note-id="note-a501-project-materials"');
     expect(svg).toContain(">A-501</text>");
+  });
+
+  it("prints which layers miss their element's thickness, as the check flags them", () => {
+    const engine = new LintEngine([layerThicknessRule]);
+    engine.build(model);
+    const found = engine.check({ config: { ...DEFAULT_LINT_CONFIG, ruleset: "issue" } });
+    const flagged = new Set(found.flatMap((f) => f.elementIds));
+    expect(["slab-l1-main", "w-l1-wet", "roof-west-shed"].filter((id) => flagged.has(id))).toHaveLength(3);
+    expect([...flagged].filter((id) => id.startsWith("a501-"))).toEqual([]);
+    const note = model.elements["note-a501-layer-thickness"] as unknown as { note: { paragraphs: { runs: { text: string }[] }[] } };
+    const lines = note.note.paragraphs.map((p) => p.runs.map((r) => r.text).join(""));
+    expect(lines).toEqual(expect.arrayContaining([
+      expect.stringContaining("Pavilion: 6 of 6 layered elements add up"),
+      "Level 1 slab: layers 216 mm, body 203 mm, 13 mm too much.",
+      "Level 1 wet wall: layers 124 mm, body 203 mm, 79 mm too little.",
+      "West shed roof: layers 361 mm, body 254 mm, 107 mm too much.",
+    ]));
+  });
+
+  it("prints each layer's measured quantity, and names the pool as not measured", () => {
+    const note = model.elements["note-a501-layer-quantities"] as unknown as { note: { paragraphs: { runs: { text: string }[] }[] } };
+    const lines = note.note.paragraphs.map((p) => p.runs.map((r) => r.text).join(""));
+    // Two 9 m and two 6 m walls, 12 ft high: 30 × 3.6576 = 109.728 m².
+    expect(lines).toContain("Walls: Concrete Masonry (CMU), 194 mm, 109.7 m², 21.29 m³");
+    // The terrace is 8 × 9 m with no openings.
+    expect(lines).toContain("Terrace: Mortar setting bed, 25 mm, 72.0 m², 1.80 m³");
+    expect(lines[lines.length - 1]).toContain("because no layers are named: reflecting pool. Layers that miss their element's thickness: none.");
   });
 });

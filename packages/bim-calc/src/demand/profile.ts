@@ -574,10 +574,10 @@ interface Checked {
   readonly formulas: DemandFormulas;
 }
 
-const checked = new WeakMap<DemandProfile, Checked>();
+const checked = new WeakMap<object, Checked>();
 const NO_FORMULAS: DemandFormulas = new Map();
 
-function check(profile: DemandProfile): Checked {
+function check(profile: unknown): Checked {
   if (typeof profile !== "object" || profile === null) return { problems: ["the profile is not an object"], formulas: NO_FORMULAS };
   let out = checked.get(profile);
   if (!out) {
@@ -587,12 +587,14 @@ function check(profile: DemandProfile): Checked {
   return out;
 }
 
-function checkProfile(profile: DemandProfile): Checked {
-  for (const line of isReadonlyArray(profile.lines) ? profile.lines : []) {
-    if (line && typeof line === "object" && "rule" in line && ruleTooDeep(line.rule)) return { problems: [`${String(line.key)}: rules nest more than ${DEMAND_RULE_MAX_DEPTH} deep`], formulas: NO_FORMULAS };
+function checkProfile(stored: object): Checked {
+  const lines = "lines" in stored ? stored.lines : undefined;
+  for (const line of isReadonlyArray(lines) ? lines : []) {
+    if (line && typeof line === "object" && "rule" in line && ruleTooDeep(line.rule)) return { problems: [`${String("key" in line ? line.key : undefined)}: rules nest more than ${DEMAND_RULE_MAX_DEPTH} deep`], formulas: NO_FORMULAS };
   }
-  const parsed = storedProfile.safeParse(profile);
+  const parsed = storedProfile.safeParse(stored);
   if (!parsed.success) return { problems: parsed.error.issues.map((issue) => `${issue.path.join(".") || "profile"}: ${issue.message}`), formulas: NO_FORMULAS };
+  const profile = stored as DemandProfile; // `storedProfile` has just checked its shape
   const problems: string[] = [];
   const bad = (what: string) => problems.push(what);
   if (profile.schema !== DEMAND_PROFILE_SCHEMA) bad(`schema ${String(profile.schema)} is not ${DEMAND_PROFILE_SCHEMA}`);
@@ -764,7 +766,7 @@ function checkProfile(profile: DemandProfile): Checked {
 }
 
 /** Every problem with a profile, in plain words; empty when it can be evaluated. */
-export function validateDemandProfile(profile: DemandProfile): string[] {
+export function validateDemandProfile(profile: unknown): string[] {
   return [...check(profile).problems];
 }
 

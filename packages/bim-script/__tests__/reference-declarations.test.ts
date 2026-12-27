@@ -21,6 +21,10 @@ it("requires a runnable source for each named reference example", () => {
 });
 
 const NEEDS_MODEL_CONTENT = new Set([
+  // These read a linked point cloud, which only a host sends (#2272): the scan-to-walls example runs them.
+  "building.scanSlice",
+  "building.fitWalls",
+  "building.scanDeviation",
   "routes.atConnector",
   "routes.connectInto",
   "equipment.place",
@@ -96,6 +100,24 @@ describe("kit reference declarations and examples", () => {
     expect(typeCheck(files)).toEqual([]);
   }, 120_000);
 
+  it("declares moves on a part and the values the working door example reads", () => {
+    const files = new Map<string, string>([
+      ["/kit/bim-script.d.ts", kitDeclarations()],
+      ["/ex/work-door-hardware.ts", kitExampleSource("work-door-hardware")],
+      ["/ex/moves.ts", `
+        import type { PartBuilder, UseOutcome } from "@permitzip/bim-script";
+        declare const builder: PartBuilder, result: UseOutcome;
+        builder.interaction({ id: "lever", name: "Lever", trigger: "use", moves: ["leaf"] });
+        const angle: number | string | boolean = result.values["door"]["leaf_turn"];
+        // @ts-expect-error each target is an interaction id
+        builder.interaction({ id: "lever", name: "Lever", trigger: "use", moves: [1] });
+        // @ts-expect-error parameter values are read-only
+        result.values["door"]["leaf_turn"] = 90;
+      `],
+    ]);
+    expect(typeCheck(files)).toEqual([]);
+  }, 120_000);
+
   it("declares the view mood a script can save and clear", () => {
     const files = new Map<string, string>([
       ["/kit/bim-script.d.ts", kitDeclarations()],
@@ -133,6 +155,16 @@ describe("kit reference declarations and examples", () => {
     // A trunk reads reducer ports and rectangular sizes from the editor's model declarations.
     files.set("/ex/flat-top-reducers.ts", kit.KIT_EXAMPLE_SOURCES["flat-top-reducers"]!);
     files.set("/ex/unit-components-once.ts", kit.KIT_EXAMPLE_SOURCES["unit-components-once"]!);
+    files.set("/ex/scenario-annual-source.ts", `
+      import { thermal, type ScriptContext } from "@permitzip/bim-script";
+      declare const ctx: ScriptContext;
+      const report = thermal.compareScenarios(ctx, []);
+      type Source = "energyplus_json" | "energyplus_csv" | "analytical_estimate";
+      const baseline: Source = report.baseline.annualEnergy.source;
+      const sources: Source[] = report.scenarios.map(row => row.annualEnergy.source);
+      // @ts-expect-error The baseline can also be an analytical estimate.
+      const simulated: "energyplus_json" | "energyplus_csv" = report.baseline.annualEnergy.source;
+    `);
     files.set("/ex/unit-air-states.ts", `
       import { thermal, parts, type ScriptContext } from "@permitzip/bim-script";
       declare const ctx: ScriptContext;

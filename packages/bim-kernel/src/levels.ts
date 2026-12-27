@@ -45,8 +45,11 @@ export function sameFloor(level: Pick<Level, "name" | "elevationMm">, viewLevel:
  * shows every level).
  */
 export function viewLevelNames(model: LevelSource, level: string | undefined, elevationMm?: number): ReadonlySet<string> | null {
-  if (!level) return null;
-  const levels = modelLevels(model);
+  return level ? viewLevelNamesIn(modelLevels(model), level, elevationMm) : null;
+}
+
+/** `viewLevelNames` from levels already read, so a loop over many views reads them once. */
+export function viewLevelNamesIn(levels: readonly Level[], level: string, elevationMm?: number): ReadonlySet<string> {
   const byId = levelById(levels, level);
   const name = byId?.name ?? level;
   const floorMm = elevationMm ?? byId?.elevationMm;

@@ -308,7 +308,7 @@ interface Props {
   readonly view: ViewOnPaper
   readonly bridge: ModelEditBridge
   /** Paper point under a pointer event on the overlay. */
-  readonly paperOf: (e: React.PointerEvent<SVGElement>) => Vec2 | null
+  readonly paperOf: (e: React.MouseEvent<SVGElement>) => Vec2 | null
   /** Paper millimetres per screen pixel at the current zoom. */
   readonly paperMmPerPx: number
   /** A model element was picked here (the drawing's own selection of notes and viewports clears). */
@@ -1112,7 +1112,7 @@ export function ModelDrawingLayer({ backgrounds, model, view, bridge, paperOf, p
 
   const onContextMenu = (e: React.MouseEvent<SVGRectElement>) => {
     if (tool !== 'select' || !isPlanView || !bridge.canEdit) return
-    const p = paperOf(e as unknown as React.PointerEvent<SVGElement>)
+    const p = paperOf(e)
     if (!p) return
     const sw = switchLabelAt(p)
     if (sw) {

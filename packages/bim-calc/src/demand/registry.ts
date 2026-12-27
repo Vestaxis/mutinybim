@@ -24,7 +24,12 @@ export interface DerivedDemandProfile extends DemandProfileChange {
 /** What a library or a model stores: a whole profile, or one derived from another. */
 export type StoredDemandProfile = DemandProfile | DerivedDemandProfile;
 
-export const isDerivedDemandProfile = (stored: StoredDemandProfile): stored is DerivedDemandProfile => typeof (stored as { base?: unknown }).base === "string";
+/** Whether a stored profile derives from another. Of a record not checked yet it says only that it names a base. */
+export function isDerivedDemandProfile(stored: StoredDemandProfile): stored is DerivedDemandProfile;
+export function isDerivedDemandProfile(stored: object): stored is { readonly base: string };
+export function isDerivedDemandProfile(stored: object): boolean {
+  return typeof (stored as { readonly base?: unknown }).base === "string";
+}
 
 export interface DemandProfileEntry {
   readonly id: string;

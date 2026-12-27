@@ -1,7 +1,9 @@
 import {
   annotation3dState,
   buildSheetSceneFor,
+  dimensionPoints,
   documentIndex,
+  viewPlacement,
   evaluateSchedule,
   linkedDetailStaleness,
   normalizeLevelName,
@@ -11,6 +13,7 @@ import {
   sheetProof,
   view3dShows,
   viewLevelNames,
+  withSheetFieldValues,
   type BimElement,
   type ModelState,
   type Sheet,
@@ -47,8 +50,9 @@ function storeyMatches(storeys: ReadonlyArray<{ name: string; elevationMm: numbe
 }
 
 function sheetTexts(model: ModelState, sheet: Sheet, projectName: string): string[] {
-  // The title block alone: a model holding only the sheet draws its border, title block and nothing else.
-  const scene = buildSheetSceneFor({ ...model, elements: { [sheet.id]: sheet } }, sheet.id, { projectName });
+  // Resolve project fields before isolating the title block from the rest of the drawing.
+  const title = withSheetFieldValues(model, sheet);
+  const scene = buildSheetSceneFor({ ...model, elements: { [sheet.id]: title } }, sheet.id, { projectName });
   const printed = scene.primitives.flatMap((p) => (p.kind === "text" ? [p.text.toUpperCase().trim()] : []));
   // A value wrapped onto two lines still prints whole; one cut short with "…" does not (Print Proof names it).
   for (const fit of scene.titleBlockFits ?? []) if (fit.fits && fit.lines.length > 1) printed.push(fit.text.toUpperCase().trim());
@@ -133,7 +137,7 @@ export const documentRules: readonly RuleDef[] = [
     // missing definition, on the other hand, needs a visible failure.
     documentTarget: (model, el) => el.kind === "view" && !el.deleted && el.viewType === "schedule"
       && !el.props?.formSchedule && el.props?.scheduleV2?.presentation?.kind !== "form"
-      && documentIndex(model).viewportByView.has(el.id),
+      && viewPlacement(documentIndex(model), el.id) !== undefined,
     run: (ctx, el) => {
       if (el.kind !== "view") return;
       let placeholder: string | null;
@@ -169,7 +173,7 @@ export const documentRules: readonly RuleDef[] = [
       if (el.kind !== "sheet" || el.deleted) return;
       const fields = el.props?.fields ?? {};
       const set = Object.entries(fields).filter(([, v]) => typeof v === "string" && v.trim() !== "");
-      const projectName = ctx.projectName ?? ctx.model.modelId;
+      const projectName = ctx.projectName ?? "";
       let texts: string[];
       try {
         texts = sheetTexts(ctx.model, el, projectName);
@@ -238,7 +242,7 @@ export const documentRules: readonly RuleDef[] = [
       if (el.kind !== "sheet" || el.deleted) return;
       let proof: ReturnType<typeof sheetProof>;
       try {
-        proof = sheetProof(ctx.model, el.id, { projectName: ctx.projectName ?? ctx.model.modelId, labelsOnly: true });
+        proof = sheetProof(ctx.model, el.id, { projectName: ctx.projectName ?? "", labelsOnly: true });
       } catch (err) {
         console.error("[bim-lint] a sheet could not be proofed for label collisions", { sheetId: el.id, err });
         emitNotChecked(ctx, "labels-collide-on-sheet", el.id, `Sheet ${clip(el.number || el.id, 60)} not checked for label collisions`, err);
@@ -303,13 +307,37 @@ export const documentRules: readonly RuleDef[] = [
     version: 1,
     pack: "documents",
     severity: "warning",
-    title: "A note, tag or dimension on a 3D view whose element was deleted or is not drawn there, or a dimension that no longer reads true",
+    title: "A dimension that stopped following its element, or a note, tag or dimension on a 3D view whose element was deleted or is not drawn there",
     scope: "document",
     kinds: ["view"],
     run: (ctx, el: BimElement) => {
-      if (el.kind !== "view" || el.deleted || el.viewType !== "three_d" || !el.props?.camera3d) return;
+      if (el.kind !== "view" || el.deleted) return;
       const items = (documentIndex(ctx.model).itemsByOwner.get(el.id) ?? []).filter((it) => !it.deleted);
       if (items.length === 0) return;
+      if (el.viewType !== "three_d") {
+        for (const item of items) {
+          if (!item.dim?.refs?.some(Boolean)) continue;
+          const { orphaned, missingLinked = [] } = dimensionPoints(ctx.model, el, item);
+          for (const i of orphaned) {
+            const ref = item.dim.refs[i];
+            // An unloaded linked model has its own message.
+            if (!ref || missingLinked.some((m) => m.index === i)) continue;
+            const target = ctx.model.elements[ref.elementId];
+            const name = target ? elementName(ctx.model.elements, target) || ref.elementId : ref.elementId;
+            const gone = !target || ("deleted" in target && target.deleted === true);
+            ctx.emit({
+              rule: "annotation-lost-anchor",
+              severity: "warning",
+              elementIds: gone ? [item.id, el.id] : [item.id, el.id, ref.elementId],
+              at: noAt(),
+              message: clip(`A dimension on ${el.name} no longer follows the model at one end, so it can be wrong: ${gone ? `${name}, which it follows, was deleted` : `${name} has no "${ref.anchor}" to follow there`}`),
+              fix: { tool: "bim_run_script", hint: "check what the dimension should measure, then delete it and add it again on points the elements have" },
+            });
+          }
+        }
+        return;
+      }
+      if (!el.props?.camera3d) return;
       const shows = view3dShows(ctx.model, el);
       const what = (shape: string) => (shape === "text" ? "note" : shape);
       const named = (ids: readonly string[]) =>

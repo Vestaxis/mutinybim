@@ -1,7 +1,7 @@
 import { asElementId, type BimElement } from "../../types";
 import { add3, dir3, dot3, flatOvalSection, hostedPoints, len3, p3, partConnector, portInfo, scale3, segmentAxis, segmentAxisLengthMm, sub3, unit3, worldConnector } from "../geometry";
 import { isBranchTakeoff } from "../topology";
-import type { PortRef, RunFitting, RunPoint, RunSegment, RunSize } from "../types";
+import { AIR_RUN_DOMAIN, TAP_FITTING, type PortRef, type RunFitting, type RunPoint, type RunSegment, type RunSize } from "../types";
 import { activePackSet } from "../../packs/scope";
 import { firstPartyBaseRevision, packSetReadsRecorded, type PackSet } from "../../packs/set";
 import { drawnWidth, pipeFittingBody } from "../pipe/geometry";
@@ -806,7 +806,8 @@ function tapBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): Fittin
   const n = unit3(port.direction);
   const trunk = unit3(sub3(host.end, host.start));
   const w = widthAxisFor(n, linkedWidthAxisOf(elements, f, port) ?? trunk);
-  const L = takeoffDepth(rf, port.size);
+  const measured = measuredTapDepth(f);
+  const L = measured ?? takeoffDepth(rf, port.size);
   const face = port.position;
   const out = add3(face, scale3(n, L));
   const d = dims(port.size);
@@ -814,6 +815,11 @@ function tapBody(elements: Elements, f: RunFitting, rf: ResolvedFitting): Fittin
   const faces = { [port.id]: { center: out, normal: n, size: port.size } };
   const takeoffs = { [port.id]: L };
   const base = { family: rf.family, plates: [] as Plate[], faces, takeoffs };
+  if (measured !== null) {
+    // Only the length and the branch section are known. No inferred flare, family or product.
+    const rings = [ring(face, n, w, port.size), ring(out, n, w, port.size)];
+    return { ...base, family: null, tubes: [{ rings, faceted: true }] };
+  }
   // Width runs along the trunk for a branch leaving sideways; `along` stretches the opening up the trunk.
   const alongIsA = Math.abs(dot3(w, trunk)) > 0.5;
   const opening = (extra: number, shiftUp: number, size: RunSize, shape?: RingShape): Ring => {
@@ -911,18 +917,26 @@ function grownRound(size: RunSize, by: number): RunSize {
 
 // ------------------------------------------------------------------ caps and pipe
 
+/** The closing plate has a measured position separate from the connected run end. */
+export function hasCapDepth(f: RunFitting): boolean {
+  const [port] = f.ports;
+  return f.fittingType === "cap" && !f.family && !!port && len3(sub3(f.position, port.position)) > 1e-6;
+}
+
 function capBody(elements: Elements, f: RunFitting, rf: ResolvedFitting | null): FittingBody {
   const port = f.ports[0];
   if (!port) return emptyBody(f, rf?.family ?? null);
   const into = unit3(port.direction);
   const w = widthAxisFor(into, linkedWidthAxisOf(elements, f, port) ?? unturnedWidthAxisOf(elements, f) ?? RISER_DEFAULT_WIDTH_AXIS);
-  const sleeve = 25.4;
-  const face = ring(f.position, into, w, port.size, 1.02, 1.02);
+  const finite = hasCapDepth(f);
+  const factor = finite ? 1 : 1.02;
+  const joint = finite ? port.position : add3(f.position, scale3(into, 25.4));
+  const face = ring(f.position, into, w, port.size, factor, factor);
   return {
     family: rf?.family ?? null,
-    tubes: [{ rings: [face, ring(add3(f.position, scale3(into, sleeve)), into, w, port.size, 1.02, 1.02)], faceted: true }],
+    tubes: [{ rings: [face, ring(joint, into, w, port.size, factor, factor)], faceted: true }],
     plates: [{ kind: "disc", ring: face }],
-    faces: { [port.id]: { center: f.position, normal: port.direction, size: port.size } },
+    faces: { [port.id]: { center: port.position, normal: port.direction, size: port.size } },
     takeoffs: { [port.id]: 0 },
   };
 }
@@ -950,6 +964,39 @@ interface BodyMemo {
   readonly body: FittingBody;
 }
 const bodyMemo = new WeakMap<RunFitting, BodyMemo>();
+
+/** A measured takeoff is superseded by an explicit choice of fitting. */
+export function measuredTapDepth(f: Pick<RunFitting, "family" | "fittingType" | "tapDepthMm">): number | null {
+  const d = f.tapDepthMm;
+  return !f.family && f.fittingType === TAP_FITTING && d !== undefined && Number.isFinite(d) && d > 0 ? d : null;
+}
+
+/** Straight material only at measured tap ends. Other ends keep their existing
+ * full-axis convention in schedules and IFC, including unauthored defaults. */
+export function measuredRunPiece(elements: Elements, seg: RunSegment): Pick<RunSegment, "start" | "end"> {
+  if (seg.domain !== AIR_RUN_DOMAIN || seg.flex) return seg;
+  const measured = (link: PortRef | undefined) => {
+    const f = link && elements[link.elementId];
+    return f?.kind === "run_fitting" && measuredTapDepth(f) !== null ? link : undefined;
+  };
+  const start = measured(seg.links.start);
+  const end = measured(seg.links.end);
+  return start || end ? straightPiece(elements, { ...seg, links: { ...(start && { start }), ...(end && { end }) } }) : seg;
+}
+
+/** A family or a physical collar cuts back a straight end. A bare plate does not. */
+export function cutsStraightEnd(f: Pick<RunFitting, "family" | "fittingType" | "tapDepthMm">): boolean {
+  return f.family !== undefined || measuredTapDepth(f) !== null;
+}
+
+/**
+ * Whether views draw this fitting with its library body. One with no family is drawn as a leg from each opening to its
+ * centre, except a measured tap or a cap: its one opening is at its centre, so a leg has no length and it would draw nothing. A cap is
+ * drawn with its system's default shape, and its record still names no family.
+ */
+export function drawsLibraryBody(f: Pick<RunFitting, "family" | "fittingType" | "tapDepthMm">): boolean {
+  return cutsStraightEnd(f) || f.fittingType === "cap";
+}
 
 /**
  * The body of a routed fitting: its family (authored, or its system's default) built at its ports.
@@ -982,6 +1029,7 @@ export function fittingBody(elements: Elements, f: RunFitting): FittingBody {
 function buildFittingBody(elements: Elements, f: RunFitting): FittingBody {
   const rf = resolveFitting(systemOf(elements, f), f);
   if (!rf) return emptyBody(f, null);
+  if (hasCapDepth(f)) return capBody(elements, f, rf);
   if (rf.family.geometry === "pipe_fitting") return pipeFittingBody(elements, f, rf);
   switch (f.fittingType) {
     case "elbow": {
