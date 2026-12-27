@@ -66,6 +66,7 @@ import {
   type PlanSymbolLinkState,
 } from "@permitzip/bim-pack-structural";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { resolveDrawingOwner } from "./sheet-reference";
 import { hasSliceFeature, onWorking, sliceOf } from "./working";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
@@ -486,10 +487,17 @@ export interface DimensionTextSpec {
   readonly mask?: boolean;
 }
 
+const DIMENSION_TEXT_MOVE_OPTIONS = knownOptionKeys<DimensionTextMove>({ along: true, off: true });
+
 /** A dimension's stored text move and background, from a script's own measures. */
 export function dimensionTextFields(spec: DimensionTextSpec, where: string): Pick<DimOf, "textMoves" | "mask"> {
   const move = spec.textMove;
-  const one = (m: DimensionTextMove | null) => m && { ...(m.along ? { along: mm(m.along, `${where}.textMove.along`) } : {}), ...(m.off ? { off: mm(m.off, `${where}.textMove.off`) } : {}) };
+  const one = (m: DimensionTextMove | null, index?: number) => {
+    if (!m) return null;
+    const label = index === undefined ? `${where}.textMove` : `${where}.textMove[${index}]`;
+    assertKnownOptions(m, DIMENSION_TEXT_MOVE_OPTIONS, label);
+    return { ...(m.along ? { along: mm(m.along, `${label}.along`) } : {}), ...(m.off ? { off: mm(m.off, `${label}.off`) } : {}) };
+  };
   return {
     ...(move ? { textMoves: isReadonlyArray(move) ? move.map(one) : [one(move)] } : {}),
     ...(spec.mask !== undefined ? { mask: spec.mask } : {}),

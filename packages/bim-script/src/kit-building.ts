@@ -591,6 +591,7 @@ export interface ChainSpec {
   /** A class the kind can take, such as `struct.wall` for a structural concrete wall; absent: recognized from the kind and values (an architectural wall). */
   readonly classId?: string;
   readonly values?: Values;
+  /** Each wall in the run stores this label as its mark (`values.mark`) for tags and schedules. */
   readonly label?: string;
   /** Ids start with this: `<id>-1`, `<id>-2`…, each at most 200 characters whole, so leave room for the last `-<n>`; absent: a fresh id from the run's seed. */
   readonly id?: string;
@@ -1324,7 +1325,7 @@ export interface SpaceSpec {
   readonly level: string;
   readonly number: string;
   readonly name: string;
-  /** Its outline on plan; absent: the kernel finds the room the walls enclose at `origin`. */
+  /** One ring with no holes. Omit for an undrawn space, or use `building.spaceInWalls` to trace a room. */
   readonly outline?: readonly PlanPoint[];
   readonly ceilingHeight?: Measure;
   readonly occupants?: number;
@@ -1597,6 +1598,7 @@ const TRIM_PROFILE_OPTIONS = knownOptionKeys<{ readonly projection?: Measure; re
 const LEVEL_OPTIONS = knownOptionKeys<LevelSpec>({ name: true, elevation: true, buildingStory: true, id: true });
 const SPACE_IN_WALLS_OPTIONS = knownOptionKeys<SpaceInWallsSpec>({ level: true, inside: true, number: true, name: true, use: true, occupants: true, occupantsBasis: true, id: true });
 const CHAIN_OPTIONS = knownOptionKeys<ChainSpec>({ level: true, points: true, closed: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, classId: true, values: true, label: true, id: true });
+const SPACE_EDIT_OPTIONS = knownOptionKeys<SpaceEditSpec>({ retrace: true, number: true, name: true, level: true, outline: true, use: true, occupants: true, occupantsBasis: true, ceilingHeight: true, slabToSlab: true, note: true });
 const WALL_OPTIONS = knownOptionKeys<WallSpec>({ level: true, from: true, to: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, classId: true, values: true, label: true, id: true });
 const STRUCTURAL_WALL_OPTIONS = knownOptionKeys<StructuralWallSpec>({ level: true, from: true, to: true, typeId: true, thickness: true, height: true, top: true, base: true, topLevel: true, topOffset: true, material: true, values: true, label: true, id: true, kind: true, mark: true, fc: true, reinforcementNotes: true });
 const GRID_OPTIONS = knownOptionKeys<Parameters<typeof building.grid>[1]>({ level: true, from: true, to: true, label: true, id: true });
@@ -4404,13 +4406,14 @@ export const building = {
     if (planned.step) ctx.edit(planned.step);
     return planned.report;
   },
-  /** Edits an existing space's number, name, level, outline, pinned use (`null` clears), occupants (`null` reverts to use default), heights, or note. */
   /** Compare exact native hosted ceiling evidence across one saved zone. */
   zoneCeilingAssembly(ctx: ScriptContext, spec: ZoneCeilingAssemblySpec): ZoneCeilingAssemblyReport {
     return zoneCeilingAssembly(ctx, spec);
   },
 
+  /** Edits an existing space's number, name, level, outline, pinned use (`null` clears), occupants (`null` reverts to use default), heights, or note. */
   editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void {
+    assertKnownOptions(changes, SPACE_EDIT_OPTIONS, "editSpace");
     const use = changes.use === undefined ? undefined : changes.use === null ? null : resolveSpaceUse(ctx, changes.use);
     const command: EditSpace = {
       type: "edit_space",

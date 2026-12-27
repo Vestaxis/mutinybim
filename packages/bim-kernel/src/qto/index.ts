@@ -28,5 +28,7 @@ export { prepareCurrencyEvidence, reopenCurrencyEvidence, type CurrencyEvidenceR
 export * from "../schedules/templates/takeoff";
 export * from "./bill-of-materials";
 export * from "../schedules/templates/bill-of-materials";
+export * from "./asset-register";
+export * from "../schedules/templates/asset-register";
 export { fundingMapDigest, reviewFundingScope, type FundingMap, type FundingReview, type PinnedFundingMap } from "../cost/funding";
 export { procurementPlanDigest, reviewProcurementLedger, reviewProcurementScopeSet, type PinnedProcurementPlan, type ProcurementLedger, type ProcurementPlan, type ProcurementScopeSet } from "../cost/procurement";

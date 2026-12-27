@@ -43,7 +43,7 @@ Panels, circuits, feeders and their loads; dedicated equipment space; electrical
 | Materials | 9 |
 | Measure rules | 1 |
 | Network adapters | 1 |
-| Pack reads | 23 |
+| Pack reads | 24 |
 | Parameter sets | 6 |
 | Position policies | 1 |
 | Preview calculations | 1 |

@@ -87,6 +87,7 @@ export * from "./kit-cost";
 export type { CompareOptionsSpec, PlaceOptionComparisonSpec, DesignOptionComparison, DesignOptionCost, DesignOptionEnergy, DesignOptionMetric, DesignOptionNotCompared, DesignOptionRow } from "./kit-design-options";
 export * from "./kit-schedule";
 export type { BillBasis, BillLeadTime, BillOfMaterials, BillOfMaterialsProblem, BillOfMaterialsReadOptions, BillOfMaterialsRow, BillSubmittal, LeadTimeInput } from "./kit-bill-of-materials";
+export type { AssetBasis, AssetCareInput, AssetRegister, AssetRegisterField, AssetRegisterProblem, AssetRegisterReadOptions, AssetRegisterRow, AssetSpace, AssetSystem, AssetValue, MaintenanceTask } from "./kit-asset-register";
 export * from "./kit-electrical";
 export * from "./kit-fire-alarm";
 export * from "./kit-plumbing";

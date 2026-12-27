@@ -344,6 +344,7 @@ import { readDrawingSchedule, type ReadDrawingScheduleSpec, type DrawingSchedule
 export type { ReadDrawingScheduleSpec, DrawingScheduleRead } from "./underlay-schedule";
 import { readDrawingTags, type ReadDrawingTagsSpec, type DrawingTagRead } from "./underlay-reads";
 import { billOfMaterialsSchedule } from "./kit-bill-of-materials";
+import { assetRegisterSchedule } from "./kit-asset-register";
 export type { DrawingTag, DrawingTagRead, ReadDrawingTagsSpec } from "./underlay-reads";
 
 /**
@@ -2323,6 +2324,7 @@ const SITE_SUMMARY_SHEET_OPTIONS = knownOptionKeys<SiteSummarySheetSpec>({ numbe
 const SPOT_ELEVATION_OPTIONS = knownOptionKeys<SpotElevationSpec>({ elementId: true, anchor: true, label: true });
 const SPOT_LABEL_OPTIONS = knownOptionKeys<NonNullable<SpotElevationSpec["label"]>>({ view: true, head: true, id: true });
 const TEMPLATE_OPTIONS = knownOptionKeys<TemplateScheduleSpec>({ template: true, name: true, filters: true, id: true });
+const DIMENSION_TEXT_CHANGE_OPTIONS = knownOptionKeys<Parameters<typeof documents.updateDimensionText>[2]>({ textMove: true, mask: true });
 
 function templateDefinition(spec: TemplateScheduleSpec): ScheduleDefinitionV2 {
   assertKnownOptions(spec, TEMPLATE_OPTIONS, "documents.schedule (template form)");
@@ -3291,6 +3293,8 @@ export const documents = {
   },
   /** Creates a live bill of materials schedule: one row per part type, linked cut sheets, LONG LEAD against `longLeadOver`. */
   billOfMaterialsSchedule,
+  /** Creates a live asset register schedule: one row per placed part, MISSING for each value the model doesn't hold, gaps totalled. */
+  assetRegisterSchedule,
   /** Records source geometry from a calibrated, pinned PDF. It stays pending until reviewed. */
   recordReferenceMeasurement(ctx: ScriptContext, input: Omit<Extract<Command, { type: "record_reference_measurement" }>, "type" | "measurementId"> & { readonly measurementId?: string }): string {
     const measurementId = input.measurementId ?? ctx.id("measurement");
@@ -5488,6 +5492,7 @@ export const documents = {
    * dimension stores, and null puts all its text back where it prints by itself; `mask: null` makes it see-through.
    */
   updateDimensionText(ctx: ScriptContext, dimensionId: string, changes: { readonly textMove?: DimensionTextSpec["textMove"] | null; readonly mask?: boolean | null }): void {
+    assertKnownOptions(changes, DIMENSION_TEXT_CHANGE_OPTIONS, "documents.updateDimensionText");
     const dim = onWorking(ctx, "documents.updateDimensionText", (m) => {
       const el = m.elements[dimensionId];
       if (el?.kind !== "drawing_item" || el.deleted || !el.dim) throw new ScriptRunError(`No dimension "${dimensionId}" on this model. Give its id, and add "drawing_item" to reads.kinds.`);

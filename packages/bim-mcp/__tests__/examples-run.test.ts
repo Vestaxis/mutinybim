@@ -1485,6 +1485,46 @@ describe("examples: every showcase script runs through the core tools", () => {
     } }]);
   }, 120_000);
 
+  it("effective-device-load converts the selected connection type and refuses an incomplete catalog", async () => {
+    const changed = withUpgradePolicy(() => true, () => executeCommand(freshShowcase(), {
+      type: "set_parameters", id: "rec-105", scope: "instance", values: { connection_type: "E.600" },
+    }));
+    if (!changed.ok) throw new Error(changed.error.message);
+    const panel = changed.model.elements["lp-1"];
+    if (panel?.kind !== "part") throw new Error("Missing Showcase panel");
+    // A parameter named load is not evidence of a device's apparent power.
+    const start = { ...changed.model, elements: {
+      ...changed.model.elements, [panel.id]: { ...panel, values: { ...panel.values, load: 89 } },
+    } };
+    const source = `import { defineScript, electrical, units } from "@permitzip/bim-script";
+      export default defineScript({
+        kind: "layout",
+        reads: { kinds: ["part", "part_type", "service_link", "service_catalog"] },
+        parameters: {},
+        run(ctx) {
+          const load = electrical.deviceLoadVa(ctx, "rec-105");
+          ctx.report("Load", {
+            kind: load?.kind,
+            kva: load === null ? null : units.in_(load, "kVA"),
+            panel: electrical.deviceLoadVa(ctx, "lp-1"),
+          });
+        },
+      });`;
+    const demo = await runExample(source, { repoRoot: REPO_ROOT, start });
+    expect(demo.steps).toBe(0);
+    expect(demo.report?.[0]?.value).toEqual({ kind: "power_apparent", kva: 0.6, panel: null });
+    const partial = source.replace(', "service_catalog"', "");
+    await expect(runExample(partial, { repoRoot: REPO_ROOT, start })).rejects.toThrow(/service_catalog/);
+  }, 120_000);
+
+  it("effective-device-load reads the same VA as the Showcase circuit without edits", async () => {
+    const demo = await runExample(KIT_EXAMPLE_SOURCES["effective-device-load"] ?? "", {
+      repoRoot: REPO_ROOT, start: freshShowcase(),
+    });
+    expect(demo.steps).toBe(0);
+    expect(demo.report?.[0]?.value).toEqual({ device: "rec-105", needsVa: 180, circuitId: "ckt-lp-rec", memberVa: 180 });
+  }, 120_000);
+
   it("bollard-reader moves the device with its post", async () => {
     const { model } = await run("bollard-reader");
     expect(model.elements["demo-reader"]).toMatchObject({
@@ -2628,6 +2668,18 @@ describe("examples: every showcase script runs through the core tools", () => {
     expect(roof.zones?.map((z) => z.rise)).toEqual([0.02, 0.02, 0.02, 0.02]);
     expect(Object.keys(roof.values ?? {}).filter((k) => k.startsWith("architecture.slope_zone_"))).toEqual([]);
   }, 120_000);
+
+  it("wall-marks keeps each wall's label as its mark, and the plan tags print it", async () => {
+    const { model, report } = await run("wall-marks");
+    const marks = ["CW-1", "GW-1", "GW-1", "GW-2"];
+    expect(report?.find((r) => r.label === "Walls tagged by mark")?.value).toBe(4);
+    const sheet = ofKind(model, "sheet").find((s) => s.kind === "sheet" && s.number === "A-111");
+    if (!sheet) throw new Error("The wall marks sheet is missing");
+    const scene = buildSheetSceneFor(model, sheet.id, { projectName: "Sample" });
+    // One occurrence per wall on the plan and one in its schedule row.
+    const printed = scene.primitives.flatMap((p) => p.kind === "text" && marks.includes(p.text) ? [p.text] : []);
+    expect(printed.sort()).toEqual([...marks, ...marks].sort());
+  });
 
   it("wall-type-swap retypes a partition to the 8 in CMU and the saved wall is 194 mm thick", async () => {
     const { model, report } = await run("wall-type-swap");

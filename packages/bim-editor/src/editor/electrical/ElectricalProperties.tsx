@@ -239,9 +239,9 @@ export function ElectricalProperties({
             <Item size="sm">
               <ItemContent>
                 <ItemDescription className="text-xs">Needs</ItemDescription>
-                <ItemTitle className="text-xs font-normal">
+                <ItemTitle className="text-xs font-normal" data-testid="electrical-props-needs">
                   {conn?.voltage ? `${conn.voltage} V, ${conn.poles ?? 1} pole${(conn.poles ?? 1) === 1 ? '' : 's'}` : 'No voltage set: set it above before circuiting'}
-                  {conn?.loadVa ? `, ${Math.round(conn.loadVa)} VA` : ''}
+                  {conn && conn.loadVa !== null ? `, ${Math.round(conn.loadVa)} VA` : ''}
                 </ItemTitle>
               </ItemContent>
             </Item>

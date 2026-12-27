@@ -174,6 +174,34 @@ const SAMPLE_COST_BOOK = `const ownerParty = { kind: "owner", id: "owner-1", lab
 
 const KIT_ENTRIES_ALL: readonly KitEntry[] = [
   {
+    name: "schedule.assetRegister",
+    summary: "Asset register for handover: one row per placed part the filter takes (categories, families, spaces; omitted takes all, an empty list none) with its stable id, type, level, the space found by location, the systems of joined runs, manufacturer, model, warranty end, expected life and maintenance tasks. Each value has a basis: type, instance, inferred or missing. missing counts each field; summary says what share of rows lacks it; problems lists stored values it can't read and parts whose type is gone. Nothing is guessed. Reads part, part_type, level, space, room, run_segment, run_fitting and mep_system.",
+    signature: "assetRegister(ctx: ScriptContext, options?: AssetRegisterReadOptions): AssetRegister",
+    topics: ["asset register", "handover", "closeout", "cobie", "warranty", "maintenance", "expected life", "equipment list", "o&m", "basis", "missing"],
+    example: kitExampleSource("asset-register"),
+  },
+  {
+    name: "parts.setAssetCare",
+    summary: "Store handover care on a part type in the model: warrantyStart (YYYY-MM-DD), warrantyYears (whole months), expectedLifeYears and maintenance tasks ({ task, intervalMonths, reference }). Fields left out keep what is stored; an empty task list clears them. warrantyStartPerUnit: true keeps the start on each unit (parts.setWarrantyStart). Plain type values; geometry and every other value are kept.",
+    signature: "setAssetCare(ctx: ScriptContext, partTypeRef: string, input: AssetCareInput): { readonly typeId: string }",
+    topics: ["warranty", "maintenance", "expected life", "asset register", "handover", "part type"],
+    example: kitExampleSource("asset-register"),
+  },
+  {
+    name: "parts.setWarrantyStart",
+    summary: "Set one placed unit's own warranty start (YYYY-MM-DD), by part id or mark. Its type must keep the start per unit (parts.setAssetCare with warrantyStartPerUnit: true); the register reads it as an instance value. null clears it.",
+    signature: "setWarrantyStart(ctx: ScriptContext, partRef: string, date: string | null): { readonly partId: string }",
+    topics: ["warranty", "warranty start", "asset register", "handover", "instance value"],
+    example: kitExampleSource("asset-register"),
+  },
+  {
+    name: "documents.assetRegisterSchedule",
+    summary: "Create a live asset register schedule view: one row per placed part the filter takes, with mark, equipment, level, space by location, system, manufacturer, model, warranty end, life, maintenance and what each row lacks. A value the model doesn't hold prints MISSING; the grand total counts the gaps. Prints the same rows as schedule.assetRegister and reads back with documents.scheduleRows. Returns the view id.",
+    signature: "assetRegisterSchedule(ctx: ScriptContext, input?: AssetRegisterReadOptions & { name?: string; id?: string }): string",
+    topics: ["asset register", "schedule", "handover", "cobie", "warranty", "maintenance", "equipment list"],
+    example: kitExampleSource("asset-register"),
+  },
+  {
     name: "schedule.billOfMaterials",
     summary: "Bill of materials by product type: one row per part type with placed parts, with its count, product (or \"Generic, not selected\"), cut sheet, selection basis, linked submittals and the lead time stored with parts.setLeadTime. longLeadOver flags a type whose stored lead time, with its source, is over it. Nothing is guessed; reads part, part_type and submittal.",
     signature: "billOfMaterials(ctx: ScriptContext, options?: BillOfMaterialsReadOptions): BillOfMaterials",
@@ -1861,7 +1889,7 @@ export default defineScript({
   {
     name: "building.walls",
     summary:
-      'Walls along the points, one per leg; `closed` joins the last point to the first. A fixed `height`, or a `top`: `{ level, offset }` (up to a level; `topLevel` / `topOffset` say the same), "structure above" (the underside of the slab or deck over it), "ceiling", "roof" (sloped under a pitched roof), or `{ to, offset }`. To attach the wall to a particular slab, use `top: { to: "structure above", elementId: slabId, offset }`. The height then follows it. `base`: "slab below" (the top of the floor under it) or `{ offset }` off the level. Returns the chain (element(1) is the first wall).',
+      'Walls along the points, one per leg; `closed` joins the last point to the first. A fixed `height`, or a `top`: `{ level, offset }` (up to a level; `topLevel` / `topOffset` say the same), "structure above" (the underside of the slab or deck over it), "ceiling", "roof" (sloped under a pitched roof), or `{ to, offset }`. To attach the wall to a particular slab, use `top: { to: "structure above", elementId: slabId, offset }`. The height then follows it. `base`: "slab below" (the top of the floor under it) or `{ offset }` off the level. Every wall gets the same `label` as its mark (`values.mark`). Returns the chain (element(1) is the first wall).',
     signature: "walls(ctx: ScriptContext, spec: ChainSpec): ChainHandle",
     example: layout(
       `${WALLS}\n    // Exterior walls on Level 1 that run up to Level 2 and follow it if its elevation changes.\n    building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(30) }, { x: units.ft(30), y: units.ft(30) }], thickness: units.in(8), topLevel: "L2" });\n    // A floor on Level 2, partitions run to its underside, and one 6 in under Level 2 standing on the slab below.\n    building.floor(ctx, { level: "L2", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], thickness: units.in(8) });\n    building.walls(ctx, { level: "L1", points: [{ x: units.ft(10), y: units.ft(0) }, { x: units.ft(10), y: units.ft(20) }], thickness: units.in(5), top: "structure above" });\n    building.walls(ctx, { level: "L1", points: [{ x: units.ft(20), y: units.ft(0) }, { x: units.ft(20), y: units.ft(20) }], thickness: units.in(5), top: { level: "L2", offset: units.in(-6) }, base: "slab below" });`,
@@ -1870,10 +1898,10 @@ export default defineScript({
   },
   {
     name: "building.wall",
-    summary: "One wall from `from` to `to`; returns its id. `height`, `top` and `base` as for building.walls: a partition run to the ceiling, an exterior wall up to the structure above.",
+    summary: "One wall from `from` to `to`; returns its id. `height`, `top` and `base` as for building.walls: a partition run to the ceiling, an exterior wall up to the structure above. Tags and schedules print `label` as the wall's mark (`values.mark`). A conflicting mark is refused. See `wall-marks`.",
     signature: "wall(ctx: ScriptContext, spec: WallSpec): string",
     example: layout(`    building.floor(ctx, { level: "L2", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], thickness: units.in(8) });\n    building.wall(ctx, { level: "L1", from: { x: units.ft(5), y: units.ft(2) }, to: { x: units.ft(5), y: units.ft(18) }, thickness: units.in(5), top: { to: "structure above", offset: units.in(-1) } });`),
-    topics: ["wall", "partition", "one wall", "top", "structure above", "ceiling", "roof"],
+    topics: ["wall", "partition", "one wall", "wall label", "wall mark", "name a wall", "top", "structure above", "ceiling", "roof"],
   },
   {
     name: "building.setWallTop",
@@ -2440,7 +2468,7 @@ export default defineScript({
   },
   {
     name: "building.curtainWall",
-    summary: "A glazed architectural storefront / curtain wall from `from` to `to` with its own mullions and glass in plan, elevation, section, 3D and stills, and optional `mullionMaterial` and `glazingMaterial`; returns its id. A view at coarse detail draws the wall as one block. Host doors and windows in it: mullions land at each jamb, a bar at each head and raised sill, and no mullion, track or glass crosses them. A swinging door in it has a glazed leaf in the mullions' finish; `glazedLeaf: false` keeps it solid. `mullions` sets the spacing, positions, face width and transoms (see `building.setMullions`). Set in a `building.wallOpening` of another wall, it counts as that wall's glass in the envelope and load tools, with `architecture.thermal_transmittance` (W/(m²·K)) and `architecture.shgc` from its `values` (example `storefront-in-wall-opening`).",
+    summary: "A glazed architectural storefront / curtain wall from `from` to `to` with its own mullions and glass in plan, elevation, section, 3D and stills, and optional `mullionMaterial` and `glazingMaterial`; returns its id. A `label` sets its mark as for `building.wall`. A view at coarse detail draws the wall as one block. Host doors and windows in it: mullions land at each jamb, a bar at each head and raised sill, and no mullion, track or glass crosses them. A swinging door in it has a glazed leaf in the mullions' finish; `glazedLeaf: false` keeps it solid. `mullions` sets the spacing, positions, face width and transoms (see `building.setMullions`). Set in a `building.wallOpening` of another wall, it counts as that wall's glass in the envelope and load tools, with `architecture.thermal_transmittance` (W/(m²·K)) and `architecture.shgc` from its `values` (example `storefront-in-wall-opening`).",
     signature: "curtainWall(ctx: ScriptContext, spec: WallSpec & { readonly mullionMaterial?: string; readonly glazingMaterial?: string; readonly mullions?: MullionSpec }): string",
     example: layout(`    building.curtainWall(ctx, { level: "L1", from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(20), y: units.ft(0) }, thickness: units.in(5), height: units.ft(11), mullionMaterial: "architecture.bronze_mullion", glazingMaterial: "architecture.clear_glazing" });`),
     topics: ["curtain wall", "storefront", "storefront door", "glazing", "facade", "mullion", "glass material", "architecture"],
@@ -2752,10 +2780,10 @@ export default defineScript({
   },
   {
     name: "building.space",
-    summary: "A space (room) with its number, name, optional `use` (catalog id like `\"office_space\"` / `\"conference_meeting\"` or explicit `PinnedSpaceUse`), and explicit `occupants` override on a level, with `occupantsBasis` saying why it differs from the use's table count; returns its id. Loads, schedules and `{occupants}` space tags read spaces.",
+    summary: "A space (room) with its number, name, optional `use` (catalog id like `\"office_space\"` / `\"conference_meeting\"` or explicit `PinnedSpaceUse`), and explicit `occupants` override on a level, with `occupantsBasis` saying why it differs from the use's table count; returns its id. Give one ring for `outline`. Unknown options such as `holes` are refused. Loads, schedules and `{occupants}` space tags read spaces.",
     signature: "space(ctx: ScriptContext, spec: { level: string; number: string; name: string; outline?: PlanPoint[]; ceilingHeight?: Measure; occupants?: number; occupantsBasis?: OccupantsBasis; use?: SpaceUseInput; id?: string }): string",
     example: layout(`    building.space(ctx, { level: "L1", number: "101", name: "Conference", use: "conference_meeting", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(18), y: units.ft(0) }, { x: units.ft(18), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], ceilingHeight: units.ft(9) });`),
-    topics: ["room", "space", "number", "occupancy", "occupants", "space use"],
+    topics: ["room", "space", "space outline", "space options", "room holes", "number", "occupancy", "occupants", "space use"],
   },
   {
     name: "building.zoneCeilingAssembly",
@@ -2810,7 +2838,7 @@ export default defineScript({
   },
   {
     name: "building.editSpace",
-    summary: "With reads.all, `{ retrace: true }` repairs an unsplit room from its saved seed and current walls. Keeps the same space id and wall-following behavior. Refuses open rooms, unchanged boundaries and simultaneous redraw or level changes. Also edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id such as `\"art_classroom\"` from `building.spaceUses`, `PinnedSpaceUse`, or `null` to clear; on a use from your own library, `builtinUseId` names the built-in use whose people, lights and equipment heat it takes), `occupants` (integer override or `null` to revert to the use's default density), `occupantsBasis` (why the count stands: `source`, `justification`, `reference`, `approval`; a new count without one drops the old reason), `ceilingHeight`, `slabToSlab`, or `note`.",
+    summary: "With reads.all, `{ retrace: true }` repairs an unsplit room from its saved seed and current walls. Keeps the same space id and wall-following behavior. Refuses open rooms, unchanged boundaries and simultaneous redraw or level changes. Also edits an existing space's `number`, `name`, `level`, `outline`, `use` (catalog id such as `\"art_classroom\"` from `building.spaceUses`, `PinnedSpaceUse`, or `null` to clear; on a use from your own library, `builtinUseId` names the built-in use whose people, lights and equipment heat it takes), `occupants` (integer override or `null` to revert to the use's default density), `occupantsBasis` (why the count stands: `source`, `justification`, `reference`, `approval`; a new count without one drops the old reason), `ceilingHeight`, `slabToSlab`, or `note`. Unknown options such as `holes` are refused.",
     signature: "editSpace(ctx: ScriptContext, spaceId: string, changes: SpaceEditSpec): void",
     example: layout(`    const conf = building.space(ctx, { level: "L1", number: "101", name: "Conference", outline: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(18), y: units.ft(0) }, { x: units.ft(18), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }] });\n    building.editSpace(ctx, conf, { use: "conference_meeting", occupants: 16, occupantsBasis: { source: "fixed_seats", justification: "Table seats 16, no standing room", reference: "Furniture plan" } });`),
     topics: ["occupant count", "override occupants", "justification", "approval", "owner count", "retrace room", "repair space boundary", "refresh room from walls", "edit space", "space", "occupants", "occupancy", "space use", "room", "change use", "change the use of a room", "builtinUseId", "link a use", "own space use library", "assign a space use", "set room use"],
@@ -3799,6 +3827,13 @@ export default defineScript({
     signature: "luminaireSourceEvidence<T = unknown>(ctx: ScriptContext, spec: LuminaireSourceEvidenceSpec): T | { refused: string }",
     example: layout(`    const evidence = electrical.luminaireSourceEvidence(ctx, { fixtureIds: ["placed-fixture-id"] });\n    ctx.report("Luminaire evidence", evidence);`, '{ ids: ["placed-fixture-id"], kinds: ["part_type", "service_catalog"] }'),
     topics: ["lighting", "IES", "LM-63", "fixture", "source", "aiming", "evidence"],
+  },
+  {
+    name: "electrical.deviceLoadVa",
+    summary: "Read a device's effective circuit load as a power_apparent Measure, including its connection type. Convert with units.in_ to VA or kVA. Uses the first power connector as Properties does, falling back to connector VA when uncircuited. Returns null when no load is known. For motor table loads under a specific code edition, use the electrical.loads read. Read part, part_type, service_link and service_catalog.",
+    signature: "deviceLoadVa(ctx: ScriptContext, partId: string): Measure | null",
+    example: kitExampleSource("effective-device-load"),
+    topics: ["device load", "circuit load", "effective load", "power connector load", "connection type", "receptacle", "VA", "Needs"],
   },
   {
     name: "electrical.setLuminaireIes",

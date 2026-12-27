@@ -34,13 +34,29 @@ it("moves and masks text as it draws, one move per measurement on a chain", asyn
   expect(byId.get("chain")).not.toHaveProperty("mask");
 });
 
+const draw = () => run(defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) {
+  drafting.dimension(ctx, { id: "one", view: drafting.view(ctx, { name: "Strings", scale: 48 }), from: at(0), to: at(10), suffix: " CLR", textMove: { along: units.mm(5) } });
+} }));
+const change = (changes: Parameters<typeof documents.updateDimensionText>[2]) => defineScript({ kind: "layout", reads: { kinds: ["view", "drawing_item"] }, parameters: {}, run(ctx) {
+  documents.updateDimensionText(ctx, "one", changes);
+} });
+
+it("rejects misspelt dimension text changes before applying the other options", async () => {
+  const drawn = await draw();
+  const typo = { mask: true, textMoves: null };
+  await expect(run(change(typo), drawn)).rejects.toThrow(/documents\.updateDimensionText option "textMoves" .*did you mean "textMove"/);
+});
+
+it("rejects a misspelt offset in a single move or a chain", async () => {
+  const drawn = await draw();
+  const move = { alnog: units.mm(5), off: units.mm(2) };
+  for (const textMove of [move, [null, move]]) {
+    await expect(run(change({ textMove }), drawn)).rejects.toThrow(/textMove.*"alnog".*did you mean "along"/);
+  }
+});
+
 it("changes an existing dimension's text and puts it back, keeping what it measures", async () => {
-  const drawn = await run(defineScript({ kind: "layout", reads: {}, parameters: {}, run(ctx) {
-    drafting.dimension(ctx, { id: "one", view: drafting.view(ctx, { name: "Strings", scale: 48 }), from: at(0), to: at(10), suffix: " CLR", textMove: { along: units.mm(5) } });
-  } }));
-  const change = (changes: Parameters<typeof documents.updateDimensionText>[2]) => defineScript({ kind: "layout", reads: { kinds: ["view", "drawing_item"] }, parameters: {}, run(ctx) {
-    documents.updateDimensionText(ctx, "one", changes);
-  } });
+  const drawn = await draw();
   const masked = await run(change({ mask: true }), drawn);
   expect(dims(masked)[0]?.dim).toMatchObject({ suffix: " CLR", textMoves: [{ along: 5 }], mask: true });
   const back = await run(change({ textMove: null, mask: null }), masked);

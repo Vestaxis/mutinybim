@@ -10537,6 +10537,40 @@ export interface GanttScheduleAnalysis {
   readonly criticalStageIds: readonly string[]; readonly unscheduledStageIds: readonly string[];
   readonly dependencyViolations: readonly GanttDependencyEdge[]; readonly cycles: readonly (readonly string[])[];
 }
+/** Where an asset register value came from: the part type, the unit itself, worked out from the model (cited in from), or missing. */
+export type AssetBasis = "type" | "instance" | "inferred" | "missing";
+/** A register value with its basis. problem: why a stored value wasn't used (basis is then missing). */
+export interface AssetValue<T> { readonly value: T | null; readonly basis: AssetBasis; readonly problem?: string }
+/** A maintenance task as stored on a type. reference null: none given. */
+export interface MaintenanceTask { readonly task: string; readonly intervalMonths: number; readonly reference: string | null }
+/** The space an asset stands in (by location). */
+export interface AssetSpace { readonly id: string; readonly kind: "space" | "room"; readonly number: string | null; readonly name: string }
+/** A system an asset is joined to through a run on one of its connectors. */
+export interface AssetSystem { readonly id: string; readonly name: string; readonly connectors: readonly string[] }
+export type AssetRegisterField = "level" | "space" | "system" | "manufacturer" | "model" | "warrantyEnd" | "expectedLifeYears" | "maintenance";
+/** One asset. assetId: the part's element id (stable). missing: the fields with no value, in register order. */
+export interface AssetRegisterRow {
+  readonly assetId: string; readonly elementId: string; readonly mark: string | null;
+  readonly type: { readonly id: string; readonly family: string; readonly typeName: string; readonly label: string; readonly category: string };
+  readonly level: AssetValue<{ readonly id: string; readonly name: string }>;
+  readonly space: AssetValue<AssetSpace> & { readonly from?: string };
+  readonly system: AssetValue<readonly AssetSystem[]> & { readonly from?: string };
+  readonly manufacturer: AssetValue<string>; readonly model: AssetValue<string>;
+  readonly warrantyStart: AssetValue<string>; readonly warrantyYears: AssetValue<number>; readonly warrantyEnd: AssetValue<string>;
+  readonly expectedLifeYears: AssetValue<number>; readonly maintenance: AssetValue<readonly MaintenanceTask[]>;
+  readonly missing: readonly AssetRegisterField[];
+}
+export interface AssetRegisterProblem { readonly elementId: string; readonly message: string }
+/** missing: rows lacking each field (all listed). summary: one sentence per field some rows lack. notPlaced: parts the filter takes that aren't placed yet. */
+export interface AssetRegister { readonly rows: readonly AssetRegisterRow[]; readonly missing: Readonly<Record<AssetRegisterField, number>>; readonly summary: readonly string[]; readonly problems: readonly AssetRegisterProblem[]; readonly notPlaced: readonly string[] }
+/** schedule.assetRegister / documents.assetRegisterSchedule filter. Each list: omitted takes all, an empty list none. spaces: space or room ids. */
+export interface AssetRegisterReadOptions { readonly categories?: readonly string[]; readonly families?: readonly string[]; readonly spaces?: readonly string[] }
+/** parts.setAssetCare input. Fields left out keep what is stored; an empty maintenance list clears it. warrantyYears in whole months (1.5 = 18 months). */
+export interface AssetCareInput {
+  readonly warrantyStart?: string; readonly warrantyYears?: number; readonly expectedLifeYears?: number;
+  readonly maintenance?: readonly { readonly task: string; readonly intervalMonths: number; readonly reference?: string }[];
+  readonly warrantyStartPerUnit?: boolean;
+}
 /** A lead time to store on a part type (parts.setLeadTime). source is required: a lead time with no source is refused. basis: a value basis rung id. */
 export interface LeadTimeInput { readonly weeks: number; readonly source: string; readonly basis?: string }
 /** schedule.billOfMaterials / documents.billOfMaterialsSchedule options. Absent longLeadOver: nothing is flagged. families: case-insensitive. */

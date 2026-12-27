@@ -421,6 +421,11 @@ export const electrical = {
     }
     ctx.edit({ type: "set_element_values", elementIds: [id], values });
   },
+  /** Apparent power on the first device connector, as shown in Properties and schedules. */
+  deviceLoadVa(ctx: ScriptContext, partId: string): Measure | null {
+    return ctx.read<Measure | null>("electrical.device_load", { partId });
+  },
+
   /**
    * Attaches a built-in IES profile id or custom IES LM-63 text (optionally saved as a
    * deduplicated model `photometric_profile` catalog entry) and emergency/LLF metadata to

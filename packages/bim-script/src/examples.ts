@@ -313,6 +313,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "railing-pieces", title: "A railing of many pieces keeps each piece's shape",
     builds: "Saves a stair railing that climbs 30 degrees over 3 m as one part type of six solids built with parts.pieceAlong (two posts, a 50 mm rail on the slope, three balusters), places it, and runs two 2 in. pipes across it: one under the rail between a post and a baluster (inside the railing's box, clear of every piece: no clash) and one through the rail (a hard clash). A solid pushed along its own direction is an oriented_extrusion; 3D, sections, clash, mesh and IFC export read each piece where it is. An IFC railing drawn as separate solids comes in the same way, or stays linked saying which piece isn't exact.",
     topics: ["railing", "stair railing", "handrail", "guardrail", "balustrade", "baluster", "post", "rail", "sloped rail", "raked", "pieces", "several solids", "many solids", "oriented_extrusion", "parts.pieceAlong", "pushed along", "part type", "equipment.place", "clash", "checks.clashes", "bounding box", "IfcRailing", "IFC railing"] },
+  { name: "effective-device-load", title: "Effective device load", fixture: "showcase",
+    builds: "Report R-01 on Showcase E-001 beside the connected load its circuit counts, including any connection type override.",
+    topics: ["device load", "circuit load", "connection type", "receptacle"] },
   { name: "plan-read-rooms", title: "Walls and rooms from a linked vector PDF plan",
     builds: "Links a synthetic four-room vector PDF plan, reads it with documents.readPlan inside a window checked on three grid points, places only paired and gap_closed walls, traces a room at each label with building.spaceInWalls, and reports each wall, room and note with its confidence reason, source segment ids and whether it was placed. The one-line wall and the hatch stay in the report; the open room is refused, not forced.",
     topics: ["vector PDF", "PDF plan", "readPlan", "read walls from PDF", "rooms from labels", "confidence", "paired", "single_face", "gap_closed", "layer_only", "hatch", "source segments", "grid controls", "underlay", "linked drawing", "spaceInWalls", "takeoff from drawing", "redraw walls"] },
@@ -732,6 +735,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["IFC4", "interchange", "shared coordinates", "opening geometry", "wall", "door", "window"],
   },
   {
+    name: "asset-register",
+    title: "Asset register for handover",
+    builds: "Draws a plant room with a water heater, a pump and a panel, stores each type's warranty, expected life and maintenance tasks, gives the pump its own warranty start, then reads the register (each value with its basis, the missing counts and a summary) and creates a live asset register schedule.",
+    topics: ["asset register", "handover", "closeout", "cobie", "warranty", "maintenance", "expected life", "equipment list", "o&m", "facilities", "schedule"],
+  },
+  {
     name: "bill-of-materials",
     title: "Bill of materials by product type",
     builds: "Places two switchboards with a product and a cut sheet reference and one generic fan, stores the switchboard's lead time with its source, then reads the bill and creates a live schedule that flags it long-lead and says the fan is generic, not selected.",
@@ -945,6 +954,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "Review a short wall gap",
     builds: "Draws an open room with a short wall-end gap and reports one verified extension, leaving the walls as drawn for review.",
     topics: ["walls", "room from walls", "wall gap", "repair preview", "architecture"],
+  },
+  {
+    name: "wall-marks",
+    title: "Wall schedule and plan tags from wall labels",
+    builds: "Four walls round a 9 m by 6 m room, each given its mark with label: two in one building.walls run, one building.wall and one building.curtainWall. A plan tags every wall by its mark and a wall schedule lists the marks, both on sheet A-111.",
+    topics: ["wall", "wall label", "wall mark", "name a wall", "tag walls", "wall tags", "wall schedule", "autoTag"],
   },
   {
     name: "wall-type-swap",
