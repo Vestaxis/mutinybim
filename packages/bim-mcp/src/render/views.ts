@@ -2,20 +2,21 @@
 import type { ChildProcess } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { Socket } from "node:net";
-import { builtinCategoryRegistry, elementEntries, encodeMeshFile, meshFileBodies, meshFileDigestsOf, type CategoryRegistry, type LinkedSurfaceElement, type LinkedSurfaceSource, type ModelState, type ViewBackgrounds } from "@permitzip/bim-kernel";
+import { builtinCategoryRegistry, elementEntries, meshFileBodies, meshFileDigestsOf, type CategoryRegistry, type LinkedSurfaceElement, type LinkedSurfaceSource, type ModelState, type ViewBackgrounds } from "@permitzip/bim-kernel";
 import type { ExportedArtifact } from "@permitzip/bim-kernel/formats";
 import { modelStatePackSet } from "@permitzip/bim-kernel/packs";
+import { changedSheets, mergeProposalChecksSchema, type MergeProposalChecks, type ProposalCheckInput } from "@permitzip/bim-lint";
 import type { ScriptRenderRequest } from "@permitzip/bim-script";
 import type { RenderedSheetPdf, SheetDigest, SheetImageSource } from "@permitzip/bim-sheets";
 import type { ScriptRenderedImage } from "../host";
 import { PDF_STOPPED, printBackgrounds, type PdfPrintJob, type PdfPrinter, type PrintPdfsOptions } from "../scripts/print-pdf";
 import { renderBackgrounds, type RenderScriptRequestsOptions } from "../scripts/render-images";
 import { SET_CHECK_STOPPED, SET_PRINT_STOPPED, SHEET_PRINT_STOPPED } from "./saved-drawings";
-import type { DrawOptions, DrawnImage, DrawnPdf, DrawnSet, DrawnSheetPdf, ImageDrawing, SavedDrawings, SetDrawing, SetDrawOptions, SheetDigestsDrawing, SheetPdfDrawing, ViewPdfDrawing } from "./saved-drawings";
+import type { DrawOptions, DrawnImage, DrawnPdf, DrawnSet, DrawnSheetPdf, ImageDrawing, ModelImageDrawing, SavedDrawings, SetDrawing, SetDrawOptions, SheetDigestsDrawing, SheetPdfDrawing, ViewPdfDrawing } from "./saved-drawings";
 import { startRenderProcess } from "./thread";
-import type { RenderTask, ViewRenderAnswer, ViewRenderInput } from "./view-worker";
+import type { RenderTask, SavedModelFile, ViewRenderAnswer, ViewRenderInput } from "./view-worker";
 import { viewStderr } from "./view-stderr";
-import { RenderJobError } from "./words";
+import { RenderJobError, ShortOfMemoryError } from "./words";
 
 /**
  * Sheets and views drawn for a server that has other people to answer: a
@@ -31,6 +32,11 @@ import { RenderJobError } from "./words";
  * longer than a tool call may, so it gets `printTimeoutMs`, more past
  * `printSheets` sheets, and one print at most draws at once, so pictures
  * always have a turn of their own.
+ *
+ * The automated checks of a merge proposal (`proposalChecks`) lay out every
+ * sheet a branch changed, which can take minutes. They count as a print, so
+ * they add no memory to that sum. They also give way when the machine runs
+ * short of it, whoever took it: checks can run again, the server can't.
  *
  * A renderer stays up between jobs, because loading the drawing code takes
  * longer than most pictures. It is replaced after `maxJobs`, when it has
@@ -54,11 +60,26 @@ export const VIEW_RENDER_LIMITS = {
   printSheets: 32,
   printSheetMs: 2_000,
   printMaxMs: 600_000,
+  /**
+   * The checks of one merge proposal, from their turn. A branch that brings a whole building (7,900 elements,
+   * 75 sheets) takes 70 to 105 s.
+   */
+  checkTimeoutMs: 600_000,
+  /** Memory the machine keeps free of checks: they don't start without this much beside what they need, and stop below it. */
+  spareMb: 1024,
+  /**
+   * What checks need free to start, besides `spareMb`, when at most `smallCheckIds` elements and `smallCheckSheets`
+   * sheets changed; more need all of `memoryMb`. In a building of 8,300 elements that much takes 0.65 to 0.8 GB.
+   * The sheets decide: 100 changes that touch all of its 75 sheets take 0.9 GB.
+   */
+  smallCheckIds: 100,
+  smallCheckSheets: 25,
+  smallCheckMb: 1024,
   /** JavaScript memory of one renderer. */
   heapMb: 1536,
   /** All memory of one renderer, native code included (watched on Linux). */
   memoryMb: 2048,
-  /** Scripts drawing at once (`maxPrinting` of them PDFs); and waiting. Any more are refused in words. */
+  /** Jobs drawing at once (`maxPrinting` of them PDFs or checks); and waiting. Any more are refused in words. */
   maxRunning: 2,
   maxPrinting: 1,
   maxQueued: 6,
@@ -74,6 +95,12 @@ export interface RenderViewsOptions extends RenderScriptRequestsOptions {
   readonly signal?: AbortSignal;
   /** Words for the pictures left out, when some were made. With none made, the call rejects with them. */
   readonly onNote?: (words: string) => void;
+}
+
+export interface ProposalChecksOptions {
+  readonly signal?: AbortSignal | undefined;
+  /** Reads the machine's free memory, MB, before and while they run (a test stands in for it). */
+  readonly available?: (() => number | null) | undefined;
 }
 
 /** Elements sent in one message: a few milliseconds of the server's thread, then it answers others. */
@@ -143,6 +170,18 @@ const SET_CHECK = printWords("Checking how the sheets draw now", FEWER_SHEETS, S
 /** An issue isn't cancelled, so `stopped` is only for a host that asks for it. The tool adds "Not issued". */
 const SET_ISSUE = printWords("Drawing the set to issue", FEWER_SHEETS, "Drawing the set to issue was stopped. Nothing was written.", "Nothing was written.");
 
+/** Nothing about the branch was found out, so this never reads as a pass (`unfinishedProposalChecks`). */
+const SHORT_OF_MEMORY = "The server is short of memory, so it couldn't check the branch.";
+const CHECKS: JobWords = {
+  drawing: "Checking the branch",
+  smaller: "Propose the branch in smaller parts.",
+  waited: (waitedMs, ms) => `The checks waited ${seconds(waitedMs)} of their ${seconds(ms)} for others and were stopped. Try again in a minute.`,
+  busy: (ms) => `The server was busy with other drawings for ${seconds(ms)}. Try again in a minute.`,
+  full: (running, waiting) => `The server is making ${running} other drawings and ${waiting} more are waiting, as many as it takes. Try again in a minute.`,
+  stopped: "The checks were stopped.",
+  nothing: "",
+};
+
 interface Renderer {
   readonly child: ChildProcess;
   jobs: number;
@@ -163,6 +202,9 @@ interface Turn {
   readonly signal: AbortSignal | undefined;
   /** Waits for its turn however long that takes, and only then starts its time (`SetDrawOptions.approved`). */
   readonly approved?: boolean;
+  /** Gives way to everything else on the machine (`spareMb`), and nothing its renderer prints reaches the log: its words can name parts of a model. */
+  readonly checks?: boolean;
+  readonly available?: ProposalChecksOptions["available"];
 }
 
 /** What a renderer is sent or may ask for besides the model. */
@@ -188,11 +230,26 @@ function residentMb(pid: number | undefined): number | null {
   }
 }
 
+/** Memory the whole machine still has to give, MB; null where the system doesn't say. */
+function availableMb(): number | null {
+  if (process.platform !== "linux") return null;
+  try {
+    const kb = /^MemAvailable:\s+(\d+) kB/m.exec(readFileSync("/proc/meminfo", "utf8"))?.[1];
+    return kb === undefined ? null : Number(kb) / 1024;
+  } catch {
+    return null;
+  }
+}
+
 /** An answer about one part of a task. */
 type PartAnswer = Extract<ViewRenderAnswer, { index: number }>;
 
 /** Let the server answer whatever arrived meanwhile. */
 const breathe = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+const post = (child: ChildProcess, message: ViewRenderInput) => new Promise<void>((resolve, reject) => {
+  child.send(message, (err) => (err ? reject(err) : resolve()));
+});
 
 export class ViewRenderers implements SavedDrawings {
   private readonly limits: ViewRenderLimits;
@@ -201,8 +258,8 @@ export class ViewRenderers implements SavedDrawings {
   private running = 0;
   private printing = 0;
 
-  /** `start` begins one renderer (tests stand in for it). */
-  constructor(limits: Partial<ViewRenderLimits> = {}, private readonly start: (heapMb: number) => ChildProcess = startRenderProcess) {
+  /** `start` begins one renderer and `available` reads the machine's free memory (tests stand in for both). */
+  constructor(limits: Partial<ViewRenderLimits> = {}, private readonly start: (heapMb: number) => ChildProcess = startRenderProcess, private readonly available: () => number | null = availableMb) {
     this.limits = { ...VIEW_RENDER_LIMITS, ...limits };
   }
 
@@ -256,11 +313,23 @@ export class ViewRenderers implements SavedDrawings {
 
   /** A picture for the opt-in drawing tools (`savedDrawingsHere`), apart and within the picture limits. */
   async image(model: ModelState, drawing: ImageDrawing, opts: DrawOptions): Promise<DrawnImage> {
-    return this.inTurn({ printing: false, timeoutMs: this.limits.timeoutMs, words: DRAWINGS, signal: opts.signal }, async (turn) => {
-      const [drawn] = await this.drawAll<DrawnImage>(model, { drawing, ...firmClassesOf(opts.categories) }, 1, turn, (answer) => "drawn" in answer ? answer.drawn : undefined);
+    return this.drawImage(model, { drawing, ...firmClassesOf(opts.categories) }, opts.signal);
+  }
+
+  private drawImage(model: ModelState | SavedModelFile, task: Extract<RenderTask, { drawing: unknown }>, signal: AbortSignal | undefined): Promise<DrawnImage> {
+    return this.inTurn({ printing: false, timeoutMs: this.limits.timeoutMs, words: DRAWINGS, signal }, async (turn) => {
+      const [drawn] = await this.drawAll<DrawnImage>(model, task, 1, turn, (answer) => "drawn" in answer ? answer.drawn : undefined);
       if (!drawn) throw new RenderJobError("The view renderer answered with no picture. Try again.");
       return { ...drawn, image: { ...drawn.image, png: Buffer.from(drawn.image.png) } };
     });
+  }
+
+  /**
+   * `image` for a model's saved file, which only the renderer opens: a server
+   * can have a model drawn that nobody has open without reading it itself.
+   */
+  async savedImage(saved: SavedModelFile, drawing: ModelImageDrawing, opts: Pick<DrawOptions, "signal"> = {}): Promise<DrawnImage> {
+    return this.drawImage(saved, { drawing }, opts.signal);
   }
 
   /** One view's PDF for the opt-in drawing tools, apart and within the picture limits. */
@@ -303,6 +372,28 @@ export class ViewRenderers implements SavedDrawings {
       if (!drawn) throw new RenderJobError("The view renderer answered with no digests. Try again.");
       return drawn;
     });
+  }
+
+  /**
+   * The automated checks of a merge proposal (`mergeProposalChecks`). Their time starts with their turn, however long
+   * they wait for one. Rejects in words when they can't finish: that is never a pass.
+   */
+  async proposalChecks(model: ModelState, checks: ProposalCheckInput, opts: ProposalChecksOptions = {}): Promise<MergeProposalChecks> {
+    return this.inTurn({ printing: true, timeoutMs: this.limits.checkTimeoutMs, words: CHECKS, signal: opts.signal, approved: true, checks: true, available: opts.available }, async (turn) => {
+      const { memoryMb, spareMb, smallCheckIds, smallCheckSheets, smallCheckMb } = this.limits;
+      const small = checks.changedIds.length <= smallCheckIds && changedSheets(model, checks.changedIds).length <= smallCheckSheets;
+      if (this.shortOf((small ? smallCheckMb : memoryMb) + spareMb, opts.available)) throw new ShortOfMemoryError(SHORT_OF_MEMORY);
+      const [answered] = await this.drawAll<unknown>(model, { checks }, 1, turn, (answer) => "checks" in answer ? answer.checks : undefined).catch((err: unknown) => {
+        throw err instanceof RenderJobError && err.message === SHORT_OF_MEMORY ? new ShortOfMemoryError(SHORT_OF_MEMORY) : err;
+      });
+      const read = mergeProposalChecksSchema.safeParse(answered);
+      if (!read.success || read.data.revision !== model.revision) throw new RenderJobError("The process that runs the checks gave an answer this server can't read.");
+      return read.data;
+    });
+  }
+
+  private shortOf(mb: number, available = this.available): boolean {
+    return (available() ?? Infinity) < mb;
   }
 
   /** How long a set of this many sheets may take. */
@@ -391,7 +482,7 @@ export class ViewRenderers implements SavedDrawings {
   }
 
   /** Draws a task whose every part is needed: all of them, or the first refusal in words. */
-  private async drawAll<T>(model: ModelState, task: RenderTask, count: number, turn: Admitted, read: (answer: PartAnswer) => T | undefined, beside: Beside = {}): Promise<readonly T[]> {
+  private async drawAll<T>(model: ModelState | SavedModelFile, task: RenderTask, count: number, turn: Admitted, read: (answer: PartAnswer) => T | undefined, beside: Beside = {}): Promise<readonly T[]> {
     const made: T[] = [];
     let refused: string | undefined;
     const early = await this.draw(model, task, turn, (answer) => {
@@ -406,9 +497,10 @@ export class ViewRenderers implements SavedDrawings {
   }
 
   /** Sends one task to a renderer and passes on each part it answers. Resolves with why it ended early, or null when it went through them all. */
-  private async draw(model: ModelState, task: RenderTask, { deadline, late, signal, words }: Admitted, onPart: (answer: PartAnswer) => void, { linked = [], images }: Beside = {}): Promise<string | null> {
+  private async draw(model: ModelState | SavedModelFile, task: RenderTask, { deadline, late, signal, words, checks = false, available }: Admitted, onPart: (answer: PartAnswer) => void, { linked = [], images }: Beside = {}): Promise<string | null> {
     const renderer = this.take();
     const { child } = renderer;
+    renderer.stderr.quiet(checks);
     const early = await new Promise<string | null>((resolve) => {
       let settled = false;
       const finish = (why: string | null) => {
@@ -425,7 +517,8 @@ export class ViewRenderers implements SavedDrawings {
       // An exit can precede the last bytes on stderr. Close waits for the pipes too.
       const onClose = (code: number | null, by: NodeJS.Signals | null) => {
         if (renderer.stderr.exhausted) return finish(`${words.drawing} ran out of memory and was stopped. ${words.smaller}`);
-        if (by === "SIGKILL") return finish(`The system stopped the view renderer (SIGKILL), possibly because of memory pressure. ${words.smaller}`);
+        // Linux ends this process first when the machine runs out. For checks that is the machine's shortage, not the branch's size.
+        if (by === "SIGKILL") return finish(checks ? SHORT_OF_MEMORY : `The system stopped the view renderer (SIGKILL), possibly because of memory pressure. ${words.smaller}`);
         finish(`The view renderer stopped early (${by ?? `exit ${code}`}).${words.nothing}`);
       };
       const onMessage = (message: ViewRenderAnswer) => {
@@ -434,17 +527,23 @@ export class ViewRenderers implements SavedDrawings {
         if ("done" in message) return finish(null);
         if ("failed" in message) return finish(message.failed);
         if ("picture" in message) return void this.loadPicture(child, message, images);
+        if ("meshFiles" in message) return void this.sendMeshFiles(child, message.modelId, message.meshFiles, () => settled).catch(onPipeClosed);
         onPart(message);
       };
+      // A renderer that dies closes its pipe a moment before its exit says why: let the pipes drain first.
+      const onPipeClosed = (err: Error) => { setTimeout(() => onError(err), PIPE_CLOSED_MS); };
       const timer = setTimeout(() => finish(late), Math.max(0, deadline - Date.now()));
       const memory = setInterval(() => {
+        if (checks && this.shortOf(this.limits.spareMb, available)) return finish(SHORT_OF_MEMORY);
         if ((residentMb(child.pid) ?? 0) > this.limits.memoryMb) finish(`${words.drawing} used more than ${this.limits.memoryMb.toLocaleString("en-US")} MB of memory and was stopped. ${words.smaller}`);
       }, MEMORY_WATCH_MS);
       child.on("message", onMessage).on("close", onClose).on("error", onError);
       signal?.addEventListener("abort", onAbort, { once: true });
       if (signal?.aborted) return onAbort();
-      // A renderer that dies closes its pipe a moment before its exit says why: let the pipes drain first.
-      this.send(child, model, task, { linked, images }, () => settled).catch((err: Error) => setTimeout(() => onError(err), PIPE_CLOSED_MS));
+      const sent = "file" in model
+        ? post(child, { saved: model, task })
+        : this.send(child, model, task, { linked, images }, () => settled);
+      sent.catch(onPipeClosed);
     });
 
     if (early === null) this.keep(renderer);
@@ -455,11 +554,8 @@ export class ViewRenderers implements SavedDrawings {
 
   /** The model in pieces, each taken by the renderer before the next is made. */
   private async send(child: ChildProcess, model: ModelState, task: RenderTask, { linked = [], images }: Beside, stopped: () => boolean): Promise<void> {
-    const post = (message: ViewRenderInput) => new Promise<void>((resolve, reject) => {
-      child.send(message, (err) => (err ? reject(err) : resolve()));
-    });
     const { elements, ...rest } = model;
-    await post({
+    await post(child, {
       job: {
         model: rest,
         keys: Object.keys(model),
@@ -472,24 +568,28 @@ export class ViewRenderers implements SavedDrawings {
     if (stopped()) return;
     const rows = elementEntries(elements);
     for (let at = 0; at < rows.length && !stopped(); at += PIECE) {
-      await post({ elements: rows.slice(at, at + PIECE).map(([, el]) => el) });
+      await post(child, { elements: rows.slice(at, at + PIECE).map(([, el]) => el) });
       await breathe();
     }
     for (const [source, { elements: all }] of linked.entries()) {
       for (let at = 0; at < all.length && !stopped(); at += PIECE) {
-        await post({ source, linkedElements: all.slice(at, at + PIECE).map(contextOf) });
+        await post(child, { source, linkedElements: all.slice(at, at + PIECE).map(contextOf) });
         await breathe();
       }
     }
-    if (stopped()) return;
-    for (const digest of meshFileDigestsOf(elements)) {
+    if (!stopped()) await this.sendMeshFiles(child, model.modelId, meshFileDigestsOf(elements), stopped);
+  }
+
+  /** The mesh files a model names, those this server has loaded for it, then the word to draw. */
+  private async sendMeshFiles(child: ChildProcess, modelId: string, digests: readonly string[], stopped: () => boolean): Promise<void> {
+    for (const digest of digests) {
       if (stopped()) return;
-      const mesh = meshFileBodies.exactMesh(digest);
-      if (!mesh) continue;
-      await post({ digest, meshFile: encodeMeshFile(mesh.positions, mesh.indices) });
+      const meshFile = meshFileBodies.file(modelId, digest);
+      if (!meshFile) continue;
+      await post(child, { digest, meshFile });
       await breathe();
     }
-    if (!stopped()) await post({ draw: true });
+    if (!stopped()) await post(child, { draw: true });
   }
 
   /** Reads a picture placed on a sheet here, as the caller, for the renderer that met it. */
@@ -589,3 +689,11 @@ export const savedDrawingsApart: SavedDrawings = {
   drawingSet: (model, drawing, opts) => (shared ??= new ViewRenderers()).drawingSet(model, drawing, opts),
   sheetDigests: (model, drawing, opts) => (shared ??= new ViewRenderers()).sheetDigests(model, drawing, opts),
 };
+
+/** One picture of a saved model, read and drawn in a process apart (`ViewRenderers.savedImage`), with the same limits and renderers as `renderViewsApart`. */
+export const savedImageApart: ViewRenderers["savedImage"] = (saved, drawing, opts) => (shared ??= new ViewRenderers()).savedImage(saved, drawing, opts);
+
+/** `mergeProposalChecks` in a process apart, with the same limits and renderers as `renderViewsApart`. */
+export function proposalChecksApart(model: ModelState, checks: ProposalCheckInput, signal?: AbortSignal, available?: ProposalChecksOptions["available"]): Promise<MergeProposalChecks> {
+  return (shared ??= new ViewRenderers()).proposalChecks(model, checks, { signal, available });
+}

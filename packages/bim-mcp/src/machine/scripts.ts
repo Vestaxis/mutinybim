@@ -88,6 +88,9 @@ const responseText = (requestSignature: string, status: number, time: string, bo
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** Only that it is an object: the child reads the whole slice with the kit's own schema before it runs anything. */
+const isUncheckedSlice = (v: unknown): v is ScriptRunRequest["slice"] => isRecord(v);
+
 /** One script run or catalog lookup, as the box takes it. */
 export type ScriptMachineRequest = ScriptRunRequest | DiscoveryRequest;
 
@@ -108,10 +111,9 @@ function requestFrom(body: unknown): { readonly request: ScriptMachineRequest } 
   const lookup = body.discover;
   if ((run === undefined) === (lookup === undefined)) return { issue: "The script request carries neither one script run nor one catalog lookup." };
   if (run !== undefined) {
-    if (!isRecord(run) || typeof run.source !== "string" || typeof run.scriptHash !== "string" || !isRecord(run.values) || !isRecord(run.slice)) return { issue: "The script request carries no script, values and model slice." };
+    if (!isRecord(run) || typeof run.source !== "string" || typeof run.scriptHash !== "string" || !isRecord(run.values) || !isUncheckedSlice(run.slice)) return { issue: "The script request carries no script, values and model slice." };
     if (!Object.values(run.values).every((v) => typeof v === "string" || typeof v === "number" || typeof v === "boolean")) return { issue: "The script request's values aren't text, numbers or yes/no." };
-    // The child checks the slice again with the kit's own schema.
-    return { request: { source: run.source, scriptHash: run.scriptHash, values: run.values as ScriptRunRequest["values"], slice: run.slice as unknown as ScriptRunRequest["slice"] } };
+    return { request: { source: run.source, scriptHash: run.scriptHash, values: run.values as ScriptRunRequest["values"], slice: run.slice } };
   }
   if (!isRecord(lookup) || typeof lookup.discover !== "string" || !Number.isInteger(lookup.offset) || (lookup.offset as number) < 0 || !Array.isArray(lookup.addOns)) return { issue: "The catalog lookup carries no query, page and add-ons." };
   if (!lookup.addOns.every((a) => isRecord(a) && typeof a.id === "string" && typeof a.version === "string")) return { issue: "The catalog lookup's add-ons aren't named with id and version." };

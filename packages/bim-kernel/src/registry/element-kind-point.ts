@@ -317,7 +317,7 @@ export function kindShapeAccepts(item: ElementKindItem, record: object): boolean
   if (shape.accepts !== undefined) return shape.accepts(record);
   for (const field of shape.fields) {
     if (field.optional) continue;
-    if (!(field.name in record)) return false;
+    if (!Object.prototype.propertyIsEnumerable.call(record, field.name)) return false;
   }
   return true;
 }
@@ -331,7 +331,12 @@ export function kindShapeAccepts(item: ElementKindItem, record: object): boolean
 function assertPackRecord(rows: readonly ElementKindItem[], record: ModelElementBase & { readonly kind: string }): asserts record is BimElement {
   const row = rows.find(item => item.kind === record.kind);
   if (!row || !NAMESPACED.test(row.kind) || !row.read) throw new TypeError(`No add-on reader declared for "${record.kind}".`);
-  if (!record.id.trim() || !Number.isSafeInteger(record.version) || record.version < 0 || !kindShapeAccepts(row, record)) {
+  const revisions = record.authoredRev;
+  if (!["kind", "id", "version", "authoredRev"].every(key => Object.prototype.propertyIsEnumerable.call(record, key)) ||
+      typeof record.id !== "string" || !record.id.trim() || !Number.isSafeInteger(record.version) || record.version < 0 ||
+      !revisions || typeof revisions !== "object" || Array.isArray(revisions) ||
+      !Object.values(revisions).every(revision => Number.isSafeInteger(revision) && revision >= 0) ||
+      !kindShapeAccepts(row, record)) {
     throw new TypeError(`Invalid record for "${row.kind}".`);
   }
   const result = row.read(record);

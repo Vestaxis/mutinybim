@@ -1,4 +1,5 @@
-import { avatarOf } from "../part-model/avatar";
+import { avatarOf, AVATAR_BEHAVIOR, partAvatarSchema, type AvatarPose } from "../part-model/avatar";
+import { MESH_FILE_FORMAT } from "../part-model/mesh-file";
 import { formulaNames, parseFormula } from "../part-model/formula";
 import type { AnyPartModel } from "../part-model/schema-3";
 import { PART_BEHAVIOR_POINT } from "../part-model/behavior-point";
@@ -6,13 +7,13 @@ import type { PartBehavior } from "../part-model/behaviors";
 import type { PartPosition } from "../part-model/clearance";
 import { activePackSet } from "../packs/scope";
 import type { PackSet } from "../packs/set";
-import { OPENING_ACCESSORY_PARAM, referencedParams, storedPartTypeDefinitionSchema, WALL_RECESS_OFFSET, WALL_RECESS_PARAMS, type ParamDef, type PartConnector, type PartTypeDefinition } from "../parts";
+import { OPENING_ACCESSORY_PARAM, OPENING_WRAP_OFFSET, OPENING_WRAP_PARAMS, referencedParams, storedPartTypeDefinitionSchema, WALL_RECESS_OFFSET, WALL_RECESS_PARAMS, type ParamDef, type PartConnector, type PartTypeDefinition } from "../parts";
 import { playMaterial } from "./material";
 import { namedOnly, sentOf, travels, type Decided } from "./named";
 import { playValueKept } from "./values";
 
 /** Parameters code looks up by name, whatever the part's drawing says. */
-const NAMED: readonly string[] = [OPENING_ACCESSORY_PARAM.name, WALL_RECESS_OFFSET.name, ...WALL_RECESS_PARAMS.map((p) => p.name), "material_id"];
+const NAMED: readonly string[] = [OPENING_ACCESSORY_PARAM.name, OPENING_WRAP_OFFSET.name, WALL_RECESS_OFFSET.name, ...[...OPENING_WRAP_PARAMS, ...WALL_RECESS_PARAMS].map((p) => p.name), "material_id"];
 
 /** Its label is a note to whoever fills the part in, so the name stands in for it. */
 const PARAM: Decided<ParamDef> = {
@@ -29,14 +30,14 @@ function connector(from: PartConnector): Record<string, unknown> {
   return out;
 }
 
-/** Every text in some JSON: its words and its keys. */
-export function wordsIn(value: unknown, out: Set<string> = new Set()): Set<string> {
+/** Every text in some JSON: its words and, unless `keys` is false, its keys. */
+export function wordsIn(value: unknown, out: Set<string> = new Set(), keys = true): Set<string> {
   if (typeof value === "string") out.add(value);
-  else if (Array.isArray(value)) for (const v of value) wordsIn(v, out);
+  else if (Array.isArray(value)) for (const v of value) wordsIn(v, out, keys);
   else if (typeof value === "object" && value !== null) {
     for (const [key, v] of Object.entries(value)) {
-      out.add(key);
-      wordsIn(v, out);
+      if (keys) out.add(key);
+      wordsIn(v, out, keys);
     }
   }
   return out;
@@ -53,7 +54,7 @@ function unnamed<T>(value: T): T {
 
 /**
  * The part's drawing without its names, its table of sizes, its plan symbols
- * or where an imported body's file is kept: the file's digest says which one
+ * or where a file that shapes it is kept: the file's digest says which one
  * it is. Its sketches and features are hundreds of fields deep and nearly all
  * of them draw, so what is sent is what the drawing's schema names, less
  * these. The play copy's test lists every text in that schema.
@@ -64,8 +65,23 @@ function playedModel(model: AnyPartModel): AnyPartModel {
     ...unnamed(model),
     types: [],
     ...("symbols" in model ? { symbols: [] } : {}),
-    features: features.map((f) => (f.kind === "imported" ? { ...unnamed(f), body: { ...f.body, fileId: "guest" } } : unnamed(f))),
+    features: features.map((f) => f.kind === "imported" ? { ...unnamed(f), body: { ...f.body, fileId: "guest" } }
+      : f.kind === "skin" && f.surface ? { ...unnamed(f), surface: { ...f.surface, fileId: "guest" } }
+      : unnamed(f)),
   } as AnyPartModel;
+}
+
+/** What an avatar's pose is called is a note to whoever makes it, as is what a small movement is called. */
+const POSE: Decided<AvatarPose> = { name: false, values: true };
+
+function playedAvatar(stored: object): object {
+  const { motions, layers, ...avatar } = partAvatarSchema.parse(stored);
+  const poses = (list: readonly AvatarPose[]) => list.map((pose) => sentOf(pose, POSE));
+  return {
+    ...avatar,
+    ...(motions ? { motions: motions.map((motion) => ({ ...motion, poses: poses(motion.poses) })) } : {}),
+    ...(layers ? { layers: layers.map(({ name: _, ...layer }) => ({ ...layer, poses: poses(layer.poses) })) } : {}),
+  };
 }
 
 /** What the part does besides stand there, as each kind's own schema names it. A kind whose add-on isn't on does nothing here either. */
@@ -74,13 +90,18 @@ function playedBehaviors(stored: readonly PartBehavior[]): PartBehavior[] {
   return stored.flatMap(({ kind, ...behavior }) => {
     const row = rows.find((r) => r.kind === kind);
     const own = row && namedOnly(row.schema, behavior);
-    return own ? [{ ...own, kind }] : [];
+    if (typeof own !== "object" || own === null) return [];
+    return [{ ...(kind === AVATAR_BEHAVIOR.kind ? playedAvatar(own) : own), kind }];
   });
 }
 
-/** A mesh drawn over the part that a guest can't fetch yet: only one that travels inside the definition is sent. */
-export function hasOutsideFile(def: PartTypeDefinition): boolean {
-  return (def.visualAsset !== undefined && !travels(def.visualAsset.uri)) || (def.model?.features.some((f) => f.kind === "imported") ?? false);
+/**
+ * Drawn all or partly from a file guests can't have. They get what travels inside the definition, and a mesh file the
+ * model's own record names (`given`), which their page asks for by its digest. A surface file isn't given yet.
+ */
+export function hasOutsideFile(def: PartTypeDefinition, given: (digest: string) => boolean): boolean {
+  if (def.visualAsset !== undefined && !travels(def.visualAsset.uri)) return true;
+  return def.model?.features.some((f) => (f.kind === "skin" && f.surface !== undefined) || (f.kind === "imported" && !(f.body.format === MESH_FILE_FORMAT && given(f.body.contentHash)))) ?? false;
 }
 
 interface PlayedPartType {

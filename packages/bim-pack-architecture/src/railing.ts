@@ -1,5 +1,6 @@
 import {
   areaRingsProblem,
+  asElementId,
   DEFAULT_UNIT_SYSTEM,
   lengthText,
   type BimElement,
@@ -7,8 +8,10 @@ import {
   type ElementKindItem,
   type KindSolidContext,
   type KindSolidShape,
+  type ParamValue,
   type PlanGraphic,
   type SectionGraphic,
+  type StoredAddOnElement,
   type UnitSystem,
   type Vec2,
 } from "@permitzip/bim-kernel";
@@ -84,6 +87,12 @@ export interface RailingRecord {
   readonly values?: Readonly<Record<string, unknown>>;
 }
 
+declare module "@permitzip/bim-kernel/types" {
+  interface AddOnElementTypes {
+    "architecture.railing": StoredAddOnElement<RailingRecord>;
+  }
+}
+
 export interface RailingSpec {
   readonly path: readonly Vec2[];
   /** The path closes on itself: its last point is its first. */
@@ -122,10 +131,8 @@ function parseStyle(v: unknown): RailingStyle | null {
 }
 
 export function asRailing(el: BimElement): RailingRecord | null {
-  if (String(el.kind) !== RAILING_KIND) return null;
-  const r = el as unknown as Record<string, unknown>;
-  if (typeof r.levelId !== "string" || !isPoint(r.start) || !isPoint(r.end)) return null;
-  return r as unknown as RailingRecord;
+  if (el.kind !== RAILING_KIND || typeof el.levelId !== "string" || !isPoint(el.start) || !isPoint(el.end)) return null;
+  return el;
 }
 
 /** Encode a polyline path as a compact `"x,y;x,y;..."` string for `ParamValue`-safe command values. */
@@ -217,21 +224,20 @@ function railingSpans(length: number, spacing: number): number {
 
 /** Resolve live railing parameters (instance values → element type values → record fields → IBC defaults). */
 export function railingSpec(r: RailingRecord, elements: Elements): RailingSpec {
-  const el = r as unknown as BimElement;
   const path = railingPath(r);
-  const styleVal = parseStyle(valueOf(el, elements, RAILING_STYLE_KEY));
+  const styleVal = parseStyle(valueOf(r, elements, RAILING_STYLE_KEY));
   const style: RailingStyle = styleVal ?? parseStyle(r.style) ?? "picket";
 
-  const heightVal = num(valueOf(el, elements, RAILING_HEIGHT_KEY));
+  const heightVal = num(valueOf(r, elements, RAILING_HEIGHT_KEY));
   const heightMm = Math.max(300, heightVal && heightVal > 0 ? heightVal : num(r.heightMm) ?? IBC_COMMERCIAL_GUARD_MM);
 
-  const postVal = num(valueOf(el, elements, RAILING_POST_SPACING_KEY));
+  const postVal = num(valueOf(r, elements, RAILING_POST_SPACING_KEY));
   const postSpacingMm = Math.max(400, postVal && postVal > 0 ? postVal : num(r.postSpacingMm) ?? DEFAULT_POST_SPACING_MM);
 
-  const balVal = num(valueOf(el, elements, RAILING_BALUSTER_SPACING_KEY));
+  const balVal = num(valueOf(r, elements, RAILING_BALUSTER_SPACING_KEY));
   const balusterSpacingMm = Math.max(40, balVal && balVal > 0 ? balVal : num(r.balusterSpacingMm) ?? DEFAULT_BALUSTER_SPACING_MM);
 
-  const hrVal = valueOf(el, elements, RAILING_HANDRAIL_KEY);
+  const hrVal = valueOf(r, elements, RAILING_HANDRAIL_KEY);
   const handrail = typeof hrVal === "boolean" ? hrVal : r.handrail === true;
 
   const baseOffsetMm = num(r.baseOffsetMm) ?? 0;
@@ -524,7 +530,7 @@ export const RAILING_KIND_ROW: ElementKindItem = {
 
       const lvl = elements[input.levelId];
       const levelName = lvl?.kind === "level" ? lvl.name : input.levelId;
-      const rec: RailingRecord = {
+      const rec: RailingRecord & { readonly values?: Readonly<Record<string, ParamValue>> } = {
         id: input.id,
         kind: RAILING_KIND,
         levelId: input.levelId,
@@ -542,30 +548,31 @@ export const RAILING_KIND_ROW: ElementKindItem = {
       };
       return {
         ...rec,
+        id: asElementId(rec.id),
         partition: { level: levelName, zone: "*", discipline: "architecture" },
         version: 0,
         authoredRev: {},
-      } as unknown as BimElement;
+      };
     },
     // A same-level move. A straight railing takes the new ends. One drawn through several points moves and turns as a
     // whole (`carriedPath`), and its stored path follows. Height, style, spacing and offset stay as stored.
     relocate(saved, placement) {
       if (placement.kind !== "line") return { refused: "A railing moves along a line: give its start, then its end" };
       const r = asRailing(saved);
-      if (!r) return { refused: "This railing's record is missing its level or ends, so it can't be moved; draw it again" };
+      if (saved.kind !== RAILING_KIND || !r) return { refused: "This railing's record is missing its level or ends, so it can't be moved; draw it again" };
       const { start, end } = placement;
       const drawn = (Array.isArray(r.points) && r.points.filter(isPoint).length >= 2) || parseRailingPath(r.values?.[RAILING_PATH_KEY]) !== null;
       // A closed loop's ends are two neighbouring corners, which may be closer than a run's 100 mm; its path is checked below.
       const refusal = drawn && railingPathClosed(railingPath(r)) ? null : runRefusal(start, end);
       if (refusal) return refusal;
-      if (!drawn) return { ...saved, start, end } as unknown as BimElement;
+      if (!drawn) return { ...saved, start, end };
       const carried = carriedPath(railingPath(r), start, end);
       if ("refused" in carried) return carried;
       const points = carried.points;
       const storedRefusal = pathRefusal(points);
       if (storedRefusal) return storedRefusal;
-      const values = r.values?.[RAILING_PATH_KEY] !== undefined ? { ...r.values, [RAILING_PATH_KEY]: encodeRailingPath(points) } : r.values;
-      return { ...saved, start: points[0]!, end: railingPlacementEnd(points), ...(Array.isArray(r.points) ? { points } : {}), ...(values ? { values } : {}) } as unknown as BimElement;
+      const values = saved.values?.[RAILING_PATH_KEY] !== undefined ? { ...saved.values, [RAILING_PATH_KEY]: encodeRailingPath(points) } : saved.values;
+      return { ...saved, start: points[0]!, end: railingPlacementEnd(points), ...(Array.isArray(r.points) ? { points } : {}), ...(values ? { values } : {}) };
     },
   },
   planGraphics(el, ctx) {

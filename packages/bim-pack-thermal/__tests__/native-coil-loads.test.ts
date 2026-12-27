@@ -350,6 +350,17 @@ describe("eplusout.eso reader", () => {
     expect(readIdealLoadsDesignDayPeaks("not an eso file").problems[0]).toMatch(/no data dictionary/);
     expect(readIdealLoadsDesignDayPeaks("1,5,Environment Title[]\nEnd of Data Dictionary\nEnd of Data").problems[0]).toMatch(/no ideal-loads coil rates/);
   });
+
+  it("refuses a system whose samples lost their timestep header, since they could hold the peak", () => {
+    const step = (coilSensibleW: number): CoilStep => ({ coilSensibleW, coilLatentW: 0, oaSensibleW: 0, oaLatentW: 0, oaM3PerS: 0, heatingW: 0 });
+    const eso = coilEso([{ zoneName: "Office", summer: [step(5000), step(100)], winter: step(0) }]);
+    const system = idealLoadsSystemName("Office").toUpperCase();
+    expect(readIdealLoadsDesignDayPeaks(eso).systems.get(system)?.cooling?.coilSensibleW).toBe(5000);
+
+    const damaged = readIdealLoadsDesignDayPeaks(eso.replace(/^2,1,7,21, 0,13,.*\n/m, ""));
+    expect(damaged.systems.has(system)).toBe(false);
+    expect(damaged.problems.join(" ")).toMatch(/incomplete or invalid timestep data could hide the design peak/);
+  });
 });
 
 describe("writeback of native loads", () => {

@@ -70,6 +70,34 @@ describe("an exported polygon footing comes back native and editable", () => {
   });
 });
 
+describe("a strip cut to another shape by the footings it butts to, and a curved one", () => {
+  const { model: landed } = bringBack(exported.text);
+  const pair = (id: string) => {
+    const back = Object.values(landed.elements).find((e): e is Footing => e.kind === "component" && "provenance" in e && e.provenance?.ifcGlobalId === exported.report.globalIds[id]);
+    if (!back) throw new Error(`${id} didn't come back native`);
+    return { was: source.elements[id] as Footing, back, corners: JSON.parse(String(back.values?.["struct.footing_outline"])) as number[][] };
+  };
+  const area = (p: number[][]) => Math.abs(p.reduce((s, [x = 0, y = 0], i) => { const [u = 0, v = 0] = p[(i + 1) % p.length] ?? []; return s + x * v - u * y; }, 0)) / 2;
+
+  it("comes back as the concrete it was drawn with, not its outline before the cut", () => {
+    // S-624's west strip runs beside the end of the one it butts to and 9.258 mm past it: a full-width run, a half-width neck and a lip.
+    const { was, back, corners } = pair("s617-f-west");
+    expect(was.values?.["struct.footing_outline"]).toBeUndefined();
+    expect(corners).toHaveLength(8);
+    expect(area(corners)).toBeCloseTo((6908.8 + 9.258) * 406.4 + 406.4 * 203.2, -1);
+    expect(box(landed, back.id)).toEqual(box(source, was.id));
+  });
+
+  it("keeps a curved edge as an arc, and refuses one that isn't the arc drawn", () => {
+    const { was, back } = pair("s617-f-bay");
+    expect(back.values?.["struct.footing_outline"]).toBe(was.values?.["struct.footing_outline"]);
+    expect(box(landed, back.id)).toEqual(box(source, was.id));
+    const flatter = exported.text.replace("-0.403607291", "-0.3");
+    expect(flatter).not.toBe(exported.text);
+    expect(bringBack(flatter).linked.some((r) => /statement and the body disagree|corners/.test(r))).toBe(true);
+  });
+});
+
 describe("a footing that does not prove its outline stays linked", () => {
   const pset = /('FootingOutline',\$,IFCLABEL\(')([^']*)('\))/g;
 

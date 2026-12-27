@@ -6,7 +6,7 @@ import { closedMesh, mergeCoplanar, overLimit, type MeshFace } from "./mesh-face
 import { ROOM_SEPARATE_SOLIDS, closedRoomFaces, roomFacesWhy, roomPrismProblem } from "./room-faces";
 import { notchedPrismFromFaces, type NotchedPrismFace } from "./notched-prism";
 import { trimmedBox } from "./box-trims";
-import { cappedPrism, clipFootCut, clipTopCut, withFootCut, withTopCut } from "./top-cuts";
+import { cappedPrism, cappedPrismOf, clipFootCut, clipTopCut, withFootCut, withTopCut } from "./top-cuts";
 import { readFacetedBrep, readIndexedMesh, readShellBasedSurfaceModel, shellPoint } from "./mesh-geometry";
 import { resolveAxis2PlacementLinear, type AlignmentCurveCache } from "./alignment-reader";
 import { readDirectrixSweptAreaSolid, readSectionedSolidHorizontal } from "./sectioned-solid-reader";
@@ -44,6 +44,13 @@ export interface ReadShapeOptions {
   readonly meshPrismsAlong?: boolean;
   /** Retain the source topology when a facility rule needs its original faces and winding. */
   readonly preserveFaceSets?: boolean;
+  /**
+   * Read a brep or a surface model whose corners all lie on its two square ends, the same section at each, as that
+   * section pushed between them when the faces fully cover its sides (see `runPrism`), and a regular polygon on a circle as
+   * that circle. For straight run pieces: Revit writes a pipe as a tube of flat faces (its sides split into triangles
+   * or not), its ends polygons whose corners are on the pipe's outside.
+   */
+  readonly meshRuns?: boolean;
   /**
    * When the shape is only a bounding box, read its FootPrint (one closed polyline inside that box) as the outline
    * pushed up the box's height (see `footprintPrism`). For spaces: ArchiCAD writes zones as a box and a footprint.
@@ -95,6 +102,10 @@ const CURVE_JOIN_MM = 1;
 const MESH_PRISM_MM = 0.5;
 /** Breps with more faces than this aren't searched for a prism (the outline search is quadratic). */
 const MESH_PRISM_MAX_FACES = 256;
+/** Shapes with more faces than this aren't read as a run piece (a tube of a few dozen faces is usual). */
+const RUN_PRISM_MAX_FACES = 4096;
+/** Corners at most over a run piece's faces (each read one by one, never spread into a call: a face of 200,000 corners would overflow the stack). */
+const RUN_PRISM_MAX_CORNERS = 4 * RUN_PRISM_MAX_FACES;
 /** Meshes with more faces than this (before coplanar ones are put together) aren't read as faces at all. */
 const MESH_MAX_PIECES = 20000;
 /**
@@ -153,6 +164,11 @@ export interface ShapeReading {
   topCut?: boolean;
   /** Planes cutting a solid's foot were read as its foot cuts. Only that: `unread` says anything else that wasn't read. */
   footCut?: boolean;
+  /**
+   * The edge lengths, mm, of a run piece read as a box from its flat faces (`runPrism`): such a box was pushed no way
+   * of its own, so which edge is its length only a length the file states can say.
+   */
+  facedBoxEdges?: readonly [number, number, number];
   /** With `explainFaces`: why the faces read aren't one upright prism, in a room's words. */
   facesWhy?: string;
 }
@@ -476,12 +492,13 @@ export class GeometryReader {
         const local = compose(frame, this.axis2(e.args[1]));
         const along = rotate(local, mul(this.direction(e.args[2], { x: 0, y: 0, z: 1 }), (this.num(e.args[3]) ?? 0) * this.scale));
         // A circle exactly; any other section by its outline. Through the frame, so a scaled map scales it.
-        const loop = profile.circle
-          ? Array.from({ length: 64 }, (_, i) => ({ x: profile.circle!.cx + profile.circle!.r * Math.cos((i * Math.PI) / 32), y: profile.circle!.cy + profile.circle!.r * Math.sin((i * Math.PI) / 32) }))
+        const { circle } = profile;
+        const loop = circle
+          ? Array.from({ length: 64 }, (_, i) => ({ x: circle.cx + circle.r * Math.cos((i * Math.PI) / 32), y: circle.cy + circle.r * Math.sin((i * Math.PI) / 32) }))
           : profile.points;
         const area = areaVector(loop.map((p) => apply(local, { x: p.x, y: p.y, z: 0 })));
         // A 64-gon has 1 - sin(2π/64)·32/π of the circle's area less: put it back.
-        const exact = profile.circle ? Math.PI / (32 * Math.sin(Math.PI / 32)) : 1;
+        const exact = circle ? Math.PI / (32 * Math.sin(Math.PI / 32)) : 1;
         return Math.abs(dot(area, along)) * exact;
       }
       case "IFCFACETEDBREP": {
@@ -696,9 +713,9 @@ export class GeometryReader {
       if (shape === "box") return true;
       const points = this.curvePoints(curve);
       if (!points) return false;
-      const first = points[0]!;
-      const last = points[points.length - 1]!;
-      if (first.x !== last.x || first.y !== last.y) return false;
+      const first = points[0];
+      const last = points[points.length - 1];
+      if (!first || !last || first.x !== last.x || first.y !== last.y) return false;
       const { areaMm2 } = polygonAreaAndCentroid(points);
       return Number.isFinite(areaMm2) && areaMm2 > 0;
     }
@@ -1138,9 +1155,11 @@ export class GeometryReader {
       case "IFCTRIANGULATEDIRREGULARNETWORK": {
         // Only a proven solid may substitute for its faces. Terrain and every
         // other mesh retain the indexed geometry in the same placement frame.
+        if (opts.meshRuns && !opts.preserveFaceSets && e.type !== "IFCTRIANGULATEDIRREGULARNETWORK" && this.pushFaceSetRun(e, frame, out)) return;
         if (!opts.preserveFaceSets && e.type !== "IFCTRIANGULATEDIRREGULARNETWORK" && (opts.meshPrisms || opts.meshPrismsAlong)) {
           const faces = this.faceSetFaces(e, frame);
-          const prism = this.fitFaces(faces, opts);
+          let prism = this.fitFaces(faces, opts);
+          if (typeof prism === "string" && opts.meshPrisms && !opts.explainFaces && typeof faces !== "string" && closedMesh(faces)) prism = faceSetCuts(faces, opts) ?? prism;
           if (typeof prism !== "string") {
             this.pushPrism(prism, out);
             return;
@@ -1155,6 +1174,8 @@ export class GeometryReader {
       }
       case "IFCFACETEDBREP": {
         // ArchiCAD writes many walls as a brep (its "elements with junctions" export): one that is a straight upright prism reads as one.
+        const shell = e.args[0];
+        if (opts.meshRuns && shell && this.entity(shell)?.type === "IFCCLOSEDSHELL" && this.pushRunPrism([shell], frame, out)) return;
         const faces = opts.meshPrisms || opts.meshPrismsAlong ? this.shellFaces(e.args[0], frame) : null;
         let prism = faces === null || typeof faces === "string" ? faces
           : opts.meshPrisms ? GeometryReader.meshPrismOf(faces) : meshPrismAlongOf(faces);
@@ -1183,6 +1204,8 @@ export class GeometryReader {
       case "IFCFACEBASEDSURFACEMODEL":
       case "IFCSHELLBASEDSURFACEMODEL": {
         const sets = e.args[0]?.kind === "list" ? e.args[0].items : [];
+        // Revit can split one straight run across surface sets. Only the run reader may join their faces.
+        if (opts.meshRuns && this.pushRunPrism(sets, frame, out)) return;
         // One closed set of faces is a solid like a brep's shell (Revit writes "Compound Ceiling" coverings so): a prism reads as one.
         const faces = sets.length === 1 && (opts.meshPrisms || opts.meshPrismsAlong || opts.explainFaces)
           ? this.shellFaces(sets[0], frame, opts.explainFaces) : null;
@@ -1258,6 +1281,30 @@ export class GeometryReader {
     const normal = this.planeNormal(local);
     if (!normal) return false;
     return first.points.every((p) => removedSide * dot(normal, add(p, mul(local.o, -1))) <= 1);
+  }
+
+  /**
+   * A face set that is a run piece's tube (`runPrismOf`): closed only when its Closed flag says so, which then needs
+   * both ends; an open or unflagged set needs its sides alone, as an open shell does. Faces with holes aren't read.
+   */
+  private pushFaceSetRun(e: ReadEntity, frame: Frame, out: ShapeReading): boolean {
+    const faces = this.faceSetFaces(e, frame, undefined, undefined, true);
+    if (typeof faces === "string" || faces.some((f) => f.loops.length !== 1)) return false;
+    const flag = e.args[e.type === "IFCTRIANGULATEDFACESET" ? 2 : 1];
+    const prism = runPrismOf(faces.map((f) => f.loops[0] as readonly ImportPoint[]), flag?.kind === "enum" && flag.value.toUpperCase() === "T");
+    if (typeof prism === "string") return false;
+    facedBox(out, prism);
+    this.pushPrism(prism, out);
+    return true;
+  }
+
+  /** Preserve a box's three edge lengths for matching the run's stated length before accepting it. */
+  private pushRunPrism(sets: readonly StepToken[], frame: Frame, out: ShapeReading): boolean {
+    const prism = this.runPrism(sets, frame);
+    if (typeof prism === "string") return false;
+    facedBox(out, prism);
+    this.pushPrism(prism, out);
+    return true;
   }
 
   /** A prism read from a mesh, as the shape: its corners its points. */
@@ -1437,7 +1484,10 @@ export class GeometryReader {
         loops.push(room && flag?.kind === "enum" && flag.value === "F" ? pts.reverse() : pts);
       }
       if (room && loops.length > 1 && !sorted.some((b) => this.entity(b)?.type === "IFCFACEOUTERBOUND")) {
-        const size = (loop: readonly ImportPoint[]): number => Math.hypot(...Object.values(areaVector(loop)));
+        const size = (loop: readonly ImportPoint[]): number => {
+          const { x, y, z } = areaVector(loop);
+          return Math.hypot(x, y, z);
+        };
         const largest = loops.reduce((best, loop) => (size(loop) > size(best) ? loop : best));
         loops.splice(loops.indexOf(largest), 1);
         loops.unshift(largest);
@@ -1451,20 +1501,20 @@ export class GeometryReader {
    * An IfcTriangulatedFaceSet's or IfcPolygonalFaceSet's faces in world space (through its PnIndex when it has one),
    * each its loops with the outer bound first. Else, in words, why not.
    */
-  faceSetFaces(e: ReadEntity, frame: Frame, maxFaces = MESH_MAX_PIECES, maxCorners = MESH_MAX_CORNERS): MeshFace[] | string {
-    const indexed = this.indexedFaces(e, maxFaces, maxCorners);
+  faceSetFaces(e: ReadEntity, frame: Frame, maxFaces = MESH_MAX_PIECES, maxCorners = MESH_MAX_CORNERS, open = false): MeshFace[] | string {
+    const indexed = this.indexedFaces(e, maxFaces, maxCorners, open);
     return typeof indexed === "string" ? indexed : this.placedFaces(indexed, frame);
   }
 
   // Keep only the current item, never a second file-sized cache of source loops.
   private lastFaces?: IndexedFaces;
 
-  private indexedFaces(e: ReadEntity, maxFaces: number, maxCorners: number): IndexedFaces | string {
+  private indexedFaces(e: ReadEntity, maxFaces: number, maxCorners: number, open = false): IndexedFaces | string {
     const triangles = e.type === "IFCTRIANGULATEDFACESET";
     // Closed is optional. A missing flag still needs the topology check in fitFaces.
-    // An explicitly open surface cannot become a solid just because its edges coincide.
+    // An explicitly open surface cannot become a solid just because its edges coincide (`open`: a run piece's tube may).
     const closed = e.args[triangles ? 2 : 1];
-    if (closed?.kind !== "null" && !(closed?.kind === "enum" && closed.value.toUpperCase() === "T")) return "an open or invalid face set";
+    if (!open && closed?.kind !== "null" && !(closed?.kind === "enum" && closed.value.toUpperCase() === "T")) return "an open or invalid face set";
     const faceRefs = triangles ? (e.args[3]?.kind === "list" ? e.args[3].items : []) : e.args[2]?.kind === "list" ? e.args[2].items : [];
     if (faceRefs.length === 0) return "no faces";
     if (faceRefs.length > maxFaces) return overLimit(faceRefs.length, "faces", maxFaces, "read as faces");
@@ -1552,64 +1602,7 @@ export class GeometryReader {
       }
       faces.push(loops);
     }
-    const all = faces.flat(2);
-    const [zMin, zMax] = range(all.map((p) => p.z));
-    if (!(zMax - zMin > MESH_SLOT_MM)) return null;
-    const at = (z: number, level: number): boolean => Math.abs(z - level) <= MESH_PRISM_MM;
-    const caps = (level: number) => faces.filter((loops) => loops.every((loop) => loop.every((p) => at(p.z, level))));
-    const bottom = caps(zMin);
-    const top = caps(zMax);
-    if (bottom.length !== 1 || top.length !== 1 || bottom[0]?.length !== 1 || top[0]?.length !== 1) return null;
-    const outline = bottom[0][0] as ImportPoint[];
-    const roof = top[0][0] as ImportPoint[];
-    const same = (p: ImportPoint, q: ImportPoint): boolean => Math.hypot(p.x - q.x, p.y - q.y) <= MESH_PRISM_MM;
-    const onOutline = (p: ImportPoint): boolean => outline.some((s, i) => {
-      const e = outline[(i + 1) % outline.length] as ImportPoint;
-      const l = Math.hypot(e.x - s.x, e.y - s.y);
-      if (l < 1e-9) return same(p, s);
-      const t = Math.max(0, Math.min(l, ((p.x - s.x) * (e.x - s.x) + (p.y - s.y) * (e.y - s.y)) / l));
-      return Math.hypot(s.x + ((e.x - s.x) * t) / l - p.x, s.y + ((e.y - s.y) * t) / l - p.y) <= MESH_PRISM_MM;
-    });
-    const inside = (p: ImportPoint): boolean => onOutline(p) || outline.reduce((odd, s, i) => {
-      const e = outline[(i + 1) % outline.length] as ImportPoint;
-      return (s.y > p.y) !== (e.y > p.y) && p.x < s.x + ((p.y - s.y) * (e.x - s.x)) / (e.y - s.y) ? !odd : odd;
-    }, false);
-    // The top is the bottom's outline: each one's corners on the other's edges, and its corners at the same places.
-    const onRoof = (p: ImportPoint): boolean => roof.some((s, i) => {
-      const e = roof[(i + 1) % roof.length] as ImportPoint;
-      const l = Math.hypot(e.x - s.x, e.y - s.y);
-      if (l < 1e-9) return same(p, s);
-      const t = Math.max(0, Math.min(l, ((p.x - s.x) * (e.x - s.x) + (p.y - s.y) * (e.y - s.y)) / l));
-      return Math.hypot(s.x + ((e.x - s.x) * t) / l - p.x, s.y + ((e.y - s.y) * t) / l - p.y) <= MESH_PRISM_MM;
-    });
-    if (!roof.every(onOutline) || !outline.every(onRoof)) return null;
-    if (!all.every(inside)) return null;
-    // The heights between the bottom and the top, in bands no higher than a slot.
-    const mids = [...new Set(all.filter((p) => p.z > zMin + MESH_PRISM_MM && p.z < zMax - MESH_PRISM_MM).map((p) => p.z))].sort((a, b) => a - b);
-    if (mids.length === 0) return null;
-    const bands: [number, number][] = [];
-    for (const z of mids) {
-      const band = bands[bands.length - 1];
-      if (band && z - band[0] <= MESH_SLOT_MM) band[1] = z;
-      else bands.push([z, z]);
-    }
-    if (bands.some(([lo, hi]) => lo - zMin <= MESH_PRISM_MM || zMax - hi <= MESH_PRISM_MM)) return null;
-    const band = (z: number): number => bands.findIndex(([lo, hi]) => z >= lo - MESH_PRISM_MM && z <= hi + MESH_PRISM_MM);
-    const mid = (p: ImportPoint, q: ImportPoint): ImportPoint => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, z: (p.z + q.z) / 2 });
-    for (const loop of faces.flat()) {
-      for (let i = 0; i < loop.length; i++) {
-        const p = loop[i] as ImportPoint;
-        const q = loop[(i + 1) % loop.length] as ImportPoint;
-        const level = (at(p.z, zMin) && at(q.z, zMin)) || (at(p.z, zMax) && at(q.z, zMax));
-        if (level && onOutline(p) && onOutline(q) && onOutline(mid(p, q))) continue;
-        // Upright on the outline from the bottom or to the top: a side's edge, or where a slot splits a side.
-        if (same(p, q) && onOutline(p) && [p.z, q.z].some((z) => at(z, zMin) || at(z, zMax))) continue;
-        const b = band(p.z);
-        if (b >= 0 && b === band(q.z)) continue;
-        return null;
-      }
-    }
-    return { base: outline.map((p) => ({ x: p.x, y: p.y, z: zMin })), along: { x: 0, y: 0, z: zMax - zMin } };
+    return slottedPrismOf(faces);
   }
 
   /**
@@ -1656,6 +1649,54 @@ export class GeometryReader {
   meshPrismAlong(shellRef: StepToken | undefined, frame: Frame): ImportExtrusion | string {
     const faces = this.shellFaces(shellRef, frame);
     return typeof faces === "string" ? faces : meshPrismAlongOf(faces);
+  }
+
+  /**
+   * A tube of faces (the shells or face sets given) that is one section pushed straight along its length: every
+   * corner on one of two end faces square to the line between their middles (within `MESH_PRISM_MM`), the same
+   * convex section at each end, and complete faces connecting every pair of corresponding edges. The section is the start end's corners
+   * in order round it; one whose corners lie on one circle is that circle (`roundSection`). Which way is along: the
+   * longest edge, then the line between the middles of its two halves; it starts at its west end (south, bottom).
+   * Else, in words, why not (for reports and research only: the shape stays "a mesh").
+   */
+  runPrism(shellRefs: readonly StepToken[], frame: Frame): ImportExtrusion | string {
+    let pts = 0;
+    const loops: ImportPoint[][] = [];
+    let closed = false;
+    let faces = 0;
+    for (const shellRef of shellRefs) {
+      const shell = this.entity(shellRef);
+      const faceRefs = shell?.args[0]?.kind === "list" ? shell.args[0].items : [];
+      if (!shell || !["IFCCLOSEDSHELL", "IFCOPENSHELL", "IFCCONNECTEDFACESET"].includes(shell.type) || !faceRefs.length) return "an unreadable shell";
+      if (shell.type === "IFCCLOSEDSHELL") {
+        if (shellRefs.length !== 1) return "multiple shells";
+        closed = true;
+      }
+      faces += faceRefs.length;
+      if (faces > RUN_PRISM_MAX_FACES) return "too many faces";
+      for (const f of faceRefs) {
+        const face = this.entity(f);
+        const bounds = face?.args[0];
+        if (face?.type !== "IFCFACE" || bounds?.kind !== "list" || bounds.items.length !== 1) return "a face with holes or unreadable bounds";
+        for (const bound of bounds.items) {
+          const edge = this.entity(bound);
+          if (edge?.type !== "IFCFACEOUTERBOUND" && edge?.type !== "IFCFACEBOUND") return "an unreadable face bound";
+          const loop = this.entity(edge.args[0]);
+          const refs = loop?.type === "IFCPOLYLOOP" && loop.args[0]?.kind === "list" ? loop.args[0].items : [];
+          if (refs.length < 3) return "a face that couldn't be read";
+          if (pts + refs.length > RUN_PRISM_MAX_CORNERS) return "too many corners";
+          const loopPts: ImportPoint[] = [];
+          for (const r of refs) {
+            const q = this.point(r);
+            if (!q) return "a face that couldn't be read";
+            loopPts.push(apply(frame, q));
+          }
+          loops.push(loopPts);
+          pts += loopPts.length;
+        }
+      }
+    }
+    return runPrismOf(loops, closed);
   }
 
   private brepPoints(shellRef: StepToken | undefined, frame: Frame, out: ShapeReading): void {
@@ -2214,6 +2255,227 @@ function sampleArc3Points(a: ImportPoint, mid: ImportPoint, b: ImportPoint, segm
 }
 
 /**
+ * The cuts a brep's shell is read with (`shellCuts`: thin slots, shallow notches, a top or foot cut by planes), read
+ * from a closed face set's faces: first with the triangles in one plane put back together (`mergeCoplanar`), then as
+ * written, so an IFC4 triangulated wall or slab reads as its IFC2X3 brep does (triangles read as they are can put a
+ * notch's edge a millimetre or two off). The volume a notch takes is measured on the faces as written, whose winding
+ * the file sets. Null when none reads it.
+ */
+function faceSetCuts(raw: readonly MeshFace[], opts: ReadShapeOptions): ImportExtrusion | null {
+  const cut = faceSetCutsAsRead(raw, opts);
+  return cut ? anticlockwise(cut) : null;
+}
+
+/** A footprint anticlockwise seen from above and its holes clockwise, as a brep's are read: a face set's merged faces run either way. */
+function anticlockwise(prism: ImportExtrusion): ImportExtrusion {
+  const turn = (loop: readonly ImportPoint[]) => areaVector(loop).z;
+  const base = turn(prism.base) < 0 ? [...prism.base].reverse() : prism.base;
+  const holes = prism.holes?.map((h) => (turn(h) > 0 ? [...h].reverse() : h));
+  return { ...prism, base, ...(holes ? { holes } : {}) };
+}
+
+function faceSetCutsAsRead(raw: readonly MeshFace[], opts: ReadShapeOptions): ImportExtrusion | null {
+  const merged = mergeCoplanar(raw);
+  const sets = merged.length < raw.length ? [merged, raw] : [raw];
+  const loopsOf = (faces: readonly MeshFace[]) => faces.map((f) => f.loops);
+  if (opts.slottedPrisms) {
+    for (const faces of sets) {
+      const slotted = slottedPrismOf(loopsOf(faces));
+      if (slotted) return slotted;
+    }
+  }
+  if (opts.notchedPrisms) {
+    const wound = raw.map(({ loops }) => {
+      const outer = areaVector(loops[0] ?? []);
+      let normal = outer;
+      // A hole wound opposite the outer loop already has a negative signed area.
+      for (let i = 1; i < loops.length; i++) {
+        const hole = areaVector(loops[i] ?? []);
+        normal = add(normal, dot(outer, hole) > 0 ? mul(hole, -1) : hole);
+      }
+      return { loops, normal };
+    });
+    for (const faces of sets) {
+      if (faces.length < 6 || faces.length > MESH_PRISM_MAX_FACES) continue;
+      const notched = notchedPrismFromFaces(faces.map((f) => ({ loops: f.loops, normal: areaVector(f.loops[0] ?? []) })), wound);
+      if (typeof notched !== "string") return notched;
+    }
+  }
+  if (opts.topCuts) {
+    for (const faces of sets) {
+      if (faces.some((f) => f.loops.length !== 1)) continue;
+      const capped = cappedPrismOf(faces.map((f) => f.loops[0] as readonly ImportPoint[]), MESH_PRISM_MAX_FACES);
+      if (capped) return capped;
+    }
+  }
+  return null;
+}
+
+/**
+ * `slottedPrism` read from faces in world space (each its loops, the outer bound first): a shell's, or a face set's
+ * with the triangles in one plane put back together (`mergeCoplanar`). Null for anything else.
+ */
+export function slottedPrismOf(faces: readonly (readonly (readonly ImportPoint[])[])[]): ImportExtrusion | null {
+  if (faces.length < 6 || faces.length > MESH_PRISM_MAX_FACES) return null;
+  const all = faces.flat(2);
+  const [zMin, zMax] = range(all.map((p) => p.z));
+  if (!(zMax - zMin > MESH_SLOT_MM)) return null;
+  const at = (z: number, level: number): boolean => Math.abs(z - level) <= MESH_PRISM_MM;
+  const caps = (level: number) => faces.filter((loops) => loops.every((loop) => loop.every((p) => at(p.z, level))));
+  const bottom = caps(zMin);
+  const top = caps(zMax);
+  if (bottom.length !== 1 || top.length !== 1 || bottom[0]?.length !== 1 || top[0]?.length !== 1) return null;
+  const outline = bottom[0][0] as ImportPoint[];
+  const roof = top[0][0] as ImportPoint[];
+  const same = (p: ImportPoint, q: ImportPoint): boolean => Math.hypot(p.x - q.x, p.y - q.y) <= MESH_PRISM_MM;
+  const onOutline = (p: ImportPoint): boolean => outline.some((s, i) => {
+    const e = outline[(i + 1) % outline.length] as ImportPoint;
+    const l = Math.hypot(e.x - s.x, e.y - s.y);
+    if (l < 1e-9) return same(p, s);
+    const t = Math.max(0, Math.min(l, ((p.x - s.x) * (e.x - s.x) + (p.y - s.y) * (e.y - s.y)) / l));
+    return Math.hypot(s.x + ((e.x - s.x) * t) / l - p.x, s.y + ((e.y - s.y) * t) / l - p.y) <= MESH_PRISM_MM;
+  });
+  const inside = (p: ImportPoint): boolean => onOutline(p) || outline.reduce((odd, s, i) => {
+    const e = outline[(i + 1) % outline.length] as ImportPoint;
+    return (s.y > p.y) !== (e.y > p.y) && p.x < s.x + ((p.y - s.y) * (e.x - s.x)) / (e.y - s.y) ? !odd : odd;
+  }, false);
+  // The top is the bottom's outline: each one's corners on the other's edges, and its corners at the same places.
+  const onRoof = (p: ImportPoint): boolean => roof.some((s, i) => {
+    const e = roof[(i + 1) % roof.length] as ImportPoint;
+    const l = Math.hypot(e.x - s.x, e.y - s.y);
+    if (l < 1e-9) return same(p, s);
+    const t = Math.max(0, Math.min(l, ((p.x - s.x) * (e.x - s.x) + (p.y - s.y) * (e.y - s.y)) / l));
+    return Math.hypot(s.x + ((e.x - s.x) * t) / l - p.x, s.y + ((e.y - s.y) * t) / l - p.y) <= MESH_PRISM_MM;
+  });
+  if (!roof.every(onOutline) || !outline.every(onRoof)) return null;
+  if (!all.every(inside)) return null;
+  // The heights between the bottom and the top, in bands no higher than a slot.
+  const mids = [...new Set(all.filter((p) => p.z > zMin + MESH_PRISM_MM && p.z < zMax - MESH_PRISM_MM).map((p) => p.z))].sort((a, b) => a - b);
+  if (mids.length === 0) return null;
+  const bands: [number, number][] = [];
+  for (const z of mids) {
+    const band = bands[bands.length - 1];
+    if (band && z - band[0] <= MESH_SLOT_MM) band[1] = z;
+    else bands.push([z, z]);
+  }
+  if (bands.some(([lo, hi]) => lo - zMin <= MESH_PRISM_MM || zMax - hi <= MESH_PRISM_MM)) return null;
+  const band = (z: number): number => bands.findIndex(([lo, hi]) => z >= lo - MESH_PRISM_MM && z <= hi + MESH_PRISM_MM);
+  const mid = (p: ImportPoint, q: ImportPoint): ImportPoint => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2, z: (p.z + q.z) / 2 });
+  for (const loop of faces.flat()) {
+    for (let i = 0; i < loop.length; i++) {
+      const p = loop[i] as ImportPoint;
+      const q = loop[(i + 1) % loop.length] as ImportPoint;
+      const level = (at(p.z, zMin) && at(q.z, zMin)) || (at(p.z, zMax) && at(q.z, zMax));
+      if (level && onOutline(p) && onOutline(q) && onOutline(mid(p, q))) continue;
+      // Upright on the outline from the bottom or to the top: a side's edge, or where a slot splits a side.
+      if (same(p, q) && onOutline(p) && [p.z, q.z].some((z) => at(z, zMin) || at(z, zMax))) continue;
+      const b = band(p.z);
+      if (b >= 0 && b === band(q.z)) continue;
+      return null;
+    }
+  }
+  return { base: outline.map((p) => ({ x: p.x, y: p.y, z: zMin })), along: { x: 0, y: 0, z: zMax - zMin } };
+}
+
+/**
+ * `runPrism` read from faces in world space, each one loop (a shell's, or a triangulated or polygonal face set's):
+ * `closed` when they say they close round a solid, which then needs both ends. Else, in words, why not.
+ */
+export function runPrismOf(loops: readonly (readonly ImportPoint[])[], closed: boolean): ImportExtrusion | string {
+  if (loops.length > RUN_PRISM_MAX_FACES) return "too many faces";
+  let d: ImportPoint | null = null;
+  let longest = 0;
+  const pts: ImportPoint[] = [];
+  for (const loopPts of loops) {
+    if (loopPts.length < 3) return "a face that couldn't be read";
+    if (pts.length + loopPts.length > RUN_PRISM_MAX_CORNERS) return "too many corners";
+    loopPts.forEach((a, i) => {
+      const b = loopPts[(i + 1) % loopPts.length] as ImportPoint;
+      const v = add(b, mul(a, -1));
+      const l = Math.hypot(v.x, v.y, v.z);
+      if (l > longest) [longest, d] = [l, mul(v, 1 / l)];
+    });
+    for (const q of loopPts) pts.push(q);
+  }
+  const faces = loops.length;
+  if (!d || faces < 3) return "fewer than three faces";
+
+  // Each corner once (to 0.01 mm).
+  const key = (p: ImportPoint): string => `${Math.round(p.x * 100)},${Math.round(p.y * 100)},${Math.round(p.z * 100)}`;
+  const corners = [...new Map(pts.map((p) => [key(p), p])).values()];
+  const middle = (end: readonly ImportPoint[]): ImportPoint => mul(end.reduce((sum, p) => add(sum, p), { x: 0, y: 0, z: 0 }), 1 / Math.max(end.length, 1));
+  // Which way is along: first the longest edge, then (a side split into triangles has a diagonal longer than the
+  // piece) the line between the middles of the corners in each half of its length.
+  let dir: ImportPoint = d;
+  let ends: [ImportPoint[], ImportPoint[]] = [[], []];
+  let lo = 0;
+  let hi = 0;
+  for (let pass = 0; pass < 3; pass++) {
+    const ts = corners.map((p) => dot(p, dir));
+    [lo, hi] = spanOf(ts);
+    if (!(hi - lo > 1)) return "flat";
+    const half = (lo + hi) / 2;
+    ends = [corners.filter((_, i) => (ts[i] as number) < half), corners.filter((_, i) => (ts[i] as number) >= half)];
+    const next = norm(add(middle(ends[1]), mul(middle(ends[0]), -1)));
+    if (Math.hypot(next.x, next.y, next.z) < 0.5) return "flat";
+    dir = next;
+  }
+  const ts = corners.map((p) => dot(p, dir));
+  [lo, hi] = spanOf(ts);
+  if (ts.some((t) => Math.abs(t - lo) > MESH_PRISM_MM && Math.abs(t - hi) > MESH_PRISM_MM)) return "corners between its ends";
+  ends = [corners.filter((_, i) => Math.abs((ts[i] as number) - lo) <= MESH_PRISM_MM), corners.filter((_, i) => Math.abs((ts[i] as number) - hi) <= MESH_PRISM_MM)];
+  // A tube has no way of its own: it starts at its west end (its south end running north-south, its bottom upright).
+  const way = hi - lo;
+  const first = Math.abs(dir.x * way) > MESH_PRISM_MM ? dir.x : Math.abs(dir.y * way) > MESH_PRISM_MM ? dir.y : dir.z;
+  const [from, to] = first < 0 ? [ends[1], ends[0]] : ends;
+  if (from.length < 3 || from.length !== to.length) return "ends of different sections";
+  const a = middle(from);
+  const b = middle(to);
+  const along = add(b, mul(a, -1));
+  const axis = norm(along);
+  // Square ends, and the far end the near one moved along the line.
+  if (from.some((p) => Math.abs(dot(add(p, mul(a, -1)), axis)) > MESH_PRISM_MM) || to.some((p) => Math.abs(dot(add(p, mul(b, -1)), axis)) > MESH_PRISM_MM)) return "an end that isn't square to its length";
+  // The section's corners in order round its middle; it must be convex, so that order is its outline.
+  const u = norm(Math.abs(axis.z) < 0.9 ? cross({ x: 0, y: 0, z: 1 }, axis) : cross({ x: 1, y: 0, z: 0 }, axis));
+  const v = cross(axis, u);
+  const angle = (p: ImportPoint): number => Math.atan2(dot(add(p, mul(a, -1)), v), dot(add(p, mul(a, -1)), u));
+  const base = [...from].sort((p, q) => angle(p) - angle(q));
+  const turns = base.map((p, i) => {
+    const q = base[(i + 1) % base.length] as ImportPoint;
+    const r = base[(i + 2) % base.length] as ImportPoint;
+    return dot(cross(add(q, mul(p, -1)), add(r, mul(q, -1))), axis);
+  });
+  if (turns.some((t) => t < -1e-6)) return "a section that isn't convex";
+  // Pair the end rings in circular order. A one-to-one translation is required even when the first
+  // point falls on the angle wrap. The face proof below also checks the actual edges, not just the vertices.
+  const far = [...to].sort((p, q) => angle(p) - angle(q));
+  const matches = (p: ImportPoint, q: ImportPoint) => Math.hypot(q.x - p.x - along.x, q.y - p.y - along.y, q.z - p.z - along.z) <= MESH_PRISM_MM;
+  const anchor = base[0];
+  if (!anchor) return "ends of different sections";
+  const offset = far.findIndex((q) => matches(anchor, q));
+  if (offset < 0) return "ends of different sections";
+  const indices = new Map<string, number>();
+  for (const [i, p] of base.entries()) {
+    const q = far[(i + offset) % far.length];
+    if (!q || !matches(p, q)) return "ends of different sections";
+    indices.set(key(p), i);
+    indices.set(key(q), i + base.length);
+  }
+  const indexedLoops: number[][] = [];
+  for (const loop of loops) {
+    const face: number[] = [];
+    for (const p of loop) {
+      const index = indices.get(key(p));
+      if (index === undefined) return "missing or inconsistent faces";
+      face.push(index);
+    }
+    indexedLoops.push(face);
+  }
+  if (!completePrismFaces(indexedLoops, base.length, closed)) return "missing or inconsistent faces";
+  return roundSection({ base, along });
+}
+
+/**
  * An outline (in its own plane, in order round) that is a circle drawn in straight pieces: eight corners or more,
  * every one as far from the middle of its box as the others (within `ARC_OUTLINE_MM` either way), and no piece
  * straying more than `ARC_OUTLINE_MM` from the circle (r - sqrt(r^2 - (c/2)^2) for a piece c long), so an
@@ -2519,4 +2781,103 @@ export function boundsIn(
     }
   }
   return Number.isFinite(min.x) ? { min, max } : null;
+}
+
+/** A run piece read from its faces as a box: its three edge lengths, for the reader to match the stated length against. */
+function facedBox(out: ShapeReading, prism: ImportExtrusion): void {
+  const [a, b, c] = prism.base;
+  if (prism.circle || prism.base.length !== 4 || !a || !b || !c) return;
+  const edge = (p: ImportPoint, q: ImportPoint): number => Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z);
+  out.facedBoxEdges = [edge(a, b), edge(b, c), Math.hypot(prism.along.x, prism.along.y, prism.along.z)];
+}
+
+/** A section is round when it has at least this many corners, all this near (mm) one distance from their middle. */
+const ROUND_SECTION_CORNERS = 8;
+const ROUND_SECTION_MM = 0.5;
+
+/**
+ * A convex polygon can be split into smaller faces. In cyclic vertex order every boundary edge occurs
+ * once and every interior diagonal twice in opposite directions. Normalize winding before counting.
+ */
+function tiledFace(parts: readonly number[][], count: number): boolean {
+  const edges = new Set<number>();
+  for (const face of parts) {
+    const last = face[face.length - 1];
+    if (last === undefined || face.length < 3 || new Set(face).size !== face.length) return false;
+    let wraps = 0, previous = last;
+    for (const vertex of face) {
+      if (previous > vertex) wraps++;
+      previous = vertex;
+    }
+    if (wraps !== 1 && wraps !== face.length - 1) return false;
+    previous = last;
+    for (const vertex of face) {
+      const edge = wraps === 1 ? previous * count + vertex : vertex * count + previous;
+      if (edges.has(edge)) return false;
+      edges.add(edge);
+      previous = vertex;
+    }
+  }
+  for (let a = 0; a < count; a++) if (!edges.delete(a * count + (a + 1) % count)) return false;
+  for (const edge of edges) if (!edges.has((edge % count) * count + Math.floor(edge / count))) return false;
+  return true;
+}
+
+/** A side must tile one rectangle joining adjacent section vertices to their translated counterparts.
+ * A surface model may be an uncapped tube. A closed shell needs both complete ends as well. */
+function completePrismFaces(loops: readonly number[][], n: number, closed: boolean): boolean {
+  const near: number[][] = [];
+  const far: number[][] = [];
+  const sides = Array.from({ length: n }, (): number[][] => []);
+  for (const face of loops) {
+    if (face.every((i) => i < n)) near.push(face);
+    else if (face.every((i) => i >= n)) far.push(face.map((i) => i - n));
+    else {
+      const pair = [...new Set(face.map((i) => i % n))];
+      const [a, b] = pair;
+      if (pair.length !== 2 || a === undefined || b === undefined) return false;
+      const left = (a + 1) % n === b ? a : b;
+      const side = sides[left];
+      if (!side || !pair.includes((left + 1) % n)) return false;
+      // A side's cyclic order is near-left, near-right, far-right, far-left.
+      side.push(face.map((i) => i < n ? (i === left ? 0 : 1) : (i - n === left ? 3 : 2)));
+    }
+  }
+  if (!sides.every((side) => tiledFace(side, 4))) return false;
+  return (!closed && !near.length && !far.length) || (tiledFace(near, n) && tiledFace(far, n));
+}
+
+/**
+ * An extrusion whose section has at least eight equally spaced corners on one circle round their middle (within
+ * 0.5 mm), with that circle set on it: a pipe drawn as flat faces has its corners on its outside, so the circle's
+ * radius is the pipe's. Any other extrusion as it is.
+ */
+export function roundSection(prism: ImportExtrusion): ImportExtrusion {
+  const pts = prism.base;
+  if (prism.circle || prism.holes || pts.length < ROUND_SECTION_CORNERS) return prism;
+  const centre = mul(pts.reduce((sum, p) => add(sum, p), { x: 0, y: 0, z: 0 }), 1 / pts.length);
+  const [least, radius] = spanOf(pts.map((p) => Math.hypot(p.x - centre.x, p.y - centre.y, p.z - centre.z)));
+  if (radius - least > ROUND_SECTION_MM) return prism;
+  // Points clustered on opposite arcs of a thin polygon can all lie on a circle.
+  let short = Infinity, long = 0;
+  let previous = pts[pts.length - 1];
+  if (!previous) return prism;
+  for (const p of pts) {
+    const chord = Math.hypot(p.x - previous.x, p.y - previous.y, p.z - previous.z);
+    short = Math.min(short, chord);
+    long = Math.max(long, chord);
+    previous = p;
+  }
+  return long - short > ROUND_SECTION_MM ? prism : { ...prism, circle: { centre, radius } };
+}
+
+/** The least and the most of some numbers, by a loop (a spread into Math.min overflows the stack on a long list). */
+function spanOf(values: readonly number[]): [number, number] {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const v of values) {
+    if (v < lo) lo = v;
+    if (v > hi) hi = v;
+  }
+  return [lo, hi];
 }

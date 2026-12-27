@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { link, lstat, mkdir, readdir, realpath, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { z } from "zod";
 import { canonicalize, reviewSourceIntake, sha256HexOf, sourceAliasKey, type SourceIntakeReview } from "@permitzip/bim-kernel/received-files";
 import { hashBytes, osCode, probeCandidate, readBounded, readManifest, readPin, SourceIntakeError,
   SourceReadBudget, SourceReadBudgetError, withinOrSame, type Manifest, type Mount, type SourceReadLimits } from "./source-intake-probe";
@@ -27,6 +28,26 @@ type EntryBody = {
   readonly removals: readonly string[];
   readonly reverses?: string;
 };
+const pin = { path: z.string(), sha256: z.string() };
+const entryBodySchema: z.ZodType<EntryBody> = z.looseObject({
+  kind: z.enum(["apply", "undo"]),
+  ordinal: z.number(),
+  parent: z.string().nullable(),
+  projectId: z.string(),
+  approvedPlan: z.string(),
+  bindings: z.array(z.looseObject({
+    id: z.string(), root: z.string(), candidateId: z.string(),
+    sentinel: z.looseObject(pin), files: z.array(z.looseObject({ id: z.string(), ...pin })),
+  })),
+  additions: z.array(z.looseObject({
+    id: z.string(), mountId: z.string(), fileId: z.string(), destination: z.string(), transfer: z.enum(["copy", "link"]), sha256: z.string(),
+    original: z.looseObject({ root: z.string(), path: z.string() }),
+  })),
+  removals: z.array(z.string()),
+  reverses: z.string().exactOptional(),
+});
+/** The fields the fingerprint and order checks read, before the rest of a receipt is trusted. */
+const receiptSchema = z.looseObject({ receipt: z.unknown(), projectId: z.unknown(), ordinal: z.unknown(), parent: z.unknown() });
 type Entry = EntryBody & { readonly receipt: string };
 type ActiveAlias = { readonly row: Alias; readonly receipt: string };
 interface Ledger {
@@ -72,11 +93,13 @@ async function readLedger(store: string, projectId: string, budget?: SourceReadB
     const file = path.join(directory!, name);
     if (name !== sequenceName(i + 1) || !(await lstat(file)).isFile()) return fail("The private receipt history is incomplete.");
     try {
-      const { receipt, ...body } = JSON.parse((await readBounded(file, MAX_RECEIPT_BYTES, budget)).toString("utf8")) as Entry;
-      if (body.projectId !== projectId) return fail("This private receipt store belongs to a different project.");
-      if (body.ordinal !== i + 1 || body.parent !== head || receipt !== digest("source-intake-receipt-v1", body)) {
+      const saved: unknown = JSON.parse((await readBounded(file, MAX_RECEIPT_BYTES, budget)).toString("utf8"));
+      const { receipt, ...stored } = receiptSchema.parse(saved);
+      if (stored.projectId !== projectId) return fail("This private receipt store belongs to a different project.");
+      if (stored.ordinal !== i + 1 || stored.parent !== head || typeof receipt !== "string" || receipt !== digest("source-intake-receipt-v1", stored)) {
         return fail("The private receipt history does not match its saved fingerprints.");
       }
+      const body = entryBodySchema.parse(stored);
       for (const binding of body.bindings) bindings.set(binding.id, binding);
       for (const remove of body.removals) aliases.delete(remove);
       for (const row of body.additions) {

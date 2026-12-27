@@ -8,12 +8,13 @@ import { hostSolidBlocks } from "../hosting/voids";
 import { classSolidsOf, hasClassSolids, type ClassSolidPart } from "../kinds/class-solids-point";
 import { kindRowOf } from "../kinds/rows";
 import { loadPointPosition } from "../load-points/model";
-import { instanceMaterial, materialIn, parseHexColor, resolveElementSurfaceMaterial } from "../materials/registry";
+import { instanceMaterial, materialIn, parseHexColor } from "../materials/registry";
+import { networkSurfaceName, elementSurfaceGroup, elementSurfaces, surfaceGroupOfClassPart, surfaceGroupOfShape, surfaceLook, shapeMaterial, type Surface, type SurfaceGroup, type SurfacePiece } from "../materials/surface";
 import type { MaterialDef } from "../materials/contract";
-import { partOwnMaterial } from "../materials/part-materials";
+import { isPartMaterialRef } from "../materials/part-materials";
 import { partMaterialMeshes, partMesh, partModelReady } from "../part-model/engine";
 import type { PhaseStanding } from "../organization/standing";
-import { meshFileBodyOf, meshFileLoaded } from "../part-model/mesh-file";
+import { fileShapesLoaded } from "../part-model/bodies";
 import { withModelPacks } from "../packs/scope";
 import type { DetailLevel } from "../part-model/schema";
 import { mountedPositions } from "../part-mount";
@@ -25,20 +26,21 @@ import { organizationStanding } from "../drawing/view-visibility";
 import { visibleViewLevelElements } from "../drawing/views";
 import { elementFloorMm } from "../view3d";
 import { ceilingBody, slabBody, slabEdgeBodies, type EdgeThickeningBody } from "../drawing/layer-bodies";
+import { geometryAt } from "../math/geometry-index";
 import { wallBodyProfile } from "../placement/surface-bind";
 import { columnVerticalSpan } from "../placement/top-tie";
 import { activeClassRegistry } from "../registry";
 import { tessellateSweptDisk } from "../math/swept-disk";
 import type { KindSolidShape } from "../registry/kind-row-faces";
 import { faceOpeningMesh } from "../routing/fittings/face-openings";
-import { fittingBody, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
+import { cutsStraightEnd, drawsLibraryBody, fittingBody, ringPoint, segmentRings, straightPiece, widthAxisFor, type Ring } from "../routing/fittings/geometry";
 import { flexRings } from "../routing/flex";
 import { len3, p3, scale3, sub3, unit3 } from "../routing/geometry";
 import { drawnWidth } from "../routing/pipe/geometry";
 import { sizeHeight } from "../routing/rules";
 import { isFaceConnection } from "../routing/topology";
-import type { RunPoint, RunSize } from "../routing/types";
 import { serviceById } from "../services/registry";
+import type { MepSystem, RunPoint, RunSize } from "../routing/types";
 import { elementValues } from "../store";
 import { levelOf } from "../fields/providers/level-room";
 import { wholePlates, type UprightBlock } from "../placement/join-pieces";
@@ -227,34 +229,40 @@ function elementDisplayName(model: ModelState, el: BimElement): string {
   return `${el.kind}_${el.id}`;
 }
 
-// A class look has no project material ID. Use a separate key that cannot collide with an authored finish.
-const TRANSLUCENT = Symbol("translucent");
-type Surface = string | typeof TRANSLUCENT;
-
-/** Mutable triangle soup accumulator in millimetres (Z-up) with explicit per-vertex normals. */
-// Keep grouped and ungrouped vertices in the same world-space precision
-// until the scene origin is known. Shift once, then cast each vertex once.
+// Grouped and ungrouped positions must retain world precision until the
+// scene origin is known. The target decides whether to narrow them.
 type WorldMeshNode = Omit<ExportMeshNode, "positions"> & { readonly positions: number[] | Float64Array };
 
+/** What a piece of a body says of its own surface; `elementSurfaces` decides what it shows. */
+type PieceRef = { readonly [K in keyof Pick<SurfacePiece, "group" | "materialId">]?: SurfacePiece[K] | undefined };
+
+/** Mutable triangle soup accumulator in millimetres (Z-up) with explicit per-vertex normals. */
 class MeshBuilder {
   readonly pos: number[] = [];
   readonly nrm: number[] = [];
   readonly idx: number[] = [];
 
   /** Keep triangles together by finish, even for non-adjacent features. */
-  private surfaces?: Map<Surface, MeshBuilder>;
+  private surfaces?: Map<string, { readonly ref: PieceRef; readonly builder: MeshBuilder }>;
 
   constructor(readonly splitMaterials = false) {}
 
-  surface(material?: Surface): MeshBuilder {
-    if (!material || (material !== TRANSLUCENT && !this.splitMaterials)) return this;
+  /** What the body says it is, for triangles kept together. */
+  group: SurfaceGroup | undefined;
+
+  /** An envelope is always apart, so what is embedded in it still shows. */
+  surface(ref: PieceRef): MeshBuilder {
+    const envelope = ref.group === "translucent";
+    if (!envelope) this.group ??= ref.group;
+    if ((!ref.materialId && !ref.group) || !(envelope || this.splitMaterials)) return this;
     this.surfaces ??= new Map();
-    let surface = this.surfaces.get(material);
+    const key = `${ref.group ?? ""}|${ref.materialId ?? ""}`;
+    let surface = this.surfaces.get(key);
     if (!surface) {
-      surface = new MeshBuilder();
-      this.surfaces.set(material, surface);
+      surface = { ref, builder: new MeshBuilder() };
+      this.surfaces.set(key, surface);
     }
-    return surface;
+    return surface.builder;
   }
 
   addVertex(x: number, y: number, z: number, nx: number, ny: number, nz: number): number {
@@ -316,11 +324,11 @@ class MeshBuilder {
     this.idx.push(i0, i1, i2, i0, i2, i3);
   }
 
-  build(material: (ref?: Surface) => number): Omit<WorldMeshNode, "id" | "name" | "kind"> | null {
+  build(material: (ref: PieceRef) => number): Omit<WorldMeshNode, "id" | "name" | "kind"> | null {
     if (!this.surfaces?.size) {
       if (this.idx.length < 3 || this.pos.length < 9) return null;
       return {
-        materialIndex: material(),
+        materialIndex: material({ group: this.group }),
         positions: this.pos,
         normals: Float32Array.from(this.nrm),
         indices: Uint32Array.from(this.idx),
@@ -330,7 +338,10 @@ class MeshBuilder {
     // or a material that doesn't resolve) share one group: one primitive per material.
     const byMaterial = new Map<number, MeshBuilder[]>();
     let positionCount = 0, totalIndices = 0;
-    for (const [ref, part] of [[undefined, this] as const, ...this.surfaces]) {
+    const named = [...this.surfaces.values()];
+    const isEnvelope = ({ ref }: { readonly ref: PieceRef }) => ref.group === "translucent";
+    // An envelope comes after what is embedded in it.
+    for (const { ref, builder: part } of [{ ref: this.splitMaterials ? {} : { group: this.group }, builder: this }, ...named.filter((s) => !isEnvelope(s)), ...named.filter(isEnvelope)]) {
       if (!part.idx.length) continue;
       const key = material(ref);
       const group = byMaterial.get(key);
@@ -355,7 +366,7 @@ class MeshBuilder {
       }
       materialGroups.push({ materialIndex, vertexStart, vertexCount: vertex - vertexStart, indexStart, indexCount: index - indexStart });
     }
-    return { positions, normals, indices, materialIndex: materialGroups[0]!.materialIndex,
+    return { positions, normals, indices, materialIndex: geometryAt(materialGroups, 0).materialIndex,
       ...(materialGroups.length > 1 ? { materialGroups } : {}) };
   }
 }
@@ -378,7 +389,7 @@ function appendPrism(builder: MeshBuilder, rawOutline: readonly Vec2[], rawHoles
   const hi = (p: Vec2) => top(p3(p.x, p.y, tiltedZ(z1, tilt1, p)));
   const lo = (p: Vec2) => bottom(p3(p.x, p.y, tiltedZ(z0, tilt0, p)));
   for (let i = 0; i < tris.length; i += 3) {
-    const a = merged[tris[i]!]!, b = merged[tris[i + 1]!]!, c = merged[tris[i + 2]!]!;
+    const a = geometryAt(merged, geometryAt(tris, i)), b = geometryAt(merged, geometryAt(tris, i + 1)), c = geometryAt(merged, geometryAt(tris, i + 2));
     if (Math.abs((b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x)) < 1e-9) continue;
     builder.addTriangle(hi(a), hi(b), hi(c));
     builder.addTriangle(lo(a), lo(c), lo(b));
@@ -467,8 +478,8 @@ function appendLoft(builder: MeshBuilder, r0: Ring, r1: Ring, radialSegments: nu
       const b1 = idx1[next] as number;
       const a1 = idx1[i] as number;
       // At the crown a saddle can share a vertex with its tangent rim.
-      if (!r0.saddle || len3(sub3(ring0[next]!, ring1[next]!)) > 1e-7) builder.addTriangle(a0, b0, b1);
-      if (!r0.saddle || len3(sub3(ring0[i]!, ring1[i]!)) > 1e-7) builder.addTriangle(a0, b1, a1);
+      if (!r0.saddle || len3(sub3(geometryAt(ring0, next), geometryAt(ring1, next))) > 1e-7) builder.addTriangle(a0, b0, b1);
+      if (!r0.saddle || len3(sub3(geometryAt(ring0, i), geometryAt(ring1, i))) > 1e-7) builder.addTriangle(a0, b1, a1);
     }
   } else {
     for (let i = 0; i < n; i++) {
@@ -478,7 +489,7 @@ function appendLoft(builder: MeshBuilder, r0: Ring, r1: Ring, radialSegments: nu
   }
 
   const cap = ({ center, shape }: Ring, rim: readonly RunPoint[], reverse: boolean) => {
-    const a = sub3(rim[0]!, center), b = sub3(rim[1]!, center);
+    const a = sub3(geometryAt(rim, 0), center), b = sub3(geometryAt(rim, 1), center);
     const normal = reverse ? cross3(b, a) : cross3(a, b);
     if (Math.hypot(normal.x, normal.y, normal.z) < 1e-9) return;
     const vertex = builder.capVertex(unit3(normal));
@@ -488,11 +499,12 @@ function appendLoft(builder: MeshBuilder, r0: Ring, r1: Ring, radialSegments: nu
     // of those points would produce zero-area triangles on the same edge.
     if (shape === "oval") {
       const middle = vertex(center);
-      for (let i = 0; i < n; i++) builder.addTriangle(middle, ids[i]!, ids[(i + 1) % n]!);
+      for (let i = 0; i < n; i++) builder.addTriangle(middle, geometryAt(ids, i), geometryAt(ids, (i + 1) % n));
       return;
     }
     // Round and rectangular caps need only n - 2 triangles.
-    for (let i = 1; i + 1 < n; i++) builder.addTriangle(ids[0]!, ids[i]!, ids[i + 1]!);
+    const hub = geometryAt(ids, 0);
+    for (let i = 1; i + 1 < n; i++) builder.addTriangle(hub, geometryAt(ids, i), geometryAt(ids, i + 1));
   };
   if (cap0) cap(r0, ring0, true);
   if (cap1) cap(r1, ring1, false);
@@ -601,7 +613,7 @@ function appendResolvedPrimitives(
   toWorld: (lx: number, ly: number, lz: number) => RunPoint,
 ): void {
   for (const prim of prims) {
-    const builder = target.surface(prim.material);
+    const builder = target.surface({ materialId: prim.material });
     if (prim.kind === "box") {
       const [cx, cy, cz] = prim.center;
       const [sx, sy, sz] = prim.size;
@@ -652,9 +664,9 @@ function appendResolvedPrimitives(
     } else if (prim.kind === "lying_extrusion") {
       // Stood on its side: its cross-section pushed along x (its box if that can't be meshed), each face flat.
       const shape = lyingMesh(prim);
-      const at = (i: number) => toWorld(shape.positions[i * 3]!, shape.positions[i * 3 + 1]!, shape.positions[i * 3 + 2]!);
+      const at = (i: number) => toWorld(shape.positions[i * 3] ?? NaN, shape.positions[i * 3 + 1] ?? NaN, shape.positions[i * 3 + 2] ?? NaN);
       for (let t = 0; t + 2 < shape.indices.length; t += 3) {
-        const [a, b, c] = [at(shape.indices[t]!), at(shape.indices[t + 1]!), at(shape.indices[t + 2]!)];
+        const [a, b, c] = [at(geometryAt(shape.indices, t)), at(geometryAt(shape.indices, t + 1)), at(geometryAt(shape.indices, t + 2))];
         const n = cross3(sub3(b, a), sub3(c, a));
         const len = len3(n);
         if (len < 1e-12) continue;
@@ -699,8 +711,7 @@ function appendKindSolidShape(builder: MeshBuilder, shape: KindSolidShape, radia
 
 function appendClassSolidParts(builder: MeshBuilder, parts: readonly ClassSolidPart[], radialSegments: number, creaseAngleDeg: number): void {
   for (const part of parts) {
-    const surface = part.look === "translucent" ? TRANSLUCENT : part.materialId ?? (part.look === "glazing" ? GLAZING_SURFACE : undefined);
-    appendKindSolidShape(builder.surface(surface), part.shape, radialSegments, creaseAngleDeg);
+    appendKindSolidShape(builder.surface({ group: surfaceGroupOfClassPart(part), materialId: shapeMaterial(part.shape) ?? part.materialId }), part.shape, radialSegments, creaseAngleDeg);
   }
 }
 
@@ -736,9 +747,9 @@ function appendPartInstance(
     appendPrism(builder, outline, [], z + b.min[2] - el.curbMm, z + b.min[2]);
   }
 
-  // A part shaped by a mesh file this host hasn't loaded is left out, never written as a box in its place.
-  if (meshFileBodyOf(type.definition) && !meshFileLoaded(type.definition)) {
-    warn(`${el.id}: its mesh file isn't loaded here, so it is left out`);
+  // A part that takes a shape from a file this host hasn't loaded is left out, never written as a box in its place.
+  if (partModelReady(type.definition) && !fileShapesLoaded(type.definition.model?.features)) {
+    warn(`${el.id}: the file of its shape isn't loaded here, so it is left out`);
     return;
   }
   const hasModeled = type.definition.model !== undefined;
@@ -755,7 +766,7 @@ function appendPartInstance(
         worldPos[i + 1] = w.y;
         worldPos[i + 2] = z + (mounted[i + 2] ?? 0);
       }
-      appendTriMeshWithCreaseNormals(builder.surface(material), worldPos, local.indices, creaseAngleDeg);
+      appendTriMeshWithCreaseNormals(builder.surface({ materialId: material }), worldPos, local.indices, creaseAngleDeg);
     }
     appendResolvedPrimitives(builder, placedIntakePrimitives(type, el), radialSegments, toWorld);
     return;
@@ -776,8 +787,8 @@ function appendPartTypeDefinition(
   warn: (msg: string) => void,
 ): void {
   const toLocal = (lx: number, ly: number, lz: number): RunPoint => p3(lx, ly, lz);
-  if (meshFileBodyOf(el.definition) && !meshFileLoaded(el.definition)) {
-    warn(`${el.id}: its mesh file isn't loaded here, so it is left out`);
+  if (partModelReady(el.definition) && !fileShapesLoaded(el.definition.model?.features)) {
+    warn(`${el.id}: the file of its shape isn't loaded here, so it is left out`);
     return;
   }
   if (el.definition.model !== undefined && partModelReady(el.definition)) {
@@ -785,7 +796,7 @@ function appendPartTypeDefinition(
       ? partMaterialMeshes(el.definition, el.definition.typeValues, detail)
       : [{ mesh: partMesh(el.definition, el.definition.typeValues, detail), material: undefined }];
     for (const { mesh, material } of pieces) {
-      appendTriMeshWithCreaseNormals(builder.surface(material), mesh.positions, mesh.indices, creaseAngleDeg);
+      appendTriMeshWithCreaseNormals(builder.surface({ materialId: material }), mesh.positions, mesh.indices, creaseAngleDeg);
     }
     return;
   }
@@ -795,81 +806,49 @@ function appendPartTypeDefinition(
   appendResolvedPrimitives(builder, resolveGeometry(el.definition, el.definition.typeValues), radialSegments, toLocal);
 }
 
-function defaultMaterialHexForElement(model: ModelState, el: BimElement): { hex: string; name: string; roughness: number; metallic: number } {
-  if ("systemId" in el && typeof el.systemId === "string") {
-    const sys = model.elements[el.systemId];
-    if (sys?.kind === "mep_system") {
-      if (sys.graphics?.colour && parseHexColor(sys.graphics.colour) !== null) {
-        return { hex: sys.graphics.colour, name: sys.name || sys.systemKind, roughness: 0.45, metallic: 0.25 };
-      }
-      const svc = serviceById(sys.systemKind);
-      if (svc?.graphics?.colour && parseHexColor(svc.graphics.colour) !== null) {
-        return { hex: svc.graphics.colour, name: svc.label || sys.systemKind, roughness: 0.45, metallic: 0.25 };
-      }
-    }
-  }
-  switch (el.kind) {
-    case "wall":
-      return { hex: "#e2e5e8", name: "Wall default", roughness: 0.85, metallic: 0 };
-    case "slab":
-      return { hex: "#bfc5cc", name: "Slab default", roughness: 0.88, metallic: 0 };
-    case "ceiling":
-      return { hex: "#f1f3f5", name: "Ceiling default", roughness: 0.9, metallic: 0 };
-    case "column":
-    case "beam":
-      return { hex: "#8e96a0", name: "Member default", roughness: 0.55, metallic: 0.35 };
-    case "run_segment":
-    case "run_fitting":
-      return { hex: "#7b8a97", name: "Run default", roughness: 0.42, metallic: 0.45 };
-    case "part":
-    case "part_type":
-      return { hex: "#c8d0d8", name: "Part default", roughness: 0.55, metallic: 0.2 };
-    default:
-      return { hex: "#cfd5dc", name: "Default surface", roughness: 0.78, metallic: 0 };
-  }
-}
-
-/** A material the element's part type brings with it (`part.<word>`). */
-function partBodyMaterial(model: ModelState, el: BimElement, ref: string): MaterialDef | null {
-  const type = el.kind === "part_type" ? el : el.kind === "part" ? model.elements[el.typeId] : undefined;
-  return type?.kind === "part_type" ? partOwnMaterial(type.definition, ref) : null;
-}
-
-function partTypeMaterial(model: ModelState, el: BimElement): MaterialDef | null {
-  const type = el.kind === "part_type" ? el : el.kind === "part" ? model.elements[el.typeId] : undefined;
-  if (type?.kind !== "part_type") return null;
-  const values = type.definition.typeValues;
-  const ref = values["material.id"] ?? values.material_id;
-  return typeof ref === "string" ? materialIn(model.elements, ref) : null;
-}
-
-/** The surface of see-through class parts that name no material. */
-const GLAZING_SURFACE = "look:glazing";
-
-/** Glass for a pane whose own record isn't see-through (a window's in its painted frame). */
-const GLAZING_MATERIAL: ExportMaterial = {
-  id: GLAZING_SURFACE,
-  name: "Glass",
-  hexColor: "#7ba9c4",
-  baseColorFactor: [...hexToLinearRgb("#7ba9c4"), 0.36],
-  metallicFactor: 0,
-  roughnessFactor: 0.06,
-  doubleSided: false,
-  alphaMode: "BLEND",
+const GROUP_NAME: Readonly<Record<SurfaceGroup, string>> = {
+  pipe: "Pipe default",
+  wall: "Wall default",
+  slab: "Slab default",
+  structure: "Structure default",
+  ground: "Ground default",
+  riser: "Riser default",
+  furnishing: "Part default",
+  insulation: "Insulation default",
+  mounting_plane: "Mounting plane default",
+  filler: "Frame default",
+  closure: "Door leaf default",
+  translucent: "See-through envelope",
+  glazing: "Glass",
 };
 
-function fallbackMaterial(model: ModelState, el: BimElement): ExportMaterial {
-  const fallback = defaultMaterialHexForElement(model, el);
-  const [r, g, b] = hexToLinearRgb(fallback.hex);
+/** Systems of one service share its color, so its material carries the service's name; a system with its own color carries its own. */
+function systemColorName(system: MepSystem): string {
+  const own = system.graphics?.colour ? system.name : serviceById(system.systemKind)?.label;
+  return own || system.systemKind;
+}
+
+/** The material of one piece of an element: the surface the 3D editor and printed drawings show there. */
+function exportMaterialOf(model: ModelState, el: BimElement, surface: Surface): ExportMaterial {
+  const mat = surface.finish ?? (surface.materialId ? materialIn(model.elements, surface.materialId) : null);
+  const look = surfaceLook(surface, mat);
+  const system = surface.tint !== undefined && "systemId" in el && typeof el.systemId === "string" ? model.elements[el.systemId] : undefined;
+  const hexColor = mat && surface.tint === undefined ? mat.color : `#${look.color.toString(16).padStart(6, "0")}`;
+  // Glass or an envelope makes a material see-through that isn't elsewhere, so it is listed apart.
+  const apart = surface.group === "translucent" || look.opacity !== mat?.opacity;
+  const base = mat ? `${apart ? `${surface.group}:` : ""}mat:${mat.id}` : `default:${surface.group}`;
+  const alpha = clamp01(look.opacity ?? 1, 1);
+  const groupLabel = Object.hasOwn(GROUP_NAME, surface.group) ? GROUP_NAME[surface.group] : networkSurfaceName(surface.group);
   return {
-    id: `fallback:${fallback.hex}:${fallback.roughness}:${fallback.metallic}`,
-    name: fallback.name,
-    hexColor: fallback.hex,
-    baseColorFactor: [r, g, b, 1],
-    metallicFactor: fallback.metallic,
-    roughnessFactor: fallback.roughness,
-    doubleSided: false,
-    alphaMode: "OPAQUE",
+    id: surface.tint === undefined ? base : `system:${hexColor}:${base}`,
+    name: system?.kind === "mep_system" ? systemColorName(system) : (mat?.name ?? groupLabel ?? surface.group),
+    hexColor,
+    baseColorFactor: [...hexToLinearRgb(hexColor), alpha],
+    metallicFactor: clamp01(look.metalness, 0),
+    roughnessFactor: clamp01(look.roughness, 0.8),
+    doubleSided: surface.group === "translucent",
+    alphaMode: alpha < 0.99 ? "BLEND" : "OPAQUE",
+    ...(mat ? emissionOf(mat) : {}),
   };
 }
 
@@ -944,7 +923,7 @@ function appendElementGeometry(
     // A coarse overview may omit small details. An explicitly requested
     // object must still be present, even at a lower tessellation density.
     const shape = kindSolidFace(el, { elements: model.elements, floorMm, detail, ...(explicitlySelected ? { whole: true } : {}) });
-    if (shape) appendKindSolidShape(builder, shape, radialSegments, creaseAngleDeg);
+    if (shape) appendKindSolidShape(builder.surface({ group: surfaceGroupOfShape(shape), materialId: shapeMaterial(shape) }), shape, radialSegments, creaseAngleDeg);
     return "handled";
   }
 
@@ -1041,7 +1020,7 @@ function appendElementGeometry(
       if (len3(along) < 1e-6) return "handled";
       const fromLibrary = [el.links.start, el.links.end].some((l) => {
         const f = l ? model.elements[l.elementId] : undefined;
-        return f?.kind === "run_fitting" && f.family !== undefined;
+        return f?.kind === "run_fitting" && cutsStraightEnd(f);
       });
       const piece = fromLibrary ? straightPiece(model.elements, el) : null;
       if (piece && piece.lengthMm <= 0) return "handled";
@@ -1059,7 +1038,7 @@ function appendElementGeometry(
       const z = levelElevation(model, el.levelId);
       const center = lift(el.position, z);
       let wrote = false;
-      if (el.family !== undefined) {
+      if (drawsLibraryBody(el)) {
         const body = fittingBody(model.elements, el);
         for (const tube of body.tubes) {
           // Keep the sampled edge and the cylinder it meets in the same world frame.
@@ -1208,36 +1187,19 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
   const materialMap = new Map<string, number>();
   const materials: ExportMaterial[] = [];
 
-  const getMaterialIndex = (el: BimElement, ref?: Surface): number => {
-    const translucent = ref === TRANSLUCENT;
-    const own = (typeof ref === "string" && ref ? partBodyMaterial(model, el, ref) ?? materialIn(model.elements, ref) : null)
-      ?? resolveElementSurfaceMaterial(model, el) ?? partTypeMaterial(model, el);
-    const pane = ref === GLAZING_SURFACE && clamp01(own?.opacity ?? 1, 1) >= 0.99;
-    const mat = pane ? GLAZING_MATERIAL : own ?? fallbackMaterial(model, el);
-    const baseId = "baseColorFactor" in mat ? mat.id : `mat:${mat.id}`;
-    const id = translucent ? `translucent:${baseId}` : baseId;
-    const existing = materialMap.get(id);
-    if (existing !== undefined) return existing;
-    const idx = materials.length;
-    materialMap.set(id, idx);
-    if (!("baseColorFactor" in mat)) {
-      const alpha = Math.min(translucent ? 0.32 : 1, clamp01(mat.opacity ?? 1, 1));
-      materials.push({
-        id, name: mat.name, hexColor: mat.color,
-        baseColorFactor: [...hexToLinearRgb(mat.color), alpha],
-        metallicFactor: clamp01(mat.metalness ?? 0, 0),
-        roughnessFactor: clamp01(mat.roughness ?? 0.8, 0.8),
-        doubleSided: translucent,
-        alphaMode: alpha < 0.99 ? "BLEND" : "OPAQUE",
-        ...emissionOf(mat),
-      });
-    } else if (translucent) {
-      const [r, g, b] = mat.baseColorFactor;
-      materials.push({ ...mat, id, baseColorFactor: [r, g, b, 0.32], doubleSided: true, alphaMode: "BLEND" });
-    } else {
-      materials.push(mat);
-    }
-    return idx;
+  const materialIndexesOf = (el: BimElement): ((ref: PieceRef) => number) => {
+    const surfaceOf = elementSurfaces(model, el);
+    return (ref) => {
+      // A piece naming a material the model doesn't have shows the element's own.
+      const materialId = ref.materialId && (isPartMaterialRef(ref.materialId) || materialIn(model.elements, ref.materialId)) ? ref.materialId : undefined;
+      const material = exportMaterialOf(model, el, surfaceOf({ group: ref.group ?? elementSurfaceGroup(model, el) ?? "structure", ...(materialId ? { materialId } : {}) }));
+      let index = materialMap.get(material.id);
+      if (index === undefined) {
+        index = materials.push(material) - 1;
+        materialMap.set(material.id, index);
+      }
+      return index;
+    };
   };
 
   const nodes: WorldMeshNode[] = [];
@@ -1261,7 +1223,7 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
     const split = options.separatePartMaterials === true && !oneFinish;
     const builder = new MeshBuilder(split);
     const outcome = appendElementGeometry(builder, model, el, detail, radialSegments, creaseAngleDeg, warn, scope.kind === "elements", standing);
-    const built = builder.build(ref => getMaterialIndex(el, ref));
+    const built = builder.build(materialIndexesOf(el));
     if (!built) {
       if (outcome === "planned") {
         skippedPlanned += 1;
@@ -1366,9 +1328,10 @@ function extractExportSceneInScope(model: ModelState, scope: ExportScope, option
     if (!rebased) return { ...node, positions: new Positions(src) };
     const positions = new Positions(src.length);
     for (let i = 0; i < src.length; i += 3) {
-      positions[i] = src[i]! - ox;
-      positions[i + 1] = src[i + 1]! - oy;
-      positions[i + 2] = src[i + 2]! - oz;
+      // A coordinate an add-on's body left out is NaN here, as it is in a scene that isn't centred.
+      positions[i] = (src[i] ?? NaN) - ox;
+      positions[i + 1] = (src[i + 1] ?? NaN) - oy;
+      positions[i + 2] = (src[i + 2] ?? NaN) - oz;
     }
     return { ...node, positions };
   });

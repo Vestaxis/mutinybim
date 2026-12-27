@@ -65,8 +65,10 @@ export class DetailBuilder {
   }
 
   chain(points: readonly Vec2[], style: DetailLineStyleId): void {
-    for (let i = 0; i + 1 < points.length; i += 1) {
-      this.line(points[i]!, points[i + 1]!, style);
+    let from: Vec2 | undefined;
+    for (const to of points) {
+      if (from) this.line(from, to, style);
+      from = to;
     }
   }
 
@@ -787,6 +789,18 @@ export function appendShowcasePlumbingDetails(model: ModelState): ModelState {
       sheetId: "sheet-p501",
       viewId: vtr.viewId,
       center: { x: 605, y: 165 },
+    },
+    {
+      type: "create_text_note",
+      itemId: "note-p501-dwg",
+      ownerId: "sheet-p501",
+      at: { x: 60, y: 40 },
+      width: 250,
+      textSize: 3,
+      paragraphs: [
+        { runs: [{ text: "EXPORT THIS SHEET TO DWG", bold: true }] },
+        { runs: [{ text: "Run export-sheet-dwg to save it as a DWG. The details open full size behind viewports to scale, and their dimensions still measure." }] },
+      ],
     },
   ]);
 

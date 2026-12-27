@@ -4,6 +4,8 @@ export {
   MATERIAL_INTERIOR_ID_KEY,
   MATERIAL_TOP_ID_KEY,
   MATERIAL_BOTTOM_ID_KEY,
+  MATERIAL_GLAZING_ID_KEY,
+  GLAZING_CATEGORY,
   MATERIAL_EXTERIOR_SIDE_KEY,
   MATERIAL_UV_SCALE_U_KEY,
   MATERIAL_UV_SCALE_V_KEY,
@@ -49,6 +51,11 @@ export {
   assignedMaterialId,
   resolveElementMaterial,
   resolveElementFaceMaterials,
+  glazingMaterialOf,
+  glazingMaterialProblem,
+  traceWallFaceMaterials,
+  type FaceMaterialSource,
+  type TracedFaceMaterial,
   resolveElementSurfaceMaterial,
   resolveElementMaterialUvTransform,
   resolveElementPlanarReflection,
@@ -106,6 +113,9 @@ export {
 } from "./library-copy";
 export {
   MATERIALS_PAINT_FEATURE,
+  MATERIALS_PAINT_2_FEATURE,
+  laidWhole,
+  texturesNeedPaint2,
   PAINT_FITS,
   PAINT_LAYERS,
   PAINT_LIMITS,
@@ -115,6 +125,8 @@ export {
   paintMarkSchema,
   paintPictures,
   paintWithoutPictures,
+  isLibraryPicture,
+  libraryPicture,
   texturesWithoutPictures,
   paintingCost,
   paintingSchema,
@@ -127,4 +139,4 @@ export {
   type PaintingCost,
   type PictureRef,
 } from "./painting";
-export { PARTS_MATERIALS_FEATURE, PART_MATERIAL_LIMITS, isPartMaterialRef, paintPart, partMaterialSchema, partOwnMaterial, partWithoutPictures, picturesLeftWords, type PaintWhere, type PartMaterial } from "./part-materials";
+export { PARTS_MATERIALS_FEATURE, PART_MATERIAL_LIMITS, isPartMaterialRef, paintPart, partBodyMaterials, partMaterialSchema, partOwnMaterial, partPictures, partWithoutPictures, picturesCopiedWords, picturesLeftWords, type PaintWhere, type PartMaterial } from "./part-materials";

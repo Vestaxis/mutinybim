@@ -1,4 +1,4 @@
-import { geometryAt, type RunPoint } from "@permitzip/bim-kernel";
+import { convexFaceDistance3, firstSegmentGap3, geometryAt, type KeepPlane, type RunPoint } from "@permitzip/bim-kernel";
 import type { ConcreteRegion } from "./concrete";
 
 type Face = { corners: RunPoint[]; normal: RunPoint };
@@ -25,6 +25,22 @@ function facesOf(r: ConcreteRegion): Face[] {
     const len = Math.hypot(n.x, n.y, n.z);
     return { corners, normal: { x: n.x / len, y: n.y / len, z: n.z / len } };
   });
+}
+
+// Use the same containment allowance as concretePointCover. The normals of
+// facesOf point outward, so reverse them when forming inward half-spaces.
+export const HOST_TOLERANCE_MM = 1e-3;
+const hostCells = new WeakMap<readonly ConcreteRegion[], KeepPlane[][]>();
+export function concreteGap(regions: readonly ConcreteRegion[], a: RunPoint, b: RunPoint): RunPoint | null {
+  let cells = hostCells.get(regions);
+  if (!cells) {
+    cells = regions.map(region => facesOf(region).map(({ normal, corners }) => ({
+      normal: { x: -normal.x, y: -normal.y, z: -normal.z },
+      constant: dot(normal, geometryAt(corners, 0)) + HOST_TOLERANCE_MM,
+    })));
+    hostCells.set(regions, cells);
+  }
+  return firstSegmentGap3(a, b, cells);
 }
 
 // Disjoint concrete regions can share part of a face. Split along each edge
@@ -57,23 +73,10 @@ function exposed(face: Face, neighbour: Face): Face[] {
   return result;
 }
 
-function distanceSquared(p: RunPoint, { normal, corners }: Face): number {
-  let within = true, best = Infinity;
-  for (let i = 0; i < corners.length; i++) {
-    const a = geometryAt(corners, i), edge = sub(geometryAt(corners, (i + 1) % corners.length), a);
-    const v = sub(p, a);
-    if (dot(normal, cross(edge, v)) < 0) within = false;
-    const t = Math.max(0, Math.min(1, dot(edge, v) / dot(edge, edge)));
-    const residual = sub(v, { x: edge.x * t, y: edge.y * t, z: edge.z * t });
-    best = Math.min(best, dot(residual, residual));
-  }
-  return within ? dot(normal, sub(p, geometryAt(corners, 0))) ** 2 : best;
-}
-
 // Region arrays are immutable model values. A host edit replaces the array.
-// Build once per assembly, then reuse the exterior across bar samples.
-const cache = new WeakMap<readonly ConcreteRegion[], Face[]>();
-export function exteriorDistance(regions: readonly ConcreteRegion[], p: RunPoint): number {
+// Build once per assembly, then reuse the exterior across bar segments.
+const cache = new WeakMap<readonly ConcreteRegion[], ReturnType<typeof convexFaceDistance3>[]>();
+export function nearestExterior(regions: readonly ConcreteRegion[], a: RunPoint, b: RunPoint, limit = Infinity) {
   let faces = cache.get(regions);
   if (!faces) {
     const all = regions.flatMap(facesOf);
@@ -82,11 +85,22 @@ export function exteriorDistance(regions: readonly ConcreteRegion[], p: RunPoint
       for (const other of all) {
         if (dot(other.normal, face.normal) < 0) parts = parts.flatMap(part => exposed(part, other));
       }
-      return parts;
+      return parts.map(({ corners, normal }) => convexFaceDistance3(corners, normal));
     });
     cache.set(regions, faces);
   }
-  let best = Infinity;
-  for (const face of faces) best = Math.min(best, distanceSquared(p, face));
-  return Math.sqrt(best);
+  let point: RunPoint | undefined;
+  let best = limit * limit;
+  for (const face of faces) {
+    const hit = face(a, b, best);
+    if (hit) {
+      point = hit.point;
+      best = hit.distanceSquared;
+    }
+  }
+  return point ? { point, distance: Math.sqrt(best) } : null;
+}
+
+export function exteriorDistance(regions: readonly ConcreteRegion[], p: RunPoint): number {
+  return nearestExterior(regions, p, p)?.distance ?? Infinity;
 }

@@ -1,5 +1,7 @@
-import { diagramNodes, drainSystemKinds, elevationText, oneLineItemsExtent, oneLineTextHeight } from "@permitzip/bim-kernel";
-import type { UnitSystem, DiagramNode, DiagramPipe, ElementId, OneLineItem, OneLineTextLine, PipeLabel, RiserLevel, Vec2 } from "@permitzip/bim-kernel";
+import { ONE_LINE_TEXT_MM, diagramNodes, drainSystemKinds, elevationText, oneLineItemsExtent, oneLineTextHeight, oneLineTextWidth } from "@permitzip/bim-kernel";
+import type { UnitSystem, DiagramNode, DiagramPipe, ElementId, IsometricAzimuth, OneLineItem, OneLineTextLine, PipeLabel, RiserLevel, Vec2 } from "@permitzip/bim-kernel";
+// Keep the original plumbing package imports working after moving the shared orientation to the kernel.
+export { ISOMETRIC_AZIMUTHS, type IsometricAzimuth } from "@permitzip/bim-kernel";
 import { edgeLengthText } from "./edge-text";
 import { classifyPlumbingDevice } from "./plumbing-topology";
 import { defaultPipeLabels, fitRiserLayoutWidth, pipeLook, type PipeRef, type PipingLayout } from "./piping-layout";
@@ -11,12 +13,9 @@ import { defaultPipeLabels, fitRiserLayoutWidth, pipeLook, type PipeRef, type Pi
  * floor's branches lie on their own planes. Includes 3D over/under crossing
  * break gaps, isometric elbow/tee/wye fitting ticks, non-overlapping fixture
  * AND inline device callouts (meters, RPZs, gas regulators, shutoff valves,
- * cleanouts) with thin displaced leaders, and optional light floor datum
- * reference lines with elevations.
+ * cleanouts) with thin displaced leaders, and optional marks where each
+ * standing pipe passes a floor, with the floor's name and elevation.
  */
-
-export const ISOMETRIC_AZIMUTHS = ["sw", "se", "nw", "ne"] as const;
-export type IsometricAzimuth = (typeof ISOMETRIC_AZIMUTHS)[number];
 
 const COS30 = Math.cos(Math.PI / 6);
 const SIN30 = 0.5;
@@ -33,6 +32,13 @@ const CROSS_GAP_MM = 1.4;
 const TICK_HALF_MM = 0.85;
 /** Offset along each leg from a junction vertex to its fitting tick (paper mm). */
 const TICK_OFFSET_MM = 1.1;
+/** How far a floor's mark runs past the pipe on each side, and the gap to its label (paper mm). */
+const FLOOR_MARK_MM = 5;
+const FLOOR_LABEL_GAP_MM = 1;
+/** A longer floor name wraps, so it doesn't take the drawing's room (paper mm). */
+const FLOOR_LABEL_MAX_MM = 45;
+/** A pipe that ends on a floor passes it: how far off it may stop (model mm). */
+const FLOOR_TOUCH_MM = 1;
 
 const round = (p: Vec2): Vec2 => ({ x: Math.round(p.x * 100) / 100, y: Math.round(p.y * 100) / 100 });
 
@@ -112,6 +118,8 @@ interface Seg2D {
   readonly db: number;
   readonly len: number;
   readonly id: string;
+  /** Where a nearer pipe crosses in front, in mm along it from `a`. */
+  readonly gaps: Array<readonly [number, number]>;
 }
 
 interface LabelBox {
@@ -123,6 +131,22 @@ interface LabelBox {
 
 function boxesOverlap(a: LabelBox, b: LabelBox): boolean {
   return a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+}
+
+/** Whether the segment p->q enters the box. */
+function segmentInBox(p: Vec2, q: Vec2, box: LabelBox): boolean {
+  let lo = 0;
+  let hi = 1;
+  for (const [from, by, min, max] of [[p.x, q.x - p.x, box.x0, box.x1], [p.y, q.y - p.y, box.y0, box.y1]] as const) {
+    if (Math.abs(by) < 1e-9) {
+      if (from <= min || from >= max) return false;
+      continue;
+    }
+    const [enter, leave] = by > 0 ? [(min - from) / by, (max - from) / by] : [(max - from) / by, (min - from) / by];
+    lo = Math.max(lo, enter);
+    hi = Math.min(hi, leave);
+  }
+  return lo < hi;
 }
 
 /** Parameter (t, u) where segment p0->p1 strictly crosses q0->q1 away from endpoints, or null. */
@@ -167,13 +191,13 @@ function splitByGaps(a: Vec2, b: Vec2, len: number, cuts: ReadonlyArray<readonly
 
 export interface IsometricOptions {
   readonly labels?: readonly PipeLabel[];
-  /** The units lengths print in (the model's); absent, imperial. */
+  /** The units lengths and level heights print in (the model's); absent, imperial. */
   readonly units?: UnitSystem;
   /** Viewing azimuth quadrant (`"sw"` default, `"se"`, `"nw"`, `"ne"`). */
   readonly azimuth?: IsometricAzimuth;
-  /** Optional floor levels for light elevation datum reference lines. */
+  /** The floors to mark, with `showFloorDatums`. */
   readonly levels?: readonly RiserLevel[];
-  /** Draw light horizontal floor datum reference lines & elevations when `levels` are provided. */
+  /** Mark each floor in `levels` on every standing pipe that passes it, with the floor's name and elevation. */
   readonly showFloorDatums?: boolean;
   /** Optional target maximum paper width (mm); defaults to standard isometric width when omitted. */
   readonly maxWidthMm?: number;
@@ -192,18 +216,12 @@ export function layoutPipingIsometric(roots: readonly DiagramNode[], pipes: read
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  let sumPlanX = 0;
-  let sumPlanY = 0;
-  let planCount = 0;
   const grow = (pt3: { readonly x: number; readonly y: number; readonly z: number }) => {
     const p = project(pt3);
     minX = Math.min(minX, p.x);
     minY = Math.min(minY, p.y);
     maxX = Math.max(maxX, p.x);
     maxY = Math.max(maxY, p.y);
-    sumPlanX += pt3.x;
-    sumPlanY += pt3.y;
-    planCount += 1;
   };
   for (const p of pipes) {
     grow(p.a);
@@ -211,38 +229,25 @@ export function layoutPipingIsometric(roots: readonly DiagramNode[], pipes: read
   }
   for (const n of all) if (n.at) grow(n.at);
   if (!Number.isFinite(minX)) return { items, extent: { min: { x: 0, y: 0 }, max: { x: 0, y: 0 } }, nodes: [], pipes: {}, scale: SMALLEST };
-  const targetMaxW = opts.maxWidthMm !== undefined && Number.isFinite(opts.maxWidthMm) && opts.maxWidthMm > 0 ? opts.maxWidthMm : MAX_W;
+  // The floors to mark, lowest first. Levels at one height share a mark, a name to a line.
+  const floors: Array<{ readonly z: number; readonly names: string[] }> = [];
+  for (const level of opts.showFloorDatums === true ? [...(opts.levels ?? [])].sort((a, b) => a.elevationMm - b.elevationMm) : []) {
+    const last = floors[floors.length - 1];
+    if (last && level.elevationMm - last.z <= FLOOR_TOUCH_MM) last.names.push(level.name.toUpperCase());
+    else floors.push({ z: level.elevationMm, names: [level.name.toUpperCase()] });
+  }
+  const floorLabel = ({ z, names }: (typeof floors)[number]): OneLineTextLine[] => names.map((name, i) => ({ text: i === names.length - 1 ? `${name} (${elevationText(z, opts.units)})` : name, bold: true }));
+  // As printed, and a little over so a name that fits stays on one line.
+  const floorLabelWidth = (floor: (typeof floors)[number]): number => oneLineTextWidth(floorLabel(floor), FLOOR_LABEL_MAX_MM, ONE_LINE_TEXT_MM) + 0.5;
+  const maxW = opts.maxWidthMm !== undefined && Number.isFinite(opts.maxWidthMm) && opts.maxWidthMm > 0 ? opts.maxWidthMm : MAX_W;
+  // The floor names stand beside the outermost pipes: the pipes are drawn to leave them room.
+  const floorRoom = Math.max(0, ...floors.map((floor) => floorLabelWidth(floor) + FLOOR_LABEL_GAP_MM + FLOOR_MARK_MM));
+  const targetMaxW = Math.max(maxW / 3, maxW - 2 * floorRoom);
   const scale = SCALES.find((k) => (maxX - minX) * k <= targetMaxW && (maxY - minY) * k <= MAX_H) ?? SMALLEST;
   const P = (p: { readonly x: number; readonly y: number; readonly z: number }): Vec2 => {
     const q = project(p);
     return round({ x: (q.x - minX) * scale, y: (q.y - minY) * scale });
   };
-
-  // Optional light floor datum reference lines & elevations drawn behind piping so dense cores stay legible.
-  const drawDatums = Boolean(opts.levels && opts.levels.length > 0 && (opts.showFloorDatums === true || opts.showFloorDatums !== false));
-  if (drawDatums && opts.levels && opts.levels.length > 0) {
-    const refX = planCount > 0 ? sumPlanX / planCount : 0;
-    const refY = planCount > 0 ? sumPlanY / planCount : 0;
-    const spanX = Math.max(40, (maxX - minX) * scale);
-    const leftX = -4;
-    const rightX = spanX + 6;
-    const sortedLevels = [...opts.levels].sort((a, b) => a.elevationMm - b.elevationMm);
-    for (const lvl of sortedLevels) {
-      const datumY = P({ x: refX, y: refY, z: lvl.elevationMm }).y;
-      const elevText = `${lvl.name.toUpperCase()} (${elevationText(lvl.elevationMm)})`;
-      items.push(
-        { shape: "line", points: [round({ x: leftX, y: datumY }), round({ x: rightX, y: datumY })], weight: "thin", dashed: true, nodeId: "levels" },
-        {
-          shape: "text",
-          at: round({ x: leftX - 32, y: datumY + oneLineTextHeight([{ text: elevText }], 30) / 2 }),
-          widthMm: 30,
-          lines: [{ text: elevText, bold: true }],
-          nodeId: "levels",
-          role: "note",
-        },
-      );
-    }
-  }
 
   // Build projected 2D segments with camera depth for over/under crossing break gaps.
   const segs: Seg2D[] = [];
@@ -254,18 +259,17 @@ export function layoutPipingIsometric(roots: readonly DiagramNode[], pipes: read
     const len = Math.hypot(b.x - a.x, b.y - a.y);
     const id = `pipe:${p.elementId}`;
     refs[id] = { elementId: p.elementId, elementIds: [p.elementId], name: "pipe" };
-    segs.push({ pipe: p, a, b, da: isoDepth(p.a), db: isoDepth(p.b), len, id });
+    segs.push({ pipe: p, a, b, da: isoDepth(p.a), db: isoDepth(p.b), len, id, gaps: [] });
   }
 
   // Compute over/under crossing break gaps: the farther pipe breaks cleanly behind a nearer pipe.
-  const gaps: Array<Array<readonly [number, number]>> = segs.map(() => []);
   const samePoint3 = (u: { x: number; y: number; z: number }, v: { x: number; y: number; z: number }) =>
     Math.abs(u.x - v.x) < 10 && Math.abs(u.y - v.y) < 10 && Math.abs(u.z - v.z) < 10;
-  for (let i = 0; i < segs.length; i++) {
-    const si = segs[i]!;
+  for (const [i, si] of segs.entries()) {
     if (si.len < CROSS_GAP_MM * 2.5) continue;
     for (let j = i + 1; j < segs.length; j++) {
-      const sj = segs[j]!;
+      const sj = segs[j];
+      if (sj === undefined) break;
       if (sj.len < CROSS_GAP_MM * 2.5) continue;
       // Skip segments that share a 3D junction endpoint (they meet at a fitting, not an over/under crossing).
       if (samePoint3(si.pipe.a, sj.pipe.a) || samePoint3(si.pipe.a, sj.pipe.b) || samePoint3(si.pipe.b, sj.pipe.a) || samePoint3(si.pipe.b, sj.pipe.b)) continue;
@@ -276,18 +280,17 @@ export function layoutPipingIsometric(roots: readonly DiagramNode[], pipes: read
       if (Math.abs(depthI - depthJ) < 15) continue;
       if (depthI < depthJ) {
         const s = hit.t * si.len;
-        gaps[i]!.push([s - CROSS_GAP_MM, s + CROSS_GAP_MM]);
+        si.gaps.push([s - CROSS_GAP_MM, s + CROSS_GAP_MM]);
       } else {
         const s = hit.u * sj.len;
-        gaps[j]!.push([s - CROSS_GAP_MM, s + CROSS_GAP_MM]);
+        sj.gaps.push([s - CROSS_GAP_MM, s + CROSS_GAP_MM]);
       }
     }
   }
 
-  for (let i = 0; i < segs.length; i++) {
-    const s = segs[i]!;
+  for (const s of segs) {
     const look = pipeLook(s.pipe.systemKind);
-    for (const [pa, pb] of splitByGaps(s.a, s.b, s.len, gaps[i]!)) {
+    for (const [pa, pb] of splitByGaps(s.a, s.b, s.len, s.gaps)) {
       items.push({ shape: "line", points: [pa, pb], weight: look.weight, nodeId: s.id, ...(look.pattern === "dashed" ? { dashed: true } : {}) });
     }
   }
@@ -314,8 +317,9 @@ export function layoutPipingIsometric(roots: readonly DiagramNode[], pipes: read
   for (const j of junctions.values()) {
     if (j.legs.length < 2) continue;
     // Skip straight collinear couplings (two opposite legs along the same axis).
-    if (j.legs.length === 2) {
-      const dot = j.legs[0]!.dir.x * j.legs[1]!.dir.x + j.legs[0]!.dir.y * j.legs[1]!.dir.y;
+    const [first, second] = j.legs;
+    if (first && second && j.legs.length === 2) {
+      const dot = first.dir.x * second.dir.x + first.dir.y * second.dir.y;
       if (dot < -0.98) continue;
     }
     for (const leg of j.legs) {
@@ -402,6 +406,45 @@ export function layoutPipingIsometric(roots: readonly DiagramNode[], pipes: read
       items.push({ shape: "text", at, widthMm: w, lines, nodeId: n.id, role: n.role === "device" ? "device" : "equipment", mask: true });
     }
     nodesOut.push({ id: n.id, kind: n.kind, name: n.name, center: c, depth: 0 });
+  }
+
+  // Where each standing pipe passes a floor. An isometric has no one height for a floor across the sheet,
+  // so the floor is marked on each pipe, at that pipe's own place. Marks with no room for a name are left out.
+  for (const floor of floors) {
+    const marks: Array<{ x0: number; x1: number; y: number }> = [];
+    const passes = segs.flatMap(({ pipe: { a, b } }) => {
+      const rise = Math.abs(b.z - a.z);
+      const standing = rise > FLOOR_TOUCH_MM && rise >= Math.hypot(b.x - a.x, b.y - a.y);
+      if (!standing || floor.z < Math.min(a.z, b.z) - FLOOR_TOUCH_MM || floor.z > Math.max(a.z, b.z) + FLOOR_TOUCH_MM) return [];
+      const t = (floor.z - a.z) / (b.z - a.z);
+      return [P({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: floor.z })];
+    });
+    // Pipes side by side at one height share a mark.
+    for (const at of passes.sort((p, q) => p.x - q.x || p.y - q.y)) {
+      const near = marks.find((m) => Math.abs(m.y - at.y) < 0.5 && at.x - FLOOR_MARK_MM <= m.x1);
+      if (near) near.x1 = at.x + FLOOR_MARK_MM;
+      else marks.push({ x0: at.x - FLOOR_MARK_MM, x1: at.x + FLOOR_MARK_MM, y: at.y });
+    }
+    const lines = floorLabel(floor);
+    const w = floorLabelWidth(floor);
+    const h = oneLineTextHeight(lines, w, ONE_LINE_TEXT_MM);
+    /** Name a mark beside it, `up` off its height, on the first side with room; false when neither has. */
+    const name = (mark: (typeof marks)[number], up: number): boolean => {
+      for (const [end, x] of [[mark.x0, mark.x0 - FLOOR_LABEL_GAP_MM - w], [mark.x1, mark.x1 + FLOOR_LABEL_GAP_MM]] as const) {
+        const box: LabelBox = { x0: x, x1: x + w, y0: mark.y + up - h / 2, y1: mark.y + up + h / 2 };
+        if (placedBoxes.some((b) => boxesOverlap(box, b)) || segs.some((s) => segmentInBox(s.a, s.b, box))) continue;
+        // The pipe sizes placed next stay off the mark too.
+        placedBoxes.push(box, { x0: mark.x0, x1: mark.x1, y0: mark.y - 0.3, y1: mark.y + 0.3 });
+        items.push({ shape: "line", points: [round({ x: mark.x0, y: mark.y }), round({ x: mark.x1, y: mark.y })], weight: "thin", dashed: true, nodeId: "floors" });
+        if (up !== 0) items.push({ shape: "line", points: [round({ x: end, y: mark.y }), round({ x: end < x ? x : x + w, y: mark.y + up })], weight: "thin", nodeId: "floors" });
+        items.push({ shape: "text", at: round({ x: box.x0, y: box.y1 }), widthMm: w, lines, nodeId: "floors", role: "note" });
+        return true;
+      }
+      return false;
+    };
+    const named = marks.filter((mark) => name(mark, 0));
+    // Two floors close together: the second is named a line up or down, on a leader.
+    if (named.length === 0) [h, -h, 2 * h, -2 * h].some((up) => marks.some((mark) => name(mark, up)));
   }
 
   // Each piece of pipe between two stations: its labels at the middle of its longest drawn segment (each segment labelled once).

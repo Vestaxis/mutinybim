@@ -1,7 +1,11 @@
+import { z } from 'zod'
 import { fittingBody, flexPoints, type ModelState, type Point3, type PortRef, type RunFitting, type RunSegment, type View3dCamera } from '@permitzip/bim-kernel'
 
 export type CameraPose = Pick<View3dCamera, 'eye' | 'target'>
 export type Waypoint = CameraPose & { readonly seconds: number }
+const pointSchema = z.looseObject({ x: z.number(), y: z.number(), z: z.number() })
+/** One saved waypoint, as the browser session keeps it. */
+export const waypointSchema: z.ZodType<Waypoint> = z.looseObject({ eye: pointSchema, target: pointSchema, seconds: z.number() })
 export type RunEnd = 'start' | 'end'
 
 const distance = (a: Point3, b: Point3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)

@@ -478,6 +478,9 @@ describe("Phase 4: RC commands, 6 lint rules, greenline edits, fuzzing & BBS", (
     for (const patch of [short, { ...short, bendRadiusMm: 32 }, { barOverrides: [{ index: 1, dimsOverride: { B: 30 } }] }]) {
       expect(findings(patch)).toEqual([expect.objectContaining({ message: expect.stringContaining("21.4 mm") })]);
     }
+    expect(findings({ bendRadiusMm: 31.95, dims: { B: 100 }, dimsEnd: { B: 100 } })).toEqual([
+      expect.objectContaining({ message: expect.stringContaining("31.95 mm") }),
+    ]);
     expect(findings({ bendRadiusMm: 32, dims: { B: 100 }, dimsEnd: { B: 100 } })).toEqual([]);
   });
 
@@ -678,7 +681,7 @@ describe("Reinforcement edit and geometry invariants", () => {
     expect(schedule.rows.map((r) => r.bs8666CutLengthMm)).toEqual([1025, 1025]);
   });
 
-  it("matches full cover sampling on a sloped prism and still detects gaps and interior excursions", () => {
+  it("matches exposed-face cover on a sloped prism and still detects gaps and interior excursions", () => {
     const slab = {
       id: "slab", name: "Slab", role: "apron_slab", minXMm: -100, maxXMm: 1100,
       minYMm: -500, maxYMm: 500, baseZMm: -500, topZMm: 500,
@@ -692,7 +695,7 @@ describe("Reinforcement edit and geometry invariants", () => {
       const model = applyOk(host, { ...bar, hostId: "host", shapeCode: "99", dims: { pointsMm } });
       return runPackLint(model, PACK_SET).filter((f) => f.rule === RC_LINT.minCover || f.rule === RC_LINT.barOutsideConcrete);
     };
-    // A remote second prism forces the general union sampler without changing local geometry.
+    // A remote second prism forces the general union check without changing local geometry.
     const remote = { ...slab, id: "remote", minXMm: 3000, maxXMm: 4200 };
     const straight = [pt(0), pt(500), pt(1000)];
     const crossed = [pt(0), pt(900, 200), pt(0, 200), pt(900)];
@@ -705,6 +708,59 @@ describe("Reinforcement edit and geometry invariants", () => {
     expect(check(outside).some((f) => f.rule === RC_LINT.barOutsideConcrete)).toBe(true);
     const gap = [{ ...slab, maxXMm: 300 }, { ...slab, id: "right", minXMm: 700 }];
     expect(check([pt(0), pt(1000)], gap).some((f) => f.rule === RC_LINT.barOutsideConcrete)).toBe(true);
+  });
+
+  it("checks a 10 mm gap and narrow necks between prisms without counting shared faces", () => {
+    const slab = { id: "left", name: "Slab", role: "apron_slab", minXMm: -100, maxXMm: 1100,
+      minYMm: -500, maxYMm: 500, baseZMm: -500, topZMm: 500 };
+    const check = (regions: typeof slab[], reversed = false) => {
+      const host = applyOk(empty(), {
+        type: RC_COMMAND.createConcreteStructure, id: "host", levelId: "L1", name: "Host",
+        concreteGrade: "C40/50", nominalCoverMm: 40, regions,
+      });
+      const pointsMm = reversed ? [pt(1000), pt(0)] : [pt(0), pt(1000)];
+      const model = applyOk(host, { ...bar, hostId: "host", coverMm: 40, shapeCode: "99", dims: { pointsMm } });
+      return runPackLint(model, PACK_SET).filter((f) => f.rule === RC_LINT.barOutsideConcrete || f.rule === RC_LINT.minCover);
+    };
+    const left = { ...slab, maxXMm: 495 };
+    const right = { ...slab, id: "right", minXMm: 505 };
+    const neck = { ...slab, id: "neck", minXMm: 495, maxXMm: 505, maxYMm: 46 };
+    for (const reversed of [false, true]) {
+      const parts = reversed ? [right, left] : [left, right];
+      const issues = check([...parts, neck], reversed);
+      expect(issues.map(f => f.rule)).toEqual([RC_LINT.minCover]);
+      const x = (issues[0]?.at?.x_ft ?? NaN) * 304.8;
+      expect(x).toBeGreaterThanOrEqual(495 - 1e-6);
+      expect(x).toBeLessThanOrEqual(505 + 1e-6);
+      expect(check([...parts, { ...neck, maxYMm: 48 }], reversed)).toEqual([]);
+    }
+    expect(check([slab])).toEqual([]);
+    expect(check([left, { ...right, minXMm: 495 }])).toEqual([]);
+    for (const issues of [check([left, right]), check([right, left], true)]) {
+      const gap = issues.find(f => f.rule === RC_LINT.barOutsideConcrete);
+      expect(gap).toBeDefined();
+      expect(gap?.at?.x_ft).toBeCloseTo(500 / 304.8, 5);
+    }
+  });
+
+  it("checks actual cover and only the region crossed by a selected construction joint", () => {
+    const first = { id: "a", name: "A", role: "back_wall", minXMm: 0, maxXMm: 1200,
+      minYMm: 0, maxYMm: 500, baseZMm: 0, topZMm: 2000 };
+    const second = { ...first, id: "b", name: "B", minXMm: 2000, maxXMm: 3200 };
+    const host = applyOk(empty(), {
+      type: RC_COMMAND.createConcreteStructure, id: "host", levelId: "L1", name: "Wall", regions: [first, second],
+    });
+    const joint = applyOk(host, {
+      type: RC_COMMAND.placeConstructionJoint, id: "joint", levelId: "L1", hostId: "host",
+      elevationMm: 550, baseSlabTopZMm: 350, regionIds: ["a"],
+    });
+    const check = (x: number, y: number) => runPackLint(applyOk(joint, {
+      ...bar, hostId: "host", frame: { originMm: pt(x, y, 100), uAxis: pt(0, 0, 1), vAxis: pt(1), distributionAxis: pt(0, 1) },
+    }), PACK_SET).map(f => f.rule);
+    // Both starters cross elevation 550. Only A has a joint. A 16 mm bar 63 mm from the face has 55 mm cover.
+    expect(check(600, 63)).toEqual([RC_LINT.lapLength]);
+    expect(check(2600, 63)).toEqual([]);
+    expect(check(2600, 62.5)).toEqual([RC_LINT.minCover]);
   });
 
   it("refuses a stale diameter overwrite and permits an independent note", () => {
@@ -748,6 +804,7 @@ describe("Reinforcement edit and geometry invariants", () => {
   });
 
   it.each([
+    { diameterMm: 16, providedLapMm: 5, pass: false },
     { diameterMm: 16, providedLapMm: 639, pass: false },
     { diameterMm: 16, providedLapMm: 639.5, pass: false },
     { diameterMm: 16, providedLapMm: 639.999998, pass: false },
@@ -765,7 +822,7 @@ describe("Reinforcement edit and geometry invariants", () => {
         cite: [{ source: "design_criteria" }],
       });
       expect(calc.run.steps[0]!.label).toMatch(/screening/);
-      expect(calc.run.issues.some(i => i.message.includes("licensed structural engineer"))).toBe(true);
+      expect(calc.run.issues.some(i => i.message.includes("Calculate the design lap separately") && i.message.includes("bar stress, bond, confinement and the proportion of bars lapped"))).toBe(true);
     }
     const lapFindings = (model: ModelState) => runPackLint(model, PACK_SET).filter((f) => f.rule === RC_LINT.lapLength);
 
@@ -911,7 +968,20 @@ describe("Reinforcement edit and geometry invariants", () => {
     expect(lap({ shapeCode: "11", dims: { A: 680, B: 400 } })).toEqual([]);
   });
 
-  it.each([[15.49, 1], [15.5, 0], [35, 0]])("checks adjacent layers %f mm apart across a bucket boundary", (gap, expected) => {
+  it.each([[55, 1], [56, 0]])("checks the outside of a bend at a radial distance of %d mm", (radius, expected) => {
+    // A B16 bar bends on a 40 mm centreline radius. A crossing 55 mm from
+    // the bend centre therefore overlaps by 1 mm. Two chords miss the clash.
+    const angle = Math.PI / 8;
+    const bent = { ...bar, shapeCode: "11", dims: { A: 1000, B: 400 } };
+    const cross = { ...bar, id: "cross", barMark: "B2", dims: { A: 200 }, frame: {
+      originMm: pt(960 + radius * Math.sin(angle), -100, 40 - radius * Math.cos(angle)),
+      uAxis: pt(0, 1), vAxis: pt(0, 0, 1), distributionAxis: pt(1),
+    } };
+    const model = applyOk(applyOk(empty(), bent), cross);
+    expect(runPackLint(model, PACK_SET).filter(f => f.rule === RC_LINT.barClashCongestion)).toHaveLength(expected);
+  });
+
+  it.each([[15.49, 1], [15.5, 1], [15.999, 1], [16, 0], [35, 0]])("checks adjacent layers %f mm apart across a bucket boundary", (gap, expected) => {
     const upper = { ...bar, id: "a", barMark: "B2", frame: { ...bar.frame, originMm: pt(0, 0, 192 + gap) } };
     const lower = { ...bar, id: "z", frame: { ...bar.frame, originMm: pt(0, 0, 192) } };
     const model = applyOk(applyOk(empty(), lower), upper);

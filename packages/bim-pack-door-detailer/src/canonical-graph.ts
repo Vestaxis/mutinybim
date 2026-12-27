@@ -62,7 +62,14 @@ export function canonicalize(records: ReadonlyMap<string, State>, transitions: r
   nodes.sort((a, b) => byCodeUnits(a.text, b.text));
   for (let k = 1; k < nodes.length; k++) if (nodes[k]!.text === nodes[k - 1]!.text) fail("two ids name the same state");
   const order = new Map(nodes.map((n, i) => [n.id, i]));
-  const columns = variables.map((_, i) => [...new Set(nodes.map((n) => JSON.stringify(n.tuple[i])))].sort(byCodeUnits).map((t) => JSON.parse(t) as Value));
+  const columns = variables.map((_, i) => {
+    const byText = new Map<string, Value>();
+    for (const { tuple } of nodes) {
+      const value = tuple[i];
+      if (value !== undefined) byText.set(JSON.stringify(value), value);
+    }
+    return [...byText].sort(([a], [b]) => byCodeUnits(a, b)).map(([, value]) => value);
+  });
   const dictionaries = columns.map((col) => new Map(col.map((v, i) => [JSON.stringify(v), i])));
   const actions = [...new Set(transitions.map((t) => t[1]))].sort(byCodeUnits);
   const actionIndex = new Map(actions.map((a, i) => [a, i]));
@@ -113,12 +120,18 @@ const NODE = new RegExp(`^(-?\\d+) \\[label=${QUOTED}(?:,tooltip=${QUOTED})?(,st
 const EDGE = new RegExp(`^(-?\\d+) -> (-?\\d+) \\[label=${QUOTED},color="black",fontcolor="black"\\];$`);
 const FIELD = /^\/\\ (\w+) = (.+)$/;
 
+/** TLC's quoted text, unescaped. */
+function quotedText(quoted: string): string {
+  const text: unknown = JSON.parse(quoted);
+  return typeof text === "string" ? text : fail(`expected quoted text, found ${quoted.slice(0, 40)}`);
+}
+
 /** A TLC state value as text: booleans, whole numbers and strings (all STR-1 uses). Anything else is refused. */
 export function parseTlcValue(text: string): Value {
   if (text === "TRUE") return true;
   if (text === "FALSE") return false;
   if (/^-?\d+$/.test(text)) return Number(text);
-  if (/^"(?:\\.|[^"\\])*"$/.test(text)) return JSON.parse(text) as string;
+  if (/^"(?:\\.|[^"\\])*"$/.test(text)) return quotedText(text);
   return fail(`unsupported TLC value ${text.slice(0, 40)}`);
 }
 
@@ -142,12 +155,12 @@ export function canonicalFromDot(dot: string): Canonicalized {
   for (const line of dot.split("\n")) {
     let m = EDGE.exec(line);
     if (m) {
-      transitions.push([m[1]!, JSON.parse(m[3]!) as string, m[2]!]);
+      transitions.push([m[1]!, quotedText(m[3]!), m[2]!]);
       continue;
     }
     m = NODE.exec(line);
     if (m) {
-      const label = JSON.parse(m[2]!) as string;
+      const label = quotedText(m[2]!);
       if (m[3] !== undefined && JSON.parse(m[3]) !== label) fail("a TLC tooltip differs from its state label");
       if (records.has(m[1]!)) fail(`TLC id ${m[1]} twice`);
       records.set(m[1]!, parseTlcState(label));
