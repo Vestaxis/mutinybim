@@ -8,7 +8,7 @@
  * - `packages/bim-script/examples/opt-in/showcase-check.ts` runs end-to-end against a model pinning `bridge`
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { modelSetupOf, type ModelState } from "@permitzip/bim-kernel";
+import { modelSetupOf } from "@permitzip/bim-kernel";
 import { PackSet } from "@permitzip/bim-kernel/packs";
 import { runPackLint } from "@permitzip/bim-pack";
 import { isPackRefusal } from "@permitzip/bim-pack/runtime";
@@ -30,7 +30,12 @@ const ALL_BRIDGE_RULES = new Set<string>(Object.values(BRIDGE_LINT));
 describe("@permitzip/bim-pack-bridge Showcase integration", () => {
   const model = createShowcaseDemoModel("bridge-showcase", { optIn: [addOnPack] });
   const packSet = PackSet.create([addOnPack]);
-  const findings = runPackLint(model, packSet);
+  // Run every add-on subject against the complete campus, including nearby
+  // elements in other trades. Avoid separately auditing unrelated buildings.
+  const ids = Object.values(model.elements)
+    .filter(el => el.kind.startsWith("bridge."))
+    .map(el => el.id);
+  const findings = runPackLint(model, packSet, { ids });
 
   it("pins the bridge add-on and adds the 3-span curved viaduct plus check scenarios", () => {
     expect(modelSetupOf(model).pins).toEqual(
@@ -110,9 +115,8 @@ describe("@permitzip/bim-pack-bridge Showcase integration", () => {
     const { default: script } = (await import("../../bim-script/examples/opt-in/showcase-check")) as {
       default: ScriptDefinition;
     };
-    const seeded: ModelState = createShowcaseDemoModel("bridge-showcase-script", { optIn: [addOnPack] });
     const out = (await runScript(script, {
-      slice: sliceModel(seeded, script.manifest.reads, [], SERVER_FEATURES),
+      slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES),
       values: {},
       scriptHash: "sha256:bridge-showcase-script",
       packs: packSet,
