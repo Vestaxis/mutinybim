@@ -169,6 +169,11 @@ export function sourceTradeOf(elements: Elements, part: PartInstance): { adapter
   return null;
 }
 
+/** An explicit adapter other than the source's own supplies its own logical port names. */
+export function usesLogicalPorts(adapter: string | undefined, source: ReturnType<typeof sourceTradeOf>): boolean {
+  return adapter !== undefined && source?.adapter.trade !== adapter;
+}
+
 /**
  * How a part is named in connection text: its name as a source in a trade
  * ("MS-2"), else a trade's name for it (`TradeAdapter.displayName`), else its
