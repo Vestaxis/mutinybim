@@ -124,6 +124,26 @@ END-ISO-10303-21;`, { model: makeBaseModel(), sourceId: "b", label: "b", referen
     });
   });
 
+  it("credits only retained pile below rockhead and reports missing rock evidence", () => {
+    withPackSet(packSet, () => {
+      const checks = (rockheadElevationMm: number | undefined, requiredRockSocketMm = 3000) => {
+        const model = exec(makeBaseModel(), {
+          type: BRIDGE_COMMAND.placePile, id: "test-pile", levelId: "lv-sub", mark: "F1", pileType: "driven",
+          xMm: 0, yMm: 0, cutOffElevationMm: -20_000, designToeElevationMm: -21_000, diameterMm: 1500,
+          rockheadElevationMm, requiredRockSocketMm,
+        });
+        return runPackLint(model, packSet).filter(f => f.rule === BRIDGE_LINT.pileRockSocket);
+      };
+      expect(checks(-18_000)).toMatchObject([{ severity: "error" }]);
+      expect(checks(-18_000, 1000)).toHaveLength(0);
+      expect(checks(-20_500, 501)).toMatchObject([{ severity: "error" }]);
+      expect(checks(-20_500, 500)).toHaveLength(0);
+      expect(checks(-22_000, 0)).toHaveLength(0);
+      expect(checks(undefined)).toMatchObject([{ severity: "warning", message: expect.stringContaining("rockhead") }]);
+      expect(checks(undefined, 0)).toHaveLength(0);
+    });
+  });
+
   it("round trips a driven pile's design and as-built checks independently of the measured solid", () => {
     withPackSet(packSet, () => {
       const model = exec(exec(makeBaseModel(), {
