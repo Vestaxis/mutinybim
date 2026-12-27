@@ -11,15 +11,16 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.spotElevation`](#civilspotelevation): Places a spot elevation (`civil.spot_elevation`): finished grade, meet existing or top of curb, with its elevation, where it came from (survey shot or design) and a label (FG, ME or TC by default).
 - [`civil.terrainWallContact`](#civilterrainwallcontact): Declares which terrain must reach the left or right face of a straight wall, between two plan points along it.
 - [`civil.terrainWallFindings`](#civilterrainwallfindings): Checks one saved terrain-to-wall contact with a length tolerance.
-- [`civil.buildGradingSurface`](#civilbuildgradingsurface): Triangulates feature lines and spot elevations into a Constrained Delaunay TIN (`civil.grading_surface`) with breaklines, pad exclusions, and surface compositing; returns its element id.
+- [`civil.buildGradingSurface`](#civilbuildgradingsurface): Triangulates feature lines and spot elevations into a Constrained Delaunay TIN (`civil.grading_surface`) with breaklines, pad exclusions, and surface compositing.
 - [`civil.earthwork`](#civilearthwork): Computes prismoidal cut/fill earthwork balance (`civil.earthwork_balance`) with topsoil strip, cut shrink / fill swell factors, subgrade strata, and phase/zone breakdowns.
 - [`civil.gradingDiagnostics`](#civilgradingdiagnostics): Reads authored feature lines, live grading spot/slope annotations (`spot_count`, `spot_labels`, `elevation_datum`), and drainage/ADA compliance findings (`civil.grading_diagnostics`).
 - [`civil.timeOfConcentration`](#civiltimeofconcentration): Computes catchment Time of Concentration using Kirpich or multi-segment TR-55 (sheet, shallow concentrated, open channel) with optional IDF rainfall intensity and composite C (`civil.time_of_concentration`).
 - [`civil.stormHydraulics`](#civilstormhydraulics): Reads live 19-column Rational/IDF pipe capacity and 17-column FHWA HEC-22 HGL/EGL backwater results from the model's storm network (`civil.storm_hydraulics`).
 - [`civil.hec22Hgl`](#civilhec22hgl): Runs a standalone FHWA HEC-22 HGL/EGL backwater calculation across ordered storm pipe segments (`civil.hec22_hgl`).
 - [`civil.inletCapacity`](#civilinletcapacity): Evaluates FHWA HEC-22 on-grade and sag grate, curb-opening, or combination inlet capture, bypass, gutter spread, and ponding depth (`civil.inlet_capacity`).
+- [`civil.designStorm`](#civildesignstorm): Builds a design storm hyetograph by alternating blocks from rainfall depths by duration, so every shorter duration inside it holds its published depth (`civil.design_storm`).
 - [`civil.detentionRouting`](#civildetentionrouting): Computes USDA NRCS TR-55 Curve Number runoff, unit hydrograph, and Modified Puls detention pond or underground chamber routing (`civil.detention_routing`).
-- [`civil.stormNetwork`](#civilstormnetwork): Reads storm drainage network runoff, Manning full-flow pipe capacity, and upstream/downstream structure trace (`civil.storm_network`).
+- [`civil.stormNetwork`](#civilstormnetwork): Reads per-pipe upstream and downstream inverts (mm), sump and orifice dimensions, chamber storage, storm runoff, Manning full-flow pipe capacity and upstream/downstream structure trace (`civil.storm_network`).
 - [`civil.siteDiagnostics`](#civilsitediagnostics): Reads storm pipe cover depths against grading surfaces and 3D utility crossing clearances (`civil.site_diagnostics`).
 - [`civil.placeInletChart`](#civilplaceinletchart): Places a live printable FHWA HEC-22 Inlet Capacity Curve chart (`civil.inlet_capacity_curve`) onto a sheet.
 - [`civil.fireFlow`](#civilfireflow): ISO/IFC Appendix B fire flow, duration & storage (`civil.fire_flow`).
@@ -27,6 +28,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.pressureHydraulics`](#civilpressurehydraulics): Hazen-Williams head loss, residual PSI & AWWA M41 thrust (`civil.pressure_hydraulics`).
 - [`civil.sanitaryHydraulics`](#civilsanitaryhydraulics): Ten States sanitary slope, Manning partial flow & velocity (`civil.sanitary_hydraulics`).
 - [`civil.siteUtilities`](#civilsiteutilities): Reads site utility pipes, appurtenances, cover, separation & handoffs (`civil.site_utilities`).
+- [`civil.layoutStorm`](#civillayoutstorm): Design a pitched storm network at any bearing with per-connector inverts, a catch basin sump and orifice plate, manhole, tee, storage chamber and outfall.
 - [`civil.importLandXmlPipeNetworks`](#civilimportlandxmlpipenetworks): Imports LandXML 1.2 `<PipeNetworks>` & `<Alignments>` (`civil.import_landxml_pipe_networks`).
 - [`civil.exportLandXml`](#civilexportlandxml): Exports civil pipe networks, surfaces & alignments to LandXML 1.2 (`civil.export_landxml`).
 - [`civil.plant`](#civilplant): Places a built-in planting part: royal, sabal (cabbage), foxtail or Medjool date palm (trunkHeight, frondLength), clipped hedge (length, width, plantHeight), clumping ornamental grass or tropical broadleaf shrub (plantHeight).
@@ -42,6 +44,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`civil.setZoningRequirements`](#civilsetzoningrequirements): Configures municipal zoning controls (district, max FAR, max impervious %, min open space %, setbacks, parking ratio, ITE code) on a parcel zone.
 - [`civil.siteEvidencePins`](#civilsiteevidencepins): Capture SHA-256 pins of the precise native records in the script's model slice.
 - [`civil.siteConstraints`](#civilsiteconstraints): Compare exact site evidence to authored criteria.
+- [`civil.yieldStudy`](#civilyieldstudy): Site yield study: the most gross floor area, net area, units and parking stalls a parcel's zoning envelope allows, step by step with each figure's source.
+- [`civil.placeYieldStudy`](#civilplaceyieldstudy): Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, the binding control and the result, as civil.yieldStudy works them.
 - [`civil.setSitePlanGraphics`](#civilsetsiteplangraphics): Sets a floor plan's civil graphics (site_plan, grading, esc, landscaping, utilities, photometrics or off).
 - [`civil.siteCompliance`](#civilsitecompliance): Combined live commercial site compliance read (zoning, E&SC, landscaping) via `civil.site_compliance`.
 
@@ -180,7 +184,7 @@ export default defineScript({
 
 ## civil.buildGradingSurface
 
-Triangulates feature lines and spot elevations into a Constrained Delaunay TIN (`civil.grading_surface`) with breaklines, pad exclusions, and surface compositing; returns its element id. A `role: "existing"` surface is existing ground: it is created in the first phase (Existing), so plans of later phases still draw its contours.
+Triangulates feature lines and spot elevations into a Constrained Delaunay TIN (`civil.grading_surface`) with breaklines, pad exclusions, and surface compositing. Returns its element id. Supply `featureLineIds` (empty for none) or include `civil.feature_line` in reads.kinds to use all grading lines. A `role: "existing"` surface is existing ground: it is created in the first phase (Existing), so plans of later phases still draw its contours. A slab, walk or pavement whose top is flush with the surface shows over it in 3D views and rendered stills.
 
 ```ts
 buildGradingSurface(ctx: ScriptContext, spec: CivilBuildGradingSurfaceSpec): string
@@ -199,6 +203,8 @@ export default defineScript({
   run(ctx) {
     const pad = civil.featureLine(ctx, { name: "Pad", role: "building_pad", closed: true, level: "L1", vertices: [{ x: units.ft(0), y: units.ft(0), elevation: units.ft(100) }, { x: units.ft(40), y: units.ft(0), elevation: units.ft(100) }, { x: units.ft(40), y: units.ft(30), elevation: units.ft(100) }, { x: units.ft(0), y: units.ft(30), elevation: units.ft(100) }] });
     const fg = civil.buildGradingSurface(ctx, { name: "Proposed Grade", role: "proposed", level: "L1", featureLineIds: [pad] });
+    // A walk with its top at grade shows over the surface.
+    building.floor(ctx, { level: "L1", points: [{ x: units.ft(5), y: units.ft(5) }, { x: units.ft(9), y: units.ft(5) }, { x: units.ft(9), y: units.ft(25) }, { x: units.ft(5), y: units.ft(25) }], thickness: units.in(4), baseOffset: units.ft(100) });
     ctx.report("Proposed TIN", { fg });
   },
 });
@@ -237,13 +243,13 @@ export default defineScript({
 
 ## civil.gradingDiagnostics
 
-Reads authored feature lines, live grading spot/slope annotations (`spot_count`, `spot_labels`, `elevation_datum`), and drainage/ADA compliance findings (`civil.grading_diagnostics`). Spot labels use project elevations by default. Request `elevations: "datum"` for a tied datum. Feature line limits stay in project feet.
+Reads authored feature lines, live grading spot/slope annotations (`spot_count`, `spot_labels`, `elevation_datum`), and drainage/ADA compliance findings (`civil.grading_diagnostics`). Spot labels use project elevations by default. Request `elevations: "datum"` for a tied datum. Feature line limits stay in project feet. Ponding needs civil.grading_surface, part and slab in reads.kinds. Results use mm, mm² and mm³; minPondingDepthMm defaults to 25 mm (drafting choice), not a code limit. Leaving the surface is not proven downstream drainage.
 
 ```ts
-gradingDiagnostics(ctx: ScriptContext, options?: { readonly surfaceId?: string; readonly elevations?: "datum" | "project" }): unknown
+gradingDiagnostics(ctx: ScriptContext, options?: { readonly surfaceId?: string; readonly elevations?: "datum" | "project"; readonly minPondingDepthMm?: number }): unknown
 ```
 
-Topics: civil, grading, ada, slope, spot elevation, diagnostics, drainage
+Topics: civil, grading, ada, slope, spot elevation, diagnostics, drainage, ponding, trapped water
 
 <details><summary>Example script</summary>
 
@@ -251,7 +257,7 @@ Topics: civil, grading, ada, slope, spot elevation, diagnostics, drainage
 import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
 export default defineScript({
   kind: "layout",
-  reads: { levels: true, kinds: ["civil.feature_line", "civil.grading_surface"] },
+  reads: { levels: true, kinds: ["civil.feature_line", "civil.grading_surface", "part", "slab"] },
   parameters: {},
   run(ctx) {
     civil.featureLine(ctx, { name: "Walk", role: "ada_route", level: "L1", vertices: [{ x: units.ft(0), y: units.ft(0), elevation: units.ft(100) }, { x: units.ft(30), y: units.ft(0), elevation: units.ft(100.6) }] });
@@ -371,6 +377,33 @@ export default defineScript({
 
 </details>
 
+## civil.designStorm
+
+Builds a design storm hyetograph by alternating blocks from rainfall depths by duration, so every shorter duration inside it holds its published depth (`civil.design_storm`). Give `returnPeriodYr` for the pack's synthetic table, or the site's NOAA Atlas 14 `depths`. Returns the total depth, peak intensity and every block. A peak intensity held or tapered over the whole storm rains several times too much.
+
+```ts
+designStorm(ctx: ScriptContext, spec: CivilDesignStormSpec): RunResult
+```
+
+Topics: civil, design storm, hyetograph, rainfall depth, alternating block, balanced storm, noaa atlas 14, idf, swmm, hydrology
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    const storm = civil.designStorm(ctx, { durationMin: 120, depths: [{ durationMin: 5, depth: units.in(0.4) }, { durationMin: 15, depth: units.in(0.8) }, { durationMin: 60, depth: units.in(1.4) }, { durationMin: 120, depth: units.mm(45) }] });
+    ctx.report("Design storm", storm);
+  },
+});
+```
+
+</details>
+
 ## civil.detentionRouting
 
 Computes USDA NRCS TR-55 Curve Number runoff, unit hydrograph, and Modified Puls detention pond or underground chamber routing (`civil.detention_routing`).
@@ -400,7 +433,7 @@ export default defineScript({
 
 ## civil.stormNetwork
 
-Reads storm drainage network runoff, Manning full-flow pipe capacity, and upstream/downstream structure trace (`civil.storm_network`).
+Reads per-pipe upstream and downstream inverts (mm), sump and orifice dimensions, chamber storage, storm runoff, Manning full-flow pipe capacity and upstream/downstream structure trace (`civil.storm_network`).
 
 ```ts
 stormNetwork(ctx: ScriptContext, options?: { readonly elementId?: string }): unknown
@@ -608,6 +641,43 @@ export default defineScript({
   run(ctx) {
     const util = civil.siteUtilities(ctx);
     ctx.report("Site utilities", util);
+  },
+});
+```
+
+</details>
+
+## civil.layoutStorm
+
+Design a pitched storm network at any bearing with per-connector inverts, a catch basin sump and orifice plate, manhole, tee, storage chamber and outfall. Model elevations and dimensions in mm or length measures. Use width as diameter or supply length for a box. Orifice size and gross storage describe geometry only.
+
+```ts
+layoutStorm(ctx: ScriptContext, spec: CivilStormLayoutSpec): void
+```
+
+Topics: civil, storm network, pitched storm, any bearing, pipe invert, off-axis pipe, catch basin, manhole, chamber storage
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true },
+  parameters: {},
+  run(ctx) {
+    civil.layoutStorm(ctx, {
+      name: "Station 0",
+      structures: [
+        { name: "CB1", kind: "catchBasin", x: -12000, y: 5000, width: 1200, rim: 1800, sump: 500, orificeDiameter: 150 },
+        { name: "MH0", kind: "manhole", x: 0, y: 0, width: 1500, rim: 1800 },
+        { name: "OF1", kind: "outfall", x: 8000, y: 0, width: 1200, rim: 1600 },
+      ],
+      pipes: [
+        { name: "P1", from: "CB1", to: "MH0", diameter: 300, startInvert: 1000, endInvert: 935 },
+        { name: "P2", from: "MH0", to: "OF1", diameter: 400, startInvert: 900, endInvert: 860 },
+      ],
+    });
   },
 });
 ```
@@ -832,13 +902,13 @@ export default defineScript({
 
 ## civil.siteStatistics
 
-Live Site Statistics, zoning/FAR/open-space, metes-and-bounds, parking/ADA §208.2 & ITE trips (`civil.site_statistics`).
+Live Site Statistics, zoning/FAR/open-space, metes-and-bounds, parking/ADA §208.2 & ITE trips (`civil.site_statistics`). Use `parcelId` to select the parcel for its boundary and limits. Omit it for the first parcel. A missing ID gives CHECK. Building and parking totals still cover the model. An option wins over the parcel's own limit. A limit nobody set falls back to a built-in value, which isn't the site's zoning: a warning names it, `status` stays CHECK, and `detail.limits` gives each limit's source (`option`, `parcel` or `built_in`). With no parcel, or one with no area, FAR and the percentages can't be measured, so `status` stays CHECK whatever the limits. See the zoning-limit-sources example.
 
 ```ts
 siteStatistics(ctx: ScriptContext, options?: CivilSiteStatisticsSpec): RunResult
 ```
 
-Topics: civil, site statistics, zoning, far, impervious, open space, ada parking, ite trip generation, metes and bounds
+Topics: civil, site statistics, zoning, far, impervious, open space, ada parking, ite trip generation, metes and bounds, zoning limits, limit not set, built-in limit
 
 <details><summary>Example script</summary>
 
@@ -913,22 +983,22 @@ export default defineScript({
 
 ## civil.sweptPath
 
-Check a preset or custom vehicle swept path in plan or on terrain. Use a preset id or supply geometry in feet and degrees (3–80° steering lock) for this read. terrain.surfaceId selects the only ground checked against supplied limits; missing ground cannot pass.
+Check a preset or custom vehicle swept path in plan or on terrain. Use a preset id or supply geometry in feet and degrees (3–80° steering lock) for this read. terrain.surfaceId selects the only ground checked against supplied limits; missing ground cannot pass. In plan the vehicle body is compared with curb_top lines, planting beds, parking bays, building footprints and any solid more than 2 in above the pavement (a curb drawn with building.sweep, a site wall, a walk's edge). The values and issues count what was compared: read them with a PASS. Put civil.swept_path in reads.calc so the whole model is read (example civil-swept-solids).
 
 ```ts
 sweptPath(ctx: ScriptContext, spec?: CivilSweptPathSpec): RunResult
 ```
 
-Topics: civil, swept path, autoturn, turning radius, fire apparatus, wb-67, refuse truck, su-30, truck ramp, grade limit, cross slope, ground clearance, break over, high centre, approach angle, departure angle, overhang strike, custom vehicle, design vehicle dimensions
+Topics: civil, swept path, autoturn, turning radius, fire apparatus, wb-67, refuse truck, su-30, truck ramp, grade limit, cross slope, ground clearance, break over, high centre, approach angle, departure angle, overhang strike, custom vehicle, design vehicle dimensions, curb, obstacles
 
-Search phrases: swept path terrain, truck ramp grade, vehicle ground clearance, fire truck access grade, truck cross slope, trailer break over, front overhang strike, vehicle swept path, custom vehicle swept path, custom design vehicle, custom truck on grade
+Search phrases: swept path terrain, vehicle hits a curb, swept path curb conflict, swept path obstacles, truck ramp grade, vehicle ground clearance, fire truck access grade, truck cross slope, trailer break over, front overhang strike, vehicle swept path, custom vehicle swept path, custom design vehicle, custom truck on grade
 
 <details><summary>Example script</summary>
 
 ```ts
 // Run with npm run example -- civil-swept-terrain --showcase.
-// C-107 compares ramp grades. C-108 isolates cross slope, crest clearance
-// and both overhangs. Each route checks one synthetic limit at sampled points.
+// C-107 compares ramp grades. C-108 isolates cross slope, crest clearance,
+// a trench, gaps in the ground and both overhangs. Each route checks one limit.
 import { civil, defineScript } from "@permitzip/bim-script";
 
 export default defineScript({
@@ -946,6 +1016,8 @@ export default defineScript({
       ["fl-c107-b", ramp],
       ["fl-c108-cross", { surfaceId: "gs-c108-cross", maxCrossSlopePct: 3 }],
       ["fl-c108-crest", { surfaceId: "gs-c108-crest", groundClearanceMm: 250 }],
+      ["fl-c108-grade-gap", { surfaceId: "gs-c108-grade-gap", maxGradePct: 5 }],
+      ["fl-c108-mild-gap", { surfaceId: "gs-c108-mild-gap", maxGradePct: 5 }],
       ["fl-c108-front", { surfaceId: "gs-c108-front", approachAngleDeg: 5 }],
       ["fl-c108-rear", { surfaceId: "gs-c108-rear", departureAngleDeg: 5 }],
     ] as const;
@@ -981,6 +1053,24 @@ export default defineScript({
         firstConflictMm: value("terrain_first_conflict_mm"),
         findings: result.run.issues.filter(issue => issue.severity === "error").map(issue => issue.message),
       });
+    }
+
+    // The 880 mm trench lies between the 10 ft and 15 ft stations.
+    const featureLineId = "fl-c108-trench";
+    if (ctx.model.find(featureLineId)) {
+      const terrain = { surfaceId: "gs-c108-trench", maxGradePct: 6 };
+      const compare = (options: { stepFt?: number; terrain?: typeof terrain }) => {
+        const result = civil.sweptPath(ctx, { vehicle: "su_30", featureLineId, ...options });
+        if (!result.ok) throw new Error(result.reason);
+        const value = (key: string) => result.run.values.find(row => row.key === key)?.value ?? null;
+        return { status: value("status"), firstConflictMm: value("terrain_first_conflict_mm") };
+      };
+      ctx.report("C-108 trench · 5 ft request", {
+        ...terrain, planOnly: compare({ stepFt: 5 }), defaultTerrain: compare({ terrain }),
+        coarseTerrain: compare({ terrain, stepFt: 5 }),
+      });
+    } else {
+      ctx.report(featureLineId, "Route missing. Open Showcase C-108 to compare terrain sampling.");
     }
   },
 });
@@ -1072,15 +1162,158 @@ export default defineScript({
 
 </details>
 
+## civil.yieldStudy
+
+Site yield study: the most gross floor area, net area, units and parking stalls a parcel's zoning envelope allows, step by step with each figure's source. The buildable footprint is the setback zone drawn inside the parcel; storeys fit under the height cap, each the footprint or the coverage cap if smaller, then FAR caps the total and the binding control is named. Every control is stated with its source and nothing is assumed: a missing input gives not_checked naming it, with no figures, and a control not marked verified gives not_checked with the figures. Imperial or metric. Writes nothing.
+
+```ts
+yieldStudy(ctx: ScriptContext, parcelId: string, spec: CivilYieldStudySpec): CivilYieldStudy
+```
+
+Topics: civil, site yield, yield study, zoning envelope, buildable area, development capacity, far, floor-area ratio, lot coverage, height cap, storeys, net to gross, efficiency, unit count, dwelling units, parking ratio, binding control, not checked
+
+Search phrases: site yield, how much can I build, maximum floor area, how many units fit, zoning envelope yield, far height coverage binding, development yield study
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Site yield study on the Showcase's Parcel B-1: the most floor area and
+ * homes its zoning envelope allows, with every step and where it came from.
+ * The controls are made up for this example and say so. The FAR is the one
+ * stored on the parcel and is not marked verified, so the study reports
+ * not_checked with its figures, the way the C-118 sheet does. A second run
+ * leaves the coverage limit out to show that a missing input stops the
+ * study instead of falling back to a default. Reads only; writes nothing.
+ *
+ * Run: npm run example -- site-yield-study --showcase
+ */
+import { defineScript, civil, units } from "@permitzip/bim-script";
+
+const table = "Synthetic C-2 zoning table for the Showcase (made-up figures)";
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["zone"] },
+  parameters: {},
+  run(ctx) {
+    ctx.label("Work the site yield of Parcel B-1");
+    const study = civil.yieldStudy(ctx, "civil-parcel-1", {
+      display: "imperial",
+      controls: {
+        maxHeight: { value: units.ft(65), source: table + ", maximum height", verified: true },
+        maxFar: { fromParcel: true },
+        maxCoveragePct: { value: 60, source: table + ", maximum lot coverage", verified: true },
+      },
+      floorToFloor: { ground: units.ft(15), typical: units.ft(10.5) },
+      efficiency: 0.82,
+      unitSize: units.of("area", 850, "ft2"),
+      parkingPerUnit: 1,
+      basis: "Showcase test-fit assumptions (made up)",
+    });
+    ctx.report("Parcel B-1 yield", study);
+    // Without the Showcase's parcel and setback zone there is nothing to work: the study says so.
+    if (study.state === "blocked") return;
+
+    const incomplete = civil.yieldStudy(ctx, "civil-parcel-1", {
+      display: "metric",
+      controls: {
+        maxHeight: { value: units.m(19.8), source: table + ", maximum height", verified: true },
+        maxFar: { fromParcel: true },
+      },
+      floorToFloor: { ground: units.m(4.5), typical: units.m(3.2) },
+      efficiency: 0.82,
+      unitSize: units.of("area", 79, "m2"),
+    });
+    ctx.report("Without a coverage limit", { state: incomplete.state, missing: incomplete.missing, grossArea: incomplete.grossArea });
+  },
+});
+```
+
+</details>
+
+## civil.placeYieldStudy
+
+Places a parcel's site yield study on a sheet as a live calculation block: the controls with their sources, every step, the binding control and the result, as civil.yieldStudy works them. The block stores the parcel and the stated controls and assumptions, never the figures, so each time the sheet draws or prints it works the study again on the model as it is: an edit to the parcel, its stored FAR or its setback zone, or an undo, shows on the sheet without editing the block. Same spec as civil.yieldStudy. Returns the block's id.
+
+```ts
+placeYieldStudy(ctx: ScriptContext, sheet: string, at: { x: Measure; y: Measure }, parcelId: string, spec: CivilYieldStudySpec, options?: { id?: string; title?: string; textSize?: Measure }): string
+```
+
+Topics: civil, site yield, yield study, live sheet, calculation block, sheet table, zoning envelope, far, C-118
+
+Search phrases: put the yield study on a sheet, live yield table, site yield sheet
+
+<details><summary>Example script</summary>
+
+```ts
+/**
+ * Site yield sheet: places Parcel B-1's yield study on a sheet as a live
+ * calculation block, the way Showcase C-118 shows it. The block stores the
+ * parcel and the stated controls, never the figures: each time the sheet
+ * draws or prints it works the same read as civil.yieldStudy on the model
+ * as it is. The script then raises the parcel's stored FAR and reads the
+ * study again, to show the figures the block now prints. The controls are
+ * made up for this example and say so.
+ *
+ * Run: npm run example -- site-yield-sheet --showcase
+ */
+import { defineScript, civil, documents, units, type CivilYieldStudySpec } from "@permitzip/bim-script";
+
+const table = "Synthetic C-2 zoning table for the Showcase (made-up figures)";
+
+const study: CivilYieldStudySpec = {
+  display: "imperial",
+  controls: {
+    maxHeight: { value: units.ft(65), source: table + ", maximum height", verified: true },
+    maxFar: { fromParcel: true },
+    maxCoveragePct: { value: 60, source: table + ", maximum lot coverage", verified: true },
+  },
+  floorToFloor: { ground: units.ft(15), typical: units.ft(10.5) },
+  efficiency: 0.82,
+  unitSize: units.of("area", 850, "ft2"),
+  parkingPerUnit: 1,
+  basis: "Showcase test-fit assumptions (made up)",
+};
+
+export default defineScript({
+  kind: "layout",
+  reads: { kinds: ["zone", "sheet"] },
+  parameters: {},
+  notes: { publicNote: "Place Parcel B-1's site yield study on a sheet as a live block, then raise the parcel's FAR to show the block follow it." },
+  run(ctx) {
+    ctx.label("Place Parcel B-1's live yield study on a sheet");
+    const before = civil.yieldStudy(ctx, "civil-parcel-1", study);
+    // Without the Showcase's parcel and setback zone there is nothing to place.
+    if (before.state === "blocked") {
+      ctx.report("Parcel B-1 yield", { state: before.state, reasons: before.reasons });
+      return;
+    }
+    const sheet = documents.sheet(ctx, { number: "C-119", name: "SITE YIELD (LIVE)", discipline: "civil" });
+    const block = civil.placeYieldStudy(ctx, sheet, { x: units.mm(45), y: units.mm(60) }, "civil-parcel-1", study, { title: "PARCEL B-1 SITE YIELD" });
+    // A changed zoning control: the block needs no edit to print the new figures.
+    civil.setZoningRequirements(ctx, "civil-parcel-1", { maxFar: 1 });
+    const after = civil.yieldStudy(ctx, "civil-parcel-1", study);
+    ctx.report("Live yield block", {
+      block,
+      before: { units: before.units, binding: before.binding },
+      after: { units: after.units, binding: after.binding, bindingMessage: after.bindingMessage },
+    });
+  },
+});
+```
+
+</details>
+
 ## civil.setSitePlanGraphics
 
-Sets a floor plan's civil graphics (site_plan, grading, esc, landscaping, utilities, photometrics or off). On grading plans, showSweptPath displays terrain results on configured routes. Grading and site plans use project elevations by default. Choose `elevations: "datum"` for contours and spot grades when the site's vertical datum is tied to a nonzero project elevation with `building.setSiteCrs`. Supply `finishedFloorSlabId` only when that visible flat slab's top is the actual finished floor. Pass null to clear it. Merges current view settings and returns the view id.
+Sets a floor plan's civil graphics (site_plan, grading, esc, landscaping, utilities, photometrics or off). On grading plans, showSweptPath displays terrain results on configured routes. Set pondingSurfaceId to show a proposed surface’s live ponding outline and spill markers when known, or pass null to clear it. Grading and site plans use project elevations by default. Choose `elevations: "datum"` for contours and spot grades when the site's vertical datum is tied to a nonzero project elevation with `building.setSiteCrs`. Supply `finishedFloorSlabId` only when that visible flat slab's top is the actual finished floor. Pass null to clear it. Turn zone `showFills`, `showOutlines`, `showHatching` and `showZoneLabels` off per view. Colour and line weight per civil class (`civil.parcel`, `civil.setback`, `civil.easement`, `civil.pavement_area`, …, and `civil.grading_surface` for contours) come from the view's category overrides (`documents.setView` `categoryOverrides`, which replaces the view's whole map: pass the entries you want to keep too); `zoneStyles` overrides one zone. See the civil-site-graphics example. Merges current view settings and returns the view id.
 
 ```ts
 setSitePlanGraphics(ctx: ScriptContext, view: string, spec: CivilSitePlanGraphicsSpec): string
 ```
 
-Topics: civil, site plan, grading plan, plan graphics, view overlay, civilSite, esc plan, landscape plan, utility plan, metes and bounds, parking striping, swept path, contours, ffe, finished floor elevation, vertical datum, navd88, datum elevations, project elevations, spot grades, view settings
+Topics: civil, site controls, site plan, grading plan, plan graphics, view overlay, civilSite, esc plan, landscape plan, utility plan, metes and bounds, parking striping, swept path, ponding, puddles, contours, ffe, finished floor elevation, vertical datum, navd88, datum elevations, project elevations, spot grades, view settings
 
 <details><summary>Example script</summary>
 

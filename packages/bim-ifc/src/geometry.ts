@@ -1,5 +1,6 @@
-import { geometryAt, sweptDiskArcs, sweptDiskBends, validSweptDiskRadii, tiltedZ, type ClassSolidPart, type ResolvedPrimitive, type SweptDiskPath, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
+import { geometryAt, parseHexColor, type MaterialDef, sweptDiskArcs, sweptDiskBends, validSweptDiskRadii, tiltedZ, type ClassSolidPart, type ResolvedPrimitive, type SweptDiskPath, type Tilt, type Vec2 } from "@permitzip/bim-kernel";
 import { $, bool, en, int, list, real, realExact, stepReal, str, typed, type StepGraph, type StepRef, type StepValue } from "./step";
+import { transparencyFromOpacity } from "./material-opacity";
 
 /**
  * Placements and simple bodies. Coordinates are millimetres (the project
@@ -418,8 +419,8 @@ export class GeometryWriter {
     return solids.length ? this.shape(...solids) : null;
   }
 
-  /** Registered rectangular frame and glass parts in the opening's local coordinates. */
-  openingParts(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number): StepRef | null {
+  /** Registered rectangular frame and glass parts in the opening's local coordinates. `glassLook`: the glass's own material, when one is named. */
+  openingParts(parts: readonly ClassSolidPart[], origin: Vec3, angleDeg: number, glassLook: MaterialDef | null = null): StepRef | null {
     if (!parts.length) return null;
     const a = angleDeg * Math.PI / 180;
     // Along an axis exactly, a half turn's 1e-16 would put noise in every size.
@@ -445,7 +446,10 @@ export class GeometryWriter {
       const shade = this.g.add("IFCSURFACESTYLESHADING", [colour, real(transparency)]);
       return this.g.add("IFCSURFACESTYLE", [$, en("BOTH"), list([shade])]);
     };
-    const glass = glazed ? style([0.55, 0.8, 0.92], 0.72) : null;
+    const named = glassLook && parseHexColor(glassLook.color);
+    const glass = !glazed ? null
+      : glassLook && typeof named === "number" ? style([16, 8, 0].map((shift) => ((named >> shift) & 0xff) / 255), transparencyFromOpacity(glassLook.opacity ?? 1))
+        : style([0.55, 0.8, 0.92], 0.72);
     const frame = glazed ? style([0.12, 0.12, 0.12], 0) : null;
     const items: StepRef[] = [];
     for (const box of boxes) {

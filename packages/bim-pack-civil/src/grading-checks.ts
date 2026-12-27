@@ -19,6 +19,7 @@ import {
 import { CIVIL_PACK_ID } from "./ids";
 import { GRADING_SURFACE_KIND, gradingSurfaceQuery, readGradingSurfaces, type GradingSurface } from "./surfaces";
 import { pointInPolygon2d } from "./tin-builder";
+import { DEFAULT_PONDING_DEPTH_MM, readSurfacePonding, type SurfacePonding } from "./ponding-model";
 
 /**
  * Civil grading and ADA slope compliance checks: pure diagnostic functions
@@ -32,6 +33,7 @@ export const SLOPE_TOO_STEEP_RULE = "civil.slope_too_steep";
 export const ADA_SLOPE_VIOLATION_RULE = "civil.ada_slope_violation";
 export const PAD_DRAINAGE_TOWARD_BUILDING_RULE = "civil.pad_drainage_toward_building";
 export const DAYLIGHT_OUTSIDE_PARCEL_RULE = "civil.daylight_outside_parcel";
+export const WATER_TRAPPED_RULE = "civil.water_trapped";
 
 export type GradingRuleId =
   | typeof PAVED_SLOPE_TOO_FLAT_RULE
@@ -39,7 +41,8 @@ export type GradingRuleId =
   | typeof SLOPE_TOO_STEEP_RULE
   | typeof ADA_SLOPE_VIOLATION_RULE
   | typeof PAD_DRAINAGE_TOWARD_BUILDING_RULE
-  | typeof DAYLIGHT_OUTSIDE_PARCEL_RULE;
+  | typeof DAYLIGHT_OUTSIDE_PARCEL_RULE
+  | typeof WATER_TRAPPED_RULE;
 
 /** ADA slope limits stated in our own words (no copied standard text). */
 export const ADA_STANDARDS_405_502_CITATION: CivilCitation = {
@@ -106,6 +109,9 @@ export interface GradingFinding {
   readonly message: string;
   readonly fix: string;
   readonly citations: readonly CivilCitation[];
+  readonly subject?: string;
+  /** No known coordinate; mandatory lint marker is only a placeholder. */
+  readonly unlocated?: boolean;
 }
 
 export interface GradingCheckOptions {
@@ -129,6 +135,8 @@ export interface GradingCheckOptions {
   readonly padCheckOffsetMm?: number;
   /** Boundary tolerance for parcel containment checks in mm (default `5`). */
   readonly parcelToleranceMm?: number;
+  /** Smallest reported trapped-water depth in mm (default 25 mm, drafting choice). */
+  readonly minPondingDepthMm?: number;
 }
 
 type Elements = Readonly<Record<string, BimElement>>;
@@ -781,8 +789,45 @@ export function daylightOutsideParcelFindings(elements: Elements, options?: Grad
   return out;
 }
 
-/** Run all 6 grading & ADA compliance checks over a model's elements. */
-export function evaluateGradingChecks(elements: Elements, options?: GradingCheckOptions): readonly GradingFinding[] {
+/** Drafting finding only: no assertion of hydraulic or downstream drainage. */
+export function pondingFindings(elements: Elements, options?: GradingCheckOptions): GradingFinding[] {
+  return findingsForPonding(readSurfacePonding(elements, options?.minPondingDepthMm), options);
+}
+
+function findingsForPonding(ponding: readonly SurfacePonding[], options?: GradingCheckOptions): GradingFinding[] {
+  const out: GradingFinding[] = [];
+  for (const { surfaceId, surfaceName, relatedSurfaceIds, atMm, result } of ponding) {
+    if (result.status === "not-proven") {
+      out.push({
+        rule: WATER_TRAPPED_RULE, severity: "warning", elementIds: [surfaceId, ...relatedSurfaceIds],
+        atMm: atMm ?? { x: 0, y: 0, z: 0 },
+        subject: "ponding-scope",
+        ...(atMm === null ? { unlocated: true } : {}),
+        message: clipMessage(`Water trapping not proven${atMm === null ? " (unlocated)" : ""}: ${result.reason ?? surfaceName}`),
+        fix: "Check the proposed surface inventory, triangle geometry and inlet rim elevations.",
+        citations: [],
+      });
+      continue;
+    }
+    for (const pocket of result.pockets) {
+      if (pocket.classification !== "ponding" && pocket.classification !== "not-proven") continue;
+      const message = pocket.classification === "not-proven"
+        ? `${surfaceName}: water trapping not proven (${pocket.unknownReasons?.join("; ") ?? "incomplete surface evidence"})`
+        : `${surfaceName}: trapped water ${lengthText(pocket.depthMm, options?.units ?? "imperial")} deep (drafting check)`;
+      out.push({
+        rule: WATER_TRAPPED_RULE, severity: "warning", elementIds: [surfaceId],
+        atMm: pocket.lowPoint, message: clipMessage(message),
+        subject: `pocket:${pocket.lowPoint.x},${pocket.lowPoint.y},${pocket.lowPoint.z}:${pocket.spillMm}`,
+        fix: "Review this low point, spill route and inlet rim; downstream drainage and non-terrain barriers were not checked.",
+        citations: [],
+      });
+    }
+  }
+  return out;
+}
+
+/** The slope, ADA and parcel checks, without the ponding solve. */
+function slopeFindings(elements: Elements, options?: GradingCheckOptions): GradingFinding[] {
   return [
     ...pavedSlopeFindings(elements, options),
     ...turfSlopeFindings(elements, options),
@@ -791,6 +836,17 @@ export function evaluateGradingChecks(elements: Elements, options?: GradingCheck
     ...padDrainageFindings(elements, options),
     ...daylightOutsideParcelFindings(elements, options),
   ];
+}
+
+/** Run grading, ADA and ponding checks over a model's elements. */
+export function evaluateGradingChecks(elements: Elements, options?: GradingCheckOptions): readonly GradingFinding[] {
+  return evaluateGradingDiagnostics(elements, options).findings;
+}
+
+/** Report the quantities and findings from the same surface inventory. */
+export function evaluateGradingDiagnostics(elements: Elements, options?: GradingCheckOptions, pondingUnavailable?: string) {
+  const ponding = readSurfacePonding(elements, options?.minPondingDepthMm, pondingUnavailable);
+  return { ponding, findings: [...slopeFindings(elements, options), ...findingsForPonding(ponding, options)] };
 }
 
 interface CachedGradingLint {
@@ -806,7 +862,8 @@ function gradingFindingsForModel(model: Pick<ModelState, "elements" | "settings"
   const hit = gradingCache.get(elements);
   if (hit && hit.units === units) return hit;
 
-  const all = evaluateGradingChecks(elements, { units });
+  // Ponding has its own rule and depth setting. Solving it here too would push that rule's answer out of the cache.
+  const all = slopeFindings(elements, { units });
   const byElement = new Map<string, GradingFinding[]>();
   for (const f of all) {
     const primaryId = f.elementIds[0];
@@ -828,19 +885,24 @@ function emitRuleFindings(ctx: RuleContext, el: BimElement, ruleId: GradingRuleI
   if (!list) return;
   for (const f of list) {
     if (f.rule !== ruleId) continue;
-    ctx.emit({
-      rule: f.rule,
-      severity: f.severity,
-      elementIds: f.elementIds,
-      at: {
-        level: ctx.levelNameOf(el),
-        x_ft: mmToFt(f.atMm.x),
-        y_ft: mmToFt(f.atMm.y),
-        z_ft: mmToFt(f.atMm.z),
-      },
-      message: f.message,
-    });
+    emitGradingFinding(ctx, el, f);
   }
+}
+
+function emitGradingFinding(ctx: RuleContext, el: BimElement, f: GradingFinding): void {
+  ctx.emit({
+    rule: f.rule,
+    severity: f.severity,
+    elementIds: f.elementIds,
+    ...(f.subject ? { subject: f.subject } : {}),
+    at: {
+      level: f.unlocated ? "Unlocated" : ctx.levelNameOf(el),
+      x_ft: mmToFt(f.atMm.x),
+      y_ft: mmToFt(f.atMm.y),
+      z_ft: mmToFt(f.atMm.z),
+    },
+    message: f.message,
+  });
 }
 
 export const PAVED_SLOPE_TOO_FLAT: RuleDef = {
@@ -934,7 +996,28 @@ export const DAYLIGHT_OUTSIDE_PARCEL: RuleDef = {
   },
 };
 
-/** All 6 civil grading and ADA slope compliance lint rules. */
+export const WATER_TRAPPED: RuleDef = {
+  id: WATER_TRAPPED_RULE,
+  version: 1,
+  pack: CIVIL_PACK_ID,
+  severity: "warning",
+  title: "Potential trapped surface water or incomplete ponding evidence",
+  scope: "element",
+  kinds: [GRADING_SURFACE_KIND],
+  reads: [GRADING_SURFACE_KIND, "part", "slab"],
+  params: {
+    minPondingDepthMm: { type: "number", default: DEFAULT_PONDING_DEPTH_MM, min: 0, unit: "mm", description: "Report trapped water deeper than this drafting threshold (not a code limit)." },
+  },
+  run(ctx, el) {
+    if (String(el.kind) !== GRADING_SURFACE_KIND) return;
+    const configured = ctx.params.minPondingDepthMm;
+    const threshold = typeof configured === "number" ? configured : DEFAULT_PONDING_DEPTH_MM;
+    const findings = ctx.once("civil.water_trapped", () => pondingFindings(ctx.model.elements, { units: unitSystemOf(ctx.model), minPondingDepthMm: threshold }));
+    for (const f of findings) if (f.elementIds[0] === el.id) emitGradingFinding(ctx, el, f);
+  },
+};
+
+/** Civil grading and ADA slope compliance lint rules. */
 export const GRADING_LINT_RULES: readonly RuleDef[] = [
   PAVED_SLOPE_TOO_FLAT,
   TURF_SLOPE_TOO_FLAT,
@@ -942,4 +1025,5 @@ export const GRADING_LINT_RULES: readonly RuleDef[] = [
   ADA_SLOPE_VIOLATION,
   PAD_DRAINAGE_TOWARD_BUILDING,
   DAYLIGHT_OUTSIDE_PARCEL,
+  WATER_TRAPPED,
 ];

@@ -12,6 +12,10 @@ Make one from a script with `charts.create`, then put it on a sheet with
 `documents.place`. See the
 [live-charts example](../packages/bim-script/examples/live-charts.ts).
 
+A chart can go on several sheets, once on each. Every copy is the same chart, so
+they all change together. Taking it off one sheet leaves the others. Other views
+still go on one sheet, because callouts name the sheet a view is on.
+
 ## What prints about the data
 
 | Under the chart | When |
@@ -39,6 +43,36 @@ dates.
   with `order`.
 - Fills and line types that tell series apart without color, over the grid. No
   text is smaller than 3/32 in at full size.
+
+## Naming a line
+
+A layer's `named` says where its name prints:
+
+| `named` | Prints | Use it for |
+| --- | --- | --- |
+| `legend` (or left out) | In the legend | Most charts |
+| `end` | Beside the line's far end | A few lines a reader would otherwise look up |
+| `none` | Nowhere | The dashed part that carries on a line already named |
+
+No two legend entries look alike, unless you set both the dash and the symbol of
+two lines the same. Two lines set to the same dash get different symbols. The names of lines and reference lines go where no line or point is,
+as near the far end as there is room.
+
+## Psychrometric charts
+
+Set `space` to `mech.psychrometric` (the mechanical add-on). Place a state from
+dry bulb and one of humidity ratio, wet bulb, relative humidity or dew point. A
+reference follows a curve when its `axis` is `relative_humidity`, `wet_bulb` or
+`dew_point`, so a humidity limit is one line of data. See the
+[psychrometric-chart example](../packages/bim-script/examples/psychrometric-chart.ts).
+
+The curves are worked out at the site's elevation, which prints under the chart.
+A site with no elevation prints that sea level was used. A state that can't
+exist (a wet bulb above its dry bulb) is left off and counted.
+
+The source `mech.unit_air_states` gives the air states of a placed unit, solved
+from the design load saved on it and its type's capacity tables, as its airside
+schematic prints them.
 
 ## Add a source of numbers
 
@@ -79,7 +113,8 @@ A space gives the axes, their grid and where a row lands. Contribute one at
 `CHART_SPACE_POINT` (`kernel.chart_space`) with `defineChartSpace`. `positions`
 lists the fields that can place a point, `frame` returns fixed axes, grid lines,
 the region that means anything, and `place`, which turns a row's fields into axis
-values or `null` when they are impossible.
+values or `null` when they are impossible. `guides` names other curves a
+reference line can follow, and the frame's `guide` returns one at a value.
 
 A space never draws. The kernel lays out every chart, so a new one prints like
 the others with no kernel change. The test

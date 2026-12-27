@@ -10,7 +10,7 @@ import { referenceSurfaceContacts, type Command, type ModelState, type PartTypeD
  * Level 1:
  *
  * - LU-1: an L-shaped precast unit (a 600 mm foot and upstand, 150 mm
- *   thick, 2 m long) on its side, with a 2 in. pipe running along its open
+ *   thick, 2 m long) on its side, with 1 in. PEX running along its open
  *   corner. The pipe is inside the unit's box but clear of the unit, so no
  *   clash is reported (before, its box clashed).
  * - SL-1, SL-2: a timber sleeper as an IFC prism lying level comes in: a
@@ -23,6 +23,11 @@ import { referenceSurfaceContacts, type Command, type ModelState, type PartTypeD
  * - HB-1: a block on a plinth with an opening cut through it and a pipe running through
  *   the opening, clear all round. The clash checks read the block's solid, so
  *   none is reported; read as its box, the opening would count as solid.
+ * - CP-1, CP-2: one shallow panel type with a wiring space off its top face,
+ *   CP-1 on its side and CP-2 turned over. The space turns with the panel: the
+ *   plan dashes it beside CP-1, and it is under CP-2. A pipe runs 75 mm over
+ *   both as drawn, where the space would be had they not been turned, and
+ *   nothing is reported.
  *
  * Sheet G-909 holds a plan, a section across the L and the sleepers looking
  * along them (each shows its own cross-section), a section along their
@@ -50,6 +55,9 @@ export const PARTS_ON_SIDE_3D_VIEW = "view-g909-3d";
 /** The block with a pipe through its opening. */
 export const PARTS_ON_SIDE_HOLLOW = "g909-hollow";
 const PIPE = "g909-pipe";
+/** A panel whose clearance zone turned with it: on its side, and turned over. */
+export const PARTS_ON_SIDE_PANELS = { onSide: "g909-panel-1", turnedOver: "g909-panel-2" } as const;
+export const PARTS_ON_SIDE_PANEL_PIPE = "g909-panel-pipe-s1";
 /** The corner pipe's system: kept off P-101's water riser diagram. */
 export const PARTS_ON_SIDE_SYSTEM = "g909-dcw";
 
@@ -163,19 +171,32 @@ function hollowBlock(): PartTypeDefinition {
   };
 }
 
-/** A demonstration length of pipe along x, both ends capped so it has no open end to report. */
-function cappedPipe(idPrefix: string, elevationMm: number, from: Vec2, to: Vec2): Command[] {
+/** A shallow panel, drawn lying on its back, with a wiring space off its top face a little longer than its housing. */
+export const PARTS_ON_SIDE_PANEL_TYPE: PartTypeDefinition = {
+  familyName: "Sample shallow panel", typeName: "600 x 300 x 80", category: "generic",
+  typeParams: [], typeValues: {}, instanceParams: [], connectors: [],
+  geometry: [{ kind: "box", center: [0, 0, 40], size: [600, 300, 80] }],
+  symbol: [{ kind: "rect", center: [0, 0], size: [600, 300] }],
+  tagFields: ["mark"], source: { kind: "script", key: "showcase-g909" },
+  clearances: [{ id: "wiring", name: "Wiring space", purpose: "service_access", face: "top", depth: 150, height: 700 }],
+};
+
+/** Cap both ends of a straight copper pipe or a PEX pipe with a continuous turn. */
+function cappedPipe(idPrefix: string, elevationMm: number, from: Vec2, to: Vec2, pexTurn?: Vec2): Command[] {
+  const points = pexTurn ? [from, pexTurn, to] : [from, to];
   return [
     {
-      type: "route_run", idPrefix, levelId: "L1", domain: "pipe", size: { shape: "pipe", nominalMm: 2 * IN, material: "copper" }, elevationMm,
-      system: { id: PARTS_ON_SIDE_SYSTEM, kind: "domestic_cold_water", name: "DCW (G-909)" }, points: [from, to],
+      type: "route_run", idPrefix, levelId: "L1", domain: "pipe", elevationMm,
+      size: { shape: "pipe", nominalMm: pexTurn ? IN : 2 * IN, material: pexTurn ? "pex" : "copper" },
+      fittings: pexTurn ? { pipe_elbow_90: { family: "pipe.water.pex_bend_90", params: { r_over_d: 8 } } } : undefined,
+      system: { id: PARTS_ON_SIDE_SYSTEM, kind: "domestic_cold_water", name: "DCW (G-909)" }, points,
     },
     { type: "trim_extend_runs", mode: "axis", primaryId: `${idPrefix}-s1`, end: "start", byMm: 0, cap: true, idPrefix: `${idPrefix.replace(/pipe$/, "cap")}-start` },
-    { type: "trim_extend_runs", mode: "axis", primaryId: `${idPrefix}-s1`, end: "end", byMm: 0, cap: true, idPrefix: `${idPrefix.replace(/pipe$/, "cap")}-end` },
+    { type: "trim_extend_runs", mode: "axis", primaryId: `${idPrefix}-s${points.length - 1}`, end: "end", byMm: 0, cap: true, idPrefix: `${idPrefix.replace(/pipe$/, "cap")}-end` },
   ];
 }
 
-/** The L unit, the two sleepers, the pipe in the L's open corner, the sloping bar, the transition and the block with a pipe through it. */
+/** The L unit, the two sleepers, the pipe in the L's open corner, the sloping bar, the transition, the block with a pipe through it and the two turned panels. */
 export function showcasePartsOnSide(): readonly Command[] {
   return [
     { type: "place_part", partId: "g909-bar", typeId: "g909-bar-type", partType: slopingBar(), levelId: "L1", position: at(500, 600), offsetMm: 160, mark: "B-1" },
@@ -185,10 +206,15 @@ export function showcasePartsOnSide(): readonly Command[] {
     { type: "place_part", partId: "g909-sleeper-1", typeId: "g909-sleeper-type", partType: PARTS_ON_SIDE_SLEEPER_TYPE, levelId: "L1", position: at(2600, 1500), mount: "on_side", mark: "SL-1" },
     { type: "place_part", partId: "g909-sleeper-2", typeId: "g909-sleeper-type", levelId: "L1", position: at(2600, 3500), rotationDeg: 30, mount: "on_side", mark: "SL-2" },
     // In the L's open corner: on its middle line, 400 mm up; inside its box, clear of its foot and upstand.
-    ...cappedPipe(PIPE, 400, at(200, 0), at(1800, 0)),
+    ...cappedPipe(PIPE, 400, at(200, 0), at(1800, -550), at(1800, 0)),
     { type: "place_part", partId: PARTS_ON_SIDE_HOLLOW, typeId: "g909-hollow-type", partType: hollowBlock(), levelId: "L1", position: at(4300, 2400), mark: "HB-1" },
     // Through the middle of the block's opening. Past the end of the section along the parts, which would cut the block's top off.
     ...cappedPipe("g909-hollow-pipe", 450, at(3800, 2400), at(4800, 2400)),
+    // East of the L and south of the block, their points 600 mm up. Past the end of the section along the parts too.
+    { type: "place_part", partId: PARTS_ON_SIDE_PANELS.onSide, typeId: "g909-panel-type", partType: PARTS_ON_SIDE_PANEL_TYPE, levelId: "L1", position: at(4000, -250), offsetMm: 600, mount: "on_side", mark: "CP-1" },
+    { type: "place_part", partId: PARTS_ON_SIDE_PANELS.turnedOver, typeId: "g909-panel-type", levelId: "L1", position: at(4000, 700), offsetMm: 600, mount: "turned_over", mark: "CP-2" },
+    // 155 mm above both points: inside the wiring space of the type as drawn (80 to 230), clear of both as placed.
+    ...cappedPipe("g909-panel-pipe", 755, at(4155, -450), at(4155, 1000)),
   ];
 }
 
@@ -270,14 +296,15 @@ export function showcasePartsOnSideSheet(model: ModelState): readonly Command[] 
       paragraphs: [
         { runs: [{ text: "PARTS ON THEIR SIDE", bold: true }] },
         { runs: [{ text: "1. A PART'S EXTRUSION LAID ON ITS SIDE LIES ALONG THE PART, ITS OUTLINE THE CROSS-SECTION. 3D, SECTIONS, CLASH AND EXPORTS USE THAT SHAPE, NOT ITS BOX." }] },
-        { runs: [{ text: "2. LU-1: THE PIPE IN THE L'S OPEN CORNER IS INSIDE THE UNIT'S BOX BUT CLEAR OF THE UNIT, SO NO CLASH IS REPORTED." }] },
+        { runs: [{ text: "2. LU-1: THE PEX PIPE CLEARS THE L INSIDE ITS BOX AND TURNS IN A CONTINUOUS 90° BEND AT 8 TIMES ITS OUTSIDE DIAMETER." }] },
         { runs: [{ text: "3. SL-1, SL-2: AN IFC PRISM LYING LEVEL COMES IN AS A GENERIC MODEL ON ITS SIDE, EVERY FACE CHECKED. A TILTED OR SLANTED ONE STAYS LINKED." }] },
         { runs: [{ text: "4. B-1 RISES 700 MM ACROSS SL-1. THE BAR CLEARS THE SLEEPER EVEN THOUGH THEIR BOUNDING BOXES OVERLAP." }] },
         { runs: [{ text: innerFaceCheck() }] },
         { runs: [{ text: "6. TR-1 TAPERS FROM 800 x 100 TO 350 x 250 MM, 150 MM TO ONE SIDE. A LOFT OF TWO RECTANGLES IS JOINED CORNER TO CORNER: EACH OF ITS FOUR SIDES IS ONE FLAT FACE." }] },
         { runs: [{ text: "7. HB-1: THE PIPE RUNS THROUGH THE OPENING CUT IN THE BLOCK, CLEAR OF IT, SO NO CLASH IS REPORTED. SCRIPTS AND THE CLASH REPORT READ THE SAME SOLID." }] },
         { runs: [{ text: "8. IN 3D A PART HIDES ITS OWN FAR SIDE: LU-1'S UPSTAND HIDES THE FOOT BEHIND IT, AND HB-1'S JAMB HIDES THE FAR END OF ITS OPENING." }] },
-        { runs: [{ text: "9. SYNTHETIC DEMONSTRATION PARTS, NOT FOR CONSTRUCTION." }] },
+        { runs: [{ text: "9. CP-1 IS ON ITS SIDE AND CP-2 TURNED OVER. THE WIRING SPACE DRAWN OFF THEIR TOP FACE (DASHED) TURNED WITH THEM: BESIDE CP-1, UNDER CP-2. THE PIPE OVER BOTH IS CLEAR OF IT." }] },
+        { runs: [{ text: "10. SYNTHETIC DEMONSTRATION PARTS, NOT FOR CONSTRUCTION." }] },
       ],
     },
   ];

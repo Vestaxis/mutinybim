@@ -9,7 +9,17 @@ import { exportGlb } from "@permitzip/bim-kernel/formats";
 import { withPackSet, bindModelPacks, contribute, definePack, PackSet, unbindModelPacks } from "../../bim-kernel/src/packs";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { MATERIAL_POINT } from "../../bim-kernel/src/materials";
+import { castsShadow, GROUP_STYLE } from "../src/group-style";
 import { classBodySolids, elementSolids, modelSolids } from "../src/native-geometry";
+
+it("lets light through the envelope while leaving the core and opaque closures solid", () => {
+  expect(GROUP_STYLE.translucent.opacity).toBe(0.28);
+  expect(castsShadow("translucent")).toBe(false);
+  expect(castsShadow("equipment")).toBe(true);
+  expect(castsShadow("closure")).toBe(true);
+  expect(castsShadow("glazing")).toBe(false);
+  expect(castsShadow("mounting_plane")).toBe(false);
+});
 
 const SWEPT_PACK = definePack({ id: "zzsd", name: "ZZ swept disk and translucent test", version: "1.0.0", kernel: "^1.14.0" }, [
   contribute(MATERIAL_POINT, [{ id: "zzsd.grey", name: "Grey", color: "#777777", opacity: 0.6 }]),

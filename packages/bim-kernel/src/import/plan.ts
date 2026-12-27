@@ -29,6 +29,7 @@ import { openingFieldProbes, wallFieldProbes } from "./field-evidence";
 import { namesCatalogueSection } from "../elements/member-catalogue";
 import { ImportLayerPlanner } from "./material-layers";
 import type { IfcImportPlan, IfcImportReport, ImportClassLine, ImportFieldProbe, ImportGroup, ImportJoin, ImportObjectEvidenceRow, ImportPipeSlopeReviewRow, ImportPort, ImportProduct, ImportSource } from "./types";
+import { storedField } from "../stored-record";
 
 /**
  * Plan an import (round 9 I9): every product of a linked model asks the
@@ -116,7 +117,7 @@ function namedClass(records: readonly BimElement[], classId: string, product: Im
   if (!own || ("classId" in own && typeof own.classId === "string")) return { records, landsAs: classId };
   const near: Record<string, BimElement> = {};
   for (const key of ["typeId", "systemId"] as const) {
-    const id: unknown = key in own ? (own as unknown as Record<string, unknown>)[key] : undefined;
+    const id = storedField(own, key);
     if (typeof id !== "string") continue;
     const hit = records.find((r) => r.id === id) ?? planned(id as ElementId);
     if (hit) near[id] = hit;

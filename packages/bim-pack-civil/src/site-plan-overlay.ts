@@ -1,9 +1,13 @@
 import { z } from "zod";
+import { convert } from "@permitzip/bim-units";
+import { readSurfacePonding } from "./ponding-model";
 import { civilStationText } from "./stationing";
 import {
+  categoryLook,
   displayContextOf,
   displayResolver,
   elementLook,
+  isLiveElement,
   elementsOfKind,
   estimatedTextBox,
   PartLabelIndex,
@@ -22,6 +26,7 @@ import {
   type ViewGraphicsRow,
   type Zone,
 } from "@permitzip/bim-kernel";
+import { buildingSlabs } from "./building-floors";
 import { readFeatureLines, resolveFeatureLinePoints } from "./feature-lines";
 import { CIVIL_CLASS } from "./ids";
 import { SITE_LAYOUT_CLASS, SITE_LAYOUT_PARAM, standardPlantCategory } from "./site-layout";
@@ -59,6 +64,8 @@ export interface CivilSiteViewProps {
   readonly showMetesAndBounds?: boolean;
   /** Show swept paths by default on site plans. On grading plans, opt in to saved terrain checks. */
   readonly showSweptPath?: boolean;
+  /** On a grading plan, draw the live ponding result for this proposed surface (null clears it). */
+  readonly pondingSurfaceId?: string | null;
   /** Filter E&SC overlay to a specific construction stage id. */
   readonly escStageId?: string;
   /** Draw compact on-sheet civil legend box inside top-right corner of the viewport (default true on esc & landscaping). */
@@ -72,6 +79,13 @@ export interface CivilSiteViewProps {
   readonly elevations?: CivilElevationReference;
   /** Explicitly identify a flat slab whose top is the finished floor. Omit or clear to hide FFE. */
   readonly finishedFloorSlabId?: string | null;
+  /** Zone fills, outlines, hatching and the overlay's zone labels. Absent: drawn. */
+  readonly showFills?: boolean;
+  readonly showOutlines?: boolean;
+  readonly showHatching?: boolean;
+  readonly showZoneLabels?: boolean;
+  /** One zone's own colour and outline pen, by element id; beats the class's `categoryOverrides`. */
+  readonly zoneStyles?: Readonly<Record<string, { readonly colour?: string; readonly weight?: "thin" | "medium" | "wide" | "heavy" }>>;
 }
 
 declare module "@permitzip/bim-kernel" {
@@ -88,10 +102,19 @@ export const civilSiteViewPropsSchema = z
     showParkingStriping: z.boolean().optional(),
     showMetesAndBounds: z.boolean().optional(),
     showSweptPath: z.boolean().optional(),
+    pondingSurfaceId: z.string().trim().min(1).max(256).nullable().optional(),
     escStageId: z.string().max(120).optional(),
     showLegend: z.boolean().optional(),
     elevations: z.enum(CIVIL_ELEVATION_REFERENCES).optional(),
     finishedFloorSlabId: z.string().trim().min(1).max(256).nullable().optional(),
+    showFills: z.boolean().optional(),
+    showOutlines: z.boolean().optional(),
+    showHatching: z.boolean().optional(),
+    showZoneLabels: z.boolean().optional(),
+    zoneStyles: z
+      .record(z.string().min(1).max(256), z.object({ colour: z.string().regex(/^#[0-9a-f]{6}$/i, "a colour as #rrggbb"), weight: z.enum(["thin", "medium", "wide", "heavy"]) }).partial().strict())
+      .refine((o) => Object.keys(o).length <= 500, "A view can style at most 500 zones.")
+      .optional(),
   })
   .strict();
 
@@ -192,6 +215,9 @@ function drawClosedPoly(
   }
 }
 
+/** Lines `drawHatchInRect` drew, so a view can hide hatching without hiding outlines. */
+const hatchLines = new WeakSet<Primitive>();
+
 function drawHatchInRect(
   prims: Primitive[],
   ctx: ViewGraphicsContext,
@@ -221,13 +247,15 @@ function drawHatchInRect(
         x1 = b.minX + Math.min(b.w, d);
         y1 = b.maxY - Math.max(0, d - b.w);
       }
-      prims.push({
+      const line: Primitive = {
         kind: "line",
         a: ctx.toPaper({ x: x0, y: y0 }),
         b: ctx.toPaper({ x: x1, y: y1 }),
         pen: "thin",
         color,
-      });
+      };
+      hatchLines.add(line);
+      prims.push(line);
     }
   };
   drawDiag(false);
@@ -440,12 +468,10 @@ function drawBuildingFootprintMask(prims: Primitive[], ctx: ViewGraphicsContext,
   const slabs = [...elementsOfKind(ctx.model.elements, "slab")] as Slab[];
   const display = displayResolver(ctx.model, displayContextOf(ctx.view));
   const levels = viewLevelNames(ctx.model, ctx.view.props?.level, ctx.view.props?.levelElevationMm);
+  const floors = new Set(buildingSlabs(ctx.model).floors.map((s) => s.id));
   const bldgSlabs = slabs.filter((s) => {
     if (!display(s).visible) return false;
-    const role = (s as unknown as { readonly role?: string }).role;
-    if (role === "roof") return false;
-    if (s.partition?.discipline === "civil") return false;
-    if (s.id.startsWith("site-slab-") || (typeof s.typeId === "string" && s.typeId.startsWith("type-slab-civil"))) return false;
+    if (s.id !== ffe?.slabId && !floors.has(s.id)) return false;
     const lvl = s.partition?.level ?? "";
     if (levels ? !levels.has(lvl) : lvl && lvl !== "L1" && !lvl.toLowerCase().includes("level 1") && !lvl.toLowerCase().includes("ground")) return false;
     return Array.isArray(s.outline) && s.outline.length >= 3;
@@ -542,11 +568,102 @@ const CIVIL_INK = {
   plantingBed: "#166534",
 } as const;
 
+/** What a view asks of one civil class or zone: `#rrggbb` ink and an outline pen. Absent fields keep the overlay's own. */
+interface CivilInk {
+  readonly colour?: string;
+  readonly weight?: "thin" | "medium" | "wide" | "heavy";
+}
+
+/** The zone classes a view can restyle, with the name a legend row gives each. */
+const ZONE_CLASSES: ReadonlyArray<readonly [string, string]> = [
+  [SITE_LAYOUT_CLASS.parcel, "Property / Parcel Boundary"],
+  [SITE_LAYOUT_CLASS.setback, "Building Setback Line"],
+  [SITE_LAYOUT_CLASS.easement, "Public Utility Easement"],
+  [SITE_LAYOUT_CLASS.pavementArea, "Paving"],
+  [SITE_LAYOUT_CLASS.sidewalk, "Sidewalk"],
+  [SITE_LAYOUT_CLASS.openSpace, "Open Space"],
+  [SITE_LAYOUT_CLASS.parkingBay, "Parking"],
+  [SITE_LAYOUT_CLASS.escLod, "Limit of Disturbance"],
+  [SITE_LAYOUT_CLASS.escStockpile, "Topsoil Stockpile"],
+  [SITE_LAYOUT_CLASS.escSeedingZone, "Seeding / Mulch"],
+  [SITE_LAYOUT_CLASS.landscapeBed, "Mulched Planting Bed"],
+];
+
+/** The view's category override for a class (`categoryOverrides`, the class's parents included). */
+function classInk(view: ViewElement, classId: string): CivilInk {
+  const look = categoryLook(view, classId);
+  const weight = look.lineWeights.projection ?? look.lineWeights.cut;
+  return { ...(look.colour ? { colour: look.colour } : {}), ...(weight ? { weight } : {}) };
+}
+
+/** Overlay default, then the class override, then this zone's own (`civilSite.zoneStyles`). */
+function zoneInk(view: ViewElement, zone: Zone, hints: CivilSiteViewProps): CivilInk {
+  const found = ZONE_CLASSES.find(([id]) => isZoneOfCivilClass(zone, id));
+  return { ...(found ? classInk(view, found[0]) : {}), ...hints.zoneStyles?.[zone.id] };
+}
+
+/** Apply a view's switches and ink to what was drawn for one zone (`prims` from `from` on). */
+function restyleZone(prims: Primitive[], from: number, ink: CivilInk, hints: CivilSiteViewProps): void {
+  const kept: Primitive[] = [];
+  for (const p of prims.splice(from)) {
+    if (p.kind === "fill") {
+      if (hints.showFills !== false) kept.push(p);
+    } else if (p.kind === "line") {
+      const hatch = hatchLines.has(p);
+      if ((hatch ? hints.showHatching : hints.showOutlines) === false) continue;
+      // Accessible stalls keep their own blue, so a bay's colour can't hide them.
+      const color = p.color === CIVIL_INK.accessible ? undefined : ink.colour;
+      const pen = hatch ? undefined : ink.weight;
+      kept.push(color || pen ? { ...p, ...(color ? { color } : {}), ...(pen ? { pen } : {}) } : p);
+    } else if (p.kind === "text") {
+      if (hints.showZoneLabels !== false) kept.push(ink.colour ? { ...p, color: ink.colour } : p);
+    } else kept.push(p);
+  }
+  for (const p of kept) prims.push(p);
+}
+
+interface LegendRow {
+  readonly code: string;
+  readonly label: string;
+  readonly color?: string;
+  readonly tone?: "halftone";
+  readonly dash?: readonly number[];
+  readonly pen?: "thin" | "medium" | "wide" | "heavy";
+  /** The zone class this row keys, so it follows the view's ink. */
+  readonly classId?: string;
+  /** Only these zones of the class are keyed by the row; absent means all of them. */
+  readonly zoneIds?: ReadonlySet<string>;
+}
+
+/**
+ * The legend as the view draws it. A class row takes the ink its zones share; zones that differ get a row each,
+ * and the class row goes when none of them is left to key.
+ */
+function inkedRows(ctx: ViewGraphicsContext, hints: CivilSiteViewProps, zones: readonly Zone[], rows: readonly LegendRow[], extra: readonly string[]): LegendRow[] {
+  const inked = (row: LegendRow, ink: CivilInk): LegendRow => ({ ...row, ...(ink.colour ? { color: ink.colour } : {}), ...(ink.weight ? { pen: ink.weight } : {}) });
+  const own: LegendRow[] = [];
+  const keyed = (classId: string, row: LegendRow): LegendRow[] => {
+    const drawn = zones.filter((z) => isZoneOfCivilClass(z, classId) && zoneOutlineOf(z) && (row.zoneIds?.has(z.id) ?? true));
+    const inks = drawn.map((z) => zoneInk(ctx.view, z, hints));
+    const first = inks[0];
+    if (first && inks.every((i) => i.colour === first.colour && i.weight === first.weight)) return [inked(row, first)];
+    for (const [i, zone] of drawn.entries()) if (hints.zoneStyles?.[zone.id]) own.push(inked({ ...row, code: "", label: zone.name }, inks[i] ?? {}));
+    return drawn.length > 0 && drawn.every((z) => hints.zoneStyles?.[z.id]) ? [] : [inked(row, classInk(ctx.view, classId))];
+  };
+  const out = rows.flatMap((row) => (row.classId ? keyed(row.classId, row) : [row]));
+  // Classes the standard legend doesn't key get a row only once the view restyles them.
+  for (const [classId, label] of ZONE_CLASSES) {
+    if (!extra.includes(classId) || !zones.some((z) => isZoneOfCivilClass(z, classId) && Object.keys(zoneInk(ctx.view, z, hints)).length > 0)) continue;
+    out.push(...keyed(classId, { code: "", label }));
+  }
+  return [...out, ...own];
+}
+
 function drawCompactLegend(
   prims: Primitive[],
   ctx: ViewGraphicsContext,
   title: string,
-  items: readonly { readonly code: string; readonly label: string; readonly color?: string; readonly tone?: "halftone"; readonly dash?: readonly number[] }[],
+  items: readonly LegendRow[],
 ): void {
   const rowH = 3.2;
   const boxW = 48;
@@ -577,7 +694,7 @@ function drawCompactLegend(
       kind: "line",
       a: { x: x + 2, y: ry - 0.5 },
       b: { x: x + 13, y: ry - 0.5 },
-      pen: "medium",
+      pen: it.pen ?? "medium",
       ...(it.color ? { color: it.color } : {}),
       ...(it.tone ? { tone: it.tone } : {}),
       ...(it.dash ? { dash: it.dash } : {}),
@@ -606,6 +723,63 @@ function drawCompactLegend(
   }
 }
 
+/** A selected proposal's live ponding receipt: the full model still decides overlaps and outlet evidence. */
+function drawPonding(ctx: ViewGraphicsContext, surfaceId: string): void {
+  const raw = ctx.model.elements[surfaceId];
+  const display = displayResolver(ctx.model, displayContextOf(ctx.view));
+  const selected = raw && isLiveElement(raw) && display(raw).visible && elementLook(ctx.model, ctx.view, raw).visible;
+  const row = selected ? readSurfacePonding(ctx.model.elements).find(r => r.surfaceId === surfaceId) : undefined;
+  const result = row?.result;
+  const unknown = result?.pockets.find(p => p.classification === "not-proven");
+  const labels: string[] = [];
+  const metric = unitSystemOf(ctx.model) === "metric";
+  const number = (n: number) => Number(n.toPrecision(5)).toString();
+  const length = (mm: number) => metric ? number(mm / 1000) + " m" : number(convert(mm, "mm", "ft")) + " ft";
+  const area = (mm2: number) => metric ? number(mm2 / 1e6) + " m²" : number(convert(mm2 / 1e6, "m2", "ft2")) + " ft²";
+  const volume = (mm3: number) => metric ? number(mm3 / 1e9) + " m³" : number(convert(mm3 / 1e9, "m3", "yd3")) + " yd³";
+  if (!row || !result || result.status !== "ok" || unknown) {
+    labels.push("NOT PROVEN", result?.reason ?? unknown?.unknownReasons?.[0] ?? "Selected proposed surface unavailable.");
+  } else {
+    const pockets = result.pockets.filter(p => p.classification === "ponding");
+    if (!pockets.length) {
+      labels.push(result.pockets.length ? "NO UNINTENDED POCKET ABOVE LIMIT" : "NO MODELLED POCKET",
+        "Drafting limit: " + length(result.thresholdMm), "Downstream drainage not checked.");
+    } else {
+      const single = pockets.length === 1 ? pockets[0] : undefined;
+      labels.push("PONDING  /  " + pockets.length + (pockets.length === 1 ? " pocket" : " pockets"),
+        "Max depth: " + length(Math.max(...pockets.map(p => p.depthMm))),
+        "Area: " + area(pockets.reduce((sum, p) => sum + p.areaMm2, 0)),
+        "Volume: " + volume(pockets.reduce((sum, p) => sum + p.volumeMm3, 0)),
+        single ? "Spill elevation (project): " + length(single.spillMm) : "Spill points marked where visible.");
+      for (const pocket of pockets) {
+        // Convex non-overlapping pieces are the native solver's footprint, not a second contour approximation.
+        for (const poly of pocket.footprint) {
+          const clipped = clipPolyToRect(poly.map(ctx.toPaper), ctx.window.min.x, ctx.window.min.y, ctx.window.max.x, ctx.window.max.y);
+          if (clipped.length >= 3) ctx.prims.push({ kind: "fill", points: clipped, grey: 0.77, color: "#93cde6" });
+        }
+        const at = ctx.toPaper(pocket.spillPoint);
+        if (insideWindow(at, ctx.window, 4)) {
+          ctx.prims.push({ kind: "circle", at, r: 2.4, pen: "wide", color: "#174b71" },
+            { kind: "line", a: { x: at.x - 3.6, y: at.y }, b: { x: at.x + 3.6, y: at.y }, pen: "wide", color: "#174b71" },
+            { kind: "line", a: { x: at.x, y: at.y - 3.6 }, b: { x: at.x, y: at.y + 3.6 }, pen: "wide", color: "#174b71" });
+        }
+      }
+    }
+  }
+  // Fit receipt text in the selected viewport. Long reasons remain in gradingDiagnostics.
+  const size = 3;
+  const x = ctx.window.min.x + 4;
+  const y0 = Math.max(ctx.window.min.y + 5, ctx.window.max.y - 4 - 5 * (labels.length - 1));
+  for (const [i, label] of labels.entries()) {
+    const tag = { kind: "text" as const, at: { x, y: y0 + 5 * i }, text: label, size, anchor: "start" as const, bold: i === 0, mask: true };
+    if (estimatedTextBox(tag).every(p => insideWindow(p, ctx.window, 0))) ctx.prims.push(tag);
+    else if (i > 0) {
+      const fallback = { ...tag, text: "See grading diagnostics." };
+      if (estimatedTextBox(fallback).every(p => insideWindow(p, ctx.window, 0))) ctx.prims.push(fallback);
+    }
+  }
+}
+
 function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void {
   const hints = (rawHints ?? {}) as CivilSiteViewProps;
   const mode = hints.mode ?? "off";
@@ -622,6 +796,15 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
     return raw ? display(raw).visible : true;
   });
 
+  // Each zone's linework is restyled once its loop body is done with it (`continue` included).
+  function* styledZones(): Generator<Zone> {
+    for (const zone of zones) {
+      const from = prims.length;
+      yield zone;
+      if (prims.length > from) restyleZone(prims, from, zoneInk(ctx.view, zone, hints), hints);
+    }
+  }
+
   const maskBuilding = hints.maskBuildingInterior ?? true;
   const elevationFrame = civilViewElevationFrame(ctx.model.elements, hints);
   // Bearings come from one parcel, so take the first this view shows: a hidden parcel's must not print on another.
@@ -630,7 +813,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
 
   if (mode === "site_plan") {
     // 1. Paved drive aisles / fire lanes & sidewalks (subtle fills)
-    for (const z of zones) {
+    for (const z of styledZones()) {
       const outline = zoneOutlineOf(z);
       if (!outline) continue;
       if (isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.pavementArea)) {
@@ -644,7 +827,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
 
     // 2. Parking bays with drawn 9'×18' stalls & ADA striping
     if (hints.showParkingStriping !== false) {
-      for (const z of zones) {
+      for (const z of styledZones()) {
         if (!isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.parkingBay)) continue;
         const outline = zoneOutlineOf(z);
         if (outline) drawParkingBayStriping(prims, ctx, z, outline);
@@ -652,7 +835,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
     }
 
     // 3. Easements with diagonal hatch & label
-    for (const z of zones) {
+    for (const z of styledZones()) {
       if (!isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.easement)) continue;
       const outline = zoneOutlineOf(z);
       if (!outline) continue;
@@ -675,7 +858,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
     }
 
     // 4. Setback envelope (dashed blue-gray with explicit label)
-    for (const z of zones) {
+    for (const z of styledZones()) {
       if (!isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.setback)) continue;
       const outline = zoneOutlineOf(z);
       if (!outline) continue;
@@ -697,7 +880,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
     }
 
     // 5. Parcel boundary (heavy dash-dot-dot) + on-plan Metes & Bounds bearing/distance callouts (L1..Ln)
-    for (const z of zones) {
+    for (const z of styledZones()) {
       if (!isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.parcel)) continue;
       const outline = zoneOutlineOf(z);
       if (!outline) continue;
@@ -739,7 +922,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
     if (hints.showSweptPath !== false) {
       const spFl = featureLines.find((fl) => fl.role === "swept_path");
       if (spFl) {
-        const sp = evaluateSweptPath(ctx.model, { vehicle: "fire_apparatus", featureLineId: spFl.id });
+        const sp = evaluateSweptPath(ctx.model, { vehicle: "fire_apparatus", featureLineId: spFl.id, checkModelObstacles: false });
         if (sp.clearanceEnvelopeMm.length >= 3) {
           drawClosedPoly(prims, ctx, sp.clearanceEnvelopeMm, { pen: "thin", color: "#ef4444", dash: [1.6, 1.2], fill: "#fef2f2", grey: 0.96 });
         }
@@ -794,13 +977,13 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
 
     // 8. Compact Site Plan Legend
     if (hints.showLegend !== false) {
-      drawCompactLegend(prims, ctx, "SITE PLAN LEGEND", [
-        { code: "PL", label: "Property / Parcel Boundary", color: CIVIL_INK.parcel, dash: [4.0, 1.2, 0.8, 1.2] },
-        { code: "SB", label: "Building Setback Line", color: CIVIL_INK.setback, dash: [2.6, 1.4] },
-        { code: "UE", label: "Public Utility Easement", color: CIVIL_INK.easement, dash: [2.0, 1.0] },
+      drawCompactLegend(prims, ctx, "SITE PLAN LEGEND", inkedRows(ctx, hints, zones, [
+        { code: "PL", label: "Property / Parcel Boundary", color: CIVIL_INK.parcel, dash: [4.0, 1.2, 0.8, 1.2], classId: SITE_LAYOUT_CLASS.parcel },
+        { code: "SB", label: "Building Setback Line", color: CIVIL_INK.setback, dash: [2.6, 1.4], classId: SITE_LAYOUT_CLASS.setback },
+        { code: "UE", label: "Public Utility Easement", color: CIVIL_INK.easement, dash: [2.0, 1.0], classId: SITE_LAYOUT_CLASS.easement },
         { code: "ADA", label: "Accessible Parking / Aisle", color: CIVIL_INK.accessible },
         { code: "FL", label: "Fire Apparatus Swept Path", color: CIVIL_INK.fireLane, dash: [2.8, 1.2] },
-      ]);
+      ], [SITE_LAYOUT_CLASS.pavementArea, SITE_LAYOUT_CLASS.sidewalk, SITE_LAYOUT_CLASS.openSpace, SITE_LAYOUT_CLASS.parkingBay]));
     }
     return;
   }
@@ -809,15 +992,15 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
     const esc = evaluateEscPlan(ctx.model, hints.escStageId ? { stageId: hints.escStageId } : {});
 
     // 1. Parcel boundary (subtle reference)
-    for (const z of zones) {
+    for (const z of styledZones()) {
       if (!isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.parcel)) continue;
       const outline = zoneOutlineOf(z);
       if (outline) drawClosedPoly(prims, ctx, outline, { pen: "thin", color: "#64748b", dash: [4.5, 1.5, 1.0, 1.5] });
     }
 
     // 2. Seeding & stockpile zones
-    const seeding = new Map<string, string>();
-    for (const z of zones) {
+    const seeding = new Map<string, { readonly label: string; readonly zoneIds: Set<string> }>();
+    for (const z of styledZones()) {
       const outline = zoneOutlineOf(z);
       if (!outline) continue;
       if (isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.escSeedingZone)) {
@@ -830,7 +1013,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
               ? ["MU", `Mulching / Matting (${esc.mulchingAcres.toFixed(2)} ac)`]
               : ["TS", `Temporary Seeding (${esc.temporarySeedingAcres.toFixed(2)} ac)`];
         const code = String(vals[SITE_LAYOUT_PARAM.escMeasureCode] ?? usual);
-        seeding.set(code, label!);
+        seeding.set(code, { label: label!, zoneIds: (seeding.get(code)?.zoneIds ?? new Set<string>()).add(z.id) });
         drawClosedPoly(prims, ctx, outline, { pen: "thin", color: "#15803d", dash: [1.5, 1.0], fill: "#dcfce7", grey: 0.94 });
         const b = polyBounds(outline);
         const c = ctx.toPaper({ x: b.cx, y: b.cy });
@@ -863,7 +1046,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
     }
 
     // 3. Limit of Disturbance (LOD) bold red-orange dashed border
-    for (const z of zones) {
+    for (const z of styledZones()) {
       if (!isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.escLod)) continue;
       const outline = zoneOutlineOf(z);
       if (!outline) continue;
@@ -984,23 +1167,23 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
 
     // 6. E&SC Symbol & Line Legend
     if (hints.showLegend !== false) {
-      drawCompactLegend(prims, ctx, "E&SC BMP LEGEND", [
-        { code: "LOD", label: `Limit of Disturbance (${esc.lodAreaAcres.toFixed(2)} ac)`, color: CIVIL_INK.limitOfDisturbance, dash: [3.6, 1.4] },
+      drawCompactLegend(prims, ctx, "E&SC BMP LEGEND", inkedRows(ctx, hints, zones, [
+        { code: "LOD", label: `Limit of Disturbance (${esc.lodAreaAcres.toFixed(2)} ac)`, color: CIVIL_INK.limitOfDisturbance, dash: [3.6, 1.4], classId: SITE_LAYOUT_CLASS.escLod },
         { code: "SF", label: `Silt Fence (${Math.round(esc.siltFenceLf)} LF)`, color: CIVIL_INK.siltFence },
         { code: "SSF", label: `Super Silt Fence (${Math.round(esc.superSiltFenceLf)} LF)`, color: CIVIL_INK.superSiltFence },
         { code: "DD", label: `Diversion Dike (${Math.round(esc.diversionDikeLf)} LF)`, color: CIVIL_INK.diversionDike },
         { code: "CE", label: `Construction Entrance (${esc.constructionEntrancesEa} EA)`, color: CIVIL_INK.constructionEntrance },
         { code: "IP", label: `Inlet Protection (${esc.inletProtectionsEa} EA)`, color: CIVIL_INK.inletProtection },
-        { code: "TS-SP", label: `Topsoil Stockpile (${esc.stockpileVolumeCy.toFixed(1)} CY)`, color: CIVIL_INK.stockpile },
-        ...[...seeding].map(([code, label]) => ({ code, label, color: "#15803d", dash: [1.5, 1.0] })),
-      ]);
+        { code: "TS-SP", label: `Topsoil Stockpile (${esc.stockpileVolumeCy.toFixed(1)} CY)`, color: CIVIL_INK.stockpile, classId: SITE_LAYOUT_CLASS.escStockpile },
+        ...[...seeding].map(([code, { label, zoneIds }]) => ({ code, label, zoneIds, color: "#15803d", dash: [1.5, 1.0], classId: SITE_LAYOUT_CLASS.escSeedingZone })),
+      ], [SITE_LAYOUT_CLASS.parcel]));
     }
     return;
   }
 
   if (mode === "landscaping") {
     // 1. Subtle parcel, paving & sidewalk context
-    for (const z of zones) {
+    for (const z of styledZones()) {
       const outline = zoneOutlineOf(z);
       if (!outline) continue;
       if (isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.parcel)) {
@@ -1077,17 +1260,18 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
     }
 
     if (hints.showLegend !== false) {
-      drawCompactLegend(prims, ctx, "LANDSCAPE LEGEND", [
+      drawCompactLegend(prims, ctx, "LANDSCAPE LEGEND", inkedRows(ctx, hints, zones, [
         { code: "QR", label: "Deciduous Shade Tree (2.5\" caliper)", color: CIVIL_INK.shadeTree },
         { code: "TO", label: "Evergreen Buffer Tree (8' Ht.)", color: CIVIL_INK.evergreenTree },
         { code: "IG", label: "Foundation / Island Shrubs (#3)", color: CIVIL_INK.shrub },
-        { code: "BED", label: "Mulched Planting Bed (3\" Bark)", color: CIVIL_INK.plantingBed },
-      ]);
+        { code: "BED", label: "Mulched Planting Bed (3\" Bark)", color: CIVIL_INK.plantingBed, classId: SITE_LAYOUT_CLASS.landscapeBed },
+      ], [SITE_LAYOUT_CLASS.parcel, SITE_LAYOUT_CLASS.pavementArea, SITE_LAYOUT_CLASS.parkingBay]));
     }
     return;
   }
 
   if (mode === "grading") {
+    if (hints.pondingSurfaceId) drawPonding(ctx, hints.pondingSurfaceId);
     if (hints.showSweptPath) {
       for (const line of featureLines) {
         if (!line.sweptPathTerrain) continue;
@@ -1145,7 +1329,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
 
   if (mode === "utilities") {
     // 1. Halftoned site context (parcel, paving, sidewalks) so Water, Fire & Sanitary utilities pop in dark black
-    for (const z of zones) {
+    for (const z of styledZones()) {
       const outline = zoneOutlineOf(z);
       if (!outline) continue;
       if (isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.parcel)) {
@@ -1179,7 +1363,7 @@ function drawCivilSiteOverlay(ctx: ViewGraphicsContext, rawHints: unknown): void
 
   if (mode === "photometrics") {
     // Subtle halftoned civil background so exterior luminaires, footcandle grid & isolux contours read crisply
-    for (const z of zones) {
+    for (const z of styledZones()) {
       const outline = zoneOutlineOf(z);
       if (!outline) continue;
       if (isZoneOfCivilClass(z, SITE_LAYOUT_CLASS.parcel)) {
