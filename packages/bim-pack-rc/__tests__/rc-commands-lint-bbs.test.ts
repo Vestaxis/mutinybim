@@ -710,6 +710,29 @@ describe("Reinforcement edit and geometry invariants", () => {
     expect(check([pt(0), pt(1000)], gap).some((f) => f.rule === RC_LINT.barOutsideConcrete)).toBe(true);
   });
 
+  it("finds a 10 mm gap between concrete prisms even between samples, but ignores a shared face", () => {
+    const slab = { id: "left", name: "Slab", role: "apron_slab", minXMm: -100, maxXMm: 1100,
+      minYMm: -500, maxYMm: 500, baseZMm: -500, topZMm: 500 };
+    const check = (regions: typeof slab[], reversed = false) => {
+      const host = applyOk(empty(), {
+        type: RC_COMMAND.createConcreteStructure, id: "host", levelId: "L1", name: "Host",
+        concreteGrade: "C40/50", nominalCoverMm: 40, regions,
+      });
+      const pointsMm = reversed ? [pt(1000), pt(0)] : [pt(0), pt(1000)];
+      const model = applyOk(host, { ...bar, hostId: "host", coverMm: 40, shapeCode: "99", dims: { pointsMm } });
+      return runPackLint(model, PACK_SET).filter((f) => f.rule === RC_LINT.barOutsideConcrete || f.rule === RC_LINT.minCover);
+    };
+    const left = { ...slab, maxXMm: 495 };
+    const right = { ...slab, id: "right", minXMm: 505 };
+    expect(check([slab])).toEqual([]);
+    expect(check([left, { ...right, minXMm: 495 }])).toEqual([]);
+    for (const issues of [check([left, right]), check([right, left], true)]) {
+      const gap = issues.find(f => f.rule === RC_LINT.barOutsideConcrete);
+      expect(gap).toBeDefined();
+      expect(gap?.at?.x_ft).toBeCloseTo(500 / 304.8, 5);
+    }
+  });
+
   it("checks actual cover and only the region crossed by a selected construction joint", () => {
     const first = { id: "a", name: "A", role: "back_wall", minXMm: 0, maxXMm: 1200,
       minYMm: 0, maxYMm: 500, baseZMm: 0, topZMm: 2000 };

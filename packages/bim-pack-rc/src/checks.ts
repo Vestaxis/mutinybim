@@ -1,6 +1,7 @@
 import { geometryAt, fineLengthText, unitSystemOf, type RunPoint } from "@permitzip/bim-kernel";
 import { qty, to } from "@permitzip/bim-units";
 import { sampleSweptDiskCenterline, sweptDiskArcs, sweptDiskBends, type BimElement, type RuleContext, type RuleDef, type SweptDiskPath } from "@permitzip/bim-pack/runtime";
+import { concreteGap, HOST_TOLERANCE_MM } from "./exterior";
 import { concretePointCover, penetrationClearanceMm, regionSignedDepthMm, type ConcreteRegion, type RcPenetrationSpec, type ConcreteStructureSpec } from "./concrete";
 import {
   constructionJointsForHost,
@@ -196,13 +197,13 @@ function clashIndexOf(elements: Elements): ClashIndex {
 
 /** Signed depth in one rectangular or sloped prism is the minimum of its face
  * distances. Along each sampled chord that minimum cannot dip below both ends.
- * Only skip proven-clear paths. Keep the original sample order for findings,
- * unions (including gaps), openings and points near the boundary. */
+ * Only skip proven-clear paths. Sample cover near boundaries and openings.
+ * Host containment below checks continuous intervals independently. */
 function hostSamples(path: SweptDiskPath, host: ConcreteStructureSpec, hasOpenings: boolean, clearanceMm: number) {
   const points = detailPath(path);
   const region = host.regions[0];
   if (!hasOpenings && host.regions.length === 1 && region && points.length >= 2
-      && points.every((p) => regionSignedDepthMm(region, p) > clearanceMm + 1e-3)) return [];
+      && points.every((p) => regionSignedDepthMm(region, p) > clearanceMm + HOST_TOLERANCE_MM)) return [];
   return samplePointsAlongPath(points, 120);
 }
 
@@ -253,7 +254,7 @@ export const RC_MIN_COVER_RULE: RuleDef = {
 
 export const RC_BAR_OUTSIDE_CONCRETE_RULE: RuleDef = {
   id: RC_LINT.barOutsideConcrete,
-  version: 1,
+  version: 2,
   pack: RC_PACK_ID,
   severity: "error",
   title: "Reinforcing bar extends outside its concrete host",
@@ -267,8 +268,15 @@ export const RC_BAR_OUTSIDE_CONCRETE_RULE: RuleDef = {
     if (!host) return;
     const pens = penetrationsForHost(ctx.model.elements, host.id);
     for (const path of rebarPathsOf(dec)) {
-      const sampled = hostSamples(path, host, pens.length > 0, 0);
-      for (const pt of sampled) {
+      const points = detailPath(path);
+      const single = host.regions.length === 1 ? host.regions[0] : undefined;
+      // In one convex prism, checking vertices proves containment. In a union,
+      // two contained endpoints can straddle a void of any width.
+      if (single && points.every(pt => regionSignedDepthMm(single, pt) >= -HOST_TOLERANCE_MM)) continue;
+      for (let i = 0; i < points.length; i++) {
+        const end = geometryAt(points, i);
+        const pt = i === 0 ? end : concreteGap(host.regions, geometryAt(points, i - 1), end);
+        if (!pt) continue;
         const res = concretePointCover(host, pens, pt);
         if (!res.inside && !res.clashingPenetrationId) {
           emitAt(

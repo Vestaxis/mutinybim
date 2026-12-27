@@ -1,4 +1,4 @@
-import { geometryAt, type RunPoint } from "@permitzip/bim-kernel";
+import { firstSegmentGap3, geometryAt, type KeepPlane, type RunPoint } from "@permitzip/bim-kernel";
 import type { ConcreteRegion } from "./concrete";
 
 type Face = { corners: RunPoint[]; normal: RunPoint };
@@ -25,6 +25,22 @@ function facesOf(r: ConcreteRegion): Face[] {
     const len = Math.hypot(n.x, n.y, n.z);
     return { corners, normal: { x: n.x / len, y: n.y / len, z: n.z / len } };
   });
+}
+
+// Use the same containment allowance as concretePointCover. The normals of
+// facesOf point outward, so reverse them when forming inward half-spaces.
+export const HOST_TOLERANCE_MM = 1e-3;
+const hostCells = new WeakMap<readonly ConcreteRegion[], KeepPlane[][]>();
+export function concreteGap(regions: readonly ConcreteRegion[], a: RunPoint, b: RunPoint): RunPoint | null {
+  let cells = hostCells.get(regions);
+  if (!cells) {
+    cells = regions.map(region => facesOf(region).map(({ normal, corners }) => ({
+      normal: { x: -normal.x, y: -normal.y, z: -normal.z },
+      constant: dot(normal, geometryAt(corners, 0)) + HOST_TOLERANCE_MM,
+    })));
+    hostCells.set(regions, cells);
+  }
+  return firstSegmentGap3(a, b, cells);
 }
 
 // Disjoint concrete regions can share part of a face. Split along each edge

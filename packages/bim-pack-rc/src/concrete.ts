@@ -1,5 +1,5 @@
 import { signedTriangleMeshVolumeM3 } from "@permitzip/bim-pack/runtime";
-import { exteriorDistance } from "./exterior";
+import { exteriorDistance, HOST_TOLERANCE_MM } from "./exterior";
 import { geometryAt, triangulateProfileLoops, type RunPoint, type Vec2 } from "@permitzip/bim-kernel";
 
 /**
@@ -481,7 +481,7 @@ export function concretePointCover(
     if (d > bestDepth) bestDepth = d;
   }
 
-  if (bestDepth < -1e-3) {
+  if (bestDepth < -HOST_TOLERANCE_MM) {
     return {
       inside: false,
       coverToSurfaceMm: bestDepth,
