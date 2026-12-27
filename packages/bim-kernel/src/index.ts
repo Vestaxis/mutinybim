@@ -99,6 +99,7 @@ export * from "./drawing/insulation";
 export { FaceIndex, planeOf, sectionProjector, signedArea, splitHidden, type Face, type ProjPoint } from "./drawing/projection";
 export * from "./crop";
 export * from "./view3d";
+export { closestSegmentPair3, convexFaceDistance3 } from "./segment-distance3";
 export { firstSegmentGap3 } from "./polygon-clip3";
 export * from "./walk/place";
 export * from "./walk/aisles";

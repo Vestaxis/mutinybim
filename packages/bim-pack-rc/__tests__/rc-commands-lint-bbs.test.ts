@@ -681,7 +681,7 @@ describe("Reinforcement edit and geometry invariants", () => {
     expect(schedule.rows.map((r) => r.bs8666CutLengthMm)).toEqual([1025, 1025]);
   });
 
-  it("matches full cover sampling on a sloped prism and still detects gaps and interior excursions", () => {
+  it("matches exposed-face cover on a sloped prism and still detects gaps and interior excursions", () => {
     const slab = {
       id: "slab", name: "Slab", role: "apron_slab", minXMm: -100, maxXMm: 1100,
       minYMm: -500, maxYMm: 500, baseZMm: -500, topZMm: 500,
@@ -695,7 +695,7 @@ describe("Reinforcement edit and geometry invariants", () => {
       const model = applyOk(host, { ...bar, hostId: "host", shapeCode: "99", dims: { pointsMm } });
       return runPackLint(model, PACK_SET).filter((f) => f.rule === RC_LINT.minCover || f.rule === RC_LINT.barOutsideConcrete);
     };
-    // A remote second prism forces the general union sampler without changing local geometry.
+    // A remote second prism forces the general union check without changing local geometry.
     const remote = { ...slab, id: "remote", minXMm: 3000, maxXMm: 4200 };
     const straight = [pt(0), pt(500), pt(1000)];
     const crossed = [pt(0), pt(900, 200), pt(0, 200), pt(900)];
@@ -710,7 +710,7 @@ describe("Reinforcement edit and geometry invariants", () => {
     expect(check([pt(0), pt(1000)], gap).some((f) => f.rule === RC_LINT.barOutsideConcrete)).toBe(true);
   });
 
-  it("finds a 10 mm gap between concrete prisms even between samples, but ignores a shared face", () => {
+  it("checks a 10 mm gap and narrow necks between prisms without counting shared faces", () => {
     const slab = { id: "left", name: "Slab", role: "apron_slab", minXMm: -100, maxXMm: 1100,
       minYMm: -500, maxYMm: 500, baseZMm: -500, topZMm: 500 };
     const check = (regions: typeof slab[], reversed = false) => {
@@ -724,6 +724,16 @@ describe("Reinforcement edit and geometry invariants", () => {
     };
     const left = { ...slab, maxXMm: 495 };
     const right = { ...slab, id: "right", minXMm: 505 };
+    const neck = { ...slab, id: "neck", minXMm: 495, maxXMm: 505, maxYMm: 46 };
+    for (const reversed of [false, true]) {
+      const parts = reversed ? [right, left] : [left, right];
+      const issues = check([...parts, neck], reversed);
+      expect(issues.map(f => f.rule)).toEqual([RC_LINT.minCover]);
+      const x = (issues[0]?.at?.x_ft ?? NaN) * 304.8;
+      expect(x).toBeGreaterThanOrEqual(495 - 1e-6);
+      expect(x).toBeLessThanOrEqual(505 + 1e-6);
+      expect(check([...parts, { ...neck, maxYMm: 48 }], reversed)).toEqual([]);
+    }
     expect(check([slab])).toEqual([]);
     expect(check([left, { ...right, minXMm: 495 }])).toEqual([]);
     for (const issues of [check([left, right]), check([right, left], true)]) {

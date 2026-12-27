@@ -1,7 +1,7 @@
-import { geometryAt, fineLengthText, unitSystemOf, type RunPoint } from "@permitzip/bim-kernel";
+import { closestSegmentPair3, geometryAt, fineLengthText, unitSystemOf, type RunPoint } from "@permitzip/bim-kernel";
 import { qty, to } from "@permitzip/bim-units";
 import { sampleSweptDiskCenterline, sweptDiskArcs, sweptDiskBends, type BimElement, type RuleContext, type RuleDef, type SweptDiskPath } from "@permitzip/bim-pack/runtime";
-import { concreteGap, HOST_TOLERANCE_MM } from "./exterior";
+import { nearestExterior, concreteGap, HOST_TOLERANCE_MM } from "./exterior";
 import { concretePointCover, penetrationClearanceMm, regionSignedDepthMm, type ConcreteRegion, type RcPenetrationSpec, type ConcreteStructureSpec } from "./concrete";
 import {
   constructionJointsForHost,
@@ -39,83 +39,11 @@ function emitAt(ctx: RuleContext, el: BimElement, rule: string, severity: "error
   });
 }
 
-/** Sample points along a 3D centerline at most `stepMm` apart (always including endpoints & bends). */
-function samplePointsAlongPath(pts: readonly RunPoint[], stepMm = 100): RunPoint[] {
-  const out: RunPoint[] = [];
-  for (let i = 0; i < pts.length; i++) {
-    const a = geometryAt(pts, i);
-    if (i === 0) out.push(a);
-    if (i + 1 < pts.length) {
-      const b = geometryAt(pts, i + 1);
-      const d = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
-      const n = Math.max(1, Math.ceil(d / stepMm));
-      for (let k = 1; k <= n; k++) {
-        const t = k / n;
-        out.push({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
-      }
-    }
-  }
-  return out;
-}
-
 /** Exact minimum Euclidean distance between two 3D line segments `[a0, a1]` and `[b0, b1]` in mm. */
 export function segmentDistance3dMm(a0: RunPoint, a1: RunPoint, b0: RunPoint, b1: RunPoint): { readonly distMm: number; readonly midMm: RunPoint } {
-  const ux = a1.x - a0.x, uy = a1.y - a0.y, uz = a1.z - a0.z;
-  const vx = b1.x - b0.x, vy = b1.y - b0.y, vz = b1.z - b0.z;
-  const wx = a0.x - b0.x, wy = a0.y - b0.y, wz = a0.z - b0.z;
-  const a = ux * ux + uy * uy + uz * uz;
-  const b = ux * vx + uy * vy + uz * vz;
-  const c = vx * vx + vy * vy + vz * vz;
-  // The parallel case projects the first endpoint onto B. When only B is a
-  // point, swap the segments to project it onto the full length of A.
-  if (c === 0 && a > 0) return segmentDistance3dMm(b0, b1, a0, a1);
-  const d = ux * wx + uy * wy + uz * wz;
-  const e = vx * wx + vy * wy + vz * wz;
-  const D = a * c - b * b;
-  const SMALL = 1e-8;
-  let sc: number, sN: number, sD = D;
-  let tc: number, tN: number, tD = D;
-  if (D < SMALL) {
-    sN = 0;
-    sD = 1;
-    tN = e;
-    tD = c;
-  } else {
-    sN = b * e - c * d;
-    tN = a * e - b * d;
-    if (sN < 0) {
-      sN = 0;
-      tN = e;
-      tD = c;
-    } else if (sN > sD) {
-      sN = sD;
-      tN = e + b;
-      tD = c;
-    }
-  }
-  if (tN < 0) {
-    tN = 0;
-    if (-d < 0) sN = 0;
-    else if (-d > a) sN = sD;
-    else {
-      sN = -d;
-      sD = a;
-    }
-  } else if (tN > tD) {
-    tN = tD;
-    if (-d + b < 0) sN = 0;
-    else if (-d + b > a) sN = sD;
-    else {
-      sN = -d + b;
-      sD = a;
-    }
-  }
-  sc = Math.abs(sN) < SMALL ? 0 : sN / sD;
-  tc = Math.abs(tN) < SMALL ? 0 : tN / tD;
-  const pa: RunPoint = { x: a0.x + sc * ux, y: a0.y + sc * uy, z: a0.z + sc * uz };
-  const pb: RunPoint = { x: b0.x + tc * vx, y: b0.y + tc * vy, z: b0.z + tc * vz };
+  const { first: pa, second: pb, distanceSquared } = closestSegmentPair3(a0, a1, b0, b1);
   return {
-    distMm: Math.hypot(pa.x - pb.x, pa.y - pb.y, pa.z - pb.z),
+    distMm: Math.sqrt(distanceSquared),
     midMm: { x: (pa.x + pb.x) / 2, y: (pa.y + pb.y) / 2, z: (pa.z + pb.z) / 2 },
   };
 }
@@ -195,21 +123,28 @@ function clashIndexOf(elements: Elements): ClashIndex {
   return built;
 }
 
-/** Signed depth in one rectangular or sloped prism is the minimum of its face
- * distances. Along each sampled chord that minimum cannot dip below both ends.
- * Only skip proven-clear paths. Sample cover near boundaries and openings.
- * Host containment below checks continuous intervals independently. */
-function hostSamples(path: SweptDiskPath, host: ConcreteStructureSpec, hasOpenings: boolean, clearanceMm: number) {
+/** Depth inside one convex cell is the minimum of affine distances, so
+ * endpoints certify a clear chord there. At a joint only the exposed portion
+ * of each face matters. Check the complete chord against those pieces. */
+function* coverCandidates(path: SweptDiskPath, host: ConcreteStructureSpec, pens: readonly RcPenetrationSpec[], required: number) {
   const points = detailPath(path);
-  const region = host.regions[0];
-  if (!hasOpenings && host.regions.length === 1 && region && points.length >= 2
-      && points.every((p) => regionSignedDepthMm(region, p) > clearanceMm + HOST_TOLERANCE_MM)) return [];
-  return samplePointsAlongPath(points, 120);
+  const single = host.regions.length === 1 ? host.regions[0] : undefined;
+  for (let i = 1; i < points.length; i++) {
+    const a = geometryAt(points, i - 1), b = geometryAt(points, i);
+    if (single && regionSignedDepthMm(single, a) > required + HOST_TOLERANCE_MM
+        && regionSignedDepthMm(single, b) > required + HOST_TOLERANCE_MM) continue;
+    const hit = nearestExterior(host.regions, a, b, required);
+    if (hit) yield { pt: hit.point, distance: hit.distance };
+  }
+  if (pens.length) {
+    const hit = nearestOpening(points, pens, new Map(host.regions.map(r => [r.id, r])), required);
+    if (hit) yield hit;
+  }
 }
 
 export const RC_MIN_COVER_RULE: RuleDef = {
   id: RC_LINT.minCover,
-  version: 1,
+  version: 2,
   pack: RC_PACK_ID,
   severity: "error",
   title: "Reinforcing bar violates required minimum concrete cover",
@@ -226,12 +161,11 @@ export const RC_MIN_COVER_RULE: RuleDef = {
     let worstCover = Infinity;
     let worstPt: RunPoint | null = null;
     for (const path of rebarPathsOf(dec)) {
-      const sampled = hostSamples(path, host, pens.length > 0, reqCover + path.radiusMm);
-      for (const pt of sampled) {
-        const res = concretePointCover(host, pens, pt);
+      for (const { pt, distance } of coverCandidates(path, host, pens, reqCover + path.radiusMm)) {
         // Only evaluate cover when inside concrete (outside / penetration clash have dedicated error rules).
-        if (!res.inside) continue;
-        const clearCover = res.coverToSurfaceMm - path.radiusMm;
+        if (!host.regions.some(r => regionSignedDepthMm(r, pt) >= -HOST_TOLERANCE_MM)) continue;
+        if (pens.length && !concretePointCover(host, pens, pt).inside) continue;
+        const clearCover = distance - path.radiusMm;
         if (clearCover < worstCover) {
           worstCover = clearCover;
           worstPt = pt;
