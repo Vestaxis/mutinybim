@@ -12,6 +12,7 @@ import {
   commandSchema,
   executeCommand,
   frameForViewport,
+  firstSegmentGap3,
   isKind,
   planCommit,
   withUpgradePolicy,
@@ -96,6 +97,19 @@ describe("3D clipping primitives", () => {
     expect(c?.[0].x).toBeCloseTo(0, 6);
     expect(c?.[1].x).toBeCloseTo(1000, 6);
     expect(clipSegment3({ x: -500, y: 500, z: 2000 }, { x: 1500, y: 500, z: 2000 }, planes)).toBeNull();
+  });
+  test("segment coverage combines nested, touching and sloped cells in either order", () => {
+    const a = { x: 0, y: 0, z: 0 }, b = { x: 1000, y: 0, z: 0 };
+    const left = [{ normal: { x: -1, y: 0, z: 1 }, constant: 495 }];
+    const right = [{ normal: { x: 1, y: 0, z: 0 }, constant: -505 }];
+    const middle = [{ normal: { x: 1, y: 0, z: 0 }, constant: -495 }, { normal: { x: -1, y: 0, z: 0 }, constant: 505 }];
+    const nested = [{ normal: { x: -1, y: 0, z: 0 }, constant: 100 }];
+    expect(firstSegmentGap3(a, b, [right, left, nested])).toEqual({ x: 500, y: 0, z: 0 });
+    expect(firstSegmentGap3(b, a, [left, right])).toEqual({ x: 500, y: 0, z: 0 });
+    expect(firstSegmentGap3(a, b, [right, nested, middle, left])).toBeNull();
+    expect(firstSegmentGap3(a, b, [left])?.x).toBeCloseTo(747.5);
+    expect(firstSegmentGap3(a, b, [right])?.x).toBeCloseTo(252.5);
+    expect(firstSegmentGap3(a, { ...b, z: 100 }, [left, right])).toBeNull();
   });
   test("a near-parallel edge within crop tolerance cannot project past its endpoints", () => {
     const kept = { x: -0.9e-6, y: 500, z: 500 };
