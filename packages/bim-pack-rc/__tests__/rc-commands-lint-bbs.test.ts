@@ -478,6 +478,9 @@ describe("Phase 4: RC commands, 6 lint rules, greenline edits, fuzzing & BBS", (
     for (const patch of [short, { ...short, bendRadiusMm: 32 }, { barOverrides: [{ index: 1, dimsOverride: { B: 30 } }] }]) {
       expect(findings(patch)).toEqual([expect.objectContaining({ message: expect.stringContaining("21.4 mm") })]);
     }
+    expect(findings({ bendRadiusMm: 31.95, dims: { B: 100 }, dimsEnd: { B: 100 } })).toEqual([
+      expect.objectContaining({ message: expect.stringContaining("31.95 mm") }),
+    ]);
     expect(findings({ bendRadiusMm: 32, dims: { B: 100 }, dimsEnd: { B: 100 } })).toEqual([]);
   });
 
@@ -707,6 +710,26 @@ describe("Reinforcement edit and geometry invariants", () => {
     expect(check([pt(0), pt(1000)], gap).some((f) => f.rule === RC_LINT.barOutsideConcrete)).toBe(true);
   });
 
+  it("checks actual cover and only the region crossed by a selected construction joint", () => {
+    const first = { id: "a", name: "A", role: "back_wall", minXMm: 0, maxXMm: 1200,
+      minYMm: 0, maxYMm: 500, baseZMm: 0, topZMm: 2000 };
+    const second = { ...first, id: "b", name: "B", minXMm: 2000, maxXMm: 3200 };
+    const host = applyOk(empty(), {
+      type: RC_COMMAND.createConcreteStructure, id: "host", levelId: "L1", name: "Wall", regions: [first, second],
+    });
+    const joint = applyOk(host, {
+      type: RC_COMMAND.placeConstructionJoint, id: "joint", levelId: "L1", hostId: "host",
+      elevationMm: 550, baseSlabTopZMm: 350, regionIds: ["a"],
+    });
+    const check = (x: number, y: number) => runPackLint(applyOk(joint, {
+      ...bar, hostId: "host", frame: { originMm: pt(x, y, 100), uAxis: pt(0, 0, 1), vAxis: pt(1), distributionAxis: pt(0, 1) },
+    }), PACK_SET).map(f => f.rule);
+    // Both starters cross elevation 550. Only A has a joint. A 16 mm bar 63 mm from the face has 55 mm cover.
+    expect(check(600, 63)).toEqual([RC_LINT.lapLength]);
+    expect(check(2600, 63)).toEqual([]);
+    expect(check(2600, 62.5)).toEqual([RC_LINT.minCover]);
+  });
+
   it("refuses a stale diameter overwrite and permits an independent note", () => {
     const model = applyOk(empty(), bar);
     const edit = (head: ModelState, actor: string, patch: object, log: Changeset[] = []) =>
@@ -748,6 +771,7 @@ describe("Reinforcement edit and geometry invariants", () => {
   });
 
   it.each([
+    { diameterMm: 16, providedLapMm: 5, pass: false },
     { diameterMm: 16, providedLapMm: 639, pass: false },
     { diameterMm: 16, providedLapMm: 639.5, pass: false },
     { diameterMm: 16, providedLapMm: 639.999998, pass: false },
@@ -911,7 +935,20 @@ describe("Reinforcement edit and geometry invariants", () => {
     expect(lap({ shapeCode: "11", dims: { A: 680, B: 400 } })).toEqual([]);
   });
 
-  it.each([[15.49, 1], [15.5, 0], [35, 0]])("checks adjacent layers %f mm apart across a bucket boundary", (gap, expected) => {
+  it.each([[55, 1], [56, 0]])("checks the outside of a bend at a radial distance of %d mm", (radius, expected) => {
+    // A B16 bar bends on a 40 mm centreline radius. A crossing 55 mm from
+    // the bend centre therefore overlaps by 1 mm. Two chords miss the clash.
+    const angle = Math.PI / 8;
+    const bent = { ...bar, shapeCode: "11", dims: { A: 1000, B: 400 } };
+    const cross = { ...bar, id: "cross", barMark: "B2", dims: { A: 200 }, frame: {
+      originMm: pt(960 + radius * Math.sin(angle), -100, 40 - radius * Math.cos(angle)),
+      uAxis: pt(0, 1), vAxis: pt(0, 0, 1), distributionAxis: pt(1),
+    } };
+    const model = applyOk(applyOk(empty(), bent), cross);
+    expect(runPackLint(model, PACK_SET).filter(f => f.rule === RC_LINT.barClashCongestion)).toHaveLength(expected);
+  });
+
+  it.each([[15.49, 1], [15.5, 1], [15.999, 1], [16, 0], [35, 0]])("checks adjacent layers %f mm apart across a bucket boundary", (gap, expected) => {
     const upper = { ...bar, id: "a", barMark: "B2", frame: { ...bar.frame, originMm: pt(0, 0, 192 + gap) } };
     const lower = { ...bar, id: "z", frame: { ...bar.frame, originMm: pt(0, 0, 192) } };
     const model = applyOk(applyOk(empty(), lower), upper);

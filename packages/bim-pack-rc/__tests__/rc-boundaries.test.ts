@@ -129,15 +129,16 @@ it("reports the actual closest penetration and catches a small opening between r
     const near = apply(away, { ...hole, id: "near", shape, centerUMm: 140,
       ...(shape === "circle" ? { diameterMm: 20, widthMm: undefined, heightMm: undefined } : { widthMm: 20, heightMm: 20 }) });
     // The 80 mm segment straddles the opening. Its endpoints are both safe.
-    for (const dz of [0, 5, 25, 27, 28, 29]) {
+    // 10 mm opening radius + 8 mm bar radius + 10 mm required clear cover.
+    for (const dz of [0, 5, 25, 27, 27.999, 28, 29]) {
       const m = apply(near, { ...bars, count: 1, startOffsetMm: 0, dims: { A: 80 }, coverMm: 10,
         frame: { ...spec.frame, originMm: { x: 100, y: 200, z: 1200 + dz } } });
       const clashes = runPackLint(m, pack).filter(f => f.rule === RC_LINT.penetrationClash);
-      if (dz >= 27) expect(clashes).toEqual([]);
+      if (dz >= 28) expect(clashes).toEqual([]);
       else {
         expect(clashes).toHaveLength(1);
         expect(clashes[0]!.elementIds).toEqual([bars.id, "near"]);
-        expect(clashes[0]!.message).toContain(dz === 25 ? "clears" : "intersects");
+        expect(clashes[0]!.message).toContain(dz >= 18 ? "clears" : "intersects");
       }
     }
   }

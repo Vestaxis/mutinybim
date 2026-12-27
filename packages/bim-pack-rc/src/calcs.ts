@@ -5,7 +5,7 @@ import type { Citation } from "@permitzip/bim-calc";
 import { computeConcreteVolumeSummary } from "./concrete";
 import { constructionJointsForHost, decodeRebarSet, decodeConcreteStructure, penetrationsForHost, rebarSetsInModel } from "./elements";
 import { RC_CALC, RC_READ } from "./ids";
-import { DEFAULT_LAP_MULTIPLIER, lapText, meetsLapLength, requiredLapMm } from "./lap";
+import { DEFAULT_LAP_MULTIPLIER, detailLengthText, meetsLapLength, requiredLapMm } from "./lap";
 import { summarizeRebarSet, type RebarCut, type RebarShapeCode } from "./shapes";
 
 /**
@@ -243,7 +243,7 @@ export const RC_LAP_LENGTH_CALC = defineCalc({
   run(input, ctx) {
     // A standalone metric-input calculation has no model display preference.
     const units = ctx.model ? unitSystemOf(ctx.model) : "metric";
-    const length = (mm: number) => lapText(mm, units);
+    const length = (mm: number) => detailLengthText(mm, units);
     const requiredMm = requiredLapMm(input.diameterMm, input.multiplierD);
     const marginMm = input.providedLapMm - requiredMm;
     const pass = meetsLapLength(input.providedLapMm, requiredMm);

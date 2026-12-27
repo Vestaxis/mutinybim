@@ -11,7 +11,7 @@ import {
   rebarSetsInModel,
 } from "./elements";
 import { RC_KIND, RC_LINT, RC_PACK_ID } from "./ids";
-import { lapText, meetsLapLength, requiredLapMm, straightLapMm, type LapRun } from "./lap";
+import { DETAIL_EPS_MM, detailLengthText, meetsLapLength, requiredLapMm, straightLapMm, type LapRun } from "./lap";
 import { expandRebarSetBars, minMandrelRadiusMm } from "./shapes";
 
 /**
@@ -137,6 +137,10 @@ interface ClashIndex {
   readonly segmentsBySet: Map<string, BarSeg[]>;
 }
 
+// Two chords per right angle cut more than 3 mm off a standard B16 bend.
+// Use the kernel's fine sampling for all geometry checks. Straight runs remain single segments.
+const detailPath = (path: SweptDiskPath) => sampleSweptDiskCenterline(path, 16);
+
 const clashCache = new WeakMap<Elements, ClashIndex>();
 
 /** O(N) 3D spatial hash index over all rebar segments in a model state (cached per immutable `elements` map). */
@@ -151,7 +155,7 @@ function clashIndexOf(elements: Elements): ClashIndex {
     const paths = rebarPathsOf(rec);
     const setSegs: BarSeg[] = [];
     for (const p of paths) {
-      const pts = sampleSweptDiskCenterline(p, 2);
+      const pts = detailPath(p);
       for (let i = 0; i + 1 < pts.length; i++) {
         const a = geometryAt(pts, i);
         const b = geometryAt(pts, i + 1);
@@ -195,7 +199,7 @@ function clashIndexOf(elements: Elements): ClashIndex {
  * Only skip proven-clear paths. Keep the original sample order for findings,
  * unions (including gaps), openings and points near the boundary. */
 function hostSamples(path: SweptDiskPath, host: ConcreteStructureSpec, hasOpenings: boolean, clearanceMm: number) {
-  const points = sampleSweptDiskCenterline(path, 2);
+  const points = detailPath(path);
   const region = host.regions[0];
   if (!hasOpenings && host.regions.length === 1 && region && points.length >= 2
       && points.every((p) => regionSignedDepthMm(region, p) > clearanceMm + 1e-3)) return [];
@@ -233,7 +237,7 @@ export const RC_MIN_COVER_RULE: RuleDef = {
         }
       }
     }
-    if (worstPt && worstCover < reqCover - 1.0) {
+    if (worstPt && worstCover < reqCover - DETAIL_EPS_MM) {
       emitAt(
         ctx,
         el,
@@ -241,7 +245,7 @@ export const RC_MIN_COVER_RULE: RuleDef = {
         "error",
         [el.id, host.id],
         worstPt,
-        `Bar mark ${dec.spec.barMark} has ${fineLengthText(worstCover, unitSystemOf(ctx.model))} clear concrete cover, below the required ${fineLengthText(reqCover, unitSystemOf(ctx.model))}.`,
+        `Bar mark ${dec.spec.barMark} has ${detailLengthText(worstCover, unitSystemOf(ctx.model))} clear concrete cover, below the required ${detailLengthText(reqCover, unitSystemOf(ctx.model))}.`,
       );
     }
   },
@@ -336,11 +340,11 @@ export const RC_PENETRATION_CLASH_RULE: RuleDef = {
     const reqCover = dec.spec.coverMm;
     const regions = new Map(host.regions.map(r => [r.id, r]));
     for (const path of rebarPathsOf(dec)) {
-      const points = sampleSweptDiskCenterline(path, 2);
-      const hit = nearestOpening(points, pens, regions, path.radiusMm + reqCover - 1);
+      const points = detailPath(path);
+      const hit = nearestOpening(points, pens, regions, path.radiusMm + reqCover - DETAIL_EPS_MM);
       if (!hit) continue;
       const clearToPen = hit.distance - path.radiusMm;
-      const verb = clearToPen < 0 ? `intersects penetration "${hit.id}"` : `clears penetration "${hit.id}" by only ${fineLengthText(clearToPen, unitSystemOf(ctx.model))} (< ${fineLengthText(reqCover, unitSystemOf(ctx.model))} cover)`;
+      const verb = clearToPen < 0 ? `intersects penetration "${hit.id}"` : `clears penetration "${hit.id}" by only ${detailLengthText(clearToPen, unitSystemOf(ctx.model))} (< ${detailLengthText(reqCover, unitSystemOf(ctx.model))} cover)`;
       emitAt(ctx, el, RC_LINT.penetrationClash, "error", [el.id, hit.id], hit.pt, `Bar mark ${dec.spec.barMark} ${verb}.`);
       return;
     }
@@ -399,7 +403,7 @@ export const RC_BAR_CLASH_CONGESTION_RULE: RuleDef = {
         if (reportedPairs.has(other.setId)) continue;
         const { distMm, midMm } = segmentDistance3dMm(seg.a, seg.b, other.a, other.b);
         const minCenterDist = seg.radiusMm + other.radiusMm;
-        if (distMm < minCenterDist - 0.5) {
+        if (distMm < minCenterDist - DETAIL_EPS_MM) {
           reportedPairs.add(other.setId);
           emitAt(
             ctx,
@@ -408,7 +412,7 @@ export const RC_BAR_CLASH_CONGESTION_RULE: RuleDef = {
             "warning",
             [seg.setId, other.setId],
             midMm,
-            `Bar marks ${seg.barMark} and ${other.barMark} overlap physically (centerline distance ${fineLengthText(distMm, unitSystemOf(ctx.model))} < ${fineLengthText(minCenterDist, unitSystemOf(ctx.model))}).`,
+            `Bar marks ${seg.barMark} and ${other.barMark} overlap physically (centerline distance ${detailLengthText(distMm, unitSystemOf(ctx.model))} < ${detailLengthText(minCenterDist, unitSystemOf(ctx.model))}).`,
           );
         }
       }
@@ -435,7 +439,7 @@ export const RC_MIN_BEND_RADIUS_RULE: RuleDef = {
       const minR = minMandrelRadiusMm(diameter);
       const check = (radius: number, at: RunPoint) => {
         const inside = radius - path.radiusMm;
-        if (inside >= minR - 0.1) return false;
+        if (inside >= minR - DETAIL_EPS_MM) return false;
         emitAt(
           ctx,
           el,
@@ -443,7 +447,7 @@ export const RC_MIN_BEND_RADIUS_RULE: RuleDef = {
           "error",
           [el.id],
           at,
-          `Bar mark ${dec.spec.barMark} (B${diameter}) internal bend radius ${fineLengthText(inside, unitSystemOf(ctx.model))} is below the minimum mandrel radius ${fineLengthText(minR, unitSystemOf(ctx.model))} (BS 8666 / EN 1992-1-1 Table 8.1N).`,
+          `Bar mark ${dec.spec.barMark} (B${diameter}) internal bend radius ${detailLengthText(inside, unitSystemOf(ctx.model))} is below the minimum mandrel radius ${detailLengthText(minR, unitSystemOf(ctx.model))} (BS 8666 / EN 1992-1-1 Table 8.1N).`,
         );
         return true;
       };
@@ -505,7 +509,7 @@ export const RC_LAP_LENGTH_RULE: RuleDef = {
   title: "Screen starter-bar projection and splice overlap against the greater of 40 bar diameters and 300 mm",
   scope: "element",
   kinds: [RC_KIND.rebarSet],
-  reads: [RC_KIND.constructionJoint, RC_KIND.rebarSet],
+  reads: [RC_KIND.constructionJoint, RC_KIND.rebarSet, RC_KIND.concreteStructure],
   run(ctx, el) {
     const dec = decodeRebarSet(el);
     if (!dec) return;
@@ -518,24 +522,35 @@ export const RC_LAP_LENGTH_RULE: RuleDef = {
     if (dec.spec.hostId) {
       const joints = constructionJointsForHost(ctx.model.elements, dec.spec.hostId);
       for (const j of joints) {
+        const selected = j.regionIds?.length
+          ? decodeConcreteStructure(ctx.model.elements[dec.spec.hostId])?.regions.filter(r => j.regionIds?.includes(r.id))
+          : undefined;
         let crossesJoint = false;
         let minProjectionAboveJoint = Infinity;
         let worstAt: RunPoint = dec.spec.frame.originMm;
         for (const p of paths) {
+          const points = detailPath(p);
           let zMin = Infinity;
           let zMax = -Infinity;
-          for (const pt of p.pointsMm) {
+          for (const pt of points) {
             if (pt.z < zMin) zMin = pt.z;
             if (pt.z > zMax) zMax = pt.z;
           }
-          // Bar crosses the construction joint when it starts below C.J. and rises above C.J.
-          if (zMin < j.elevationMm - 10 && zMax > j.elevationMm + 10) {
+          const proj = zMax - j.elevationMm;
+          if (zMin >= j.elevationMm - DETAIL_EPS_MM || proj <= DETAIL_EPS_MM || proj >= minProjectionAboveJoint) continue;
+          // A shared host can carry several walls. A bar in one wall cannot
+          // cross a joint scoped to another, even at the same elevation.
+          for (let i = 1; i < points.length; i++) {
+            const a = geometryAt(points, i - 1), b = geometryAt(points, i);
+            if (b.z === a.z) continue;
+            const t = (j.elevationMm - a.z) / (b.z - a.z);
+            if (t < 0 || t > 1) continue;
+            const at = { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y), z: j.elevationMm };
+            if (selected && !selected.some(region => regionSignedDepthMm(region, at) >= -DETAIL_EPS_MM)) continue;
             crossesJoint = true;
-            const proj = zMax - j.elevationMm;
-            if (proj < minProjectionAboveJoint) {
-              minProjectionAboveJoint = proj;
-              worstAt = { ...geometryAt(p.pointsMm, 0), z: j.elevationMm };
-            }
+            minProjectionAboveJoint = proj;
+            worstAt = at;
+            break;
           }
         }
         if (crossesJoint && !meetsLapLength(minProjectionAboveJoint, reqLapMm)) {
@@ -546,7 +561,7 @@ export const RC_LAP_LENGTH_RULE: RuleDef = {
             "error",
             [el.id, j.id],
             worstAt,
-            `Starter bar ${dec.spec.barMark} projects only ${lapText(minProjectionAboveJoint, units)} above ${j.label} (${fineLengthText(j.elevationMm, units)}), below the lap screening threshold of ${lapText(reqLapMm, units)}. Verify the design lap.`,
+            `Starter bar ${dec.spec.barMark} projects only ${detailLengthText(minProjectionAboveJoint, units)} above ${j.label} (${fineLengthText(j.elevationMm, units)}), below the lap screening threshold of ${detailLengthText(reqLapMm, units)}. Verify the design lap.`,
           );
         }
       }
@@ -594,7 +609,7 @@ export const RC_LAP_LENGTH_RULE: RuleDef = {
           "error",
           [el.id, target.id],
           dec.spec.frame.originMm,
-          `Bar mark ${dec.spec.barMark} laps with ${dec.spec.lapWithMark} by only ${lapText(bestOverlapMm, units)}, below the lap screening threshold of ${lapText(reqLapMm, units)}. Verify the design lap.`,
+          `Bar mark ${dec.spec.barMark} laps with ${dec.spec.lapWithMark} by only ${detailLengthText(bestOverlapMm, units)}, below the lap screening threshold of ${detailLengthText(reqLapMm, units)}. Verify the design lap.`,
         );
       }
     }

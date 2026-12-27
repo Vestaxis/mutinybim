@@ -8,18 +8,21 @@ export function requiredLapMm(diameterMm: number, multiplierD = DEFAULT_LAP_MULT
   return Math.max(diameterMm * multiplierD, 300);
 }
 
+/** Numerical precision only. Do not silently waive detailing shortfalls. */
+export const DETAIL_EPS_MM = 1e-6;
+
 export function meetsLapLength(providedMm: number, requiredMm: number): boolean {
-  return providedMm - requiredMm >= -1e-6;
+  return providedMm - requiredMm >= -DETAIL_EPS_MM;
 }
 
 // Preserve the shared 1e-6 mm decision tolerance in the displayed shortfall.
-const lapLength = {
+const detailLength = {
   metric: formatter("length", PROFILE_METRIC_MM, { precision: { kind: "decimals", digits: 6 }, trimZeros: true }),
   imperial: formatter("length", PROFILE_US_FEET_INCHES, { unit: "in", format: "inches_fraction", precision: { kind: "decimals", digits: 8 }, trimZeros: true }),
 };
 
-export function lapText(mm: number, units: UnitSystem): string {
-  return lapLength[units](mm / 1000);
+export function detailLengthText(mm: number, units: UnitSystem): string {
+  return detailLength[units](mm / 1000);
 }
 
 /** A continuous straight leg after trimming bends to their tangents. */
@@ -55,7 +58,7 @@ function projectedLapMm(a: LapRun, b: LapRun): number {
   if (speed2 === 0 && c <= rounding) return hi - lo;
   // Parallel diagonals can acquire a tiny transverse drift when the four
   // endpoints round independently. Only consider drift below the lap tolerance.
-  const cap = 1e-6 * b.lengthMm;
+  const cap = DETAIL_EPS_MM * b.lengthMm;
   if (speed2 <= cap * cap) {
     // Both factors in each cross product are differences of rounded coordinates.
     // With unequal lengths, a large axial offset magnifies even a tiny error
