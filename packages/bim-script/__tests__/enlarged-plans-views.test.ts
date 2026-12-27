@@ -110,6 +110,33 @@ describe("documents enlargedPlan, callout, sectionView, elevationView, setCrop",
     expect(m.elements["co-sec"]?.kind).toBe("drawing_item");
   });
 
+  it("can move a plan marker off a filtered section and scope a new elevation independently", async () => {
+    const model = baseModel();
+    const script = defineScript({
+      kind: "layout", reads: { levels: true }, parameters: {},
+      run(ctx) {
+        const cut = { from: { x: units.ft(0), y: units.ft(0) }, to: { x: units.ft(10), y: units.ft(0) } };
+        const section = documents.sectionView(ctx, { ...cut, name: "Section", id: "old", level: "L1" });
+        documents.setView(ctx, section, { level: null, markerLevelId: "L1" });
+        documents.elevationView(ctx, { ...cut, name: "Elevation", id: "new", markerLevelId: "L1" });
+      },
+    });
+    const out = await runScript(script, { slice: sliceModel(model, script.manifest.reads, [], Object.values(PROTOCOL_FEATURES)), values: {}, scriptHash: "marker-level" });
+    let m = model;
+    for (const cmd of out.kind === "edits" ? out.batches : []) {
+      const r = withUpgradePolicy(() => true, () => executeCommand(m, cmd));
+      if (!r.ok) throw new Error(r.error.message);
+      m = r.model;
+    }
+    for (const id of ["old", "new"]) {
+      const v = m.elements[id];
+      if (v?.kind !== "view") throw new Error("Missing vertical view");
+      expect(v.props?.markerLevelId).toBe("L1");
+      expect(v.props?.level).toBeUndefined();
+      expect(v.partition?.level).not.toBe("Level 1");
+    }
+  });
+
   it("setCrop fit: true measures a saved section again after more is modeled, and refuses a crop box beside it", async () => {
     const model = baseModel();
     const script = (spec: Parameters<typeof documents.setCrop>[2]) => defineScript({

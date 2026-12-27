@@ -1,4 +1,4 @@
-import { ADDON_HOSTED_ELEMENT_KINDS, DEDICATED_SPACE_RULE, clearanceDepth, clearanceFaceElevation, clearancePurpose, derivedZonesOfHost, derivedZoneTop, disciplineOfCategory, elementsOfKind, hostName, hostState, hostWord, isAnalyticalStandIn, lengthText, partBaseMm, partClearances, partSweep, unitSystemOf, type BimElement, type Discipline, type PartInstance, type PlacedClearance, type PartPosition, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { ADDON_HOSTED_ELEMENT_KINDS, DEDICATED_SPACE_RULE, forEachRingEdge, clearanceDepth, clearanceFaceElevation, clearancePurpose, derivedZonesOfHost, derivedZoneTop, disciplineOfCategory, elementsOfKind, hostName, hostState, hostWord, isAnalyticalStandIn, lengthText, partBaseMm, partClearances, partSweep, unitSystemOf, type BimElement, type Discipline, type PartInstance, type PlacedClearance, type PartPosition, type PartTypeDefinition } from "@permitzip/bim-kernel";
 import { sweepHasReach, sweptEnclosure } from "../../clearance-reach";
 import { openingKeepOutZones, type Opening } from "@permitzip/bim-kernel";
 import { measurePair, prismConvex, type Aabb, type Convex } from "../../geometry/convex";
@@ -124,21 +124,21 @@ function linkedRelation(ctx: RuleContext, body: BodyRecord, part: PartInstance):
   }
   const ring = convexHull2(pieces.flatMap((piece) => piece.points));
   if (ring.length < 3) return null;
-  const area = Math.abs(ring.reduce((sum, q, i) => {
-    const r = ring[(i + 1) % ring.length]!;
-    return sum + q.x * r.y - r.x * q.y;
-  }, 0)) / 2;
+  let turned = 0;
+  forEachRingEdge(ring, (q, r) => {
+    turned = turned + q.x * r.y - r.x * q.y;
+  });
+  const area = Math.abs(turned) / 2;
   const footprint = (own.max.x - own.min.x) * (own.max.y - own.min.y);
   if (area < 4 * footprint) return null;
-  const sign = Math.sign(ring.reduce((sum, q, i) => {
-    const r = ring[(i + 1) % ring.length]!;
-    return sum + q.x * r.y - r.x * q.y;
-  }, 0));
-  const inside = (x: number, y: number) =>
-    ring.every((q, i) => {
-      const r = ring[(i + 1) % ring.length]!;
-      return sign * ((r.x - q.x) * (y - q.y) - (r.y - q.y) * (x - q.x)) >= -1e-6;
+  const sign = Math.sign(turned);
+  const inside = (x: number, y: number) => {
+    let all = true;
+    forEachRingEdge(ring, (q, r) => {
+      if (!(sign * ((r.x - q.x) * (y - q.y) - (r.y - q.y) * (x - q.x)) >= -1e-6)) all = false;
     });
+    return all;
+  };
   const corners = [[own.min.x, own.min.y], [own.max.x, own.min.y], [own.max.x, own.max.y], [own.min.x, own.max.y]] as const;
   return corners.every(([x, y]) => inside(x, y)) ? "surrounds" : null;
 }

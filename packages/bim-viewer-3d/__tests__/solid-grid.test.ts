@@ -5,7 +5,7 @@ import type { Solid } from "../src/native-geometry";
 import { SolidGrid } from "../src/solid-grid";
 
 const solid = (id: string, x: number, z: number, long = 1, deep = 1) => ({ elementId: asElementId(id), center: [x, 1, z], size: [long, 2, deep], yaw: 0 }) as unknown as Solid;
-const gridOf = (solids: readonly Solid[], object = new THREE.Object3D()) => { const grid = new SolidGrid(); grid.add(object, solids); return grid; };
+const gridOf = (solids: readonly Solid[], object = new THREE.Object3D()) => { const grid = new SolidGrid(); grid.add({ object }, solids); return grid; };
 
 it("names what a look at every solid would, on both sides of the origin", () => {
   // A small repeatable spread, with some long walls and a few slabs wider than the grid lists.
@@ -25,7 +25,7 @@ it("reads only what stands nearby, however much is far away", () => {
   const far = new THREE.Object3D();
   Object.defineProperty(far, "visible", { get: () => { read++; return true; } });
   const grid = gridOf(Array.from({ length: 20_000 }, (_, i) => solid(`far${i}`, 1000 + (i % 200) * 5, Math.floor(i / 200) * 5)), far);
-  grid.add(new THREE.Object3D(), [solid("near", 1, 1)]);
+  grid.add({ object: new THREE.Object3D() }, [solid("near", 1, 1)]);
   expect([...grid.near(0, 0, 3)]).toEqual(["near"]);
   expect(read).toBe(0);
 });

@@ -133,7 +133,8 @@ export async function scriptPlans(model: ModelState, views: readonly ViewElement
     const cut = backgroundCutFor(view, levels, [], { elements: model.elements });
     if (cut?.kind !== "plan") continue;
     const key = JSON.stringify(cut);
-    if (!byCut.has(key)) {
+    let references = byCut.get(key);
+    if (!references) {
       if (byCut.size >= 8) throw new Error("Render fewer linked plans together.");
       // Process failures can include the command line, local paths and user-supplied linked file labels.
       const answer = await read(model.modelId, cut, allowed).catch((error: unknown) => {
@@ -141,9 +142,10 @@ export async function scriptPlans(model: ModelState, views: readonly ViewElement
         throw new Error("The linked plan is unavailable. Check access and the current IFC revision before retrying.");
       });
       if (answer.skipped.length) throw new Error("Choose a linked storey in view properties before rendering.");
-      byCut.set(key, answer.backgrounds.map(b => sheetReferenceOf(b.plan)));
+      references = answer.backgrounds.map(b => sheetReferenceOf(b.plan));
+      byCut.set(key, references);
     }
-    result[view.id] = byCut.get(key)!;
+    result[view.id] = references;
   }
   return result;
 }

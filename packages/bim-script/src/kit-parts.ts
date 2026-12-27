@@ -459,7 +459,10 @@ export interface PartStart {
   /** One of the kernel's part categories. */
   readonly category: (typeof PART_CATEGORIES)[number];
   readonly description?: string;
-  /** Optional placement hosting rule: `"wall_face"` snaps flush onto wall finish faces (+Y into room) and auto-rotates on hover/drag. */
+  /**
+   * What it mounts on: `"wall_face"` snaps flush onto wall finish faces (+Y into room) and auto-rotates on hover/drag.
+   * `"suspended"` hangs on rods or cables at any height; `"ceiling_space"` goes above the ceiling.
+   */
   readonly hosting?: PartHostingMode;
   /** What a tag shows, in order: parameter names, or "mark" / "type_name". */
   readonly tagFields?: readonly string[];
@@ -1860,7 +1863,11 @@ export class PartBuilder {
     if (!(HVAC_HEATING_TYPES as readonly string[]).includes(ratings.heating)) {
       throw new PartBuildError(`hvacRatings: heating is one of ${HVAC_HEATING_TYPES.join(", ")} (got ${describeInvalidValue(ratings.heating)}).`);
     }
-    const def = (name: string) => HVAC_RATING_PARAM_DEFS.find((d) => d.name === name)!;
+    const def = (name: string) => {
+      const found = HVAC_RATING_PARAM_DEFS.find((d) => d.name === name);
+      if (!found) throw new PartBuildError(`hvacRatings: there is no rating named ${name}.`);
+      return found;
+    };
     const heating = def(HVAC_RATING_PARAMS.heatingType);
     this.param(heating.name, { kind: "choice", label: heating.label, choices: heating.choices, value: ratings.heating });
     if (ratings.economizer !== undefined) {
@@ -3146,7 +3153,7 @@ export const parts = {
       const terms = wordsIn(key).map((word) => [word, word.length > 3 ? word.replace(/(ch|sh|ss|x|z)es$|s$/, "$1") : word] as const);
       if (!terms.length) return [];
       return entries.filter((entry) => {
-        const { hosting, typeValues } = entry.definition;
+        const { hosting = entry.hosting, typeValues } = entry.definition;
         const text = Object.values(typeValues).filter((v) => typeof v === "string").join(" ");
         const tokens = new Set(wordsIn(`${label(entry)} ${hosting ?? ""} ${text}`));
         return terms.every(([word, singular]) => tokens.has(word) || tokens.has(singular));

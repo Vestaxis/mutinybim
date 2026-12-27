@@ -4,7 +4,7 @@ import { displayProfileOf, lengthText, unitSystemOf, type ModelState } from "@pe
 import type { CalcSheetBuildRequest, CalcSheetSpec, CalcSheetTemplateRow } from "@permitzip/bim-kernel/calc-sheets";
 import type { BlockDependencyDef } from "@permitzip/bim-pack/runtime";
 import { printableCalcText as print, stockThickness } from "../calc-words";
-import { framingSetsOf, isWoodOrderSubject, SAW_KERF_MM, STOCK_FEET, woodOrderOf, type WoodCutRow } from "./wood-order";
+import { framingSetsOf, isWoodOrderSubject, SAW_KERF_MM, STOCK_FEET, woodOrderOf, woodPiecesOf, type WoodCutRow } from "./wood-order";
 
 /** The lumber list on a sheet, for one framing set or for the house a fire blocking set lists. */
 export const WOOD_ORDER_SHEET_ID = "struct.wood_cut_list";
@@ -25,7 +25,7 @@ export function woodOrderSheetSpec(model: ModelState, request: CalcSheetBuildReq
   return {
     template: WOOD_ORDER_SHEET_ID, title: `Wood cut list: ${o.pieces.length} pieces${o.tooLong.length ? `, ${o.tooLong.reduce((s, r) => s + r.count, 0)} LONGER THAN STOCK` : ""}`,
     inputs: [{ key: "boardFeet", label: "Sawn lumber, nominal board feet", unit: "1", bind: { from: "typed", value: Math.round(o.boardFeet) }, basis: "stock below, nominal sizes" }], lookups: [], steps: [], checks: [],
-    citations: [{ section: "How it is worked out", note: `Every piece is a member of the framing as it is now. Stock lengths ${STOCK_FEET.map(stockLength).join(", ")} ${stockUnit}, ${kerf} saw kerf, no allowance for waste, defects or damage. Sheathing, connectors and fasteners are not in it.` }],
+    citations: [{ section: "How it is worked out", note: `Every piece is a member of the framing as it is now. Stock lengths ${STOCK_FEET.map(stockLength).join(", ")} ${stockUnit}, ${kerf} saw kerf, no allowance for waste, defects or damage. ${o.notLeast.length ? `The boards for ${o.notLeast.join(", ")} are a good plan, not proved the least.` : "No plan from these lengths buys less."} Sheathing, connectors and fasteners are not in it.` }],
     sections: [
       { title: "Stock to order (sawn)", headers: ["Size", `Stock length (${stockUnit})`, "Count", "Board feet"], rows: o.stock.map((r) => [print(r.size), stockLength(r.stockFt), String(r.count), String(Math.round(r.boardFeet))]) },
       { title: "Cut list (sawn)", headers: ["Size", "Cut length", "Count", "Use"], rows: o.cuts.map(cut) },
@@ -42,7 +42,7 @@ export const WOOD_ORDER_BLOCK_DEPENDENCY: BlockDependencyDef = {
   collect(elements, id, out) {
     const el = elements[id];
     if (!isWoodOrderSubject(el)) return false;
-    for (const dep of woodOrderOf(elements, framingSetsOf(elements, el)).dependsOn) { const d = elements[dep]; if (d) out.add(d.id); }
+    for (const dep of woodPiecesOf(elements, framingSetsOf(elements, el)).dependsOn) { const d = elements[dep]; if (d) out.add(d.id); }
     return true;
   },
   couldRead: (elements, id, candidate) => isWoodOrderSubject(elements[id]) && ["wall", "slab", "beam", "architecture.roof", "ceiling", "component", "opening"].includes(candidate.kind),

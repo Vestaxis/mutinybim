@@ -111,6 +111,16 @@ const FLUSH = [
   { name: "a see-through envelope over a floor of the same height", front: { group: "translucent", block: { outline: rect(2100, 1300, 9700, 6100), z0: -10, z1: 0 } } as Body, back: floor, at: [6000, 4000, 0] as const },
 ].flatMap((faces) => [true, false].flatMap((closeBy) => [[10, 30], [25, 30], [10, 3], [25, 3], [10, 8]].map(([elevationDeg, distanceM]) => ({ ...faces, closeBy, elevationDeg: elevationDeg!, distanceM: distanceM! }))));
 const GRADED = [["flat", 0], ["sloped", 0.05]].flatMap(([ground, pitch]) => [true, false].flatMap((closeBy) => [8, 25, 50, 90].flatMap((elevationDeg) => [4, 8, 60].map((distanceM) => ({ ground: String(ground), pitch: Number(pitch), closeBy, elevationDeg, distanceM })))));
+/** Somebody 1.65 m tall looks straight ahead from where a body has corners exactly level with their eyes. */
+const square = (n: number): Body => ({ group: "slab", block: { outline: rect(0, 0, n, n), z0: -200, z1: 0 } });
+const LEVEL: readonly { readonly name: string; readonly body: Body; readonly eye: Shot["look"]["at"]; readonly at: Shot["look"]["at"] }[] = [
+  { name: "a floor, from its edge", body: floor, eye: [6000, 0, 1650], at: [6000, 8000, 1650] },
+  { name: "a square floor, from its middle towards a corner", body: square(6000), eye: [3000, 3000, 1650], at: [6000, 6000, 1650] },
+  { name: "a floor of 60 m, a hair's breadth from its edge", body: square(60_000), eye: [30_000, 0.01, 1650], at: [30_000, 60_000, 1650] },
+  { name: "a floor of 60 m, 1 mm from its edge", body: square(60_000), eye: [1, 30_000, 1650], at: [60_000, 30_000, 1650] },
+];
+/** The same over a floor of the same height, for whoever stands level with the finish's edge. */
+const LEVEL_FLUSH: Look = { at: [6000, 8000, 1650], eye: [6000, 1300, 1650], bumps: true, elevationDeg: 0, distanceM: 0, closeBy: true };
 const drawn = ({ group, center, mesh }: Solid): Drawn => ({ group, center, positions: [...mesh!.positions], indices: [...mesh!.indices] });
 /** Far off to the side, so the other body is drawn alone. */
 const nowhere: Body = { group: "duct", block: { outline: rect(-9_000_000, 0, -8_999_000, 1000), z0: 0, z1: 1000 } };
@@ -133,6 +143,9 @@ const threeWays = (name: string, shots: readonly [Shot, Shot, Shot]): Named[] =>
         const look = { at: [5 * FT, 5 * FT, 5 * FT * pitch] as const, elevationDeg, distanceM, closeBy };
         return threeWays(`a slab on ${grade} ground, ${from(look)}`, [{ first: slab, second: drawn(lowered(site.ground)), look }, { first: slab, second: ground, look }, { first: ground, second: slab, look }]);
       }),
+      // With their bumps, and then without.
+      ...LEVEL.flatMap(({ name, body, eye, at }) => [true, false].map((bumps): Named => ({ name, shot: { first: body, second: nowhere, look: { at, eye, bumps, elevationDeg: 0, distanceM: 0, closeBy: true } } }))),
+      ...threeWays("a finish over a floor, from level with its edge", [{ first: FLUSH[0]!.front, second: nowhere, look: LEVEL_FLUSH }, { first: FLUSH[0]!.front, second: floor, look: LEVEL_FLUSH }, { first: floor, second: FLUSH[0]!.front, look: LEVEL_FLUSH }]),
     ]);
   }, DRAWING_MS + 60_000);
 
@@ -160,5 +173,19 @@ const threeWays = (name: string, shots: readonly [Shot, Shot, Shot]): Named[] =>
     const [clear, first, second] = seen.shots.slice(LAYERS.length + (FLUSH.length + i) * 3);
     expect(clear![0]).toBeGreaterThan(distanceM < 60 ? 1000 : 20);
     for (const shown of [first![0], second![1]]) expect(Math.abs(shown - clear![0])).toBeLessThanOrEqual(0.2 * clear![0]);
+  });
+
+  const levelFrom = LAYERS.length + (FLUSH.length + GRADED.length) * 3;
+  it.each(LEVEL.map((view, i) => ({ ...view, i })))("$name, keeps its light with corners level with the eye", ({ i }) => {
+    const [bumps, plain] = seen.shots.slice(levelFrom + i * 2);
+    expect(plain![0]).toBeGreaterThan(50_000);
+    expect(bumps![0] / plain![0]).toBeGreaterThan(0.99);
+  });
+
+  it("a finish still shows over a floor of the same height, from level with its edge", () => {
+    const [alone, first, second] = seen.shots.slice(levelFrom + LEVEL.length * 2);
+    expect(alone![0]).toBeGreaterThan(50_000);
+    expect(first![0] / alone![0]).toBeGreaterThan(0.95);
+    expect(second![1] / alone![0]).toBeGreaterThan(0.95);
   });
 });

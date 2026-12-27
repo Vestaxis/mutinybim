@@ -1,4 +1,4 @@
-import { recordsOfKinds, type PlanGraphicsContext, areaConvexPieces, asElementId, elementsOfKind, isConvexRing, lengthText, nextStoryLevel, planHostHoles, planRings, pointInOutline, segmentSpansInOutline, signedPolygonArea, type TrackKindRead, type BimElement, type ElementKindItem, type FacePair, type KindSolidContext, type KindSolidShape, type ParamValue, type PlanGraphic, type SectionGraphic, type StoredAddOnElement, type SurfaceFaceRow, type Vec2 } from "@permitzip/bim-kernel";
+import { recordsOfKinds, type PlanGraphicsContext, areaConvexPieces, asElementId, elementsOfKind, isConvexRing, lengthText, nextStoryLevel, pitchText, planHostHoles, planRings, pointInOutline, segmentSpansInOutline, signedPolygonArea, type TrackKindRead, type BimElement, type ElementKindItem, type FacePair, type KindSolidContext, type KindSolidShape, type ParamValue, type PlanGraphic, type SectionGraphic, type StoredAddOnElement, type SurfaceFaceRow, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import { creationOnlyValueRefusal } from "./creation-only";
 import { slopeMark } from "./roof-slope-mark";
 import { SLOPE_ZONE_KEY_PREFIX, isSlopeZoneKey, parseSlopeZones, slopeZoneValues, storedZones, translatedZones, zoneBlocks, zonedRiseAt, zonePlane, type RoofSlopeZone } from "./roof-zones";
@@ -637,15 +637,13 @@ function roofsOver(r: RoofRecord, ctx: Pick<PlanGraphicsContext, "elements" | "s
   });
 }
 
-const pitchText = (rise: number): string => `${Math.round(rise * 12 * 10) / 10} in 12`;
-
 /** A gable or hip roof's mark: on its largest slope, clear of the ridge and hip lines and of the openings. */
-function pitchMark(r: RoofRecord, rise: number, holes: readonly (readonly Vec2[])[], covered: readonly (readonly Vec2[])[], scale: number): PlanGraphic[] {
+function pitchMark(r: RoofRecord, rise: number, holes: readonly (readonly Vec2[])[], covered: readonly (readonly Vec2[])[], scale: number, units: UnitSystem | undefined): PlanGraphic[] {
   const [first, ...rest] = roofFacets(r);
   if (!first) return [];
   const largest = rest.reduce((best, facet) => (area(facet.outline) > area(best.outline) ? facet : best), first);
   const directionDeg = (Math.atan2(largest.rise.y, largest.rise.x) * 180) / Math.PI;
-  return slopeMark({ text: pitchText(rise), heightMm: 2, at: calloutPoint(largest.outline, holes), directionDeg, cramped: "text only" }, largest.outline, covered, scale);
+  return slopeMark({ text: pitchText(rise, units), heightMm: 2, at: calloutPoint(largest.outline, holes), directionDeg, cramped: "text only" }, largest.outline, covered, scale);
 }
 
 // ── rows ────────────────────────────────────────────────────────────────────
@@ -751,7 +749,7 @@ export const ROOF_KIND_ROW: ElementKindItem = {
         // Leave the horizontal centreline free for grid lines and the low point.
         const y = c.y + Math.abs(Math.cos(zone.directionDeg * Math.PI / 180)) * Math.min(300, depth / 16);
         const length = Math.min(1200, width / 5, depth / 5);
-        out.push(...slopeArrow({ x: c.x, y }, zone.directionDeg, `${Math.round(zone.rise * 10000) / 100}%`, zone.outline, covered, ctx.scale, length));
+        out.push(...slopeArrow({ x: c.x, y }, zone.directionDeg, ctx.unitSystem === "metric" ? pitchText(zone.rise, "metric") : `${Math.round(zone.rise * 10000) / 100}%`, zone.outline, covered, ctx.scale, length));
       }
       return out;
     }
@@ -760,16 +758,16 @@ export const ROOF_KIND_ROW: ElementKindItem = {
       const g = gableSpec(r);
       if (g) {
         out.push(...seam(g.ridgeA, g.ridgeB, "medium"));
-        out.push(...pitchMark(r, r.slope.rise, holes, covered, ctx.scale));
+        out.push(...pitchMark(r, r.slope.rise, holes, covered, ctx.scale, ctx.unitSystem));
       }
     } else if (form === "hip" && r.slope) {
       const hp = hipPlanes(r);
       if (hp) {
         for (const edge of hp.ridges) out.push(...seam(edge[0], edge[1], "medium"));
-        out.push(...pitchMark(r, r.slope.rise, holes, covered, ctx.scale));
+        out.push(...pitchMark(r, r.slope.rise, holes, covered, ctx.scale, ctx.unitSystem));
       }
     } else if (r.slope) {
-      out.push(...slopeArrow(calloutPoint(r.outline, holes), r.slope.directionDeg, pitchText(r.slope.rise), r.outline, covered, ctx.scale));
+      out.push(...slopeArrow(calloutPoint(r.outline, holes), r.slope.directionDeg, pitchText(r.slope.rise, ctx.unitSystem), r.outline, covered, ctx.scale));
     }
     return out;
   },
@@ -1363,8 +1361,7 @@ export const STAIR_KIND_ROW: ElementKindItem = {
         ...(isBottom ? { tone: "halftone" as const } : {}),
       });
     }
-    for (let fi = 0; fi < layout.flights.length; fi++) {
-      const f = layout.flights[fi]!;
+    for (const [fi, f] of layout.flights.entries()) {
       const halftoneFlight = isBottom && fi > 0;
       out.push({
         form: "polyline",
@@ -1377,14 +1374,14 @@ export const STAIR_KIND_ROW: ElementKindItem = {
     }
 
     // 2. Treads (plus AIA angled zigzag cut break on bottom-floor Flight 1)
-    const f0 = layout.flights[0]!;
-    const fLast = layout.flights[layout.flights.length - 1]!;
+    const f0 = layout.flights[0];
+    const fLast = layout.flights[layout.flights.length - 1];
+    if (!f0 || !fLast) throw new Error("This stair has no flight to draw.");
     const multiFlight = layout.flights.length > 1;
     const arrowLen = Math.min(240, f0.treadMm * 0.9);
     const arrowSide = Math.min(0.28, 160 / Math.max(1, halfW));
 
-    for (let fi = 0; fi < layout.flights.length; fi++) {
-      const f = layout.flights[fi]!;
+    for (const [fi, f] of layout.flights.entries()) {
       if (isTop) {
         for (let i = 1; i < f.treads; i++) {
           const d = i * f.treadMm;
@@ -1426,7 +1423,8 @@ export const STAIR_KIND_ROW: ElementKindItem = {
         const startD = fLast.runMm - fLast.treadMm * 0.35;
         rev[0] = flightAt(fLast, startD, 0);
         rev[rev.length - 1] = flightAt(f0, tipD, 0);
-        if (rev.length === 2) out.push({ form: "line", a: rev[0]!, b: rev[1]!, pen: "thin" });
+        const [a, b] = rev;
+        if (a && b && rev.length === 2) out.push({ form: "line", a, b, pen: "thin" });
         else out.push({ form: "polyline", points: rev, closed: false, pen: "thin" });
         out.push({ form: "line", a: flightAt(f0, tipD + arrowLen, arrowSide), b: flightAt(f0, tipD, 0), pen: "medium" });
         out.push({ form: "line", a: flightAt(f0, tipD + arrowLen, -arrowSide), b: flightAt(f0, tipD, 0), pen: "medium" });
@@ -1445,7 +1443,8 @@ export const STAIR_KIND_ROW: ElementKindItem = {
       const tipD = fLast.runMm - fLast.treadMm * 0.25;
       fwd[0] = flightAt(f0, startD, 0);
       fwd[fwd.length - 1] = flightAt(fLast, tipD, 0);
-      if (fwd.length === 2) out.push({ form: "line", a: fwd[0]!, b: fwd[1]!, pen: "thin" });
+      const [a, b] = fwd;
+      if (a && b && fwd.length === 2) out.push({ form: "line", a, b, pen: "thin" });
       else out.push({ form: "polyline", points: fwd, closed: false, pen: "thin" });
       out.push({ form: "line", a: flightAt(fLast, tipD - arrowLen, arrowSide), b: flightAt(fLast, tipD, 0), pen: "medium" });
       out.push({ form: "line", a: flightAt(fLast, tipD - arrowLen, -arrowSide), b: flightAt(fLast, tipD, 0), pen: "medium" });

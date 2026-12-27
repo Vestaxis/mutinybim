@@ -94,8 +94,8 @@ describe("outside-building: free facade parts bearing on a wall's outside face",
     expect(findingsOf(off, "eb-3").filter((f) => f.startsWith("outside-building"))).toEqual([expect.stringMatching(/^outside-building: EB-3 is outside the modeled footprint/)]);
   });
 
-  it("a diffuser or a ceiling light against the face landed outside: a facade carries neither", () => {
-    for (const made of [{ category: "air_terminal" }, { category: "lighting_fixture", hosting: "ceiling" }] as const) {
+  it("a diffuser, a ceiling light or a box that goes above a ceiling, against the face, landed outside: a facade carries none of them", () => {
+    for (const made of [{ category: "air_terminal" }, { category: "lighting_fixture", hosting: "ceiling" }, { hosting: "ceiling_space" }] as const) {
       const m = building();
       onSouth(m, "sd-1", { ...freeType("Diffuser", [[[0, 300, 50], [600, 600, 100]]]), ...made }, LENGTH / 2, 0, 2600);
       expect(findingsOf(m, "sd-1").filter((f) => f.startsWith("outside-building"))).toHaveLength(1);

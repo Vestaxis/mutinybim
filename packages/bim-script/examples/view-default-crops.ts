@@ -42,6 +42,8 @@ export default defineScript({
     const plan = documents.planView(ctx, { level: `Level ${STOREYS}`, name: "Level 6 Column Plan", scale: 192, discipline: "structure" });
     const section = documents.sectionView(ctx, {
       name: "Building Section",
+      // Keep the full height of the section. Only Level 6 plans get the cut marker.
+      markerLevelId: levels[STOREYS - 1],
       from: { x: units.ft(CENTRE.x - 55), y: units.ft(CENTRE.y - 10) },
       to: { x: units.ft(CENTRE.x + 55), y: units.ft(CENTRE.y - 10) },
       depth: units.ft(50),

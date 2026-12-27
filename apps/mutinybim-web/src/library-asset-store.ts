@@ -1196,9 +1196,9 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
       updatedAt: now,
     };
 
-    const problems = visualAssetRowProblems([toVisualAssetDef(record)]);
-    if (problems.length > 0) {
-      throw new LibraryValidationError(problems[0]!);
+    const [problem] = visualAssetRowProblems([toVisualAssetDef(record)]);
+    if (problem !== undefined) {
+      throw new LibraryValidationError(problem);
     }
 
     return opts.repo.saveVisualAsset(libraryRowWithoutPictures(record), existing);
@@ -1260,9 +1260,9 @@ export function createLibraryAssetStore(opts: LibraryAssetStoreOptions): Library
       updatedAt: now,
     };
 
-    const problems = materialRowProblems([toMaterialDef(record)]);
-    if (problems.length > 0) {
-      throw new LibraryValidationError(problems[0]!);
+    const [problem] = materialRowProblems([toMaterialDef(record)]);
+    if (problem !== undefined) {
+      throw new LibraryValidationError(problem);
     }
 
     return opts.repo.saveMaterial(libraryRowWithoutPictures(record), existing);

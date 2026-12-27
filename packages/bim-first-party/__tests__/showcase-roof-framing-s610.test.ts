@@ -45,6 +45,37 @@ describe("Showcase S-610: wood roof framing", () => {
     expect(findings(model).map((f) => `${f.rule}: ${f.message}`)).toEqual([]);
   });
 
+  it("lists each pitch as a rise in 12, and in degrees in a metric model", () => {
+    const pitches = (m: ModelState) => withModelStatePacks(m, () => {
+      const spec = roofFramingSheetSpec(m, { subjectId: ids.framing } as Parameters<typeof roofFramingSheetSpec>[1]);
+      if ("refused" in spec) throw new Error(spec.refused);
+      return new Set((spec.sections ?? []).flatMap((s) => { const at = s.headers.indexOf("Pitch"); return at < 0 ? [] : s.rows.map((r) => r[at]); }));
+    });
+    expect(pitches(model)).toEqual(new Set(["6/12", "level"]));
+    expect(pitches({ ...model, settings: { ...model.settings, unitSystem: "metric" } })).toEqual(new Set(["26.6°", "level"]));
+  });
+
+  it.each([
+    [0.1666, "16.66%", "2/12"],
+    [0.16666, "16.67%", "2/12"],
+    [0.25 / 12, "2.08%", "0.25/12"],
+    [2 / 12, "9.5°", "2/12"],
+  ] as const)("agrees on the pitch of the roof planes and their rafters at rise %s", (rise, metric, imperial) => {
+    const roof = el(model, ids.roof);
+    const changed = withEl(model, { ...roof, slope: { directionDeg: 90, rise } } as BimElement);
+    for (const unitSystem of ["imperial", "metric"] as const) {
+      const m = { ...changed, settings: { ...changed.settings, unitSystem } };
+      const spec = withModelStatePacks(m, () => roofFramingSheetSpec(m, { subjectId: ids.framing } as Parameters<typeof roofFramingSheetSpec>[1]));
+      if ("refused" in spec) throw new Error(spec.refused);
+      const planes = spec.sections?.find((s) => s.title === "Roof planes")?.rows ?? [];
+      const cuts = spec.sections?.find((s) => s.title.startsWith("Cut list"))?.rows.filter((r) => r[1] === "rafter") ?? [];
+      const expected = unitSystem === "metric" ? metric : imperial;
+      expect(planes.map((row) => row[1])).toEqual([expected, expected]);
+      expect(cuts.length).toBeGreaterThan(0);
+      expect(new Set(cuts.map((row) => row[3]))).toEqual(new Set([expected]));
+    }
+  });
+
   it("reports an unstated spacing as an error and a wall too low to seat the rafters", () => {
     const f = el(model, ids.framing);
     if (f.kind !== "component") throw new Error("S-610 framing changed kind");

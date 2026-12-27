@@ -1065,16 +1065,19 @@ export class SyncHub {
     }
   }
 
-  /** Check only records visible to this peer. Older pages cannot render a
-   * list-valued schedule filter or an unsupported part definition. */
+  /** Check only records visible to this peer. Ask it to reload when ignoring a setting would change the printed drawing. */
   private unreadableRecords(connectionId: string, elements: Iterable<BimElement>, definitions: Iterable<PartTypeDefinition> = []): string | null {
     const peer = this.peers.get(connectionId);
     const readsBorders = peerHas(peer, PROTOCOL_FEATURES.documentsTitleBlockBorders);
     const unread = (def: PartTypeDefinition): string | null => (partTypeProtocolFeatures(def).some((f) => !peerHas(peer, f)) ? `This model has a part type (${def.typeName}) that this version of the app can't read. Reload the page to update the app, then open the model again` : null);
+    const readsMarkerLevel = peerHas(peer, PROTOCOL_FEATURES.viewsMarkerLevel);
     const readsFixedUnits = peerHas(peer, PROTOCOL_FEATURES.annotationDimensionFixedUnits);
     const readsCount = peerHas(peer, PROTOCOL_FEATURES.scheduleAutoCount);
     const readsLists = peerHas(peer, PROTOCOL_FEATURES.schedulesListFilters);
     for (const el of elements) {
+      if (!readsMarkerLevel && el.kind === "view" && !el.deleted && el.props?.markerLevelId !== undefined) {
+        return "This model has a section or elevation with a separate marker level. Reload the page to update the app, then open the model again";
+      }
       if (!readsFixedUnits && el.kind === "drawing_item" && !el.deleted && el.dim?.style?.fixedUnits !== undefined) {
         return "This model has a dimension that keeps its own units. Reload the page to update the app, then open the model again";
       }

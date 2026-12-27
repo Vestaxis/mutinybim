@@ -9,7 +9,7 @@
  */
 import { canonicalJson } from "./canonical";
 import { refuse } from "./command-core";
-import { serviceHasMember, sourceTradeOf, usesLogicalPorts } from "./connections/model";
+import { linkPortRules, serviceHasMember, sourceTradeOf, usesLogicalPorts } from "./connections/model";
 import { unitSystemOf } from "./display-units";
 import { onlyAddsLibraryHosting } from "./library/part-hosting";
 import { TrackedReader, requireKind } from "./model";
@@ -195,9 +195,13 @@ export function retypeParts(reader: TrackedReader, working: Record<string, BimEl
     }
     for (const [oldPort, linkId] of Object.entries(part.served ?? {})) {
       const newPort = servedRemap.get(oldPort) ?? oldPort;
-      if (newPort === oldPort) continue;
       const link = working[linkId];
       if (link?.kind !== "service_link") continue;
+      const rules = linkPortRules(working, link);
+      if (rules && !rules.connectors(next).includes(newPort)) {
+        refuse("has_dependents", `${type.definition.typeName} cannot receive ${rules.service} at ${newPort}. Disconnect it first.`, [part.id, link.id]);
+      }
+      if (newPort === oldPort) continue;
       const members = link.members.map((m) => (m.elementId === part.id && m.connector === oldPort ? { ...m, connector: newPort } : m));
       if (members.some((m, i) => m.connector !== link.members[i]?.connector)) {
         working[link.id] = { ...link, members };
@@ -207,11 +211,30 @@ export function retypeParts(reader: TrackedReader, working: Record<string, BimEl
     working[part.id] = next;
     touch(part.id);
     const source = sourceTradeOf(working, next);
-    if (!source) continue;
-    const { info } = source;
     for (const linkId of part.feeds ?? []) {
       const link = working[linkId];
-      if (link?.kind !== "service_link" || link.source.elementId !== part.id || usesLogicalPorts(link.adapter, source)) continue;
+      if (link?.kind !== "service_link" || link.source.elementId !== part.id) continue;
+      const previous = linkPortRules(reader.model.elements, link);
+      const currentPort = linkPortRules(working, link);
+      if (previous && previous.service !== currentPort?.service) {
+        refuse("has_dependents", `${type.definition.typeName} cannot supply ${previous.service} at ${link.source.port}. Disconnect it first.`, [part.id, link.id]);
+      }
+      if (currentPort) {
+        if (currentPort.refusal) refuse("has_dependents", currentPort.refusal, [part.id, link.id]);
+        // A formerly logical link can become a typed service. Its old
+        // member names are usable only if the selected outlet accepts them.
+        for (const end of link.members) {
+          const original = reader.get(end.elementId);
+          if (original.kind === "part") reader.get(original.typeId);
+          const member = working[end.elementId];
+          if (member?.kind !== "part" || !currentPort.connectors(member).includes(end.connector)) {
+            refuse("has_dependents", `${end.elementId} cannot receive ${currentPort.service} at ${end.connector}. Disconnect it first.`, [part.id, link.id, end.elementId]);
+          }
+        }
+        continue;
+      }
+      if (!source || usesLogicalPorts(link.adapter, source)) continue;
+      const { info } = source;
       const positions = info.spaces === "none" ? [] : link.source.positions;
       if (typeof info.spaces === "number") {
         const spaces = info.spaces;

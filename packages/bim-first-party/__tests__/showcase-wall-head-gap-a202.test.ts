@@ -48,20 +48,17 @@ describe("Showcase A-202: partition heads under the structure above", () => {
     // partitions are 10 ft tall. The 8 in. slab at 12 ft leaves a 16 in. slot
     // above one partition. Its twin under the stair opening has no slab above.
     const others = found.filter((f) => f.rule === "wall-top-structure-gap" && !f.elementIds.some((id) => strip.has(id)));
-    // The steel floors' walls stop at the joists they carry, 10 in. under the deck. The check reads beams and tees
-    // in that slot, not joists a framing set works out, so it warns about each of these bearing walls.
-    const floors = Object.entries(STEEL_DECK_SETTINGS).flatMap(([key, s]) => (s.kind === "floor" ? [STEEL_DECKS[key as keyof typeof STEEL_DECKS]] : []));
-    const bearing = floors.flatMap((d) => d.supports.filter((id) => model.elements[id]?.kind === "wall").map((id) => [d.host, id].sort().join()));
-    const steel = others.filter((f) => floors.some((d) => f.elementIds.includes(d.host)));
-    expect(steel.map((f) => [...f.elementIds].sort().join()).sort()).toEqual(bearing.sort());
-    for (const f of steel) expect([f.severity, f.message]).toEqual(["warning", expect.stringMatching(/stops 0'-10" short of/)]);
-    const elsewhere = others.filter((f) => !steel.includes(f));
-    expect(elsewhere).toHaveLength(2);
+    // The steel floors' walls stop at the joists they carry, 10 in. under the deck, and none is reported.
+    const floors = Object.entries(STEEL_DECK_SETTINGS).flatMap(([key, d]) => (d.kind === "floor" ? [STEEL_DECKS[key as keyof typeof STEEL_DECKS]] : []));
+    const bearing = floors.flatMap((d) => d.supports).map((id) => model.elements[id]).filter((el): el is Wall => el?.kind === "wall");
+    expect(bearing).toHaveLength(4);
+    for (const w of bearing) expect(withModelStatePacks(model, () => wallHeadStations(model, w)).some((at) => Math.abs(at.gapMm - 10 * IN) < 1)).toBe(true);
+    expect(others).toHaveLength(2);
     for (const [wallId, slabId, gap] of [
       ["showcase-heads-as-drawn", "showcase-heads-slab-l2", "0'-2\""],
       ["a1097-partition-under-floor", "a1097-floor-l2", "1'-4\""],
     ] as const) {
-      const finding = elsewhere.find((f) => f.elementIds.includes(wallId));
+      const finding = others.find((f) => f.elementIds.includes(wallId));
       expect(finding?.elementIds).toEqual([wallId, slabId].sort());
       expect(finding?.severity).toBe("warning");
       expect(finding?.message).toContain(`Wall ${wallId} stops ${gap} short of the underside of slab ${slabId} over it`);

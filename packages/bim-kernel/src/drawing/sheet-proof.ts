@@ -115,6 +115,8 @@ export interface SheetProofResult {
 export interface SheetProofOptions extends Partial<Pick<SheetDrawOptions, "projectName" | "projectNumber" | "firmName" | "backgrounds">> {
   /** Boxes must overlap by more than this to count at all, paper mm (default 0.3). */
   readonly overlapToleranceMm?: number;
+  /** Keep the complete native drawing when the caller also needs the print, for example to hash it. */
+  readonly preparePrint?: boolean;
   /** Only the label checks (collision, tight): skips schedule value checks, hosts and units. */
   readonly labelsOnly?: boolean;
 }
@@ -359,7 +361,7 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
   const index = documentIndex(model);
 
   const collected = new ProofViewports();
-  const sceneOptions = { ...drawOpts, includeMarkups: true, [proofViewports]: collected, [withoutHiddenLines]: true };
+  const sceneOptions = { ...drawOpts, includeMarkups: true, [proofViewports]: collected, [withoutHiddenLines]: !opts.preparePrint };
   const scene = buildSheetSceneFor(model, sheetId, sceneOptions);
   const sheetItems = printedSheetItems(model, sheet, scene);
   const hasSheetNotes = sheetItems.some(item => item.lines?.length);
@@ -845,9 +847,9 @@ function tagValueProof(model: ModelState, view: ViewElement, labels: readonly Pr
 /** A list schedule as laid out on paper (v1 or v2): its evaluated rows and the cells' places; null for form schedules. */
 function scheduleLayout(model: ModelState, view: ViewElement): ScheduleTable | null {
   try {
-    if (view.props?.schedule) return scheduleTable(model, view.props.schedule);
+    if (view.props?.schedule) return scheduleTable(model, view.props.schedule, { phase: view.props });
     if (view.props?.scheduleV2) {
-      const paper = scheduleV2Paper(model, view.props.scheduleV2);
+      const paper = scheduleV2Paper(model, view.props.scheduleV2, undefined, { phase: view.props });
       return paper.kind === "list" ? paper.table : null;
     }
   } catch {

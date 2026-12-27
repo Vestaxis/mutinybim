@@ -459,6 +459,10 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     ...(options.applyAnswerMs !== undefined ? { answerMs: options.applyAnswerMs } : {}),
     ended: settleApply,
   });
+  const pendingProposals = createApplyLedger({
+    tool: "bim_run_script",
+    ...(options.applyAnswerMs !== undefined ? { answerMs: options.applyAnswerMs } : {}),
+  });
   const prepareSession = keyedQueue();
   /** One forwarded script run (or landing) at a time per person, like their runs here. */
   const inTurn = keyedQueue();
@@ -967,6 +971,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
     };
 
     const keptScripts = keptScriptsOf(person);
+    const { ifcSurfaces, saveExport } = options;
 
     const runner: ScriptRunnerHost = {
       ...(options.scripts.discover ? { discover: options.scripts.discover.bind(options.scripts, person.id) } : {}),
@@ -1010,18 +1015,27 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
       canReadApplyResult: () => db.assistantGrantExists(grant.grantId),
       applyEnded: settleApply,
       callerLeft: () => connectionClosed.getStore(),
-      ...(!cli ? { applyResume: { ledger: pendingApplies, scopeId: grant.grantId } } : {}),
+      ...(!cli ? { applyResume: {
+        ledger: pendingApplies, scopeId: grant.grantId,
+        proposals: {
+          ledger: pendingProposals,
+          async current(modelId, plan) {
+            const store = await proposalStore(modelId);
+            return !!store && store.merges.planCurrentForAgent(store.login, plan);
+          },
+        },
+      } } : {}),
       reviewScriptPlan: buildScriptApprovalPlan,
       includePrivateNotes,
       reads: { includePrivateNotes },
-      ...(options.ifcSurfaces && !cli ? {
+      ...(ifcSurfaces && !cli ? {
         linkedSurfaces: async (_extra: unknown, _project: string, modelId?: string, points?: readonly { xMm: number; yMm: number }[], pins?: readonly string[]) => {
           const branch = modelId && parseBranchModelId(modelId);
           if (modelId && branch && options.canEditCopy) {
             // The linked models are registered on Main. A proposal reads them through its line of
             // open proposals: pinned to the revisions the script names, or as registered now.
             let admitted = false;
-            const read = await options.ifcSurfaces!(branch.baseModelId, async () => {
+            const read = await ifcSurfaces(branch.baseModelId, async () => {
               admitted = await canReadProposalLinks(modelId, branch.baseModelId);
               return admitted;
             }, points, pins ?? "current");
@@ -1030,7 +1044,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
           if (!modelId || branch || pins) {
             return { sources: [], note: COPY_LINKS_UNVERIFIED };
           }
-          return options.ifcSurfaces!(modelId, async () =>
+          return ifcSurfaces(modelId, async () =>
             !!await accessTo(modelId) && await db.assistantGrantExists(grant.grantId), points);
         },
       } : {}),
@@ -1085,7 +1099,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
         return images;
       },
       ...(options.runAnalyses ? { runAnalyses: options.runAnalyses } : {}),
-      ...(options.saveExport
+      ...(saveExport
         ? {
             exportDestinationIssue: (args) => hostedExportDestinationIssue(args.model_id),
             exportFiles: async (_extra, args, model, requests, context) => {
@@ -1123,7 +1137,7 @@ export function createAssistantTools(options: AssistantToolsOptions): AssistantT
                 async persist(artifact) {
                   await authorizeDownload();
                   if (artifact.request.target === "pdf" && !await allowed()) throw new Error(NOT_YOURS);
-                  const saved = await options.saveExport!({
+                  const saved = await saveExport({
                     personId: person.id,
                     modelId,
                     target: artifact.request.target,

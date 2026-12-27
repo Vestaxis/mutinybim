@@ -9,6 +9,8 @@ export interface Draw<T> {
   readonly material: THREE.Material;
   /** Whatever else decides how it looks, in words. */
   readonly look: string;
+  /** How it draws many solids: as pieces that each show and hide on their own, or joined into one mesh. */
+  readonly many?: "pieces" | "joined";
   readonly make: () => T;
 }
 
@@ -22,8 +24,11 @@ export class KeptDraws<T> {
   /** Found by the first solid. */
   private standing = new Map<Solid | undefined, { readonly draw: Draw<T>; readonly made: T }>();
 
-  /** `clear` lets go of what isn't wanted any more, before anything new takes up memory. The answer is in the order of `draws`. */
-  redraw(draws: readonly Draw<T>[], clear: (gone: readonly T[], kept: readonly T[]) => void): T[] {
+  /**
+   * `clear` lets go of what isn't wanted any more, before anything new takes up memory. The answer is in the order of
+   * `draws`. `later` gives something to stand for those of the new ones that can be made another time.
+   */
+  redraw(draws: readonly Draw<T>[], clear: (gone: readonly T[], kept: readonly T[]) => void, later?: (fresh: readonly Draw<T>[]) => ReadonlyMap<Draw<T>, T>): T[] {
     const kept = draws.map((draw) => {
       const was = this.standing.get(draw.solids[0]);
       if (!was || was.draw.material !== draw.material || was.draw.look !== draw.look || was.draw.solids.length !== draw.solids.length) return null;
@@ -33,7 +38,8 @@ export class KeptDraws<T> {
     clear([...this.standing.values()].filter((one) => !staying.has(one)).map(({ made }) => made), kept.flatMap((one) => (one ? [one.made] : [])));
     // Should one fail to be made, the next redraw knows that the old ones are gone.
     this.standing = new Map(kept.flatMap((one) => (one ? [[one.draw.solids[0], one]] : [])));
-    const all = draws.map((draw, i) => kept[i] ?? { draw, made: draw.make() });
+    const waiting = later?.(draws.filter((_, i) => !kept[i]));
+    const all = draws.map((draw, i) => kept[i] ?? { draw, made: waiting?.get(draw) ?? draw.make() });
     this.standing = new Map(all.map((one) => [one.draw.solids[0], one]));
     return all.map(({ made }) => made);
   }

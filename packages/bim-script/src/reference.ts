@@ -1,6 +1,6 @@
 import { indexNames } from "./function-index";
 import type { z } from "zod";
-import { SERVICE_LINE_CODE_POINT, activeServiceRegistry, connectorEndTypeTable, editDistance, isReadonlyArray, type ConnectorEndTypeItem } from "@permitzip/bim-kernel/lookup";
+import { PART_HOSTING_MODES, SERVICE_LINE_CODE_POINT, activeServiceRegistry, connectorEndTypeTable, editDistance, isReadonlyArray, type ConnectorEndTypeItem } from "@permitzip/bim-kernel/lookup";
 import { PACK_READ_POINT, activePackSet, isFirstPartyPackId } from "@permitzip/bim-kernel/packs";
 import { KIT_EXAMPLES, KIT_EXAMPLES_PATH } from "./examples";
 import { kitExampleSource } from "./example-source";
@@ -663,18 +663,88 @@ const EXTRA_STRUCTURAL_ENTRIES: readonly KitEntry[] = [
     example: kitExampleSource("wood-header-stud-design"),
   },
   {
+    name: "structural.lumberOrder",
+    summary: "State a lumber order for wood wall, floor and roof framing and fire blocking sets: the species, grade, treatment and lengths sold for each size, with a source, any spare percent, and the saw cut. A later material goes over an earlier one, by size, role or set. Members longer than any length are left out unless joined names their role. It assumes no wood or length, and never changes framing. Read the cutting plan with structural.lumberOrderOf.",
+    topics: ["structural", "wood", "lumber", "lumber order", "cut list", "cutting plan", "stock length", "purchasing", "offcut", "waste", "kerf", "board feet", "takeoff", "residential"],
+    signature: "lumberOrder(ctx: ScriptContext, spec: LumberOrderSpec): string",
+    example: kitExampleSource("lumber-order"),
+  },
+  {
+    name: "structural.lumberOrderOf",
+    summary: "Read a lumber order: the lengths to buy of each size and wood, how each stick is cut and which members come from it, net against bought with saw cuts and offcuts, board feet, the least any plan could buy and whether this plan reaches it, the members left out and why, and findings. Inches.",
+    topics: ["structural", "wood", "lumber", "lumber order", "cut list", "cutting plan", "stock length", "purchasing", "offcut", "waste", "kerf", "board feet", "takeoff", "residential"],
+    signature: "lumberOrderOf(ctx: ScriptContext, id: string): LumberOrderInfo",
+    example: kitExampleSource("lumber-order"),
+  },
+  {
+    name: "structural.lumberOrders",
+    summary: "Every lumber order in the model, read as structural.lumberOrderOf reads one.",
+    topics: ["structural", "wood", "lumber", "lumber order", "cut list", "cutting plan", "stock length", "purchasing", "offcut", "waste", "kerf", "board feet", "takeoff", "residential"],
+    signature: "lumberOrders(ctx: ScriptContext): LumberOrderInfo[]",
+    example: kitExampleSource("lumber-order"),
+  },
+  {
+    name: "structural.woodHouseStatus",
+    summary: "Where a wood house stands, stage by stage: framing, member design, gravity load path, wind and seismic, connections, anchors in concrete, fire blocking, services through the framing and lumber order. Each row is pass, fail, stale, incomplete, unsupported, not_started or review_required, with why; the house takes the worst. framing: its framing sets, or a lumber order, gravity load transfer or fire blocking set that lists them. Every state is read from the set or check that owns it as the model is now. A stage with no set reads not_started, and a member with no saved design is named. A pass means the checks made are within their limits, never an approval.",
+    topics: ["structural", "wood", "house", "status", "stage", "stale", "complete", "takeoff", "quantities", "schedule", "sheathing", "connectors", "anchors", "residential"],
+    signature: "woodHouseStatus(ctx: ScriptContext, options: WoodHouseOptions): WoodHouseStatusInfo",
+    example: kitExampleSource("wood-house-status"),
+  },
+  {
+    name: "structural.woodTakeoff",
+    summary: "What a wood house is built from, counted from its sets: lumber (its lumber order's own plan, or net lengths when there is none), engineered wood, trusses, wall, floor and roof faces to sheathe, connectors by model, anchors, fire blocks, draftstopping and gypsum board under stairs. missing lists what could not be counted and what would supply it: nothing is written as zero for want of knowing. No waste, prices, panel layout or nails.",
+    topics: ["structural", "wood", "house", "status", "stage", "stale", "complete", "takeoff", "quantities", "schedule", "sheathing", "connectors", "anchors", "residential"],
+    signature: "woodTakeoff(ctx: ScriptContext, options: WoodHouseOptions): WoodTakeoffInfo",
+    example: kitExampleSource("wood-house-status"),
+  },
+  {
     name: "structural.woodCutList",
-    summary: "One lumber list from the wood framing as it is now: every cut by size and length with its uses, the stock lengths to order (8 to 24 ft unless you state your own), nominal board feet, the share left over, sawn pieces longer than any stock, and engineered wood listed for its maker. Give wall, floor and roof framing sets and fire blocking sets; a fire blocking set stands for the whole house it lists. No waste allowance is added, and sheathing, connectors and fasteners aren't in it. Read only. The sheet block struct.wood_cut_list prints the same list.",
+    summary: "One lumber list from the wood framing as it is now: every cut by size and length with its uses, the stock lengths to order (8 to 24 ft unless you state your own), nominal board feet, the share left over, sawn pieces longer than any stock, and engineered wood listed for its maker. Give wall, floor and roof framing sets and fire blocking sets; a fire blocking set stands for the whole house it lists. No waste allowance is added, and sheathing, connectors and fasteners aren't in it. The boards come from the same planner as structural.lumberOrder, which is the one to buy from: it keeps species, grade and treatment apart. Read only. The sheet block struct.wood_cut_list prints the same list.",
     topics: ["structural", "wood", "lumber", "cut list", "takeoff", "quantities", "board feet", "stock length", "stud", "plate", "joist", "rafter", "fire block", "schedule", "residential"],
     signature: "woodCutList(ctx: ScriptContext, options: WoodCutListOptions): WoodCutListInfo",
     example: kitExampleSource("residential-wood-house"),
   },
   {
     name: "structural.framingCuts",
-    summary: "What the pipes, ducts and conduits cut out of wood framing, against IRC 2021 R602.6, R602.6.1, R502.8, R802.7 and P2603.2.1. Each straight run through a wall, floor or roof framing set (one, or every set when framing is left out) gives the members it meets, hole, notch, severed or lengthwise, how much of the depth and how near the edge, its verdict (ok, review, over, not_covered, or not_checked with no confirmed IRC 2021 Code of Record), the clause, whether a steel shield plate is needed, and options for the trade and the structural engineer. A run that only touches a member cuts nothing. Read only. The model checks struct.framing_cut_limits and struct.framing_cut_review say the same.",
+    summary: "What the pipes, ducts and conduits cut out of wood framing, against IRC 2021 R602.6, R602.6.1, R502.8, R802.7 and P2603.2.1. Each run, flexible run, bend, fitting or placed part through a wall, floor or roof framing set (one, or every set when framing is left out) gives the members it meets, hole, notch, severed, lengthwise or stands_in, how much of the depth and how near the edge, its verdict (ok, review, over, not_covered, insufficient for engineered wood with no maker's hole rule stated, or not_checked with no confirmed IRC 2021 Code of Record), the same cut in the words of structural.serviceContacts (class), what is missing, how a body was approximated, the clause, whether a steel shield plate is needed, and options for the trade and the structural engineer. A run that only touches a member cuts nothing. Read only. The model checks struct.framing_cut_limits and struct.framing_cut_review say the same.",
     topics: ["structural", "wood", "framing", "coordination", "clash", "penetration", "notch", "bore", "hole", "stud", "joist", "plate", "pipe", "duct", "shield plate", "IRC", "R602.6", "R502.8", "P2603"],
     signature: "framingCuts(ctx: ScriptContext, framing?: string): FramingCutInfo[]",
     example: kitExampleSource("wood-framing-cuts"),
+  },
+  {
+    name: "structural.serviceContacts",
+    summary: "Every meeting of a run, bend, fitting, box or other placed part with wood framing and placed wood trusses, under one class each, worst first: prohibited_cut, physical_clash, insufficient, review, clearance, permitted or intended. Sawn members go by the IRC 2021 limits structural.framingCuts reads. Engineered wood goes only by the maker's hole rows (structural.holeRules); with none, insufficient names the document that is missing. A service that touches a truss's chord, web or plate is a prohibited cut that names the supplier; one in the open web is permitted at the clearance you state, and left to review when you state none. Gives also what the trade or the structural engineer can do, and what wasn't checked. The strength of a member with a hole in it isn't worked out. Read only. The model checks and the sheet block struct.framing_cuts_schedule use the same words, so a permitted hole is no finding and nothing is listed twice.",
+    topics: ["structural", "wood", "framing", "coordination", "clash", "penetration", "hole", "stud", "joist", "I-joist", "engineered wood", "truss", "open web", "clearance", "pipe", "duct", "conduit", "box", "flexible duct", "IRC", "R502.8"],
+    signature: "serviceContacts(ctx: ScriptContext, options?: ServiceContactsOptions): ServiceContactsInfo",
+    example: kitExampleSource("wood-service-coordination"),
+  },
+  {
+    name: "structural.holeRules",
+    summary: "State the holes the maker of an engineered member allows, on a wood wall, floor or roof framing set, copied from its hole chart: the member labels each row covers, round or rectangular, the largest size, the least distance from the support, the clear wood to another hole, the flange depth of an I-joist, the zone the hole must lie in, and the document with its revision. Replaces any rows it has; an empty list clears them. No maker's rule is built in. A guest's copy leaves the rows out.",
+    topics: ["structural", "wood", "framing", "coordination", "clash", "penetration", "hole", "stud", "joist", "I-joist", "engineered wood", "truss", "open web", "clearance", "pipe", "duct", "conduit", "box", "flexible duct", "IRC", "R502.8", "hole chart", "LVL", "PSL", "LSL", "glulam", "flange", "manufacturer"],
+    signature: "holeRules(ctx: ScriptContext, framing: string, rules: readonly HoleRuleSpec[]): void",
+    example: kitExampleSource("wood-service-coordination"),
+  },
+  {
+    name: "structural.catalogHoleRules",
+    summary: "The hole table of a wood product catalog's record, as the rows structural.holeRules and structural.serviceContacts take. Give the values copied by structural.woodProductValues, the labels the framing gives the member, its depth and span, and an I-joist's flange depth. Distances the maker measures from the center of a support, or to the center of a hole, are kept from the face and to the edge, on the safe side. A row limited to a place in words is left out, and notes says so. Refused when the record has no table or is stale.",
+    topics: ["structural", "wood", "hole", "I-joist", "LVL", "web hole", "hole table", "hole chart", "manufacturer", "catalog", "services", "penetration", "coordination"],
+    signature: "catalogHoleRules(ctx: ScriptContext, values: unknown, member: CatalogHoleRulesSpec): { readonly rules: readonly HoleRuleSpec[]; readonly notes: readonly string[] }",
+    example: kitExampleSource("wood-product-catalog"),
+  },
+  {
+    name: "structural.suggestServiceRoutes",
+    summary: "Ways to take one straight pipe, duct or conduit run past the wood framing it clashes with, for a person to choose from. Both ends stay on what they join. It tries permitted holes through the members' middles, the bay beside, a truss's open web and under the framing, builds each on a copy with the kernel's own route command, and reads the copy: the framing by structural.serviceContacts, the clearance you state to every other body near, the model's clash rules and its routing zones. A drain keeps falling between its two ends, at its system's least slope or more. Clear routes come back ranked by length, then bends, then holes; the nearest misses say what stops them, and none_found says why. It never moves structure or another trade's element, and changes nothing. A run with a branch, a riser or a flexible run is unsupported. Needs reads: { all: true }.",
+    topics: ["structural", "wood", "framing", "coordination", "clash", "penetration", "hole", "stud", "joist", "I-joist", "engineered wood", "truss", "open web", "clearance", "pipe", "duct", "conduit", "box", "flexible duct", "IRC", "R502.8", "route", "reroute", "suggest", "alternative", "drain", "slope", "bend", "routing"],
+    signature: "suggestServiceRoutes(ctx: ScriptContext, spec: ServiceRoutesSpec): ServiceRouteSuggestions",
+    example: kitExampleSource("wood-service-coordination"),
+  },
+  {
+    name: "structural.useServiceRoute",
+    summary: "Put a route from structural.suggestServiceRoutes in place of its run, joined where the run was, as edits in this script's preview for a person to approve, then read it again. Refused, with nothing changed, when the run has changed since or something now stands in the way. Give it the suggestions and the route the person picked, and the same holeRules if you gave any.",
+    topics: ["structural", "wood", "framing", "coordination", "clash", "penetration", "hole", "stud", "joist", "I-joist", "engineered wood", "truss", "open web", "clearance", "pipe", "duct", "conduit", "box", "flexible duct", "IRC", "R502.8", "route", "reroute", "apply", "alternative"],
+    signature: "useServiceRoute(ctx: ScriptContext, from: Pick<ServiceRouteSuggestions, \"run\" | \"basis\" | \"clearance\">, route: Pick<ServiceRouteCandidate, \"points\" | \"slopeInPerFt\" | \"rank\">, options?: { readonly holeRules?: readonly HoleRuleSpec[] }): { readonly pieces: readonly string[]; readonly contacts: readonly ServiceContactInfo[] }",
+    example: kitExampleSource("wood-service-coordination"),
   },
   {
     name: "structural.wallBracing",
@@ -1121,7 +1191,7 @@ const EXTRA_THERMAL_ENTRIES: readonly KitEntry[] = [
 const EXTRA_MECHANICAL_ENTRIES: readonly KitEntry[] = [
   {
     name: "mechanical.linkSystems",
-    summary: "Queue a logical or control mechanical `create_service_link` (`adapter: \"mechanical\"`) connecting upstream equipment (DOAS, Chiller, Boiler, BMS Controller) to downstream equipment (AHU coils, VAV reheat, terminals) with optional `sourcePort`, `role`, and `design` metadata. From an air source (an air handler, rooftop unit, fan or ERV: equipment with air duct connections) each member takes its air through one of its own air duct connectors: a member with none (a wall control, a part with no duct connection) is refused, naming the member, the connectors it has and the ways out (give its type a duct connector, leave it off, or, for a control signal, link it with `design: { kind: \"control\" }` or `controls.link`). A member named by its placed part with several air connectors gets the one the source can serve when only one carries an air the source offers and is not open to outdoors by design (a wall cap's or intake hood's duct collar, not its mouth); otherwise name it with `{ part, connector }`. A source that is not an air source (a chiller, a controller) makes a logical link, unchecked. A control or signal link carries no air, so its members need no duct connector.",
+    summary: "Queue a logical or control mechanical `create_service_link` (`adapter: \"mechanical\"`) connecting upstream equipment (DOAS, Chiller, Boiler, BMS Controller) to downstream equipment (AHU coils, VAV reheat, terminals) with optional `sourcePort`, `role`, and `design` metadata. For equipment with ducts and water pipes, name the outgoing hydronic `sourcePort` and the member’s matching pipe `connector` (example `hydronic-outlet`). For an air link each member takes its air through one of its own air duct connectors: a member with none (a wall control, a part with no duct connection) is refused, naming the member, the connectors it has and the ways out (give its type a duct connector, leave it off, or, for a control signal, link it with `design: { kind: \"control\" }` or `controls.link`). A member named by its placed part with several air connectors gets the one the source can serve when only one carries an air the source offers and is not open to outdoors by design (a wall cap's or intake hood's duct collar, not its mouth); otherwise name it with `{ part, connector }`. A source that is not an air source (a chiller, a controller) makes a logical link, unchecked. A control or signal link carries no air, so its members need no duct connector.",
     topics: ["mechanical", "hvac", "link", "service_link", "doas", "ahu", "chiller", "boiler", "bms", "controls", "hydronic", "schematic", "topology", "coupling", "erv", "ventilation", "served by", "wall cap", "intake hood", "no mechanical connector to serve", "link member", "air source"],
     signature: "linkSystems(ctx: ScriptContext, spec: LinkMechanicalSystemsSpec): LinkMechanicalSystemsResult",
     example: `import { defineScript, equipment, mechanical, units } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "route",\n  reads: { levels: true },\n  parameters: {},\n  run(ctx) {\n    const rtu = equipment.place(ctx, { level: "L1", type: "builtin:rtu-5-ton@1", at: { x: units.ft(10), y: units.ft(10) }, mark: "RTU-1" });\n    const vav = equipment.place(ctx, { level: "L1", type: "builtin:vav-8@1", at: { x: units.ft(25), y: units.ft(10) }, mark: "VAV-1" });\n    mechanical.linkSystems(ctx, { sourceId: rtu.id, sourcePort: "supply", members: [{ elementId: vav.id, connector: "inlet" }], description: "Primary air feed", design: { kind: "flow", service: "supply_air", flowCfm: 1200, label: "SA" } });\n  },\n});\n`,
@@ -3048,7 +3118,7 @@ export interface WoodProductComparisonInfo extends WoodProductInfo {
   readonly design: { readonly status: string; readonly size: string | null; readonly maxUtilisation: number | null; readonly governing: string | null; readonly problems: readonly string[] } | null;
 }
 export type WoodHoleRules =
-  | { readonly state: "stated"; readonly rules: { readonly catalog: string; readonly record: string; readonly family: WoodProductFamily; readonly product: string; readonly source: string; readonly depthIn: number; readonly table: Omit<WoodHoleTable, "rows">; readonly rows: readonly WoodHoleRow[]; readonly limitations: readonly string[]; readonly compared: boolean; readonly notes: readonly string[] } }
+  | { readonly state: "stated"; readonly rules: { readonly catalog: string; readonly record: string; readonly family: WoodProductFamily; readonly product: string; readonly source: string; readonly revision: string; readonly depthIn: number; readonly table: Omit<WoodHoleTable, "rows">; readonly rows: readonly WoodHoleRow[]; readonly limitations: readonly string[]; readonly compared: boolean; readonly notes: readonly string[] } }
   | { readonly state: "none" | "stale" | "unsupported"; readonly why: string };
 /** A wood member's design values, sizes, supports, bracing and limits, as struct.wood_member or struct.wood_beam_column takes them. */
 export type PathMemberDesignSpec = PathDesignInputs & { readonly transfer: string; readonly member: string };
@@ -3056,6 +3126,45 @@ export type StudPackDesignSpec = PathDesignInputs & { readonly counts?: readonly
 export type PathDesignInputs = {
   readonly side_pressure?: readonly { readonly case: WoodLoadCase; readonly psf: number }[]; readonly bearing_length_in?: number | readonly number[];
 } & Readonly<Record<string, unknown>>;
+export interface LumberOrderSpec {
+  /** Wall, floor and roof framing sets and fire blocking sets. */
+  readonly sets: readonly string[];
+  /** One saw cut, inches. */
+  readonly kerfIn: number;
+  /** By size as the framing lists it (2x6). roles (bottom_plate) and sets narrow one; a later entry goes over an earlier one. stockIn: lengths sold, inches. */
+  readonly materials: readonly { readonly id: string; readonly sizes: readonly string[]; readonly roles?: readonly string[]; readonly sets?: readonly string[]; readonly species: string; readonly grade: string; readonly treatment?: string; readonly stockIn: readonly number[]; readonly source: string; readonly spare?: { readonly percent: number; readonly source: string } }[];
+  /** Members that may be made of shorter pieces end to end when no length reaches. */
+  readonly joined?: { readonly roles: readonly string[]; readonly minPieceIn: number; readonly source: string };
+  readonly level?: string;
+  readonly id?: string;
+}
+export interface WoodHouseOptions { readonly framing: readonly string[] }
+export type WoodHouseState = "fail" | "stale" | "incomplete" | "unsupported" | "not_started" | "review_required" | "pass";
+export type WoodHouseStage = "framing" | "member_design" | "gravity" | "lateral" | "connections" | "anchors" | "concealed_spaces" | "services" | "lumber";
+export interface WoodHouseStatusInfo {
+  /** The worst state of any row. A pass is not an approval. */
+  readonly state: WoodHouseState;
+  readonly rows: readonly { readonly stage: WoodHouseStage; readonly id: string | null; readonly state: WoodHouseState; readonly reasons: readonly string[] }[];
+}
+export interface WoodTakeoffInfo {
+  readonly lines: readonly { readonly group: string; readonly item: string; readonly quantity: Measure | number; readonly unit: "ea" | "bd ft" | "length" | "area"; readonly from: readonly string[]; readonly basis: string }[];
+  readonly missing: readonly { readonly group: string; readonly why: string }[];
+}
+export interface LumberOrderInfo {
+  readonly id: string; readonly complete: boolean; readonly groups: readonly LumberGroupInfo[];
+  readonly leftOut: readonly { readonly why: "no_material" | "too_long" | "not_sawn"; readonly set: string; readonly member: string; readonly role: string; readonly size: string; readonly lengthIn: number }[];
+  readonly count: { readonly framing: number; readonly whole: number; readonly joined: number; readonly leftOut: number };
+  readonly findings: readonly { readonly severity: "error" | "warning" | "info"; readonly code: string; readonly message: string; readonly ids: readonly string[] }[];
+}
+export interface LumberGroupInfo {
+  readonly material: string; readonly size: string; readonly species: string; readonly grade: string; readonly treatment: string | null; readonly source: string; readonly pieces: number;
+  /** spare: sticks over the plan's count, from the stated percent of each length, rounded up. Only orderedBoardFeet counts them. */
+  readonly buy: readonly { readonly lengthIn: number; readonly count: number; readonly spare: number }[];
+  readonly netIn: number; readonly sawCutsIn: number; readonly offcutsIn: number; readonly boughtIn: number; readonly boardFeet: number; readonly orderedBoardFeet: number;
+  /** No plan from these lengths buys less than leastIn. */
+  readonly leastIn: number; readonly least: boolean;
+  readonly cuts: readonly { readonly sticks: number; readonly lengthIn: number; readonly each: readonly { readonly lengthIn: number; readonly count: number }[]; readonly offcutIn: number; readonly pieces: readonly string[] }[];
+}
 export type RafterTieDesignSpec = { readonly framing: string; readonly tie?: string } & Readonly<Record<string, unknown>>;
 export interface RafterTieDesignInfo {
   readonly status: "passes" | "fails" | "incomplete"; readonly tieForceLb: number | null; readonly ridgePullLb: number | null; readonly rafterMomentLbFt: number | null;
@@ -3349,6 +3458,8 @@ export interface WoodCutListInfo {
   readonly boardFeet: number;
   /** Share of the stock's length left over, 0 to 1. No waste allowance is added. */
   readonly leftOver: number;
+  /** Sizes whose boards are a good plan, not proved the least that could be bought. */
+  readonly notLeast: readonly string[];
   /** Sawn pieces longer than any stock, and engineered wood, which its maker cuts. */
   readonly tooLong: readonly WoodCutInfo[];
   readonly engineered: readonly WoodCutInfo[];
@@ -3359,14 +3470,129 @@ export interface FramingCutInfo {
   readonly system: string;
   readonly framing: string;
   /** The worst of its cuts. over: past a limit. review: allowed only with something the model doesn't show. not_checked: no confirmed IRC 2021 record. not_covered: the code gives no limit. */
-  readonly status: "ok" | "review" | "over" | "not_covered" | "not_checked";
+  readonly status: "ok" | "review" | "over" | "insufficient" | "not_covered" | "not_checked";
   readonly cuts: readonly {
-    readonly member: string; readonly role: string; readonly size: string; readonly shape: "bore" | "notch" | "severed" | "lengthwise";
+    readonly member: string; readonly role: string; readonly size: string; readonly shape: "bore" | "notch" | "severed" | "lengthwise" | "stands_in";
     readonly cut: Measure; readonly depth: Measure; readonly edge: Measure; readonly at: { readonly x: Measure; readonly y: Measure; readonly elevation: Measure };
     readonly status: FramingCutInfo["status"]; readonly clause: string; readonly why: string; readonly shieldPlate: boolean;
+    /** The same cut in the words of structural.serviceContacts. */
+    readonly class: ServiceContactClass;
+    /** What has to be stated before it can be judged: a maker's hole chart, a Code of Record. */
+    readonly missing?: string;
+    /** How the service's body was read, where that isn't exact. */
+    readonly approximation?: string;
   }[];
   /** What can be done, and by whom: the trade moves its run, the structural engineer changes a member. */
   readonly options: readonly { readonly owner: "trade" | "structural"; readonly text: string }[];
+}
+export type ServiceContactClass = "prohibited_cut" | "physical_clash" | "insufficient" | "review" | "clearance" | "permitted" | "intended";
+export interface HoleRuleSpec {
+  /** The member labels it covers, as the framing states them ("SAMPLE 11-7/8 I-joist"). */
+  readonly members: readonly string[];
+  readonly shape: "round" | "rectangular";
+  /** The largest diameter, or a rectangular hole's height. */
+  readonly max: Measure;
+  /** A rectangular hole's length along the member. */
+  readonly maxLength?: Measure;
+  /** From the face of the nearer support to the hole's edge. */
+  readonly fromSupport: Measure;
+  /** Clear wood to any other hole. */
+  readonly spacing: Measure;
+  /** An I-joist's flange depth. Without it no hole in an I-joist is judged. */
+  readonly flange?: Measure;
+  /** Where the whole hole must lie: shares (0 to 1) of the depth from the bottom, and of the member's length. */
+  readonly zone?: { readonly depthFrom?: number; readonly depthTo?: number; readonly spanFrom?: number; readonly spanTo?: number };
+  /** The maker's document, and its revision. */
+  readonly source: string;
+  readonly revision: string;
+}
+export interface CatalogHoleRulesSpec {
+  readonly members: readonly string[]; readonly depth: Measure; readonly span?: Measure;
+  /** An I-joist's flange depth: needed for one. */
+  readonly flange?: Measure;
+}
+export interface ServiceContactInfo {
+  readonly service: string;
+  readonly system: string;
+  /** The framing set, or the placed truss. */
+  readonly host: string;
+  readonly member: string;
+  readonly role: string;
+  readonly size: string;
+  readonly class: ServiceContactClass;
+  readonly clause: string;
+  readonly why: string;
+  readonly at: { readonly x: Measure; readonly y: Measure; readonly elevation: Measure };
+  /** To the member, when it doesn't touch. */
+  readonly gap?: Measure;
+  readonly missing?: string;
+  readonly approximation?: string;
+  readonly supplier?: string;
+}
+export interface ServiceContactsInfo {
+  /** Worst first. */
+  readonly contacts: readonly ServiceContactInfo[];
+  readonly options: readonly { readonly service: string; readonly host: string; readonly owner: "trade" | "structural"; readonly text: string }[];
+  /** What this doesn't check, and what it couldn't read. */
+  readonly notChecked: readonly string[];
+}
+export interface ServiceContactsOptions {
+  /** Framing sets and placed trusses. Default: every one in what the script reads. */
+  readonly hosts?: readonly string[];
+  /** Only these runs, fittings and parts. */
+  readonly services?: readonly string[];
+  /** Clear space to keep from a member a service doesn't cut. Unstated: none is judged, and a run through an open web is left to review. */
+  readonly clearance?: Measure;
+  /** Hole rows to use in place of the ones the sets state. */
+  readonly holeRules?: readonly HoleRuleSpec[];
+}
+export type ServiceRouteThrough = "holes" | "open_web" | "bay" | "below" | "clear";
+export interface ServiceRoutesSpec {
+  /** The straight run to take another way. */
+  readonly run: string;
+  /** Clear space from the run's outside to a member it doesn't cut, a truss's members, and anything else. No default: it is the project's to set. */
+  readonly clearance: Measure;
+  /** How far to either side, and up or down, to look. Default 4 ft. */
+  readonly reach?: Measure;
+  /** A drain: the least fall allowed. The system's own slope rule applies as well, and alone when this is left out. */
+  readonly minSlope?: Slope;
+  /** Bends to allow, 0 to 8. Default 6: down, across and back up takes four. A limit on the search, not a code limit. */
+  readonly maxBends?: number;
+  /** Clear routes to give back, 1 to 12. Default 5, and at most two of each kind of way. */
+  readonly maxRoutes?: number;
+  /** Maker's hole rows to use in place of the ones the framing states. */
+  readonly holeRules?: readonly HoleRuleSpec[];
+}
+export interface ServiceRouteCandidate {
+  /** 1 is the shortest clear route, then the fewest bends, then the fewest holes. Null when it isn't clear. */
+  readonly rank: number | null;
+  readonly through: ServiceRouteThrough;
+  /** Both ends and each corner; heights above the run's level. */
+  readonly points: readonly { readonly x: Measure; readonly y: Measure; readonly height: Measure }[];
+  readonly length: Measure;
+  readonly bends: number;
+  /** Members it passes through a permitted hole in. */
+  readonly holes: number;
+  /** A drain's fall, inches per foot. */
+  readonly slopeInPerFt?: number;
+  /** Why it isn't clear, one sentence each. */
+  readonly reasons: readonly string[];
+  readonly contacts: readonly ServiceContactInfo[];
+  /** A wall, floor or ceiling it goes through, as the run does now. */
+  readonly notes: readonly string[];
+}
+export interface ServiceRouteSuggestions {
+  readonly run: string;
+  /** not_needed: the run is clear where it is. found: at least one clear route. none_found: this search found none, which doesn't show that none exists. unsupported: this run can't be searched. */
+  readonly status: "not_needed" | "found" | "none_found" | "unsupported";
+  readonly message: string;
+  readonly suggestions: readonly ServiceRouteCandidate[];
+  /** The nearest misses, with what stops each. */
+  readonly rejected: readonly ServiceRouteCandidate[];
+  readonly notChecked: readonly string[];
+  /** What the run was when this was worked out. A route is refused once it has changed. */
+  readonly basis: string;
+  readonly clearance: Measure;
 }
 export interface WallBracingSpec {
   readonly basis: {
@@ -5354,7 +5580,7 @@ export interface ConnectorDisposition { readonly status: ConnectorDispositionSta
 /** A placed part's placement (parts.placement): insertion point, base height above its level, rotation. */
 export interface PartPlacementRead { readonly id: string; readonly typeId: string; readonly mark: string; readonly levelId: string; readonly levelElevation: Measure; readonly x: Measure; readonly y: Measure; readonly base: Measure; readonly baseElevation: Measure; readonly rotationDeg: number }
 /** parts.hosting reads the type as drawn. An unfamiliar value stays in saved while mode falls back to the library, category or null. */
-export interface PartHostingRead { readonly mode: "free" | "wall_face" | "ceiling" | "floor" | null; readonly from: "type" | "library" | "category" | null; readonly saved: string | null }
+export interface PartHostingRead { readonly mode: ${PART_HOSTING_MODES.map((mode) => JSON.stringify(mode)).join(" | ")} | null; readonly from: "type" | "library" | "category" | null; readonly saved: string | null }
 /** One connector of a placed part in model terms (parts.connectorAt): z is above the part's level, elevation above project zero. */
 export interface PartConnectorRead {
   readonly partId: string; readonly connectorId: string; readonly label: string; readonly domain: string; readonly systemKind: string; readonly levelId: string;
@@ -6569,6 +6795,7 @@ export interface CeilingViewSpec extends PlanViewSpec {
 }
 type ViewLinkDisplay = NonNullable<Extract<EditCommand, { type: "create_3d_view" }>["references"]>[string];
 export interface ViewChanges {
+  level?: null; markerLevelId?: string | null;
   /** Replace grid bubble offsets in this plan by grid ID. Signed paper lengths up to 50 mm. Positive is right looking from start to end. Pass {} to reset. */
   gridHeadOffsets?: Readonly<Record<string, Measure>>;
   /** Replace only the named placements. A null entry restores the default display. */
@@ -6669,7 +6896,7 @@ export interface VerticalViewSpec {
   headExt?: Measure; tailExt?: Measure; splitGap?: boolean;
   levelLeftExtMm?: number; levelRightExtMm?: number;
   showInDisciplines?: readonly string[];
-  level?: string; discipline?: string; scale?: number; hide?: string[]; id?: string;
+  level?: string; markerLevelId?: string; discipline?: string; scale?: number; hide?: string[]; id?: string;
 }
 export interface EnlargedPlanSpec { parent: string; name: string; from?: PlanPoint; to?: PlanPoint; polygon?: readonly PlanPoint[]; showLabel?: boolean; scale?: number; label?: string; head?: PlanPoint; discipline?: string; cutHeight?: Measure; id?: string; calloutId?: string }
 export interface CalloutRefSpec { view: string; target: string; from?: PlanPoint; to?: PlanPoint; polygon?: readonly PlanPoint[]; showLabel?: boolean; head?: PlanPoint; label?: string; id?: string }
@@ -9402,6 +9629,7 @@ export interface PlaceSpecSheetOptions {
 export interface PlaceLegendOptions {
   readonly id?: string; readonly title?: string; readonly discipline?: string;
   readonly includeSystems?: boolean | readonly string[];
+  readonly excludeSystemIds?: readonly string[];
   readonly includeRiseDrop?: boolean | readonly ("elbow_up" | "elbow_down" | "tee_up" | "tee_down" | "up_and_down")[];
   readonly riseDropDetail?: "auto" | "single_line" | "double_line";
   readonly includeParts?: boolean; readonly includeCategories?: readonly string[]; readonly excludeCategories?: readonly string[];

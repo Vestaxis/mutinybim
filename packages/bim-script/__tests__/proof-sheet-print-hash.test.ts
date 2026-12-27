@@ -8,7 +8,7 @@
  * an untouched page keeps its hash as the model moves on.
  */
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
-import { printSceneHash, buildSheetSceneFor, DEFAULT_SETTINGS, asRevision, executeCommand, withUpgradePolicy, type ModelState, type SheetScene } from "@permitzip/bim-kernel";
+import { sheetBaseSceneStats, sheetProof, sheetPrintHash, printSceneHash, buildSheetSceneFor, DEFAULT_SETTINGS, asRevision, executeCommand, withUpgradePolicy, type ModelState, type SheetScene } from "@permitzip/bim-kernel";
 import { SERVER_FEATURES } from "@permitzip/bim-sync";
 import { building, defineScript, documents, runScript, sliceModel, units, type ScriptContext, type ScriptOutput } from "../src";
 
@@ -62,6 +62,34 @@ async function twoSheets(): Promise<ModelState> {
 }
 
 describe("documents.proofSheet gives each sheet a print hash", () => {
+  it.each([false, true])("builds the printable sheet once, keeping markups in the proof only (labelsOnly=%s)", async labelsOnly => {
+    const projectName = "Sample building";
+    const { model } = await run(await twoSheets(), ctx => {
+      const sheet = documents.sheet(ctx, { id: "details", number: "A-902", name: "DETAILS", discipline: "architecture" });
+      const point = (x: number, y: number) => ({ x: units.ft(x), y: units.ft(y) });
+      const wall = building.wall(ctx, { level: "L1", from: point(0, 1), to: point(18, 1), thickness: units.mm(200), height: units.ft(10) });
+      building.door(ctx, { wall, along: units.ft(6), width: units.ft(3), mark: "101" });
+      const plan = documents.planView(ctx, { level: "L1", name: "Detail plan", scale: 48 });
+      const cut = documents.sectionView(ctx, { level: "L1", name: "Door section", from: point(6, -2), to: point(6, 16), depth: units.ft(5), scale: 48 });
+      documents.place(ctx, sheet, cut, { x: units.mm(500), y: units.mm(250) });
+      documents.place(ctx, sheet, plan, { x: units.mm(300), y: units.mm(250) });
+      ctx.edit({ type: "add_sheet_markup", itemId: "review", sheetId: sheet,
+        points: [{ x: 440, y: 246 }, { x: 424, y: 246 }, { x: 400, y: 262 }],
+        markup: { tool: "marker", status: "open", markupKind: "callout", note: "Verify location" } });
+    });
+    const before = sheetBaseSceneStats();
+    const { reports } = await run(model, ctx => {
+      ctx.report("proof", documents.proofSheet(ctx, "A-902", { labelsOnly, projectName }));
+    });
+    const after = sheetBaseSceneStats();
+    const proof = sheetProof(model, "details", { labelsOnly, projectName });
+    const printHash = sheetPrintHash(model, "details", projectName);
+    expect(reports.get("proof")).toEqual({ ...proof, printHash, totalFindings: proof.findings.length });
+    expect(printHash).not.toBe(printSceneHash(buildSheetSceneFor(model, "details", { projectName, includeMarkups: true })));
+    expect(after.builds - before.builds).toBe(1);
+    expect(after.hits - before.hits).toBe(1);
+  });
+
   it("changes the hash of the page whose print changed, and only that page", async () => {
     const before = await twoSheets();
     const first = await hashes(before);

@@ -172,6 +172,77 @@ function buildWallClusterWorkload(groupCount: number): {
 }
 
 describe("stacked-runs spatial part grid and multi-trade parity (#1068)", () => {
+  it.each(["pipe", "conduit"] as const)("fans a wall stack away from an overlapping parallel %s run", (domain) => {
+    const size: RunSize = domain === "pipe" ? { shape: "pipe", nominalMm: 20, material: "copper" } : { shape: "conduit", tradeSizeMm: 20, conduitType: "emt" };
+    const wall = makeWall("wall", 0, 1000, 3000, 1000, 150);
+    const high = makeRun("high", domain, "a", size, 0, 1020, 3000, 1020, 850);
+    const low = makeRun("low", domain, "b", size, 0, 1020, 3000, 1020, 600);
+    const draw = (y: number, start = 0, parts: PartInstance[] = []) => {
+      const neighbor = makeRun("near", domain, "c", size, start + 3000, 1000 + y, start, 1000 + y, 900);
+      const items = [wall, high, low, neighbor, ...parts];
+      const input = buildLayoutInput(Object.fromEntries(items.map(r => [r.id, r])), items, 50);
+      const layout = computePlanRunLayout({ ...input, stackedRunSpacingMm: 3 });
+      expect(layout.offsets.has(neighbor.id)).toBe(false);
+      return [high, low].map(r => r.start.y + (layout.offsets.get(r.id)?.y ?? 0) - wall.start.y)
+        .concat(layout.groups[0]!.calloutAnchor.y - wall.start.y);
+    };
+
+    // One step is 150 mm. Check both slots and the outer callout, measured from the wall.
+    const plus = [172.5, 322.5, 322.5];
+    const minus = [-172.5, -322.5, -322.5];
+    expect(draw(172.5)).toEqual(minus);
+    expect(draw(322.5)).toEqual(minus);
+    expect(draw(450)).toEqual(minus);
+    expect(draw(472.5)).toEqual(plus);
+    expect(draw(-172.5)).toEqual(plus);
+    expect(draw(172.5, 3200)).toEqual(plus);
+    expect(draw(172.5, 0, [makePart("part", 1500, 800)])).toEqual(plus);
+    expect([high.start.y, low.start.y]).toEqual([1020, 1020]);
+  });
+
+  it.each([1, -1])("measures a near-parallel line only along the shared span on side %s", (side) => {
+    const size: RunSize = { shape: "conduit", tradeSizeMm: 20, conduitType: "emt" };
+    const wall = makeWall("wall", 0, 1000, 3000, 1000, 150);
+    const y = (delta: number) => 1000 + side * delta;
+    const high = makeRun("high", "conduit", "a", size, 0, y(20), 3000, y(20), 850);
+    const low = makeRun("low", "conduit", "b", size, 0, y(20), 3000, y(20), 600);
+    const draw = (from: number, a: number, to: number, b: number) => {
+      const neighbor = makeRun("near", "conduit", "c", size, from, y(a), to, y(b), 900);
+      const items = [wall, high, low, neighbor];
+      const input = buildLayoutInput(Object.fromEntries(items.map(r => [r.id, r])), items, 50);
+      const layout = computePlanRunLayout({ ...input, stackedRunSpacingMm: 3 });
+      expect(layout.offsets.has(neighbor.id)).toBe(false);
+      expect(layout.groups[0]!.calloutAnchor.y).toBe(low.start.y + layout.offsets.get(low.id)!.y);
+      return layout.groups[0]!.calloutAnchor.y;
+    };
+    // The stroke starts clear, but would cross the outer slot at x = 1775 mm.
+    expect(draw(0, 500, 3000, 200)).toBe(y(-322.5));
+    expect(draw(3000, 200, 0, 500)).toBe(y(-322.5));
+    expect(draw(0, 200, 3000, 500)).toBe(y(-322.5));
+    expect(draw(3200, 500, 6200, 200)).toBe(y(322.5));
+    // Its far end enters the band only after the fan has ended.
+    expect(draw(-1000, 780, 6000, 290)).toBe(y(322.5));
+  });
+
+  it.each([true, false])("protects the portion past either end of a shorter stacked run (wall: %s)", (inWall) => {
+    const size: RunSize = { shape: "pipe", nominalMm: 20, material: "copper" };
+    const short = makeRun("short", "pipe", "a", size, 0, 0, 1000, 0, 850);
+    const long = makeRun("long", "pipe", "b", size, -3000, 0, 4000, 0, 600);
+    const wall = makeWall("wall", -3000, 0, 4000, 0, 150);
+    const slot = inWall ? 322.5 : 150;
+    for (const start of [-3000, 3000]) {
+      const near = makeRun("near", "pipe", "c", size, start, slot, start + 1000, slot, 900);
+      for (const pair of [[short, long], [long, short]]) {
+        const items = [...pair, near, ...(inWall ? [wall] : [])];
+        const input = buildLayoutInput(Object.fromEntries(items.map(r => [r.id, r])), items, 50);
+        const layout = computePlanRunLayout({ ...input, stackedRunSpacingMm: 3 });
+        expect(layout.offsets.get(long.id)?.y).toBe(-slot);
+        expect(layout.offsets.has(near.id)).toBe(false);
+        expect(layout.groups[0]!.calloutAnchor.y).toBe(-slot);
+      }
+    }
+  });
+
   it.each(["pipe", "conduit"] as const)("spaces nearly coincident %s lines from the highest run", (domain) => {
     const size: RunSize = domain === "pipe" ? { shape: "pipe", nominalMm: 20, material: "copper" } : { shape: "conduit", tradeSizeMm: 20, conduitType: "emt" };
     const run = (id: string, y: number, z: number) => makeRun(id, domain, id, size, 0, y, 3000, y, z);

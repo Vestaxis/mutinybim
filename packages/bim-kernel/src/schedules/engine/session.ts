@@ -1,3 +1,4 @@
+import { phaseMembership, type SchedulePhase } from "../phase";
 import { unitSystemOf } from "../../display-units";
 import {
   BUILTIN_PROFILES,
@@ -75,6 +76,8 @@ export type ScheduleModel = Pick<ModelState, "elements"> & {
 export interface ScheduleEngineContext {
   /** Group by grid precision for interactive reads and edits. Other consumers use the printed schedule. */
   readonly grid?: boolean;
+  /** A paper table has the view properties but no view id. A live list reads the view itself. */
+  readonly phase?: SchedulePhase;
   readonly viewId: string;
   readonly revision: number;
   /** Classes, fields and relationships. Absent: the kernel's built-in registry. */
@@ -711,6 +714,7 @@ class Session implements ScheduleSession {
   /** Each column's printed text, the test of whether combined rows agree. */
   private readonly texts: readonly ((v: CellValue) => string)[];
   private readonly filters: readonly { reader: PathReader; passes: CellPredicate }[];
+  private inPhase: ReturnType<typeof phaseMembership>;
   private readonly levelReader: PathReader | null;
   private readonly candidateClasses: readonly ObjectClass[];
   /** The candidate classes by id: an element that names one of them (`classId`) belongs even when no rule recognises it. */
@@ -739,6 +743,7 @@ class Session implements ScheduleSession {
     revision: number,
     registry: Registry,
     grid = false,
+    private readonly phase?: SchedulePhase,
   ) {
     this.registry = registry;
     this.elements = model.elements;
@@ -863,6 +868,7 @@ class Session implements ScheduleSession {
         }
       }
     }
+    this.inPhase = phaseMembership(model, this.phaseOf(this.elements));
     this.candidateClasses = [...candidates.values()];
     this.candidateIds = new Set(candidates.keys());
     // The kinds rows come from: each candidate class's recognised kinds (a part category reads parts); a class
@@ -892,10 +898,16 @@ class Session implements ScheduleSession {
 
   reads(): ScheduleReads {
     const kinds = new Set<string>([...this.sourceKinds.kinds, ...this.wide.kinds]);
+    if (this.inPhase) kinds.add("organization");
     return { kinds: [...kinds].sort(), connections: this.wide.connections, whole: this.wide.any || this.sourceKinds.any };
   }
 
   // ------------------------------------------------------------ membership
+
+  private phaseOf(elements: Elements): SchedulePhase | undefined {
+    const view = elements[this.viewId];
+    return this.phase ?? (view?.kind === "view" && view.viewType === "schedule" ? view.props : undefined);
+  }
 
   private classFor(el: BimElement, elements: Elements = this.elements): string | null | undefined {
     if (this.definition.source.kind !== "classes") return null;
@@ -995,6 +1007,7 @@ class Session implements ScheduleSession {
   }
 
   private passes(row: { el: BimElement; classId: string | null }, reads: string[]): boolean {
+    if (this.inPhase && !this.inPhase(row.el)) return false;
     if (this.levelReader) {
       const wanted = this.definition.source.kind === "classes" ? (this.definition.source.scope?.levels ?? []).map((l) => l.trim().toLowerCase()) : [];
       const level = this.levelReader.read(row.el, this.elements, reads);
@@ -1396,6 +1409,7 @@ class Session implements ScheduleSession {
 
   apply(change: ScheduleChange): RowPatch {
     const fromRevision = this.revision;
+    const previous = this.elements;
     this.elements = change.model.elements;
     this.revision = change.revision;
     const removed = new Set(change.removedIds ?? []);
@@ -1422,7 +1436,24 @@ class Session implements ScheduleSession {
       for (const key of this.readersOf.get(id) ?? []) recheck.add(key);
       recheck.add(id);
     }
-    if (this.definition.source.kind === "related") for (const el of this.sourceElements()) recheck.add(el.id);
+    // A view switch, phase reorder or filter edit can admit elements that
+    // had no row before. Revisit the indexed candidates, not just current rows.
+    const before = this.phaseOf(previous), after = this.phaseOf(this.elements);
+    let phaseChanged = before?.phaseId !== after?.phaseId || before?.phaseFilterId !== after?.phaseFilterId;
+    if (this.inPhase && !phaseChanged) {
+      for (const id of touched) {
+        const el = this.elements[id] ?? previous[id];
+        if (el?.kind === "organization" && (el.entry.type === "phase" || el.entry.type === "phase_filter" || el.entry.type === "settings")) {
+          phaseChanged = true;
+          break;
+        }
+      }
+    }
+    if (phaseChanged) {
+      this.inPhase = phaseMembership(change.model, after);
+      for (const key of this.rowsByKey.keys()) recheck.add(key);
+    }
+    if (phaseChanged || this.definition.source.kind === "related") for (const el of this.sourceElements()) recheck.add(el.id);
 
     const prevOrderKeys = this.definition.itemize ? null : this.out.map((r) => r.key);
     const itemize = this.definition.itemize;
@@ -1632,7 +1663,7 @@ const CATALOGS: Readonly<Record<string, (elements: Elements) => BimElement[]>> =
 /** Open a schedule: build every row once and keep what each row read, for `apply`. Throws `ScheduleDefinitionError` naming every problem. */
 export function openSchedule(model: ScheduleModel, definition: ScheduleDefinitionV2, ctx: ScheduleEngineContext): ScheduleSession {
   if (isStaticScheduleDefinition(definition)) return openStaticSchedule(definition, ctx, unitSystemOf(model));
-  return new Session(model, definition, ctx.viewId, ctx.revision, ctx.registry ?? builtinRegistry(), ctx.grid);
+  return new Session(model, definition, ctx.viewId, ctx.revision, ctx.registry ?? builtinRegistry(), ctx.grid, ctx.phase);
 }
 
 /**

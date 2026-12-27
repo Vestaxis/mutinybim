@@ -56,7 +56,7 @@ export { occupancyBelowTableRule } from "./lint/occupancy";
 export { energyCodeOptionRule } from "./lint/energy-code";
 export * from "./lint/balance";
 export { MECHANICAL_END_TYPES } from "./connections/end-types";
-export { evaluateUnitCoolingLoad, unitsServingSpaces, type UnitCoolingCheck } from "./calc/unit-cooling";
+export { evaluateUnitCoolingLoad, unitsServingSpaces, zoneAirflowsFromRooms, type UnitCoolingCheck } from "./calc/unit-cooling";
 export { mechanicalStarterTypes, supersededMechanicalStarterTypes } from "./library/mechanical";
 // Plain data for host screens (tab ids, labels, slots); a host imports `ADDON_UI` under its own name.
 export { ADDON_UI } from "./ui";

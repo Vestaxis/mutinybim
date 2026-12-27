@@ -150,7 +150,7 @@ export const documentRules: readonly RuleDef[] = [
           placeholder = scheduleEmptyRow(v2.display.emptyText);
         } else {
           if (!v1) throw new Error("Missing schedule definition");
-          if (evaluateSchedule(ctx.model, v1).rows.length) return;
+          if (evaluateSchedule(ctx.model, v1, el.props).rows.length) return;
           placeholder = scheduleEmptyRow(v1.emptyText);
         }
       } catch (err) {

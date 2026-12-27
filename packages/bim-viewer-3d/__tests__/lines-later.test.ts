@@ -67,6 +67,8 @@ afterEach(() => { page.dispose(); worked.mockRestore(); });
 it("stands before its lines are made, gets them all in the next frames, and has an edit's at once", () => {
   page.viewer.setVisualStyle("shaded_edges");
   page.viewer.setAuthored(model);
+  // Its parts come a little at a time too (parts-later.test.ts).
+  (page.viewer as unknown as { makeDraws(): void }).makeDraws();
   expect(groups().reduce((sum, { solids }) => sum + solids.length, 0)).toBeGreaterThan(4100 + FLOORS);
   expect(bare()).toBeGreaterThan(0);
   expect(worked.mock.calls.length).toBeLessThan(FLOORS / 2);

@@ -1629,7 +1629,8 @@ async function checkRun(
   };
   let reportPlacement: (() => Promise<typeof placement>) | undefined;
   let reportClashes: (() => Promise<ClashReport>) | undefined;
-  const discardStep = output.kind === "edits" && output.batches.length === 1 ? discardOfBatch(output.batches[0]!) : null;
+  const [onlyBatch] = output.kind === "edits" && output.batches.length === 1 ? output.batches : [];
+  const discardStep = onlyBatch ? discardOfBatch(onlyBatch) : null;
   if (discardStep && run.branchBase && !run.branchBase.ok) return { refused: run.branchBase.reason, kernel_code: "invalid_value", element_ids: [...discardStep.ids] };
   const branchBase = run.branchBase?.ok ? run.branchBase.base : undefined;
   const check = timedWork("apply a script's edits", elementCount(run.head.elements), () => checkScriptOutput(run.head, output, {
@@ -2069,16 +2070,55 @@ async function carriedBranchNames(session: { request: AgentSession["request"]; b
 }
 
 /** The host's plan for a proposal from the target's branch (nothing saved), or null for a host that plans none. */
-async function planBranchProposal(helpers: ScriptToolHelpers, extra: unknown, projectId: string, target: ModelArgs): Promise<BranchProposalPlanResult | null> {
+async function planBranchProposal(helpers: ScriptToolHelpers, extra: unknown, projectId: string, target: ModelArgs, pinSessionRevision = true): Promise<BranchProposalPlanResult | null> {
   const actions = await helpers.branches?.(extra as never, projectId);
   const plan = actions?.planProposal?.bind(actions);
   if (!plan) return null;
   const planned = await duringBranchChecks(() => helpers.withModel(extra, target, (session) => plan({ session })));
-  if (planned.status === "planned") {
+  if (pinSessionRevision && planned.status === "planned") {
     const { branchHead } = planned.plan;
     pinRunFreshness((reader) => helpers.withModel(reader, target, async (session) => session.model().revision === branchHead), "revision");
   }
   return planned;
+}
+
+// Only the ledger sees this value. A pending reply sent over the transport carries no comparison.
+const comparison = Symbol("branch comparison");
+
+/** A grant may reconnect for the comparison of a concrete branch. Keep the script, its report, images and
+ * apply instructions on the calling session. Every poll ran the script and resolved its branch again. */
+async function checkedBranchPreview(
+  helpers: ScriptToolHelpers, extra: unknown, target: ModelArgs, run: RunOnModel, callerId: string,
+  retry: { args: unknown; hash: string; startedAt: number } | null,
+): Promise<{ planned: BranchProposalPlanResult | null; runId?: string } | { answer: ToolResult }> {
+  const resume = helpers.applyResume;
+  if (!retry || !resume?.scopeId || !resume.proposals) {
+    return { planned: await planBranchProposal(helpers, extra, target.project_id, target) };
+  }
+  const access = scriptLandingAccess(run, callerId);
+  const key = createHash("sha384").update(canonicalJson({
+    kind: "proposal", grant: resume.scopeId, access, args: retry.args, output: retry.hash,
+    revision: run.slice.revision, branchName: run.branchRef?.name, baseRevision: run.branchRef?.baseRevision,
+  })).digest("hex");
+  const answer = await resume.proposals.ledger.answer({
+    key, callerId, extra, modelId: target.model_id, left: callerLeft(helpers, extra), elapsedMs: Date.now() - retry.startedAt,
+    stillAllowed: async original => !!original && await canReplayLanding(helpers, extra, target, original) === true,
+    work: async () => {
+      pinApplyAccess(access);
+      const planned = await planBranchProposal(helpers, extra, target.project_id, target, false);
+      return { ...json({ status: "checked" }), [comparison]: planned };
+    },
+  });
+  if (!(comparison in answer)) return { answer };
+  const planned = answer[comparison] as BranchProposalPlanResult | null;
+  const first = answer.content[0];
+  const runId = first?.type === "text" && answerFields(first.text)?.run_id;
+  if (typeof runId !== "string") return { planned };
+  // The caller may have lost edit access, or the destination or discussion moved after the checks ended.
+  if (planned?.status !== "planned" || !await resume.proposals.current(access.modelId, planned.plan).catch(() => false)) {
+    return { runId, planned: { status: "refused", message: "The comparison could not be verified. Check branch access and preview the proposal again." } };
+  }
+  return { planned, runId };
 }
 
 /** Parts and conflicts a proposal preview lists before it counts the rest. */
@@ -2508,7 +2548,8 @@ function indexAnswer(index: ReturnType<typeof optInHint> & {
   // Reserve space for either null or the widest possible offset.
   let space = REFERENCE_INDEX_LIMIT - 1 - JSON.stringify(page).length - Math.max(0, String(rows.length).length - 4);
   for (let i = start; i < rows.length; i++) {
-    const row = rows[i]!;
+    const row = rows[i];
+    if (!row) throw new Error("The script reference index is missing an entry.");
     const entry = "name" in row ? row.name : row;
     space -= JSON.stringify(entry).length + (i > start ? 1 : 0);
     if (space < 0) {
@@ -2706,8 +2747,7 @@ async function applyAnalysisWritebacks(args: {
   let anyWritebackSaved = false;
   const out: ScriptAnalysisResult[] = [];
 
-  for (let i = 0; i < results.length; i += 1) {
-    const res = results[i]!;
+  for (const [i, res] of results.entries()) {
     const req = requests[i];
     const commands = res.writebackCommands;
     if (
@@ -2728,10 +2768,9 @@ async function applyAnalysisWritebacks(args: {
       for (let offset = 0; offset < group.length; offset += MAX_EDIT_BATCH_STEPS) chunks.push(group.slice(offset, offset + MAX_EDIT_BATCH_STEPS) as Command[]);
     }
 
-    const parsedBatches: Command[] = [];
+    const parsedBatches: { readonly command: Command; readonly size: number }[] = [];
     let schemaValid = true;
-    for (let chunkIdx = 0; chunkIdx < chunks.length; chunkIdx += 1) {
-      const chunk = chunks[chunkIdx]!;
+    for (const [chunkIdx, chunk] of chunks.entries()) {
       const suffix = chunks.length > 1 ? ` (${chunkIdx + 1}/${chunks.length})` : "";
       const batchCandidate = {
         type: "batch_edits",
@@ -2743,7 +2782,7 @@ async function applyAnalysisWritebacks(args: {
         schemaValid = false;
         break;
       }
-      parsedBatches.push(parsedBatch.data);
+      parsedBatches.push({ command: parsedBatch.data, size: chunk.length });
     }
     if (!schemaValid) {
       out.push({
@@ -2797,9 +2836,7 @@ async function applyAnalysisWritebacks(args: {
     let lastSavedRevision: number | undefined;
     const chunkWarnings: string[] = [];
 
-    for (let chunkIdx = 0; chunkIdx < parsedBatches.length; chunkIdx += 1) {
-      const batchCommand = parsedBatches[chunkIdx]!;
-      const chunkLen = chunks[chunkIdx]!.length;
+    for (const [chunkIdx, { command: batchCommand, size: chunkLen }] of parsedBatches.entries()) {
       const expectedRev = currentRevision;
       const editTarget: ModelArgs = {
         project_id: modelArgs.project_id,
@@ -3127,14 +3164,18 @@ function createLandedPreviewLedger(): LandedPreviewLedger {
       if (!evicted) return;
       evictedAnalyses.set(oldest, evicted);
       if (evictedAnalyses.size <= MAX_LANDED_PREVIEWS) return;
-      const [digest, base] = evictedAnalyses.entries().next().value!;
+      const firstEvicted = evictedAnalyses.entries().next();
+      if (firstEvicted.done) return;
+      const [digest, base] = firstEvicted.value;
       evictedAnalyses.delete(digest);
       overflow = Symbol();
       forgottenThrough.set(base.scope, Math.max(base.revision, forgottenThrough.get(base.scope) ?? -1));
       if (forgottenThrough.size > MAX_LANDED_PREVIEWS) {
         // Bound even the number of distinct scopes. Keep a conservative floor
         // for discarded scopes rather than ever guessing a retry is safe.
-        const [scope, through] = forgottenThrough.entries().next().value!;
+        const firstForgotten = forgottenThrough.entries().next();
+        if (firstForgotten.done) return;
+        const [scope, through] = firstForgotten.value;
         forgottenThrough.delete(scope);
         fallbackThrough = Math.max(fallbackThrough, through);
       }
@@ -3358,9 +3399,9 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               ...index,
               // Before dropping namespace hints, use an actual function when
               // its name costs less than the representative search topic.
-              kit: catalog.map((entry, i) => {
-                const line = index.kit[i]!;
-                if (!entry.namespace || !entry.names.length) return line;
+              kit: index.kit.map((line, i) => {
+                const entry = catalog[i];
+                if (!entry?.namespace || !entry.names.length) return line;
                 const name = entry.names.reduce((a, b) => a.length <= b.length ? a : b);
                 const sample = formatKitNamespaceLine({ ...entry, topics: [name] });
                 return JSON.stringify(sample).length < JSON.stringify(line).length ? sample : line;
@@ -3484,12 +3525,13 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
               // The run stops an edit with no Storybook note on this model; say it now, in the run's words.
               const strict = scriptPreflight(checkedSource, { strictProvenance: true });
               const noteFindings = strict.findings.filter((f) => f.rule === "provenance");
+              const [firstNote] = noteFindings;
               const noteWarnings = strict.warnings.filter((w) => w.rule === "provenance");
-              if (noteFindings.length > 0) {
+              if (firstNote) {
                 const listed = Array.isArray(body.findings) ? (body.findings as { line: number; rule: string; message: string }[]) : [];
                 body.findings = capped([...listed, ...noteFindings].sort((a, b) => a.line - b.line), MAX_FINDINGS).shown;
                 if (!body.excerpt) {
-                  const excerpt = buildLineExcerpt(checkedSource, noteFindings[0]!.line);
+                  const excerpt = buildLineExcerpt(checkedSource, firstNote.line);
                   if (excerpt) {
                     body.excerpt = excerpt;
                     if (scriptId) body.fix_hint = inspectHint(scriptId);
@@ -3594,6 +3636,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
         request: z.string().min(1).max(100).optional().describe("The id of the request this is for (wait_for_requests).") },
     },
     async (args, extra) => onceThrough("run", args, extra, async () => {
+      const startedAt = Date.now();
       try {
         const blocked = await machineWords(helpers, extra);
         if (blocked) return json({ status: "refused", message: blocked, nothing_changed: true });
@@ -4038,8 +4081,16 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
           }
           // The proposal as the host's review store would save it. Nothing is submitted until the person approves.
           let proposalPlan: PlannedProposal | null = null;
+          let checkRunId: string | undefined;
           if (got.check.ok && liveProblem === null && effectiveModelId && got.output.branchAction.action === "propose_merge") {
-            const planned = await planBranchProposal(helpers, extra, args.project_id, { project_id: args.project_id, model_id: effectiveModelId, ...(effectiveBranch ? { branch: effectiveBranch } : {}) });
+            const target = { project_id: args.project_id, model_id: effectiveModelId, ...(effectiveBranch ? { branch: effectiveBranch } : {}) };
+            const explicit = args.model_id && (effectiveBranch || parseBranchModelId(args.model_id)) && !pin && !args.request && !args.selection && sid &&
+              typeof args.script === "object" && args.script && "id" in args.script && args.script.id === sid && !("replace" in args.script);
+            const result = await checkedBranchPreview(helpers, extra, target, run, lib.callerId,
+              explicit ? { args, hash: boundHash, startedAt } : null);
+            if ("answer" in result) return result.answer;
+            const { planned, runId } = result;
+            checkRunId = runId;
             if (planned?.status === "planned") {
               if (planned.plan.branchId !== run.branchRef?.branchId || planned.plan.branchHead !== run.slice.revision) {
                 mergeProblem = "The source branch changed while preparing the checks. Preview the proposal again.";
@@ -4065,6 +4116,7 @@ export function registerBimScriptTools(server: McpServer, rawHelpers: ScriptTool
             ...(got.closeTarget?.ok ? { close_target: { id: got.closeTarget.branch.branchId, name: got.closeTarget.branch.name, model_id: got.closeTarget.branch.modelId } } : {}),
             ...(ownerWarning ? { markup_warning: ownerWarning } : {}),
             ...(mergePreview ? mergeIntoFields(mergePreview.result) : {}),
+            ...(checkRunId ? { run_id: checkRunId } : {}),
             ...(proposalPlan ? proposalPlanFields(proposalPlan) : {}),
             ...branchMeta,
             checks: checkLines(got.check, liveProblem),

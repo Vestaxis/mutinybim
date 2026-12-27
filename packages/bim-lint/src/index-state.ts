@@ -396,7 +396,8 @@ export class IndexState {
     const { grid, ids } = this.componentPlan;
     const out: Component[] = [];
     for (const slot of grid.query({ min: p3(min.x, min.y, 0), max: p3(max.x, max.y, 0) })) {
-      const c = this.elements[ids[slot]!];
+      const id = ids[slot];
+      const c = id === undefined ? undefined : this.elements[id];
       if (c?.kind === "component") out.push(c);
     }
     return out;

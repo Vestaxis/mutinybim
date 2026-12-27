@@ -1,4 +1,4 @@
-import { recordsOfKinds, storedFields, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
+import { forEachRingEdge, recordsOfKinds, storedFields, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
 import { asStair, stairGeometry, stairLayout, STAIR_KIND, type StairFlightLayout, type StairLandingLayout } from "@permitzip/bim-pack-architecture";
 
 export interface ResolvedStairFlight {
@@ -54,11 +54,9 @@ function add2(p: Vec2, v: Vec2, k = 1): Vec2 {
 
 function quadArea(poly: readonly Vec2[]): number {
   let a = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const p = poly[i]!;
-    const q = poly[(i + 1) % poly.length]!;
+  forEachRingEdge(poly, (p, q) => {
     a += p.x * q.y - q.x * p.y;
-  }
+  });
   return Math.abs(a) * 0.5;
 }
 

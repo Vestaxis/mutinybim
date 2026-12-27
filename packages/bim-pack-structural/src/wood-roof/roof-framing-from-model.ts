@@ -311,7 +311,7 @@ function compute(elements: Elements, el: BimElement, units: UnitSystem | undefin
   }
   const matched = matchCorners(cut.map((f) => f.outline));
   const facets: RoofFacetInput[] = joined ? [...kept, ...cut.map((f, i) => ({ ...f, outline: matched[i] ?? f.outline }))] : [...main.facets];
-  const facetInfo = facets.map((f) => ({ id: f.id, slope: Math.round(Math.hypot(f.plane.rise.x, f.plane.rise.y) * 10000) / 10000, uphillDeg: Math.round((Math.atan2(f.plane.rise.y, f.plane.rise.x) * 180) / Math.PI * 10) / 10 }));
+  const facetInfo = facets.map((f) => ({ id: f.id, slope: Math.hypot(f.plane.rise.x, f.plane.rise.y), uphillDeg: Math.round((Math.atan2(f.plane.rise.y, f.plane.rise.x) * 180) / Math.PI * 10) / 10 }));
   // Its drawn holes and the voids of what it hosts (a skylight add-on's), in plan: each is framed around.
   const holesBy = roofs.map((r) => planHostHoles(elements, r.roof));
   const holes = holesBy.flat();

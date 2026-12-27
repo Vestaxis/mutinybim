@@ -41,6 +41,7 @@ const guards = [
   "packages/bim-pack-plumbing/__tests__/c6p-kernel-has-no-plumbing.test.ts",
   "packages/bim-pack-plumbing/__tests__/p12-trade-terms-drop.test.ts",
   "packages/bim-pack-structural/__tests__/wood-reads-kind-index.test.ts",
+  "packages/bim-sync/__tests__/protocol-shape.test.ts",
   "services/bim-authority/__tests__/image-packages.test.ts",
   "services/bim-authority/src/__tests__/s10-kept-state-wired.test.ts",
 ];

@@ -63,6 +63,7 @@ The core MCP server (`/mcp`) lists at most 10 tools by default; all other single
 
 - [Architecture](docs/ARCHITECTURE.md): kernel, add-ons, sync and the model server
 - [Add-on contract](docs/ADD-ON-CONTRACT.md): the extension points an add-on plugs into
+- [Compatibility](docs/COMPATIBILITY.md): what is public in the script kit and the sync protocol, and how a change to it is announced
 - [Your first add-on](docs/YOUR-FIRST-ADD-ON.md): a tutorial
 - [Scripting coverage](docs/SCRIPTING-COVERAGE.md): what scripts can do of each add-on, and what is missing
 - [Contributing](CONTRIBUTING.md): sign-off, setup, tests and the bedrock rule

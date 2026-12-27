@@ -7,7 +7,7 @@
  * Fails before the change: a narrow shed's 1200 mm arrow ran past the roof's edge and its text crossed the other edge,
  * a level arrow at 1/8 in scale ran through its own text, and a gable or hip roof's pitch had no arrow.
  */
-import { buildViewScene, commandSchema, DEFAULT_SETTINGS, executeCommand, paperTextWidth, segmentSpansInOutline, withUpgradePolicy, type Command, type ModelState, type Primitive, type Revision, type Vec2 } from "@permitzip/bim-kernel";
+import { buildViewScene, commandSchema, DEFAULT_SETTINGS, executeCommand, paperTextWidth, segmentSpansInOutline, withUpgradePolicy, type Command, type ModelState, type Primitive, type Revision, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
 import { PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 import { ARCHITECTURE_PACK } from "../src";
 import { slopeMark, type SlopeMark } from "../src/roof-slope-mark";
@@ -19,14 +19,14 @@ const rect = (x0: number, y0: number, x1: number, y1: number): Vec2[] => [{ x: x
 interface Drawn { readonly id: string; readonly outline: readonly Vec2[]; readonly form: string; readonly up: number; readonly baseFt?: number; readonly holes?: readonly (readonly Vec2[])[] }
 
 /** What a roof plan of these roofs prints. */
-function printed(roofs: readonly Drawn[], scale: number, eastFt = 80): readonly Primitive[] {
+function printed(roofs: readonly Drawn[], scale: number, eastFt = 80, unitSystem: UnitSystem = "imperial", rise = 4 / 12): readonly Primitive[] {
   return inPack(() => {
-    let model: ModelState = { modelId: "slope-mark", revision: 0 as Revision, elements: {}, connections: [], settings: DEFAULT_SETTINGS };
+    let model: ModelState = { modelId: "slope-mark", revision: 0 as Revision, elements: {}, connections: [], settings: { ...DEFAULT_SETTINGS, unitSystem } };
     const commands = [
       { type: "create_level", levelId: "R", name: "Roof", elevationMm: 0 },
       ...roofs.map((r) => ({
         type: "create_element", elementId: r.id, levelId: "R", kind: "architecture.roof", placement: { kind: "area", outline: r.outline, ...(r.holes ? { holes: r.holes } : {}) }, size: { thicknessMm: 250 },
-        values: { "architecture.base_offset_mm": (r.baseFt ?? 0) * FT, "architecture.roof_form": r.form, "architecture.slope_rise": 4 / 12, "architecture.slope_direction_deg": r.up },
+        values: { "architecture.base_offset_mm": (r.baseFt ?? 0) * FT, "architecture.roof_form": r.form, "architecture.slope_rise": rise, "architecture.slope_direction_deg": r.up },
       })),
       { type: "create_view", viewId: "plan", name: "Plan", viewType: "floor_plan", crop: { min: { x: -30 * FT, y: -30 * FT }, max: { x: eastFt * FT, y: 80 * FT } }, props: { level: "Roof", scale, cutHeightMm: 40 * FT } },
     ];
@@ -54,6 +54,13 @@ const arrows = (prims: readonly Primitive[]) => {
 };
 
 describe("a roof's slope mark on a plan", () => {
+  it.each(["shed", "gable", "hip"])("prints a %s roof's pitch in a metric model in degrees, and a slight fall in percent", (form) => {
+    const pitches = (units: UnitSystem, rise: number) => printed([{ id: "r", outline: rect(0, 0, 40, 40), form, up: 0 }], 96, 80, units, rise).flatMap((p) => (p.kind === "text" && /in 12|°|%/.test(p.text) ? [p.text] : []));
+    expect(pitches("metric", 4 / 12)).toEqual(["18.4°"]);
+    expect(pitches("metric", 0.02)).toEqual(["2%"]);
+    expect(pitches("imperial", 4 / 12)).toEqual(["4 in 12"]);
+  });
+
   it.each([48, 96, 192].flatMap((scale) => [0, 90, 180, 270].map((up) => [scale, up] as const)))("keeps to a wide shed at 1:%i, rising toward %i degrees", (scale, up) => {
     const prims = printed([{ id: "shed", outline: rect(0, 0, 40, 40), form: "shed", up }], scale);
     expect(throughText(prims)).toEqual([]);

@@ -8,7 +8,7 @@
  */
 import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, KINDS_ADDON_OWNED_FEATURE, PARTS_PACK_VALUES_FEATURE, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
-import { cutBoxesOf, cutOf, cutsTooClose, framingCutsOf, framingCutsSheetSpec, judgeCut, woodOrderOf, woodOrderSheetSpec, type CutBox, type CutMember, type MemberCut } from "@permitzip/bim-pack-structural";
+import { cutBoxesOf, cutOf, cutsTooClose, framingCutsOf, framingCutsSheetSpec, judgeCut, judgeEngineered, woodOrderOf, woodOrderSheetSpec, type CutBox, type CutMember, type MemberCut } from "@permitzip/bim-pack-structural";
 import { building, defineScript, routes, runScript, sliceModel, structural, units, type ScriptContext } from "@permitzip/bim-script";
 import { installFirstPartyAddOns } from "../src";
 
@@ -55,8 +55,8 @@ describe("the limits by hand", () => {
     ["3.2 in long is over a third of the depth", JOIST, notch(1.5, [20, 23.2]), "over"],
     ["2.3 in at the end is within a quarter", JOIST, notch(2.3, [0, 6]), "ok"],
     ["a 4x notched on its bottom", { ...JOIST, thicknessIn: 3.5 }, notch(1.5, [20, 23], "bottom"), "over"],
-    ["an I-joist asks for its maker's word", { ...JOIST, kind: "engineered" }, bore(3, 5), "review"],
-    ["steel isn't held to the wood limits, however small the hole", { ...JOIST, kind: "steel" }, bore(4, 5), "review"],
+    ["an I-joist asks for its maker's word", { ...JOIST, kind: "engineered" }, bore(3, 5), "insufficient"],
+    ["steel isn't held to the wood limits, however small the hole", { ...JOIST, kind: "steel" }, bore(4, 5), "insufficient"],
     ["a rectangular hole has no diameter", JOIST, bore(3, 6, { round: false }), "review"],
   ])("%s", (_name, member, cut, status) => { expect(judgeCut(member, cut).status).toBe(status); });
   it("two cuts in one member", () => {
@@ -83,6 +83,19 @@ describe("a run in a member's box", () => {
     // 1.414 in each side of the axis, which itself drifts by the thickness.
     expect(skew.alongTo - skew.alongFrom).toBeCloseTo(2 * Math.SQRT2 + 1.5 - 2 / 25.4, 1);
     expect(skew.to - skew.from).toBeCloseTo(2, 5);
+  });
+  it("checks clear wood between round bores and reports a skew face outside a round-only chart", () => {
+    const a = cutOf(box, line([-20, 60, 3.75], [20, 60, 3.75], 4))!.cut;
+    const b = cutOf(box, line([-20, 63.75, 5.75], [20, 63.75, 5.75], 4))!.cut;
+    expect(cutsTooClose("joist", a, b)).toMatch(/0\.25 in from another hole/);
+    const judge = (cut: MemberCut) => judgeEngineered(
+      { label: "TJ", product: "i_joist", maker: "Sample", depthMm: box.depth, lengthMm: box.length, bearingMm: [50, 50] },
+      cut, [], [{ members: ["TJ"], shape: "round", max_mm: 60, from_support_mm: 300, spacing_mm: 200, flange_mm: 35, source: "Sample", revision: "A" }],
+      (mm) => mm.toFixed(1) + " mm",
+    );
+    const skew = cutOf(box, line([-20, 40, 4.625], [20, 80, 4.625], 50 / 25.4))!.cut;
+    expect(judge(skew)).toMatchObject({ status: "insufficient", why: expect.stringContaining("70.7 mm") });
+    expect(judge(cutOf(box, line([-20, 60, 4.625], [20, 60, 4.625], 50 / 25.4))!.cut).status).toBe("ok");
   });
   it("a notch, a severed joist, contact and a miss", () => {
     expect(cut(line([-20, 60, 0], [20, 60, 0], 2))).toEqual(["notch", 0, 1, 59, 61]);
@@ -165,7 +178,8 @@ describe("a framed wall, floor and roof", () => {
     const bare = { ...house, elements: Object.fromEntries(Object.entries(house.elements).filter(([k]) => k !== "det-irc")) } as ModelState;
     const over = await run(bare, (ctx) => { pipe(ctx, "B", 4, [2, 0, 40], [9, 0, 40]); });
     expect(framingCutsOf(over.elements, over.elements[ids.wall!]!)!.groups[0]).toMatchObject({ status: "not_checked" });
-    expect(found(over)).toEqual([]);
+    // Said once, as missing information, and never as a pass or a failure.
+    expect(found(over)).toMatchObject([{ rule: RULES[1], severity: "warning", message: expect.stringMatching(/Insufficient information: not judged/) }]);
     const through = await run(bare, (ctx) => { routes.along(ctx, { level: ids.l1!, domain: "duct", size: routes.round(inch(14)), system: { id: "sa", kind: "supply_air", name: "SA" }, height: inch(102.6), points: [{ ...at(2, 6), height: inch(102.6) }, { ...at(9, 6), height: inch(102.6) }] }); });
     expect(found(through)[0]).toMatchObject({ severity: "error", message: expect.stringMatching(/cuts the member right through/) });
   });
@@ -189,8 +203,8 @@ describe("a framed wall, floor and roof", () => {
     const bad = await run(house, (ctx) => { pipe(ctx, "B", 4, [2, 0, 40], [9, 0, 40]); });
     const sheet = framingCutsSheetSpec(bad, { subjectId: ids.wall! } as never);
     if ("refused" in sheet) throw new Error(sheet.refused);
-    expect(sheet.title).toBe("Services through wood framing: 1 runs, 1 OVER");
-    expect(sheet.sections?.[0]?.rows[0]?.slice(0, 2)).toEqual(["B", "OVER"]);
+    expect(sheet.title).toBe("Services through wood framing: 1 read, 1 prohibited or a clash");
+    expect(sheet.sections?.[0]?.rows[0]?.slice(0, 2)).toEqual(["B", "Prohibited cut"]);
     expect(new Set(sheet.sections?.[1]?.rows.map((r) => r[1]))).toEqual(new Set(["Trade", "Structural"]));
     expect(framingCutsSheetSpec(bad, { subjectId: ids.l1! } as never)).toMatchObject({ refused: expect.any(String) });
   });
@@ -220,7 +234,7 @@ describe("a framed wall, floor and roof", () => {
     });
     const cuts = framingCutsOf(steel.elements, steel.elements[ids.steel!]!)!.groups.flatMap((g) => g.cuts);
     expect(cuts.length).toBeGreaterThan(3);
-    for (const c of cuts) expect(c).toMatchObject({ size: "1000S162-54", status: "review", clause: "", why: expect.stringMatching(/cold-formed steel/) });
+    for (const c of cuts) expect(c).toMatchObject({ size: "1000S162-54", status: "insufficient", clause: "", why: expect.stringMatching(/cold-formed steel/), missing: expect.stringMatching(/1000S162-54/) });
     const order = woodOrderOf(steel.elements, [ids.steel!]);
     expect([order.pieces, order.engineered, order.boardFeet]).toEqual([[], [], 0]);
     expect(order.notes).toContainEqual(expect.stringMatching(/cold-formed steel pieces \(1000S162-54\) are not in this wood list/));

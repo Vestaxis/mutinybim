@@ -173,6 +173,8 @@ export { otherWallMaterial, type WallMaterial, type WallMaterialConflict } from 
 export * from "./wall-bracing";
 export * from "./framing-cuts";
 export * from "./wood-order";
+export * from "./lumber-order";
+export * from "./wood-house";
 export { ANCHOR_GEOMETRY_RULE, ANCHOR_REVIEW_RULE } from "./pack";
 
 export * from "./plan-symbols";
@@ -187,4 +189,6 @@ export {
   bearingReads,
 } from "./stem-walls";
 export { FOOTING_SURFACE_FACE_ROW, STEM_WALL_SUPPORT_RULE_ID, stemWallSupportRule } from "./stem-wall-rules";
+export { FOOTING_STEP_RULE_ID, footingStepLimits, footingStepRule } from "./footing-step-rule";
+export { FOOTING_STEP_LIMITS, findFootingSteps, footingStepProblems, planFootingStep, riseOnCourse, type BottomDrop, type FootingStepFound, type FootingStepLimits, type FootingStepPlan, type FootingStepPlanResult, type FootingStepProblem, type FootingStepProfile } from "./footing-step";
 export * from "./house-framing";

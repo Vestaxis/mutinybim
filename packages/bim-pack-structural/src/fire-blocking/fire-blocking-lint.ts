@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { areaConvexPieces, planHostHoles, unitSystemOf, type BimElement, type ModelState, type Vec2 } from "@permitzip/bim-kernel";
-import { penetration, type Convex, type P3, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
+import { penetration, type Convex, type P3, type PairMeasure, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
 import { floorFramingOf } from "../wood-floor/floor-framing-from-model";
 import { fireBlockingOf } from "./fire-blocking-from-model";
 import { chimneyClearance, fireplaceClearance, overlaps, ringOf, stripOutside } from "./concealed-spaces";
@@ -140,6 +140,15 @@ function runServices(ctx: RuleContext, el: BimElement): void {
   }
 }
 
+/** A service through a block is this rule's to say (or it is noted as sealed), so the shared clash rules leave the pair. */
+function settlesService(ctx: RuleContext, el: BimElement, service: BimElement, measure: PairMeasure): boolean {
+  const read = measure.kind === "overlap" && isFireBlocking(el) ? fireBlockingOf(ctx.model.elements, el) : null;
+  const body = read?.record.ok ? ctx.body(service.id) : undefined;
+  if (!body || !SERVICES.has(body.kind) || !ctx.coexists(el.id, service.id)) return false;
+  const pieces = body.pieces();
+  return pieces.length > 0 && (read?.blocks.some((b) => { const { piece } = prism(b.outline, b.z0, b.z1); return pieces.some((p) => penetration(piece, p) > 1); }) ?? false);
+}
+
 export const fireBlockingInputsRule = (pack: string): RuleDef => ({
   id: FIRE_BLOCKING_INPUTS_RULE_ID, version: 1, pack, severity: "error", title: "Fire blocking that can't be worked out: no confirmed IRC 2021 Code of Record, or framing it names that is missing or has no members",
   scope: "element", kinds: ["component"], reads: READS, dependencyIds, limits: "IRC 2021 R302.11 and R302.12 only. Other editions are refused, not approximated.", run: run("error", FIRE_BLOCKING_INPUTS_RULE_ID),
@@ -149,7 +158,7 @@ export const fireBlockingReviewRule = (pack: string): RuleDef => ({
   scope: "element", kinds: ["component"], reads: READS, dependencyIds, limits: "Listed framing sets only. A chimney, chase or soffit the model has no element for is checked only once it is stated. No fire-resistance rating is worked out: a listed assembly is compared with what was supplied for it.", run: run("warning", FIRE_BLOCKING_REVIEW_RULE_ID),
 });
 export const fireBlockingServicesRule = (pack: string): RuleDef => ({
-  id: FIRE_BLOCKING_SERVICES_RULE_ID, version: 1, pack, coordinationGroup: "structure", pairsOnly: true, pairObstacles: { kinds: ["part", "component", "riser_segment"], paddingMm: 0 }, severity: "warning",
+  id: FIRE_BLOCKING_SERVICES_RULE_ID, version: 2, pack, coordinationGroup: "structure", pairsOnly: true, pairObstacles: { kinds: ["part", "component", "run_segment", "run_fitting", "riser_segment"], paddingMm: 0 }, severity: "warning",
   title: "A pipe, duct or conduit through a plate, fire block, framed floor, draftstop or the lining under a stair, or inside a chimney's or a fireplace's clearance, with no statement of how it is dealt with",
-  scope: "element", kinds: ["component"], dependencyIds, limits: "Plates and blocks of the listed walls, blocks between stated stringers, stated linings and chimneys, and the decks of the listed floors. It does not judge a sealant. A listed firestop is compared only with the limits supplied for it: hours, host and its construction, size, material, gap, insulation, sleeve and last day. Nothing is moved.", run: runServices,
+  scope: "element", kinds: ["component"], dependencyIds, limits: "Plates and blocks of the listed walls, blocks between stated stringers, stated linings and chimneys, and the decks of the listed floors. It does not judge a sealant. A listed firestop is compared only with the limits supplied for it: hours, host and its construction, size, material, gap, insulation, sleeve and last day. Nothing is moved.", run: runServices, settles: settlesService,
 });

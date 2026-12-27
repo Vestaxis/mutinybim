@@ -1,3 +1,4 @@
+import type { SchedulePhase } from "./phase";
 import { fieldProviderRegistry } from "../fields/providers";
 import { activePackSet } from "../packs/scope";
 import type { ScheduleDefinitionV2 } from "./definition";
@@ -23,13 +24,13 @@ const byElements = new WeakMap<ScheduleModel["elements"], WeakMap<ScheduleDefini
  * drawings read them: the schedule on its sheet and every chart of it. Throws
  * `ScheduleDefinitionError` when the schedule can't be built, as the engine does.
  */
-export function scheduleRowsOf(model: ScheduleModel, def: ScheduleDefinitionV2): ScheduleRows {
-  const on: readonly unknown[] = [model.connections, model.settings, activePackSet(), fieldProviderRegistry()];
+export function scheduleRowsOf(model: ScheduleModel, def: ScheduleDefinitionV2, phase: SchedulePhase = {}): ScheduleRows {
+  const on: readonly unknown[] = [model.connections, model.settings, activePackSet(), fieldProviderRegistry(), phase.phaseId, phase.phaseFilterId];
   let table = byElements.get(model.elements);
   if (!table) byElements.set(model.elements, (table = new WeakMap()));
   const hit = table.get(def);
   if (hit?.on.every((v, i) => v === on[i])) return hit;
-  const session = openScheduleWithFallback(model, def, { viewId: "paper", revision: 0 });
+  const session = openScheduleWithFallback(model, def, { viewId: "paper", revision: 0, phase });
   const reads = session.reads?.();
   const entry: Entry = { rows: session.rows(), ...(reads ? { reads } : {}), on };
   table.set(def, entry);

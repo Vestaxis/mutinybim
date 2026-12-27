@@ -12,7 +12,8 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, KINDS_ADDON_OWNED_FEATURE, PARTS_PACK_VALUES_FEATURE, playCopy, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { building, checks, defineScript, routes, runScript, sliceModel, structural, units, type ScriptContext, type ScriptOutput } from "@permitzip/bim-script";
-import { STRUCTURAL_MATERIAL, ROOF_FRAMING_BODY, ROOF_FRAMING_CLASH_RULE_ID, roofFramingOf, roofMemberId, readRoofSettings, ROOF_KEYS, savedRoofPartIds, WOOD_DESIGN_REVIEW_RULE_ID } from "../src";
+import { STRUCTURAL_MATERIAL, ROOF_FRAMING_BODY, ROOF_FRAMING_CLASH_RULE_ID, roofFramingOf, roofFramingSheetSpec, roofMemberId, readRoofSettings, roofCutList, ROOF_KEYS, savedRoofPartIds, WOOD_DESIGN_REVIEW_RULE_ID } from "../src";
+import { roofCutRows } from "../src/wood-roof/roof-framing-sheet";
 
 import { skylightCommand, withSkylights } from "./fixtures/roof-skylight-pack";
 
@@ -195,6 +196,47 @@ describe("roof framing from the model", () => {
     expect(tails.filter((t) => t.key.endsWith("-hi")).every((t) => t.bearsOn?.[0] === "hole1-header-hi" && t.bearsOn?.[1] === "wHi-1")).toBe(true);
     // A shed rafter seats on both walls.
     expect(member(m, "R1-f0")?.bearsOn).toEqual(["wLo-1", "wHi-1"]);
+  });
+
+  /** A 16 ft x 13 ft shed on two walls, its rafters running straight up it at `rise`. */
+  const shed = async (rise: number) => (await run(empty(), (ctx) => {
+    building.level(ctx, { id: "L1", name: "Level 1", elevation: ft(0) });
+    const dv = 9.25 * Math.sqrt(1 + rise ** 2);
+    const base = 96 + dv - 1.5 - rise * 12;
+    building.wall(ctx, { id: "wLo", level: "L1", from: { x: ft(0), y: inch(1.75) }, to: { x: ft(16), y: inch(1.75) }, thickness: inch(3.5), height: inch(96) });
+    building.wall(ctx, { id: "wHi", level: "L1", from: { x: ft(0), y: inch(144 - 1.75) }, to: { x: ft(16), y: inch(144 - 1.75) }, thickness: inch(3.5), height: inch(base + rise * (144 - 3.5 + 12) - dv + 1.5) });
+    building.roof(ctx, { id: "RF", level: "L1", points: [{ x: ft(0), y: ft(-1) }, { x: ft(16), y: ft(-1) }, { x: ft(16), y: ft(12) }, { x: ft(0), y: ft(12) }], form: "shed", slopeRise: rise, slopeDirectionDeg: 90, thickness: inch(1), baseOffset: inch(base) });
+    structural.frameRoof(ctx, { roof: "RF", rafterSize: "2x10", spacing: inch(16), supports: ["wLo-1", "wHi-1"], id: "RFF" });
+  })).model;
+  const scheduleOf = (m: ModelState, unitSystem: "imperial" | "metric") => {
+    const spec = roofFramingSheetSpec({ ...m, settings: { ...m.settings, unitSystem } }, { subjectId: "RFF" as never, options: {} });
+    if ("refused" in spec) throw new Error(spec.refused);
+    const rows = (title: string) => spec.sections?.find((s) => s.title.startsWith(title))?.rows ?? [];
+    return { planes: rows("Roof planes").map((r) => r[1]), cuts: rows("Cut list") };
+  };
+
+  it.each([
+    [0.25 / 12, "0.25/12", "2.08%"],
+    [0.1666, "2/12", "16.66%"],
+    [2 / 12, "2/12", "9.5°"],
+  ])("gives a plane and the rafters that run up it one pitch, at a rise of %d", async (rise, imperial, metric) => {
+    const m = await shed(rise);
+    for (const [units, pitch] of [["imperial", imperial], ["metric", metric]] as const) {
+      const { planes, cuts } = scheduleOf(m, units);
+      expect(planes).toEqual([pitch]);
+      expect(cuts.filter((r) => r[1] === "rafter").map((r) => r[3])).toEqual([pitch]);
+    }
+  });
+
+  it("lists cuts either side of 2 in 12 apart in a metric model, and as one row where they print the same", async () => {
+    const m = await shed(2 / 12);
+    const set = read(m);
+    const rafters = set.members.filter((x) => x.role === "rafter");
+    const mixed = roofCutList(rafters.map((x, i) => (i === 0 ? { ...x, slope: 0.1666 } : x)));
+    expect(mixed.map((r) => [r.slope, r.count])).toEqual([[0.1666, 1], [0.166667, rafters.length - 1]]);
+    const cells = (unitSystem: "imperial" | "metric") => roofCutRows(mixed, unitSystem).map((r) => r.slice(3));
+    expect(cells("metric")).toEqual([["16.66%", "1"], ["9.5°", String(rafters.length - 1)]]);
+    expect(cells("imperial")).toEqual([["2/12", String(rafters.length)]]);
   });
 
   it("frames a gable with a skylight drawn in one slope from its two whole planes", async () => {

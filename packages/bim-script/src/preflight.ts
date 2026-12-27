@@ -82,18 +82,18 @@ class LiteralReader {
   }
 
   ws(i: number): number {
-    while (i < this.code.length && /\s/.test(this.code[i]!)) i++;
+    while (i < this.code.length && /\s/.test(this.code.charAt(i))) i++;
     return i;
   }
 
   /** The end of a string literal that opens at `i` (`"`, `'` or a template with no `${`). */
   private stringAt(i: number): { value: string | typeof UNKNOWN; end: number } {
-    const quote = this.source[i]!;
+    const quote = this.source.charAt(i);
     let out = "";
     let j = i + 1;
     let interpolated = false;
     while (j < this.source.length && this.source[j] !== quote) {
-      const c = this.source[j]!;
+      const c = this.source.charAt(j);
       if (c === "\\") {
         const n = this.source[j + 1] ?? "";
         out += n === "n" ? "\n" : n === "t" ? "\t" : n === "r" ? "\r" : n;
@@ -111,7 +111,7 @@ class LiteralReader {
   skip(i: number): number {
     let depth = 0;
     for (; i < this.code.length; i++) {
-      const c = this.code[i]!;
+      const c = this.code[i];
       if (c === "(" || c === "[" || c === "{") depth++;
       else if (c === ")" || c === "]" || c === "}") {
         if (depth === 0) return i;
@@ -158,8 +158,9 @@ class LiteralReader {
       // units.ft(12): a measure, made by the kit's own `units`.
       const call = /^\s*\.\s*([A-Za-z_$][\w$]*)\s*\(\s*(-?[\d.eE_+-]+)\s*\)/.exec(this.code.slice(end, end + 80));
       const maker = UNIT_MAKERS.find((name) => name === call?.[1]);
-      if (word === "units" && call && maker) {
-        const n = Number(call[2]!.replace(/_/g, ""));
+      const given = call?.[2];
+      if (word === "units" && call && given !== undefined && maker) {
+        const n = Number(given.replace(/_/g, ""));
         if (Number.isFinite(n)) return this.finish(units[maker](n), end + call[0].length);
       }
       end = this.skip(end);
@@ -357,7 +358,8 @@ function provenanceChecks(source: string, code: string, kind: unknown): { findin
   // An edit command the script sends itself: a run that reaches it is refused.
   const escaped = ctx.replace(/\$/g, "\\$");
   for (const m of source.matchAll(new RegExp(String.raw`(?<![\w$.])${escaped}\s*\.\s*edit\s*\(\s*\{\s*type\s*:\s*["']([A-Za-z_]+)["']`, "g"))) {
-    if (code[m.index] !== source[m.index] || GRAPH_ONLY_COMMAND_TYPES.has(m[1]!)) continue;
+    const type = m[1];
+    if (code[m.index] !== source[m.index] || (type !== undefined && GRAPH_ONLY_COMMAND_TYPES.has(type))) continue;
     const line = lineAt(source, m.index);
     return { findings: [{ line, rule: "provenance", message: STRICT_PROVENANCE_NOTE_WORDS, next: NEXT_STEP.storybookNote }], warnings: [] };
   }

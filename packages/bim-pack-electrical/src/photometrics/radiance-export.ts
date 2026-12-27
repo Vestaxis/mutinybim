@@ -249,8 +249,7 @@ export function exportRadianceScene(
       ]);
     } else {
       let cursor = 0;
-      for (let oi = 0; oi < ops.length; oi++) {
-        const o = ops[oi]!;
+      for (const [oi, o] of ops.entries()) {
         if (o.s0 > cursor + 10) {
           geometryRad += emitPolygon(wallMat, `wall_${wall.id}_seg${oi}`, [
             ptAt(cursor, z0),
@@ -353,15 +352,15 @@ export function exportRadianceScene(
     const cx = col.position.x;
     const cy = col.position.y;
     const mat = registerMaterial(resolveElementMaterial(model, col) ?? null, "default_column", 0.4);
-    const corners: readonly [number, number][] = [
+    const corners = [
       [cx - hw, cy - hd],
       [cx + hw, cy - hd],
       [cx + hw, cy + hd],
       [cx - hw, cy + hd],
-    ];
-    for (let f = 0; f < 4; f++) {
-      const a = corners[f]!;
-      const b = corners[(f + 1) % 4]!;
+    ] as const;
+    for (const [f, next] of [[0, 1], [1, 2], [2, 3], [3, 0]] as const) {
+      const a = corners[f];
+      const b = corners[next];
       geometryRad += emitPolygon(mat, `col_${col.id}_f${f}`, [
         [a[0], a[1], z0],
         [b[0], b[1], z0],

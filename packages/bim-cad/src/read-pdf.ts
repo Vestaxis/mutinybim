@@ -241,7 +241,7 @@ export function extractPdfVectorsFromOps(
   };
 
   for (let i = 0; i < opList.fnArray.length; i++) {
-    const fn = opList.fnArray[i]!;
+    const fn = opList.fnArray[i];
     const args = opList.argsArray[i];
     if (fn === OPS.save) {
       stack.push({ ctm, strokeColor });

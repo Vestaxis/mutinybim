@@ -952,7 +952,9 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
         { shape: "circle", center: startPt, radiusMm: 0.7, weight: "thin", nodeId: pieceId },
         { shape: "circle", center: endPt, radiusMm: 0.7, weight: "thin", nodeId: pieceId },
       );
-    } else if (kind === "return") {
+    } else if (kind === "return" || (kind === "flow" && fromCenter.x === toCenter.x && startPt.x > fromCenter.x && endPt.x < toCenter.x)) {
+      // Opposite side ports in the same column also need an outside lane.
+      // An ordinary supply jog would double back through both cabinets.
       const laneY = r2(lowestBotY - 14 - returnLane * 18);
       // Follow each side port outward, past its cabinet, port tags and summary,
       // even when that means heading away from the other end before turning down.

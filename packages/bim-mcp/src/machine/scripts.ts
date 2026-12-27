@@ -208,15 +208,17 @@ export function createScriptMachineService(options: ScriptMachineServiceOptions)
   };
 
   const pump = () => {
-    while (running < maxRunning && queue.length > 0) {
-      const run = queue.shift()!;
+    while (running < maxRunning) {
+      const run = queue.shift();
+      if (!run) break;
       if (run.status !== "queued" || runs.get(run.id) !== run) continue;
       start(run);
     }
   };
 
   const start = (run: Run) => {
-    const request = run.request!;
+    const { request } = run;
+    if (!request) return settle(run, { ok: false, code: "runner_error", message: "The script machine lost this script's request. Send it again.", ms: 0 });
     clearTimeout(run.expire);
     run.status = "running";
     running += 1;
@@ -395,8 +397,8 @@ export function createScriptMachineService(options: ScriptMachineServiceOptions)
       res.end("ok");
       return;
     }
-    const match = RUN_PATH.exec(url.pathname);
-    if (!match) {
+    const id = RUN_PATH.exec(url.pathname)?.[1];
+    if (id === undefined) {
       req.resume();
       return plain(res, 404, "not_found", "Nothing here.");
     }
@@ -409,7 +411,7 @@ export function createScriptMachineService(options: ScriptMachineServiceOptions)
     const signature = header(H.signature);
     const textToVerify = time && bodyHash ? requestText(req.method ?? "", url.pathname + url.search, time, bodyHash) : null;
     const matchedSecret = signingSecret(textToVerify, signature, secret, previousSecret);
-    if (!matchedSecret) {
+    if (!matchedSecret || !signature || !bodyHash) {
       req.resume();
       log("request refused: its signature doesn't match this machine's secret");
       return plain(res, 401, "unauthorized", "The script machine refused the request: its signature doesn't match the script machine's secret. Nothing was run.");
@@ -418,14 +420,13 @@ export function createScriptMachineService(options: ScriptMachineServiceOptions)
       req.resume();
       return plain(res, 401, "stale", "The script machine refused the request: it was signed more than two minutes before it arrived, so the two machines' clocks disagree or it was sent again. Nothing was run.");
     }
-    const reply = signedReply(res, signature!, matchedSecret);
+    const reply = signedReply(res, signature, matchedSecret);
     const theirBuild = header(H.build);
     if (options.build && theirBuild && theirBuild !== options.build) {
       req.resume();
       return reply.refuse(409, "build", `The script machine runs build ${options.build.slice(0, 12)} and the app build ${theirBuild.slice(0, 12)}. Deploy both from the same commit. Nothing was run.`);
     }
-    const id = match[1]!;
-    if (req.method === "PUT") return put(id, req, bodyHash!, reply);
+    if (req.method === "PUT") return put(id, req, bodyHash, reply);
     req.resume();
     if (req.method === "GET") return status(id, url, req, reply);
     if (req.method === "DELETE") return forget(id, reply);
@@ -509,8 +510,9 @@ export interface ScriptMachineEnvOptions {
  *   MUTINYBIM_BUILD           this build's commit; a request from another build is refused (optional)
  */
 export function scriptMachineOptionsFromEnv(env: NodeJS.ProcessEnv): ScriptMachineEnvOptions {
-  const issue = secretIssue(env.MUTINYBIM_SCRIPT_SECRET, "MUTINYBIM_SCRIPT_SECRET");
-  if (issue) throw new Error(`[mutinybim-scripts] ${issue}`);
+  const secret = env.MUTINYBIM_SCRIPT_SECRET;
+  const issue = secretIssue(secret, "MUTINYBIM_SCRIPT_SECRET");
+  if (issue || !secret) throw new Error(`[mutinybim-scripts] ${issue ?? "MUTINYBIM_SCRIPT_SECRET is not set."}`);
   const previousSecret = env.MUTINYBIM_SCRIPT_SECRET_PREVIOUS?.trim() || undefined;
   if (previousSecret) {
     const prevIssue = secretIssue(previousSecret, "MUTINYBIM_SCRIPT_SECRET_PREVIOUS");
@@ -530,7 +532,7 @@ export function scriptMachineOptionsFromEnv(env: NodeJS.ProcessEnv): ScriptMachi
   const runnerDir = env.MUTINYBIM_SCRIPT_RUNNER?.trim();
   const build = env.MUTINYBIM_BUILD?.trim();
   return {
-    secret: env.MUTINYBIM_SCRIPT_SECRET!,
+    secret,
     ...(previousSecret ? { previousSecret } : {}),
     host: env.MUTINYBIM_SCRIPT_HOST?.trim() || "127.0.0.1",
     port,

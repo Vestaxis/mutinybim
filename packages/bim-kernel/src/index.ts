@@ -426,6 +426,7 @@ export * from "./analysis";
 export * from "./analysis/weather-asset";
 export * from "./requirements/scenario";
 // Generic 1D/2D piecewise-linear lookup tables (`TableLookup`).
+export * from "./math/stretches";
 export * from "./math/table-lookup";
 export { geometryAt } from "./math/geometry-index";
 export * from "./math/complete-sum";
@@ -512,7 +513,8 @@ export {
   OUTLINE_MIN_VERTICES as PLAN_OUTLINE_MIN_VERTICES, OUTLINE_MAX_VERTICES as PLAN_OUTLINE_MAX_VERTICES,
   MIN_AREA_MM2 as PLAN_OUTLINE_MIN_AREA_MM2, type UnionResult as PlanUnionResult, type RegionResult as PlanRegionResult,
 } from "./placement/outline-union";
-export { areaConvexPieces, clipConvexHalfPlane, convexIntersectionArea, forEachRingEdge, isConvexRing, signedPolygonArea, subtractPlanPrisms, type PlanPrism, type PlanPoint } from "./placement/area-pieces";
+export { planStock, splitStockLength, type StockInput, type StockPiece, type StockPlan, type StockStick } from "./stock/stock-plan";
+export { areaConvexPieces, clipConvexHalfPlane, convexIntersectionArea, isConvexRing, signedPolygonArea, subtractPlanPrisms, type PlanPrism, type PlanPoint, forEachRingEdge } from "./placement/area-pieces";
 export { joinPlanPieces, wholePlates } from "./placement/join-pieces";
 export { coverFace, type CoveredFace } from "./drawing/cap-triangles";
 export { areaRingsProblem, roundBore } from "./placement/area-holes";

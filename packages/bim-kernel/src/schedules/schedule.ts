@@ -1,3 +1,4 @@
+import { phaseMembership, type SchedulePhase } from "./phase";
 import { emForCapHeight, textWidth } from "../annotation/text-layout";
 import { elementsOfKind, recordsOfKinds } from "../store";
 import { elementKindTable, type ElementKindTable } from "../registry/element-kind-point";
@@ -136,7 +137,7 @@ function scheduleIndex(model: Pick<ModelState, "elements">): ScheduleIndex {
   return built;
 }
 
-function records(model: RecordModel, def: ScheduleDefinition): Record_[] {
+function records(model: RecordModel, def: ScheduleDefinition, phase?: SchedulePhase): Record_[] {
   const index = scheduleIndex(model);
   const candidates = index.category(def.category);
   const out: Record_[] = [];
@@ -154,8 +155,9 @@ function records(model: RecordModel, def: ScheduleDefinition): Record_[] {
   }
   const wantedLevel = def.level?.trim().toLowerCase();
   const paths = relationshipPaths(def);
+  const inPhase = phaseMembership(model, phase);
   for (const el of candidates) {
-    if (isDeleted(el)) continue;
+    if (isDeleted(el) || (inPhase && !inPhase(el))) continue;
     const base = elementRecord(model, el, index.levels);
     if (!base) continue;
     if (wantedLevel && (base.values.level ?? "").trim().toLowerCase() !== wantedLevel) continue;
@@ -221,9 +223,9 @@ function headingFor(col: ScheduleColumn, fields: ReadonlyMap<string, string>): s
 }
 
 /** The schedule's rows as they print, at this model state. */
-export function evaluateSchedule(model: RecordModel, def: ScheduleDefinition): EvaluatedSchedule {
+export function evaluateSchedule(model: RecordModel, def: ScheduleDefinition, phase?: SchedulePhase): EvaluatedSchedule {
   const fields = new Map(scheduleFields(model, def.category).map((f) => [f.key, f.label]));
-  let recs = records(model, def).filter((r) => (def.filters ?? []).every((f) => passes(r, f)));
+  let recs = records(model, def, phase).filter((r) => (def.filters ?? []).every((f) => passes(r, f)));
   const sort = def.sort && def.sort.length > 0 ? def.sort : [{ field: def.category === "sheet_list" ? "number" : "mark" }];
   recs = [...recs].sort((a, b) => {
     for (const s of sort) {
@@ -347,8 +349,8 @@ export function scheduleHeadingsCut(model: RecordModel, def: ScheduleDefinition)
 }
 
 /** Column widths and the table's paper size (the smallest a viewport frame may be is 1 in a side). */
-export function scheduleTable(model: RecordModel, def: ScheduleDefinition, opts?: Pick<ScheduleTableOptions, "resolveDocumentUrl">): ScheduleTable {
-  return layoutScheduleTable(evaluateSchedule(model, def), {
+export function scheduleTable(model: RecordModel, def: ScheduleDefinition, opts?: Pick<ScheduleTableOptions, "resolveDocumentUrl"> & { readonly phase?: SchedulePhase }): ScheduleTable {
+  return layoutScheduleTable(evaluateSchedule(model, def, opts?.phase), {
     textSizeMm: def.textSizeMm,
     emptyText: def.emptyText,
     widthsMm: def.columns.map((c) => c.widthMm),

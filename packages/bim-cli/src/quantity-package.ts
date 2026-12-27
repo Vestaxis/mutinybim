@@ -92,7 +92,7 @@ function prepareQuantityPackage(model: ModelState, options: QuantityPackageSelec
       !def.columns.some((column) => column.kind === "field" && column.path.startsWith("qto.") && column.total)) {
     throw new QuantityPackageError("The selected view must be a native class list takeoff with a totalled quantity column and no linked models.");
   }
-  const paper = scheduleV2Paper(model, def);
+  const paper = scheduleV2Paper(model, def, undefined, { phase: view.props });
   if (paper.kind !== "list") throw new QuantityPackageError("The selected schedule is not a printable list.");
   const table = paper.table.evaluated;
   const members = new Set(table.elementIds.flatMap((ids, i) => (table.rowStyles?.[i] ?? "item") === "item" ? ids : []));

@@ -339,7 +339,7 @@ export function partShapeBasis(pieces: readonly Convex[]): PartApproximation | u
 export function usesMeshHulls(pieces: readonly Convex[]): boolean {
   return partShapeBasis(pieces) === "mesh";
 }
-function partApproximation(pieces: readonly Convex[]): string | undefined {
+export function partApproximation(pieces: readonly Convex[]): string | undefined {
   const source = partShapeBasis(pieces);
   return source === "mesh" ? "mesh hulls" : source === "features" ? "feature boxes" : source;
 }
@@ -598,6 +598,8 @@ function partWithinWall(part: ClassSolidPart, w: WallBody): boolean {
   return false;
 }
 
+const AXES = [0, 1, 2] as const;
+
 /**
  * A run's pieces outside the host wall box `[0, w.length] x [-w.half, w.half] x [w.baseZ, w.topZ]`: its
  * centreline is clipped to the box and its section swept along what is left on either side (none, one
@@ -615,24 +617,24 @@ function runOutsideWall(a: RunPoint, b: RunPoint, size: RunSize, w: WallBody, ou
   };
   const p = toLocal(a);
   const q = toLocal(b);
-  const lo = [0, -w.half, w.baseZ];
-  const hi = [w.length, w.half, w.topZ];
+  const lo = [0, -w.half, w.baseZ] as const;
+  const hi = [w.length, w.half, w.topZ] as const;
   // Liang-Barsky: the part of a..b inside the box is [t0, t1], empty when t0 >= t1.
   let t0 = 0;
   let t1 = 1;
-  for (let i = 0; i < 3; i++) {
-    const p0 = p[i]!;
-    const d = q[i]! - p0;
+  for (const i of AXES) {
+    const p0 = p[i];
+    const d = q[i] - p0;
     if (Math.abs(d) < 1e-12) {
-      if (p0 < lo[i]! || p0 > hi[i]!) {
+      if (p0 < lo[i] || p0 > hi[i]) {
         t0 = 1;
         t1 = 0;
         break;
       }
       continue;
     }
-    const ta = (lo[i]! - p0) / d;
-    const tb = (hi[i]! - p0) / d;
+    const ta = (lo[i] - p0) / d;
+    const tb = (hi[i] - p0) / d;
     t0 = Math.max(t0, Math.min(ta, tb));
     t1 = Math.min(t1, Math.max(ta, tb));
   }
@@ -653,11 +655,15 @@ interface WallLocalPoint {
   readonly v: number;
 }
 
+/** Thrown, not skipped: a body left out here would hide its clashes. */
+const missingCorner = (): Error => new Error("An outline cut at a wall face is missing a corner.");
+
 /** Sutherland-Hodgman clip of a 2D polygon against the half-plane `signedDist(p) >= 0`. */
 function clipHalfPlane(poly: readonly WallLocalPoint[], signedDist: (p: WallLocalPoint) => number): WallLocalPoint[] {
   if (poly.length < 3) return [];
+  let prev = poly[poly.length - 1];
+  if (!prev) throw missingCorner();
   const out: WallLocalPoint[] = [];
-  let prev = poly[poly.length - 1]!;
   let prevD = signedDist(prev);
   for (const cur of poly) {
     const curD = signedDist(cur);
@@ -678,8 +684,9 @@ function clipHalfPlane(poly: readonly WallLocalPoint[], signedDist: (p: WallLoca
 function localArea2(poly: readonly WallLocalPoint[]): number {
   let sum = 0;
   for (let i = 0; i < poly.length; i++) {
-    const a = poly[i]!;
-    const b = poly[(i + 1) % poly.length]!;
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    if (a === undefined || b === undefined) throw missingCorner();
     sum += a.u * b.v - b.u * a.v;
   }
   return Math.abs(sum) / 2;
@@ -1150,29 +1157,27 @@ export function elementShape(elements: Elements, el: BimElement, levelElevationB
       const zTopEnd = floor + (p?.endOffsetMm ?? 0) + zShift;
       const nx = (-dy / l) * halfW;
       const ny = (dx / l) * halfW;
-      const outline = [
-        { x: el.start.x + nx, y: el.start.y + ny },
-        { x: el.end.x + nx, y: el.end.y + ny },
-        { x: el.end.x - nx, y: el.end.y - ny },
-        { x: el.start.x - nx, y: el.start.y - ny },
-      ];
+      const startLeft = { x: el.start.x + nx, y: el.start.y + ny };
+      const endLeft = { x: el.end.x + nx, y: el.end.y + ny };
+      const endRight = { x: el.end.x - nx, y: el.end.y - ny };
+      const startRight = { x: el.start.x - nx, y: el.start.y - ny };
       const piece =
         Math.abs(zTopEnd - zTopStart) > 1e-6
           ? loftConvex(
               [
-                p3(outline[0]!.x, outline[0]!.y, zTopStart - depth),
-                p3(outline[1]!.x, outline[1]!.y, zTopEnd - depth),
-                p3(outline[2]!.x, outline[2]!.y, zTopEnd - depth),
-                p3(outline[3]!.x, outline[3]!.y, zTopStart - depth),
+                p3(startLeft.x, startLeft.y, zTopStart - depth),
+                p3(endLeft.x, endLeft.y, zTopEnd - depth),
+                p3(endRight.x, endRight.y, zTopEnd - depth),
+                p3(startRight.x, startRight.y, zTopStart - depth),
               ],
               [
-                p3(outline[0]!.x, outline[0]!.y, zTopStart),
-                p3(outline[1]!.x, outline[1]!.y, zTopEnd),
-                p3(outline[2]!.x, outline[2]!.y, zTopEnd),
-                p3(outline[3]!.x, outline[3]!.y, zTopStart),
+                p3(startLeft.x, startLeft.y, zTopStart),
+                p3(endLeft.x, endLeft.y, zTopEnd),
+                p3(endRight.x, endRight.y, zTopEnd),
+                p3(startRight.x, startRight.y, zTopStart),
               ],
             )
-          : prismConvex(outline, zTopStart - depth, zTopStart);
+          : prismConvex([startLeft, endLeft, endRight, startRight], zTopStart - depth, zTopStart);
       return { role: "structure", ...(named === null ? { layer: el.partition?.level ?? "" } : {}), box: aabbOfPoints(piece.points), pieces: () => [piece] };
     }
     case "slab": {

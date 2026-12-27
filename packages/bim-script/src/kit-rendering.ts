@@ -2565,7 +2565,8 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
     const flythrough: Flythrough = parsed.data;
 
     // The view opens on the first shot, so the browser and a sheet show the opening frame.
-    const first = flythrough.shots[0]!;
+    const [first] = flythrough.shots;
+    if (!first) throw new ScriptRunError(`${caller}: the flythrough has no shots.`);
     const dist = Math.hypot(first.targetMm.x - first.eyeMm.x, first.targetMm.y - first.eyeMm.y, first.targetMm.z - first.eyeMm.z);
     const camera: View3dCamera = {
       eye: first.eyeMm,
@@ -2611,10 +2612,9 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
   function flythroughs(): readonly SavedFlythroughInfo[] {
     return onWorking(ctx, "rendering.flythroughs", (model) =>
       elementsOfKind(model.elements, "view")
-        .filter((v) => !v.deleted && v.viewType === "three_d" && v.props?.flythrough)
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .map((v) => {
-          const f = v.props!.flythrough!;
+        .flatMap((v) => (!v.deleted && v.viewType === "three_d" && v.props?.flythrough ? [{ v, f: v.props.flythrough }] : []))
+        .sort((a, b) => a.v.name.localeCompare(b.v.name))
+        .map(({ v, f }) => {
           return {
             id: v.id,
             name: v.name,
@@ -2763,7 +2763,8 @@ function createRenderingKit(ctx: ScriptContext): RenderingKit {
       if (!(b.north > b.south) || !(b.east > b.west)) throw new ScriptRunError(`${caller}: boundsWgs84 needs north > south and east > west.`);
       drape = buildSiteImageryDrapeFromGeoBounds(spec.uri, b, resolveGeoOrigin(spec.origin, caller), credit);
     } else {
-      const b = spec.boundsProjected!;
+      const b = spec.boundsProjected;
+      if (!b) throw new ScriptRunError(`${caller}: give exactly one of boundsWgs84 (north-up lat/lon box) or boundsProjected (grid-north-up box in the site CRS).`);
       if (!(b.maxEasting > b.minEasting) || !(b.maxNorthing > b.minNorthing)) {
         throw new ScriptRunError(`${caller}: boundsProjected needs maxEasting > minEasting and maxNorthing > minNorthing.`);
       }

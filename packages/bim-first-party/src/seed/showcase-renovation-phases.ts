@@ -39,6 +39,19 @@ export function showcaseRenovationPhases(): readonly Command[] {
       section: { start: placed(-600, -1500), end: placed(11_600, -1500), depthMm: 2000, direction: 1 },
     },
   });
+  const doors = (viewId: string, name: string, phaseId: string): Command => ({
+    type: "create_view", viewType: "schedule", viewId, name,
+    props: {
+      discipline: "architecture", phaseId, phaseFilterId: "pf-complete",
+      scheduleV2: {
+        name, source: { kind: "classes", classes: ["arch.door"], includeSubclasses: true },
+        columns: [{ id: "mark", kind: "field", path: "mark", heading: "MARK", widthMm: 60 }],
+        filters: [{ path: "group_id", op: "equals", value: groupId }],
+        sort: [{ path: "mark", direction: "asc" }], groups: [], grandTotals: false, itemize: true,
+        presentation: { kind: "list" }, display: { textSizeMm: 2.4, emptyText: "NONE" },
+      },
+    },
+  });
   return [
     { type: "create_group", groupId, name: "A-1103 Renovation Phases", defaultVisibility: "hide" },
     wall("south", [0, 0], [9000, 0]),
@@ -62,6 +75,8 @@ export function showcaseRenovationPhases(): readonly Command[] {
     plan("view-a1103-existing", "Existing", "phase-existing", "pf-all"),
     plan("view-a1103-demolition", "Demolition", "phase-new", "pf-existing-demo"),
     plan("view-a1103-new", "New construction", "phase-new", "pf-complete"),
+    doors("view-a1103-doors-before", "Existing doors", "phase-existing"),
+    doors("view-a1103-doors-after", "Doors after renovation", "phase-new"),
     elevation("view-a1103-existing-south", "Existing: south elevation", "phase-existing", "pf-all"),
     elevation("view-a1103-new-south", "New construction: south elevation", "phase-new", "pf-complete"),
     {
@@ -84,6 +99,8 @@ export function showcaseRenovationPhases(): readonly Command[] {
     { type: "place_viewport", viewportId: "vp-a1103-new", sheetId, viewId: "view-a1103-new", center: { x: 95, y: 178 }, scale: 100 },
     { type: "place_viewport", viewportId: "vp-a1103-existing-south", sheetId, viewId: "view-a1103-existing-south", center: { x: 234, y: 166 }, scale: 125 },
     { type: "place_viewport", viewportId: "vp-a1103-new-south", sheetId, viewId: "view-a1103-new-south", center: { x: 234, y: 216 }, scale: 125 },
+    { type: "place_viewport", viewportId: "vp-a1103-doors-before", sheetId, viewId: "view-a1103-doors-before", center: { x: 55, y: 244 }, title: "none" },
+    { type: "place_viewport", viewportId: "vp-a1103-doors-after", sheetId, viewId: "view-a1103-doors-after", center: { x: 125, y: 244 }, title: "none" },
   ];
 }
 

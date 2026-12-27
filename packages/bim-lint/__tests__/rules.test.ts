@@ -7,7 +7,7 @@
  */
 import { buildViewScene, executeCommand, withUpgradePolicy, type BimElement, type Command, type ModelState, type Sheet, type ViewElement, type Viewport } from "@permitzip/bim-kernel";
 import { LintEngine, lintEdit, type Finding } from "../src";
-import { DIFFUSER, FT, IN, linkedBuilding, Model, RETURN, ROOF_ELEVATION, rulesFired, SUPPLY, id, config, engineFor } from "./fixtures";
+import { DIFFUSER, FT, IN, linkedBuilding, Model, RETURN, ROOF_ELEVATION, RTU, rulesFired, SUPPLY, id, config, engineFor } from "./fixtures";
 import { Building, referenceDistribution, TYPES } from "../../bim-kernel/__tests__/fixtures/electrical-building";
 
 const meta = { version: 0, authoredRev: {} };
@@ -199,6 +199,20 @@ describe("placement (bug log #27)", () => {
     const m = new Model();
     m.placeRtu("rtu-1", { x: 70 * FT, y: 20 * FT });
     expect(fired(m.head, "outside-building", [])).toEqual([]);
+  });
+
+  it.each(["suspended", "ceiling_space", "wall_face", "ceiling", "floor"] as const)("downward ducts do not override %s hosting", (hosting) => {
+    if (!RTU) throw new Error("starter library is missing the RTU");
+    const m = new Model();
+    const partType = { ...RTU.definition, familyName: "Test downflow unit", hosting };
+    withUpgradePolicy(() => true, () => {
+      m.ok({ type: "place_part", partId: "above", typeId: "unit", partType, levelId: "lvl-1", position: { x: 20 * FT, y: 20 * FT }, offsetMm: 9 * FT });
+      m.ok({ type: "place_part", partId: "below", typeId: "unit", levelId: "lvl-roof", position: { x: 40 * FT, y: 20 * FT }, offsetMm: -6 * IN });
+    });
+    const hits = engineFor(m.head, [linkedBuilding()]).check({ config: config(), onlyRules: ["floating-equipment", "buried-equipment"] });
+    expect(hits.map((f) => [f.rule, ...f.elementIds]).sort()).toEqual(hosting === "floor"
+      ? [["buried-equipment", "below"], ["floating-equipment", "above"]]
+      : []);
   });
 
   it("floating-equipment: 2 ft above the roof", () => {

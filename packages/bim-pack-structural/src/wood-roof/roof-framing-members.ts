@@ -452,7 +452,9 @@ export function frameRoof(input: RoofFramingInput): RoofFramingResult {
     return {
       key: base.key, role: base.role, size: base.stock.kind === "sawn" ? base.stock.label.replace(/^\d+-/, "") : base.stock.label,
       a: base.a, b: base.b, widthMm: base.widthMm ?? base.stock.widthMm, depthMm: base.stock.depthMm, top: base.top,
-      dropMm: r1(base.stock.depthMm * Math.sqrt(1 + tilt * tilt)), lengthMm: r1(plan * Math.sqrt(1 + slope * slope)), slope: Math.round(slope * 10000) / 10000,
+      dropMm: r1(base.stock.depthMm * Math.sqrt(1 + tilt * tilt)), lengthMm: r1(plan * Math.sqrt(1 + slope * slope)),
+      // Only the projection's noise comes off (on a turned roof about 1e-10), so identical members share a cut row and a saved type. Adding 0 turns -0 into 0.
+      slope: Math.round(slope * 1e9) / 1e9 + 0,
       ...base.extra,
     };
   };
@@ -1013,15 +1015,17 @@ export function roofSchedule(members: readonly RoofMember[]): RoofScheduleRow[] 
   return [...map.values()].sort((a, b) => order.indexOf(a.role) - order.indexOf(b.role) || (a.size < b.size ? -1 : 1));
 }
 
-/** Pieces by size and cut length (to the nearest 1/8 in.), with the plumb-cut slope of sloped pieces. */
+/** Pieces by size and cut length (to the nearest 1/8 in. by default), with the plumb-cut slope of sloped pieces. */
 export interface RoofCutRow { readonly size: string; readonly role: RoofRole; readonly lengthMm: number; readonly count: number; readonly slope: number }
-export function roofCutList(members: readonly RoofMember[]): RoofCutRow[] {
-  const eighth = 25.4 / 8;
+export function roofCutList(members: readonly RoofMember[], stepMm = 25.4 / 8): RoofCutRow[] {
+  if (!Number.isFinite(stepMm) || stepMm <= 0) throw new RangeError("Cut length step must be positive.");
   const map = new Map<string, RoofCutRow>();
   for (const m of members) {
-    const l = Math.round(m.lengthMm / eighth) * eighth;
-    const s = Math.round(Math.abs(m.slope) * 1000) / 1000;
-    const k = `${m.size}|${m.role}|${l.toFixed(3)}|${s}`;
+    const l = Math.round(m.lengthMm / stepMm) * stepMm;
+    // Group only numerical noise from the direction projection. A rounded pitch
+    // can cross the drawing's percent/degree boundary or merge distinct cuts.
+    const s = Math.abs(m.slope);
+    const k = `${m.size}|${m.role}|${l.toFixed(3)}|${s.toFixed(12)}`;
     const row = map.get(k);
     map.set(k, { size: m.size, role: m.role, lengthMm: l, count: (row?.count ?? 0) + 1, slope: s });
   }

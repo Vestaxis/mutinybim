@@ -19,6 +19,16 @@ export interface Piece {
   readonly edges?: THREE.BufferGeometry | (() => THREE.BufferGeometry);
 }
 
+/** What can be drawn before the lines along its edges are made. */
+export interface Outlined {
+  /** Whether its lines still have to be made. */
+  readonly bare: boolean;
+  /** Make them, as far as `more` gives time. True once they are in the picture. */
+  outline(more?: () => boolean): boolean;
+  /** How far it is from a point in the scene, in metres. */
+  away(eye: THREE.Vector3): number;
+}
+
 /** A square of the plan is halved while it holds more pieces than this. */
 const MOST = 256;
 /** Squares are never smaller than this, in metres, however much is piled up in one spot. */
@@ -295,7 +305,7 @@ function middleOf(pieces: readonly Piece[]): THREE.Vector3 {
 }
 
 /** Solids of one finish in one draw. A piece is known by its place in `solids`: what three calls a batch id. */
-export class SolidBatch extends PieceBatch {
+export class SolidBatch extends PieceBatch implements Outlined {
   readonly solids: readonly Solid[];
   /** Its lines. None until `outline` has made them. */
   edges: BatchEdges | null = null;
@@ -322,12 +332,15 @@ export class SolidBatch extends PieceBatch {
     if (!list.some(({ edges }) => typeof edges === "function")) this.outline();
   }
 
-  /** Whether its lines still have to be made. */
   get bare(): boolean {
     return this.unlined !== null;
   }
 
-  /** Make its lines, as far as `more` gives time: it is asked before each shape. True once they are in the picture. */
+  away(eye: THREE.Vector3): number {
+    return this.boundingSphere ? sphere.copy(this.boundingSphere).applyMatrix4(this.matrixWorld).distanceToPoint(eye) : 0;
+  }
+
+  /** `more` is asked before each shape. */
   outline(more: () => boolean = () => true): boolean {
     const { unlined } = this;
     if (!unlined) return true;
@@ -440,15 +453,13 @@ export function placeOfHit({ object, instanceId, batchId }: Pick<THREE.Intersect
   return into.copy(object.matrixWorld);
 }
 
-const near = new THREE.Sphere();
-
 /**
- * Make lines for those of `batches` that lack them, nearest to `eye` first,
+ * Make lines for those of `draws` that lack them, nearest to `eye` first,
  * while `more` gives time. The answer is the ones that still lack them.
  */
-export function outlineNearest(batches: readonly SolidBatch[], eye: THREE.Vector3, more: () => boolean): SolidBatch[] {
-  const away = (batch: SolidBatch) => (batch.boundingSphere ? near.copy(batch.boundingSphere).applyMatrix4(batch.matrixWorld).distanceToPoint(eye) : 0);
-  const left = batches.filter(({ bare }) => bare).map((batch) => ({ batch, far: away(batch) })).sort((a, b) => a.far - b.far);
-  while (left[0]?.batch.outline(more)) left.shift();
-  return left.map(({ batch }) => batch);
+export function outlineNearest(draws: readonly Outlined[], eye: THREE.Vector3, more: () => boolean): Outlined[] {
+  const left = draws.filter(({ bare }) => bare).map((draw) => ({ draw, far: draw.away(eye) })).sort((a, b) => a.far - b.far);
+  let done = 0;
+  while (left[done]?.draw.outline(more)) done++;
+  return left.slice(done).map(({ draw }) => draw);
 }

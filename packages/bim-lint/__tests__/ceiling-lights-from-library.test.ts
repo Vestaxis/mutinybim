@@ -56,11 +56,19 @@ it.each([["as the library makes it now", TROFFER.definition], ["saved before the
 
 it("counts a light whose type doesn't say, a firm's own blank type, and a mounting only a newer version knows", () => {
   const m = new Rooms();
-  m.light("pendant", 9000, PENDANT.id, PENDANT.definition);
   m.light("firm-light", 9500, "firm:troffer", old(TROFFER.definition));
-  m.light("newer", 10000, "firm:cable-hung", JSON.parse(JSON.stringify({ ...PENDANT.definition, hosting: "suspended" })));
+  m.light("newer", 10000, "firm:cable-hung", JSON.parse(JSON.stringify({ ...PENDANT.definition, hosting: "on_a_track" })));
   expect(m.found()).toEqual({});
-  expect([...m.notChecked()].sort()).toEqual(["firm-light", "newer", "pendant"]);
+  expect([...m.notChecked()].sort()).toEqual(["firm-light", "newer"]);
+});
+
+it("asks no ceiling of a light that hangs or goes above one, and counts it as checked", () => {
+  const m = new Rooms();
+  m.light("pendant", 9000, PENDANT.id, PENDANT.definition);
+  m.light("cable-hung", 9500, "firm:cable-hung", { ...PENDANT.definition, hosting: "suspended" });
+  m.light("above", 10000, "firm:above", { ...PENDANT.definition, hosting: "ceiling_space" });
+  expect(m.found()).toEqual({});
+  expect(m.notChecked()).toEqual([]);
 });
 
 it.each<[string, PartTypeDefinition["source"]]>([

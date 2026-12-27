@@ -650,10 +650,8 @@ function resolveSurfaceConstruction(
   }
 
   if (resolved.layers.length > 0 && !reg.constructions[resolved.constructionName]) {
-    const entry: Record<string, unknown> = { outside_layer: resolved.layers[0]!.epMaterialName };
-    for (let i = 1; i < resolved.layers.length; i++) {
-      entry[`layer_${i + 1}`] = resolved.layers[i]!.epMaterialName;
-    }
+    const entry: Record<string, unknown> = {};
+    for (const [i, layer] of resolved.layers.entries()) entry[i === 0 ? "outside_layer" : `layer_${i + 1}`] = layer.epMaterialName;
     reg.constructions[resolved.constructionName] = entry;
   }
 
@@ -1600,7 +1598,8 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
   // Emit BuildingSurface:Detailed and FenestrationSurface:Detailed
   for (const ps of pendingSurfaces) {
     const { surface } = ps;
-    const bc = surfaceBc.get(ps.name)!;
+    const bc = surfaceBc.get(ps.name);
+    if (!bc) throw new Error(`Surface ${ps.name} has no boundary condition.`);
     const { outsideBoundaryCondition, sunExposure, windExposure, outsideBoundaryConditionObject, useAirBoundaryConstruction } = bc;
 
     const ordered = surfaceTypeOf(surface.category) === "Wall" ? lowerLeftFirst(surface.verticesMm) : surface.verticesMm;
@@ -1668,9 +1667,7 @@ export function compileModelToEpJson(model: ModelState, opts: EpJsonCompileOptio
       const placed = surfaceTypeOf(surface.category) === "Roof" ? offBaseEdges(surface.verticesMm, fitted) : fitted;
       written += 1;
       if (fit) recordOpeningFit(ps, sub, fit, fenName, scale);
-      const maxVerts = Math.min(placed.length, 4);
-      for (let i = 0; i < maxVerts; i++) {
-        const v = placed[i]!;
+      for (const [i, v] of placed.slice(0, 4).entries()) {
         fenEntry[`vertex_${i + 1}_x_coordinate`] = roundN(v[0] / 1000, 4);
         fenEntry[`vertex_${i + 1}_y_coordinate`] = roundN(v[1] / 1000, 4);
         fenEntry[`vertex_${i + 1}_z_coordinate`] = roundN(v[2] / 1000, 4);

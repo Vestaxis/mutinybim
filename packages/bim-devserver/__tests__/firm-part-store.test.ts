@@ -24,13 +24,17 @@ it('rolls the revision back if its receipt cannot be stored, then accepts the sa
     expect(result).toMatchObject({ status: 200, body: { receipt: { revision: 1, requestId: 'save-1' } } })
     expect(catalog.publish(request)).toEqual(result)
     expect(catalog.list().partTypes[0]?.revisions).toHaveLength(1)
-    const future = { ...request.definition, category: 'future.fixture', hosting: 'suspended', extra: 'keep' }
+    const future = { ...request.definition, category: 'future.fixture', hosting: 'on_a_track', extra: 'keep' }
     fixture.prepare('UPDATE firm_part_revisions SET definition = ?').run(JSON.stringify(future))
-    expect(catalog.list().partTypes[0]?.definition).toMatchObject({ category: 'future.fixture', hosting: 'suspended', extra: 'keep' })
+    expect(catalog.list().partTypes[0]?.definition).toMatchObject({ category: 'future.fixture', hosting: 'on_a_track', extra: 'keep' })
     // Kept when read; a new one is refused with the values it may be.
-    expect(catalog.publish({ definition: { ...request.definition, hosting: 'suspended' }, requestId: 'save-2', baseRevision: 1 })).toEqual({
-      status: 400, body: { error: "A part's mounting must be one of free, wall_face, ceiling, floor, or left blank." },
+    expect(catalog.publish({ definition: { ...request.definition, hosting: 'on_a_track' }, requestId: 'save-2', baseRevision: 1 })).toEqual({
+      status: 400, body: { error: "A part's mounting must be one of free, wall_face, ceiling, floor, suspended, ceiling_space, or left blank." },
     })
+    expect(catalog.publish({ definition: { ...request.definition, hosting: 'suspended' }, requestId: 'save-3', baseRevision: 1 })).toMatchObject({
+      status: 200, body: { receipt: { revision: 2, requestId: 'save-3' } },
+    })
+    expect(observer.list().partTypes[0]?.definition.hosting).toBe('suspended')
   } finally {
     fixture.close()
     observer.close()

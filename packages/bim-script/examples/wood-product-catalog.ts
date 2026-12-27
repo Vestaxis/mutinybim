@@ -16,7 +16,8 @@
  *    structural.compareWoodProducts tries the lumber grades on the girder.
  * 4. structural.woodProductValues gives a design its values. The girder is
  *    designed and saved with them.
- * 5. structural.woodHoleRules reads the hole rows that hold for one span.
+ * 5. structural.woodHoleRules reads the hole rows that hold for one span, and
+ *    structural.catalogHoleRules gives them to the service check's own form.
  * 6. A revision lowers Fb. structural.woodProductChanges tells what it
  *    touches before it is written. Written, it changes no design: the saved
  *    girder reads as stale until it is designed again.
@@ -105,6 +106,7 @@ export default defineScript({
     const joistValues = structural.woodProductValues(ctx, { catalog, record: "SAMPLE J-20" });
     const holes = (spanFt: number) => { const r = structural.woodHoleRules(ctx, joistValues, { depthIn: 11.875, spanFt }); return r.state === "stated" ? [...r.rules.rows.map((x) => `${x.shape} up to ${x.maxHeightIn} in.: ${x.minFromSupportIn} in. from a support`), ...r.rules.notes] : [r.why]; };
     ctx.report("4. Holes", { "16 ft": holes(16), "20 ft": holes(20) });
+    ctx.report("4b. For structural.holeRules", structural.catalogHoleRules(ctx, joistValues, { members: ["SAMPLE J-20"], depth: inch(11.875), span: ft(16), flange: inch(1.5) }));
 
     // 6. Revision B lowers the bending value.
     const old = records[pick.record];

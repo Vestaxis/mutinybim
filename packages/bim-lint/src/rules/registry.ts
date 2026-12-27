@@ -68,6 +68,8 @@ export interface RuleContext {
   remember(a: string, b: string, far: number, m: PairMeasure): void;
   /** Our ceiling components (hosts for ceiling terminals). */
   nativeCeilings(): readonly string[];
+  /** True when a rule in this check speaks for `el` meeting `obstacle` (`RuleDef.settles`), so the general clash rules leave the pair to it. */
+  settled(obstacle: BimElement, el: BimElement, measure: PairMeasure): boolean;
   /** True when two of our elements are joined by a link, or both join the same fitting or segment (they meet by design). */
   joined(a: string, b: string): boolean;
   /**
@@ -121,6 +123,15 @@ export interface RuleDef {
   readonly constructability?: ConstructabilityCategory;
   /** The rule reports solids that overlap, so a check for hard clashes (`types: ["hard"]`) runs it too. */
   readonly hardClash?: boolean;
+  /**
+   * True when this rule speaks for `el` meeting `obstacle` (an element of its
+   * `kinds`): it reports the pair itself, or has read it and found nothing
+   * wrong, as with a pipe in a hole the code allows. The general clash rules
+   * then leave that pair alone, so it isn't reported twice. Asked only while
+   * the rule runs: turned off, or left out of the check, its pairs go back to
+   * the general rules. Answer false for a pair it can't read.
+   */
+  settles?(ctx: RuleContext, obstacle: BimElement, el: BimElement, measure: PairMeasure): boolean;
   /**
    * The rule whose softer claims these are. They have an id of their own, so accepting one never hides the harder claim
    * about the same elements. It runs whenever that rule does, or is named in `onlyRules`: a check for the harder claim
@@ -536,6 +547,7 @@ export function rulesFor(rules: readonly RuleDef[], config: ExtensibleRuleConfig
       ...r,
       ...(severityOverride ? { severity: severityOverride } : {}),
       run: (ctx, el) => r.run(contextFor(ctx), el),
+      ...(r.settles ? { settles: (ctx, obstacle, el, measure) => r.settles?.(contextFor(ctx), obstacle, el, measure) ?? false } : {}),
       ...(r.runOnModel ? { runOnModel: (ctx: RuleContext) => r.runOnModel?.(contextFor(ctx)) } : {}),
       ...(r.onUnreadBody ? { onUnreadBody: (ctx: RuleContext, el: BimElement, err: unknown) => r.onUnreadBody?.(contextFor(ctx), el, err) } : {}),
     });

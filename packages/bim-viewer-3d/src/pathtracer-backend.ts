@@ -477,18 +477,14 @@ export class StudioPathTracerBackend implements RenderBackend {
       this.resetAccumulation();
     }
 
-    if (!this.ensureTargets(frame.renderer, frame.width, frame.height, frame.pixelRatio)) {
+    const ready = this.ensureTargets(frame.renderer, frame.width, frame.height, frame.pixelRatio);
+    const { sampleTarget, accumA, accumB, accumMaterial: accumMat, accumScene, quadCamera } = this;
+    if (!ready || !sampleTarget || !accumA || !accumB || !accumMat || !accumScene || !quadCamera) {
       frame.renderer.render(frame.scene, frame.camera);
       this.samples = this.targetSamples;
       return true;
     }
 
-    const sampleTarget = this.sampleTarget!;
-    const accumA = this.accumA!;
-    const accumB = this.accumB!;
-    const accumMat = this.accumMaterial!;
-    const accumScene = this.accumScene!;
-    const quadCamera = this.quadCamera!;
     const prevTarget = frame.renderer.getRenderTarget();
 
     // Already converged: re-blit accumulated buffer directly without re-rendering scene.

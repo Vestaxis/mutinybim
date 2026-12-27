@@ -601,14 +601,21 @@ function viewFloors(model: Pick<ModelState, "elements" | "connections">): ViewFl
   let levels: ReturnType<typeof modelLevels> | null = null;
   const held = new Map<string, ReadonlySet<string>>();
   return (view) => {
+    // A marker may live on one floor while its cut shows the whole building.
+    const markerId = view.props?.markerLevelId;
     const level = view.props?.level;
-    if (!level) return null;
+    if (!markerId && !level) return null;
     const elevationMm = view.props?.levelElevationMm;
-    const key = `${elevationMm ?? ""}|${level}`;
+    const key = markerId ? `marker|${markerId}` : `${elevationMm ?? ""}|${level}`;
     let floor = held.get(key);
     if (!floor) {
       levels ??= modelLevels(model);
-      floor = new Set([...viewLevelNamesIn(levels, level, elevationMm)].map(normalizeLevelName));
+      // Resolve by id even if a different floor has that name. A missing id shows no marker.
+      const marker = markerId ? model.elements[markerId] : undefined;
+      const names = marker?.kind === "level"
+        ? viewLevelNamesIn(levels, marker.name, marker.elevationMm)
+        : !markerId && level ? viewLevelNamesIn(levels, level, elevationMm) : [];
+      floor = new Set([...names].map(normalizeLevelName));
       held.set(key, floor);
     }
     return floor;

@@ -6,7 +6,7 @@ import { prismsSolid, type PrismBlock } from "../../src/prism-mesh";
 import { ModelViewer3D } from "../../src/viewer";
 
 /** What the page is asked to draw, and what it answers. The test reads both as JSON. */
-export interface Look { readonly at: readonly [number, number, number]; readonly elevationDeg: number; readonly distanceM: number; readonly closeBy: boolean }
+export interface Look { readonly at: readonly [number, number, number]; readonly elevationDeg: number; readonly distanceM: number; readonly closeBy: boolean; /** Seen from exactly here instead, model millimetres. */ readonly eye?: readonly [number, number, number]; /** Reads the bodies' bumps, which light alone needs. */ readonly bumps?: boolean }
 export interface Body { readonly group: RenderGroup; readonly block: PrismBlock }
 /** A body the model drew itself: its triangles about `center`, scene metres. */
 export interface Drawn { readonly group: RenderGroup; readonly center: Solid["center"]; readonly positions: readonly number[]; readonly indices: readonly number[] }
@@ -52,11 +52,13 @@ export async function drawShots(shots: readonly Shot[], drawing: (shot: number) 
   inside.origin.visible = false;
   inside.scene.background = new THREE.Color(0);
   inside.scene.traverse((object) => { if (object instanceof THREE.Light) object.visible = false; });
+  // The bodies are black but for their glow, so this adds nothing. It has their bumps read, and those can spoil the color.
+  const lit = new THREE.HemisphereLight(0xffffff, 0xffffff, 1);
   // Nothing to see, but it holds the near limit in, as a marker right by the camera does.
   const closeBy = new THREE.Sprite(new THREE.SpriteMaterial({ opacity: 0, transparent: true, depthWrite: false }));
 
   const seen: [number, number][] = [];
-  for (const { first, second, look: { at: [x, y, z], elevationDeg, distanceM, closeBy: held } } of shots) {
+  for (const { first, second, look: { at: [x, y, z], elevationDeg, distanceM, closeBy: held, eye, bumps } } of shots) {
     await drawing(seen.length);
     inside.nativeRoot.clear();
     [first, second].forEach((body, i) => {
@@ -73,10 +75,12 @@ export async function drawShots(shots: readonly Shot[], drawing: (shot: number) 
       inside.nativeRoot.add(mesh);
     });
     const e = THREE.MathUtils.degToRad(Math.min(elevationDeg, 89.9)), a = THREE.MathUtils.degToRad(-65), d = distanceM * 1000;
-    await viewer.setCamera3d({ eye: { x: x + Math.cos(e) * Math.cos(a) * d, y: y + Math.cos(e) * Math.sin(a) * d, z: z + Math.sin(e) * d }, target: { x, y, z }, up: { x: 0, y: 0, z: 1 }, fovDeg: 45, orthoHeightMm: 30_000 }, false);
+    await viewer.setCamera3d({ eye: eye ? { x: eye[0], y: eye[1], z: eye[2] } : { x: x + Math.cos(e) * Math.cos(a) * d, y: y + Math.cos(e) * Math.sin(a) * d, z: z + Math.sin(e) * d }, target: { x, y, z }, up: { x: 0, y: 0, z: 1 }, fovDeg: eye ? 70 : 45, orthoHeightMm: 30_000 }, false);
     closeBy.position.copy(inside.perspective.position).add(inside.perspective.getWorldDirection(new THREE.Vector3()));
     if (held) inside.scene.add(closeBy);
     else closeBy.removeFromParent();
+    if (bumps) inside.scene.add(lit);
+    else lit.removeFromParent();
     inside.renderDirty = true;
     // The viewer keeps the last picture until a new material's shaders are built, and stays dirty meanwhile.
     while (inside.renderDirty) {

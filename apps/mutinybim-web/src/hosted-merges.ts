@@ -407,16 +407,36 @@ export class HostedMerges {
     return this.withChecks(turn => this.pulls(login, action, turn));
   }
 
+  private async proposalContext(login: AgentMergeLogin, branchId: string) {
+    const { person, owner } = await this.access(login);
+    const scope = await this.scope(branchId, person.id);
+    if (!scope?.editable) throw unavailable();
+    const current = this.read().reviews.find(r => r.preview.branchId === branchId);
+    const previous = current?.pull ? current : await this.replaceable(branchId, person.id);
+    if (previous?.pull) await this.checkRefresh(previous, person.id, owner, scope);
+    return { owner, scope, previous };
+  }
+
+  /** A reconnect may reuse a pending comparison only while the same proposal can still be made. */
+  async planCurrentForAgent(login: AgentMergeLogin, plan: {
+    readonly branchId: string; readonly branchHead: number; readonly baseRevision: number;
+    readonly targetId?: string; readonly targetName: string; readonly targetHead: number;
+    readonly refreshes?: string; readonly pull?: { readonly id: string; readonly version: number };
+  }): Promise<boolean> {
+    return this.serialize(async () => {
+      const { scope, previous } = await this.proposalContext(login, plan.branchId);
+      return scope.targetId === (plan.targetId ?? null) && scope.targetName === plan.targetName &&
+        (previous?.pull?.id ?? previous?.id) === plan.refreshes && previous?.pull?.id === plan.pull?.id &&
+        previous?.pull?.version === plan.pull?.version &&
+        this.currentHeads({ ...plan, mainHead: plan.targetHead }, scope.targetId);
+    });
+  }
+
   /** The proposal `propose` would save for this branch now, for an assistant
    * acting for a signed-in editor. Same access, preview and checks; saves nothing. */
   async planForAgent(login: AgentMergeLogin, branchId: string): Promise<AgentProposalPlan> {
     return this.withChecks(async (turn) => {
-      const { person, owner } = await this.access(login);
-      const scope = await this.scope(branchId, person.id);
-      if (!scope?.editable) throw unavailable();
-      const current = this.read().reviews.find(r => r.preview.branchId === branchId);
-      const previous = current?.pull ? current : await this.replaceable(branchId, person.id);
-      if (previous?.pull) await this.checkRefresh(previous, person.id, owner, scope);
+      const { owner, scope, previous } = await this.proposalContext(login, branchId);
       const { preview, checks } = await this.checkedProposal(login, branchId, owner, scope.targetId, turn);
       if (!preview.parts.length) throw new MergeRefusal(409, `“${preview.branchName}” has no changes to merge into ${scope.targetName}. Make a change on the branch first.`);
       return {
@@ -597,7 +617,7 @@ export class HostedMerges {
     return head;
   }
 
-  private async currentHeads(p: Preview, targetId: string | null) {
+  private async currentHeads(p: Pick<Preview, "branchId" | "branchHead" | "baseRevision" | "mainHead">, targetId: string | null) {
     const source = branchModelId(this.modelId, p.branchId);
     const target = targetId ? branchModelId(this.modelId, targetId) : this.modelId;
     const host = await this.models.host(this.modelId);

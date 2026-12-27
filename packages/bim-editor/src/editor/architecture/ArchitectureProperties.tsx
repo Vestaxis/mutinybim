@@ -1,6 +1,6 @@
 'use client'
 
-import { boundsRooms, elementsOfKind, keepsOwnHeight, elementValueSource, lengthText, ROOM_BOUNDING_INSTANCE_KEY, starterElementTypes, unitSystemOf, type BimElement, type ElementTypeElement, type ModelState, type Opening, type ParamValue } from '@permitzip/bim-kernel'
+import { boundsRooms, elementsOfKind, geometryAt, keepsOwnHeight, elementValueSource, lengthText, pitchText, ROOM_BOUNDING_INSTANCE_KEY, starterElementTypes, unitSystemOf, type BimElement, type ElementTypeElement, type ModelState, type Opening, type ParamValue } from '@permitzip/bim-kernel'
 import { asRoof, asStair, stairGeometry, stairLayout, stairLandingDepth, doorLeafSizes, GLAZED_LEAF_KEY, GLAZING_DIVIDERS_KEY, hasGlazedLeaf, hasLeafSizes, resolveDoorOperation } from '@permitzip/bim-pack-architecture'
 import { formatRating, ratingKindRow, ratingOf, ratingSourceOf } from '@permitzip/bim-kernel/rated-routes'
 import { useState, type KeyboardEvent, type ReactNode } from 'react'
@@ -379,7 +379,10 @@ function ArchAddonInspector({ model, el, submit, editBlocked, notify }: { readon
       : null
     const pts = parsedPath && parsedPath.length >= 2 ? parsedPath : r.points && r.points.length >= 2 ? r.points : r.start && r.end ? [r.start, r.end] : []
     let lenMm = 0
-    for (let i = 0; i < pts.length - 1; i++) lenMm += Math.hypot(pts[i + 1]!.x - pts[i]!.x, pts[i + 1]!.y - pts[i]!.y)
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = geometryAt(pts, i), b = geometryAt(pts, i + 1)
+      lenMm += Math.hypot(b.x - a.x, b.y - a.y)
+    }
     const currentStyle = String(r.values?.['architecture.railing_style'] ?? r.style ?? 'picket').toLowerCase()
     const heightMm = typeof r.values?.['architecture.railing_height_mm'] === 'number' ? Number(r.values['architecture.railing_height_mm']) : typeof r.heightMm === 'number' ? r.heightMm : 1067
     const heightPreset = heightMm >= 1040 ? '1067' : '914'
@@ -460,7 +463,7 @@ function ArchAddonInspector({ model, el, submit, editBlocked, notify }: { readon
     const roof = asRoof(el)
     const rise = roof?.slope?.rise ?? 0
     const form = roof?.zones ? 'falls to drains' : (roof?.form ?? (rise > 0 ? 'shed' : 'flat'))
-    const pitch = roof?.zones ? `${roof.zones.length} slope zones` : rise > 0 ? `${Math.round(rise * 120) / 10} in 12` : 'Flat (0 in 12)'
+    const pitch = roof?.zones ? `${roof.zones.length} slope zones` : rise > 0 ? pitchText(rise, unitSystemOf(model)) : unitSystemOf(model) === 'metric' ? 'Flat' : 'Flat (0 in 12)'
     return (
       <FieldGroup data-testid="architecture-roof-properties">
         <Field orientation="horizontal">

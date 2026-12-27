@@ -26,7 +26,7 @@ it("draws the sun's shadows again for a frame of a video, once the camera has le
   const asked: boolean[] = [];
   const viewer = Object.assign(Object.create(ModelViewer3D.prototype) as Films, {
     mode: "3d",
-    bareBatches: [],
+    bareDraws: [],
     visualStyle: "realistic",
     realisticStyle: DEFAULT_REALISTIC_RENDER_STYLE,
     atmosphere: {},

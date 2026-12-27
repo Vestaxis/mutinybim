@@ -1,4 +1,5 @@
 import { hubChangeOrderMoves } from '../contracts/bim/change-orders/model'
+import { loadAddOns } from '../contracts/building-model/add-ons'
 import type {
   EditorChangeOrdersPort,
   EditorCostSourcePort,
@@ -83,7 +84,10 @@ function localLibrary(): (projectId?: string) => Promise<FileLibraryProvider> {
       modules = null
       throw err
     })
-    const [{ FileLibraryProvider: Provider, builtinLibrarySource, storageLibraryFileSystem }, { bimFormulaEngine, bimUnitsCatalog }, { bimDemandProfileCheck }] = await modules
+    // Limits and lookup tables can be requested before the model opens.
+    // The built-in catalog needs the trades' classes and disciplines at construction.
+    const [providers] = await Promise.all([modules, loadAddOns()])
+    const [{ FileLibraryProvider: Provider, builtinLibrarySource, storageLibraryFileSystem }, { bimFormulaEngine, bimUnitsCatalog }, { bimDemandProfileCheck }] = providers
     const projectSource = projectId
       ? [{ scope: { id: projectScopeOf(projectId), kind: 'project' as const, name: 'This project' }, kind: 'folder' as const, path: `project/${encodeURIComponent(projectId)}` }]
       : []

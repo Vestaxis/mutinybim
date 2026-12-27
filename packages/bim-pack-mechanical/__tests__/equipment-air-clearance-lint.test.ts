@@ -172,6 +172,8 @@ describe(RULE, () => {
         roof(),
         place("cu-wall", condensingUnit([], LINES_OUT, hung), 0),
         place("erv-ceiling", rooftopUnit([], { hosting: "ceiling" }), 20),
+        place("erv-rods", rooftopUnit([], { hosting: "suspended" }), 100),
+        place("erv-plenum", rooftopUnit([], { hosting: "ceiling_space" }), 120),
         // Same line sizes both ways: nothing says which end condenses.
         place("vrf-1", condensingUnit([], [line("a", 0.375, "in"), line("b", 0.375, "out")]), 40),
         // Outdoor air that is neither ducted nor marked open.
@@ -180,8 +182,8 @@ describe(RULE, () => {
         place("hp-1", condensingUnit([], []), 80),
       );
       expect(check(m)).toEqual([]);
-      expect(notChecked(m)).toMatchObject({ count: 5, elementIds: expect.arrayContaining(["cu-wall", "erv-ceiling", "vrf-1", "rtu-2", "hp-1"]) });
-      expect(notChecked(m)?.message).toMatch(/^not checked for air clearance: 5 pieces of equipment/);
+      expect(notChecked(m)).toMatchObject({ count: 7, elementIds: expect.arrayContaining(["cu-wall", "erv-ceiling", "erv-rods", "erv-plenum", "vrf-1", "rtu-2", "hp-1"]) });
+      expect(notChecked(m)?.message).toMatch(/^not checked for air clearance: 7 pieces of equipment/);
     });
 
     it("counts a saved copy as hung once the library says its type hangs from the ceiling", () => {

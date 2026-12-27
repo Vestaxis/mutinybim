@@ -5,6 +5,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { twoLevels } from "../../bim-kernel/__tests__/a13a-fixtures";
 import { firstKeptHit } from "../src/crop-box";
 import { batchMeshSolids } from "../src/mesh-batches";
+import { DrawMeshes } from "../src/draw-meshes";
 import { KeptDraws } from "../src/kept-draws";
 import { DEFAULT_ELEVATIONS, type Solid } from "../src/native-geometry";
 import { prismsSolid } from "../src/prism-mesh";
@@ -210,7 +211,7 @@ it("draws explicitly shifted batches at their world location and leaves default 
   expect(batchMeshSolids([wall], () => "wall").batches[0]?.originM).toBeUndefined();
   const batch = batchMeshSolids([wall], () => "wall", [5, 1, -3]).batches[0]!;
   expect(batch.originM).toEqual([5, 1, -3]);
-  nativeRoot.add(view["drawBatch"](batch, wall.elementId, material, true).object);
+  nativeRoot.add(view["drawBatch"](batch, wall.elementId, material, true, new DrawMeshes()).object);
   const down = new THREE.Vector3(0, -1, 0);
   expect(hit(new THREE.Vector3(0, 1, 0), down)?.point.y).toBeCloseTo(0.16, 5);
   expect(hit(new THREE.Vector3(-5, 1, 3), down)).toBeNull();

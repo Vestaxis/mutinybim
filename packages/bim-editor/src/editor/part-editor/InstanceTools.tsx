@@ -22,7 +22,7 @@ interface Props {
 
 const NONE = '__none__'
 const kinds = { length: 'Length', angle: 'Angle', number: 'Number', text: 'Text', boolean: 'Yes / no', choice: 'Choice', material: 'Material' }
-const hosts = { free: 'Free placement', wall_face: 'Wall face', ceiling: 'Ceiling', floor: 'Floor' }
+const hosts = { free: 'Free placement', wall_face: 'Wall face', ceiling: 'Ceiling', floor: 'Floor', suspended: 'Suspended', ceiling_space: 'Above the ceiling' }
 const numeric = (kind: ParamDef['kind']) => kind === 'number' || kind === 'length' || kind === 'angle'
 const rounded = (n: number) => +n.toFixed(6)
 

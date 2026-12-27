@@ -1,6 +1,6 @@
 import { defineExtensionPoint } from "../packs/contract";
 import { activePackSet } from "../packs/scope";
-import { WALL_RECESS_OFFSET, WALL_RECESS_PARAMS, type Dim, type ParamDef, type PartConnector, type PartTypeDefinition } from "../parts";
+import { WALL_RECESS_OFFSET, WALL_RECESS_PARAMS, type Dim, type ParamDef, type PartConnector, type PartHostingMode, type PartTypeDefinition } from "../parts";
 
 /**
  * The starter library shipped in git: generic, made-up types in every
@@ -16,6 +16,11 @@ export interface LibraryEntry {
   /** Stable type id; a model that places this type stores it under this id. */
   readonly id: string;
   readonly definition: PartTypeDefinition;
+  /**
+   * What it mounts on, when its definition leaves that blank. Read through `partHosting`, never saved: it answers for
+   * every copy a model already has, and placing the type sends nothing an older server can't store.
+   */
+  readonly hosting?: PartHostingMode;
 }
 
 const p = (name: string): Dim => ({ param: name });

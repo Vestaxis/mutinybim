@@ -59,7 +59,7 @@ export { UniformGrid } from "./spatial/grid";
 export { aabbOfPoints, aabbOverlap, visitConvexEdges } from "./geometry/convex";
 export { p3 } from "./geometry/convex";
 export { classSolidConvexes, measuredOnOutline, partPieces, partPrimitives, placedFloor } from "./shapes";
-export { elementShape, elementName, convexHull2, isTangentJoint } from "./shapes";
+export { elementShape, elementName, convexHull2, isTangentJoint, partApproximation } from "./shapes";
 export { bodiesNear, type NearbyBodies, type NearbyBody, type UnreadBody } from "./nearby-bodies";
 export { pointInPolygon, type BodyRecord, type Surface } from "./index-state";
 export { compareSharedSiteClashes } from "./shared-site-clashes";

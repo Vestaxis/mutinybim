@@ -297,10 +297,12 @@ export function anchorAssemblyFindings(a: AnchorAssemblyInput, units: UnitSystem
   const minSep = Math.max(rd ? (a.rodDiameterMm as number) : 0, hole);
   for (let i = 0; i < rods.length; i++) {
     for (let j = i + 1; j < rods.length; j++) {
-      if (!sound[i] || !sound[j]) continue;
-      const s = Math.hypot(rods[i]!.x - rods[j]!.x, rods[i]!.y - rods[j]!.y);
+      const p = rods[i];
+      const q = rods[j];
+      if (!p || !q || !sound[i] || !sound[j]) continue;
+      const s = Math.hypot(p.x - q.x, p.y - q.y);
       if (s <= TOL) {
-        err("duplicate-rod", `Rods ${i + 1} and ${j + 1} are at the same coordinate, (${n(rods[i]!.x)}, ${n(rods[i]!.y)}).`, [i, j]);
+        err("duplicate-rod", `Rods ${i + 1} and ${j + 1} are at the same coordinate, (${n(p.x)}, ${n(p.y)}).`, [i, j]);
       } else if (rd && s < (a.rodDiameterMm as number) - EPS) {
         err("rods-overlap", `Rods ${i + 1} and ${j + 1} are ${n(s)} apart, closer than one ${n(a.rodDiameterMm as number)} rod diameter, so they overlap.`, [i, j]);
       } else if (minSep > 0 && s < minSep - EPS) {
@@ -320,7 +322,8 @@ export function footprintOf(el: BimElement | undefined): Footprint | null {
   const p = rec.position;
   const s = rec.size;
   if (!p || !s || !finite(p.x) || !finite(p.y) || !positive(s.x) || !positive(s.y)) return null;
-  const rot = finite(rec.rotationDeg) ? rec.rotationDeg : finite(rec.placement?.rotationDeg) ? rec.placement!.rotationDeg! : 0;
+  const placed = rec.placement?.rotationDeg;
+  const rot = finite(rec.rotationDeg) ? rec.rotationDeg : finite(placed) ? placed : 0;
   return { cx: p.x, cy: p.y, hx: s.x / 2, hy: s.y / 2, rotationDeg: rot };
 }
 

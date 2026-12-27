@@ -699,7 +699,7 @@ function canAcquireWallHost(typeId: string, definition: PartTypeDefinition): boo
  * Discipline-neutral check for whether a part type mounts flush onto a wall
  * finish face (local +Y pointing into the room), by its saved copy alone. Placing and
  * dragging ask `snapsToWall`, which also reads what the library says today:
- * 1. Explicit `definition.hosting` (`"wall_face"` vs `"ceiling"`/`"floor"`/`"free"`).
+ * 1. Explicit `definition.hosting` (`"wall_face"` vs any other mode).
  * 2. Explicit `typeValues.mounting` hint (`wall`/`counter` vs `ceiling`/`floor`).
  * 3. Geometric self-description: plan symbol anchored on `y = 0` extending strictly
  *    into `+Y`, or 3D box geometry whose back face sits flush/recessed at `y = 0`.

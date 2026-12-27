@@ -197,7 +197,7 @@ export function resolveSheetScheduleGrid(
       : view.props?.schedule
         ? {
             kind: 'list',
-            table: scheduleTable(model, view.props.schedule),
+            table: scheduleTable(model, view.props.schedule, { phase: view.props }),
             columnIds: definition.columns.map((c): string | null => c.id),
           }
         : null

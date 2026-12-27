@@ -12,7 +12,7 @@ import { BATCH_5C, type Row } from "./c6x-batch-5c-rules";
 const ADDED_AFTER_5C = ["connector-touching-not-joined", "connector-shape-size-mismatch", "connector-end-type-mismatch", "connector-service-mismatch", "drain-over-drainage-units", "sewer-walk"];
 
 /** Add-on rules added in round 14: Mechanical's two route checks (run in its systems group, after its makeup air check) and Structural's footing checks (Structural became first-party, so it runs in every model, last). */
-const ADDED_ROUND_14 = ["duct-rated-crossing", "duct-ceiling-clearance", "struct.stem_wall_support", "struct.footing_unsupported", "struct.column_head_contact", "struct.pile_length_required", "struct.footing_outline_invalid", "struct.footing_butt_inactive"];
+const ADDED_ROUND_14 = ["duct-rated-crossing", "duct-ceiling-clearance", "struct.stem_wall_support", "struct.footing_step", "struct.footing_unsupported", "struct.column_head_contact", "struct.pile_length_required", "struct.footing_outline_invalid", "struct.footing_butt_inactive"];
 const BEAM_SECTION = "struct.beam_section_unresolved";
 /** #1247: Mechanical's opposed-takeoff advice on a level duct, after its route checks (the kernel no longer refuses opposed takeoffs), then its energy code option check, its occupant count check, its service space check and its check that equipment declares clearance for its air. */
 const ADDED_OPPOSED_TAKEOFFS = ["duct-opposed-takeoffs", "duct-tap-overhang", "energy-code-option-missing", "occupancy-below-table", "equipment-air-clearance-missing", "equipment-service-space"];
@@ -23,7 +23,7 @@ const ADDED_STRUCTURE_1226 = ["struct.member_clash", "struct.bearing_length", "s
 /** Structural's base plate and anchor rod assembly checks: an error rule and a warning rule under their own ids, unranked, after the column head contact check. */
 const ADDED_ANCHOR_ASSEMBLY = ["struct.anchor_assembly_geometry", "struct.anchor_assembly_review"];
 // Wood framing: the Structural pack's wall, floor and roof framing checks, then its load path, connector, fire blocking, wall bracing, framing cut, steel wall, floor and roof framing, masonry and foundation layout checks, after the anchor assembly ones.
-const ADDED_WALL_FRAMING = ["struct.wall_framing_inputs", "struct.wall_framing_review", "struct.wood_design_review", "struct.wood_member_catalog_review", "struct.floor_framing_inputs", "struct.floor_framing_review", "struct.floor_framing_clash", "struct.roof_framing_inputs", "struct.roof_framing_review", "struct.roof_framing_clash", "struct.gravity_transfer_path", "struct.gravity_transfer_review", "struct.gravity_transfer_coordination", "struct.lateral_load_path", "struct.lateral_review", "struct.lateral_coordination", "struct.wood_connector_check", "struct.wood_connector_review", "struct.fire_blocking_inputs", "struct.fire_blocking_review", "struct.fire_blocking_services", "struct.wall_bracing_inputs", "struct.wall_bracing_length", "struct.framing_cut_limits", "struct.framing_cut_review", "struct.cfs_wall_inputs", "struct.cfs_wall_review", "struct.cfs_wall_clash", "struct.cfs_deck_inputs", "struct.cfs_deck_review", "struct.cfs_deck_clash", "struct.masonry_wall_inputs", "struct.masonry_wall_review", "struct.foundation_moved", "struct.foundation_depth_short", "struct.foundation_depth_review", "struct.foundation_check_stale"];
+const ADDED_WALL_FRAMING = ["struct.wall_framing_inputs", "struct.wall_framing_review", "struct.wood_design_review", "struct.wood_member_catalog_review", "struct.floor_framing_inputs", "struct.floor_framing_review", "struct.floor_framing_clash", "struct.roof_framing_inputs", "struct.roof_framing_review", "struct.roof_framing_clash", "struct.gravity_transfer_path", "struct.gravity_transfer_review", "struct.gravity_transfer_coordination", "struct.lateral_load_path", "struct.lateral_review", "struct.lateral_coordination", "struct.wood_connector_check", "struct.wood_connector_review", "struct.fire_blocking_inputs", "struct.fire_blocking_review", "struct.fire_blocking_services", "struct.wall_bracing_inputs", "struct.wall_bracing_length", "struct.lumber_order_open", "struct.framing_cut_limits", "struct.framing_cut_review", "struct.cfs_wall_inputs", "struct.cfs_wall_review", "struct.cfs_wall_clash", "struct.cfs_deck_inputs", "struct.cfs_deck_review", "struct.cfs_deck_clash", "struct.masonry_wall_inputs", "struct.masonry_wall_review", "struct.foundation_moved", "struct.foundation_depth_short", "struct.foundation_depth_review", "struct.foundation_check_stale"];
 
 /** Plumbing WS-2 (#206) clear-water, backflow taxonomy and code lint rules (IPC 604.8 / 607.3 / 608 / 803.2 / 903.5 / 1003.3, IFGC 402.4 / 408.4 / 501.2). */
 const ADDED_PLUMBING_WS2 = [
@@ -218,10 +218,10 @@ describe("c6x-lint-order", () => {
       if (row[0] === "clash-self") return [row[0], row[1], row[2], 3, row[4], row[5]];
       if (row[0] === "clash-soft") return [row[0], row[1], row[2], 11, row[4], row[5]];
       if (row[0] === "clearance-intrusion") return [row[0], row[1], row[2], 3, row[4], "Something inside a part's clearance or an opening's fixed keep-out zone"];
-      if (row[0] === "outside-building") return [row[0], row[1], row[2], 8, ["wall", "room", "space"], row[5]];
+      if (row[0] === "outside-building") return [row[0], row[1], row[2], 9, ["wall", "room", "space"], row[5]];
       if (row[0] === "no-host") return [row[0], row[1], row[2], 4, ["ceiling", "organization"], "A device made for a ceiling, or an air terminal, that is above the ceiling or has no ceiling, slab or roof at its height"];
-      if (row[0] === "floating-equipment") return [row[0], row[1], row[2], 6, ["space"], row[5]];
-      if (row[0] === "zero-flow-terminal" || row[0] === "view-shows-nothing") return [row[0], row[1], row[2], 2, row[4], row[5]];
+      if (row[0] === "floating-equipment") return [row[0], row[1], row[2], 7, ["space"], row[5]];
+      if (row[0] === "buried-equipment" || row[0] === "zero-flow-terminal" || row[0] === "view-shows-nothing") return [row[0], row[1], row[2], 2, row[4], row[5]];
       if (row[0] === "dedicated-space-intrusion") return [row[0], row[1], row[2], row[3], row[4], "A duct, pipe or other foreign system in the dedicated space for electrical equipment (NEC 110.26(E))"];
       if (row[0] === "empty-schedule-on-sheet") return [row[0], row[1], row[2], row[3], row[4], "A schedule placed on a sheet with no rows, or one that couldn't be checked"];
       if (row[0] === "title-field-not-printing") return [row[0], row[1], row[2], row[3], row[4], "A sheet field is set but the title block doesn't print it, or it prints the model id, or the title block couldn't be checked"];
@@ -302,7 +302,8 @@ describe("c6x-lint-order", () => {
     const ids = activeLintRules().map((r) => r.id);
     const tempering = ids.indexOf("makeup-air-tempering-unknown");
     expect(ids.slice(tempering + 1, tempering + 3)).toEqual(["duct-rated-crossing", "duct-ceiling-clearance"]);
-    expect(ids.slice(-(7 + ADDED_STRUCTURE_1226.length + ADDED_ANCHOR_ASSEMBLY.length + ADDED_WALL_FRAMING.length + ADDED_CIVIL.length))).toEqual(["struct.stem_wall_support", "struct.footing_unsupported", ...ADDED_STRUCTURE_1226, "struct.column_head_contact", "struct.pile_length_required", ...ADDED_ANCHOR_ASSEMBLY, ...ADDED_WALL_FRAMING, "struct.footing_outline_invalid", "struct.footing_butt_inactive", BEAM_SECTION, ...ADDED_CIVIL]);
+    const tail = ["struct.stem_wall_support", "struct.footing_step", "struct.footing_unsupported", ...ADDED_STRUCTURE_1226, "struct.column_head_contact", "struct.pile_length_required", ...ADDED_ANCHOR_ASSEMBLY, ...ADDED_WALL_FRAMING, "struct.footing_outline_invalid", "struct.footing_butt_inactive", BEAM_SECTION, ...ADDED_CIVIL];
+    expect(ids.slice(-tail.length)).toEqual(tail);
   });
 
   it("runs the junction rules together after the envelope group", () => {

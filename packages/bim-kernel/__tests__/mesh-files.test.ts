@@ -252,7 +252,7 @@ describe("faceTriangles: a planar face of loops cut into triangles wound to it",
 
 describe("loading a model's mesh files", () => {
   const info = (): { info: MeshFileInfo; bytes: Uint8Array } => meshFileOf(checked(cube()));
-  const typeOf = (i: MeshFileInfo): PartTypeDefinition => ({ typeName: "Thing", familyName: "Mesh", category: "generic_model", geometry: [], symbol: [], connectors: [], parameters: [], source: { kind: "ifc" }, model: meshFilePartModel(i) } as unknown as PartTypeDefinition);
+  const typeOf = (i: MeshFileInfo): PartTypeDefinition => ({ typeName: "Thing", familyName: "Mesh", category: "generic_model", geometry: [], symbol: [], connectors: [], typeParams: [], typeValues: {}, instanceParams: [], source: { kind: "ifc" }, model: meshFilePartModel(i) } as unknown as PartTypeDefinition);
   const elements = (i: MeshFileInfo): Record<string, BimElement> => {
     const record = meshFileRecord(i);
     return { [record.id]: record };

@@ -5,7 +5,7 @@ import { annotationWindow, inAnnotationWindow, type AnnotationWindow } from "./a
 import { ceilingInSection, sectionFrame, slabSectionCuts } from "./section-cuts";
 import { disciplineTone, viewElementDisplay, organizationDisplay, organizationStanding, levelElements, viewFloor, ownFloor, otherLevelReach, elementHeightRange, STOREY_REACH_MM, planAutoTopLimit, leftOutOfDisciplineView, visibleViewLevelElements, planViewRangeExcludes, planHeightRangeExcludes, planCutLeavesOut, planCutHeightMm, planAutoTopLimitForLevels, planReachRange, otherLevelElementsInRange, planTagDrawn } from "./view-visibility";
 export { disciplineTone, viewElementDisplay, leftOutOfDisciplineView, viewLevelElements, visibleViewLevelElements, planHeightRange, planViewRangeExcludes, planCutLeavesOut, planAutoTopLimitForLevels, planReachRange, otherLevelElementsInRange, planTagDrawn } from "./view-visibility";
-import { elevationText, lengthText, paperSizeText, unitSystemOf, type UnitSystem } from "../display-units";
+import { elevationText, lengthText, paperSizeText, pitchText, unitSystemOf, type UnitSystem } from "../display-units";
 import { activeCategoryRegistry, isRepetitiveDevicePartCategory, type CategoryRegistry } from "../categories/registry";
 import { activePackSet, modelInForce, withModelInForce, withModelStatePacks } from "../packs/scope";
 import type { PackSet } from "../packs/set";
@@ -2090,7 +2090,7 @@ function drawCeilingOnPlan(p: Painter, frame: ViewFrame, c: Ceiling, pen: Pen, t
   }
   const mid = centroidOf(c.outline);
   if (showLabel) textIn(p, mid, ceilingHeightText(c, model ? unitSystemOf(model) : "imperial"), CEILING_TEXT_MM, "middle", tone, { mask: true });
-  const mark = ceilingSlopeMark(c, frame);
+  const mark = ceilingSlopeMark(c, frame, model ? unitSystemOf(model) : "imperial");
   if (!mark) return;
   for (const [a, b] of mark.lines) lineIn(p, paperToModel(frame, a), paperToModel(frame, b), "thin", tone);
   textIn(p, paperToModel(frame, mark.riseAt), mark.rise, SLOPE_TEXT_MM, "middle", tone);
@@ -2103,7 +2103,7 @@ const SLOPE_ARROW_GAP_MM = 2;
 const SLOPE_TEXT_MM = 2;
 
 /** A sloped ceiling's arrow, pointing up its slope, and its rise, on paper: down the sheet from the height, whichever way the plan is turned. `box` holds both. */
-function ceilingSlopeMark(c: Ceiling, frame: ViewFrame): { readonly lines: readonly (readonly [Vec2, Vec2])[]; readonly rise: string; readonly riseAt: Vec2; readonly box: Rect } | null {
+function ceilingSlopeMark(c: Ceiling, frame: ViewFrame, units: UnitSystem): { readonly lines: readonly (readonly [Vec2, Vec2])[]; readonly rise: string; readonly riseAt: Vec2; readonly box: Rect } | null {
   const slope = ceilingSlope(c);
   if (!slope) return null;
   const at = modelToPaper(frame, centroidOf(c.outline));
@@ -2114,7 +2114,7 @@ function ceilingSlopeMark(c: Ceiling, frame: ViewFrame): { readonly lines: reado
   const from = sub(centre, scale(dir, SLOPE_ARROW_MM / 2));
   const to = add(centre, scale(dir, SLOPE_ARROW_MM / 2));
   const back = sub(to, scale(dir, 1.5));
-  const rise = `${slope.pitch > 0 ? "UP" : "DOWN"} ${Math.round(Math.abs(slope.pitch) * 12 * 10) / 10} IN 12`;
+  const rise = `${slope.pitch > 0 ? "UP" : "DOWN"} ${pitchText(Math.abs(slope.pitch), units).toUpperCase()}`;
   const riseAt = { x: at.x, y: at.y + 2 * SLOPE_ARROW_GAP_MM + 2 * half + SLOPE_TEXT_MM };
   const halfW = Math.max((Math.abs(dir.x) * SLOPE_ARROW_MM) / 2 + 1, paperTextWidth(rise, SLOPE_TEXT_MM) / 2 + 0.5);
   return {
@@ -2144,7 +2144,7 @@ function ceilingWordsOnPage(model: ModelState, c: Ceiling, frame: ViewFrame, pag
     const halfW = paperTextWidth(ceilingHeightText(c, unitSystemOf(model)), CEILING_TEXT_MM) / 2 + pad;
     boxes.push(paperBoxOnPage(frame, page, { min: { x: x - halfW, y: y - (pad ? 3 : CEILING_TEXT_MM * 0.72) }, max: { x: x + halfW, y: y + pad } }));
   }
-  const mark = ceilingSlopeMark(c, frame);
+  const mark = ceilingSlopeMark(c, frame, unitSystemOf(model));
   if (mark) boxes.push(paperBoxOnPage(frame, page, mark.box));
   return boxes;
 }
@@ -4385,7 +4385,8 @@ export function sheetDependsOn(
       }
       // An element that joins what the block reads has no id to list yet: the block's own dependency rows say.
       const subjectId = item.block.subjectId;
-      if (subjectId !== undefined) for (const row of blockRows) if (row.couldRead) newReads.push((el) => row.couldRead?.(model.elements, subjectId, el) === true);
+      const blockOptions = calc && { calc: calc.template };
+      if (subjectId !== undefined) for (const row of blockRows) if (row.couldRead) newReads.push((el) => row.couldRead?.(model.elements, subjectId, el, blockOptions) === true);
     }
   }
   if (includeMarkups) {

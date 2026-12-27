@@ -35,6 +35,12 @@ export function roundsCoarsely(rendererName: string | null): boolean {
   return /swiftshader/i.test(rendererName ?? "");
 }
 
+/**
+ * How far a corner is kept from the plane through the eye, for each metre it is to the side.
+ * On a window 1200 pixels wide a quarter of this does, and this moves the face by about half a pixel.
+ */
+const OFF_EYE_PLANE = 1 / 1000;
+
 /** The offset that sets a group's faces behind the faces flush with them. Absent: it wins every tie. */
 export function tieOffset(group: RenderGroup, coarse: boolean): { readonly factor: number; readonly units: number } | undefined {
   const steps = (coarse ? TRUE_DEPTH_STEPS : TIE_STEPS)[group];
@@ -54,6 +60,10 @@ function readDrawnSize(renderer: THREE.WebGLRenderer): THREE.Vector2 {
  * the corner first, in the same way, and moves its depth along the face to match. A corner seen
  * almost edge-on isn't moved: there the smallest slide is yards deep. It also sets the group's
  * faces back a little, so flush faces keep their order.
+ *
+ * It keeps every corner off the plane through the eye, too. With one on it or a hair from it, that
+ * renderer gives the whole face the position of a single point. Bumps are read from how the position
+ * changes across the face, so a floor was black for whoever stood level with its edge.
  */
 export function drawAtTrueDepth(material: THREE.MeshStandardMaterial, group: RenderGroup): void {
   const size = { value: new THREE.Vector2(1, 1) }, unproject = { value: new THREE.Matrix4() }, setBack = { value: (TRUE_DEPTH_STEPS[group] ?? 0) * STEP_BACK_M };
@@ -70,6 +80,12 @@ export function drawAtTrueDepth(material: THREE.MeshStandardMaterial, group: Ren
       .replace("void main() {", "uniform vec2 trueSize;\nuniform mat4 trueUnproject;\nuniform float trueSetBack;\nvoid main() {")
       .replace("#include <project_vertex>", `#include <project_vertex>
 	vec3 faceNormal = normalize(transformedNormal);
+	float least = length(mvPosition.xy) * ${OFF_EYE_PLANE}, steep = 1.0 - faceNormal.z * faceNormal.z;
+	if (!isOrthographic && abs(mvPosition.z) < least && steep > 0.01) {
+		// Along the face, so what lies flush with it still does.
+		mvPosition.xyz += (vec3(0.0, 0.0, 1.0) - faceNormal * faceNormal.z) * (-least - mvPosition.z) / steep;
+		gl_Position = projectionMatrix * mvPosition;
+	}
 	vec3 toEye = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(-mvPosition.xyz);
 	float facing = dot(faceNormal, toEye);
 	vec4 facePlane = vec4(faceNormal, -dot(faceNormal, mvPosition.xyz)) * trueUnproject;

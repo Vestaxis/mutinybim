@@ -100,7 +100,7 @@ export function showcaseFloorOpenings(): readonly Command[] {
     } as Command,
     { type: "create_view", viewId: ids.threeD, name: "Floor and Walls, 3D", viewType: "three_d", crop: { min: at(-24, -2), max: at(252, 14) }, props: { ...show, scale: 64 } } as Command,
     { type: "set_3d_crop_box", viewId: ids.threeD, box: { center: { ...at(114, 6), z: 6.5 * FT }, halfSize: { x: 12 * FT, y: 8 * FT, z: 7.5 * FT }, rotationDeg: 0 } },
-    { type: "create_sheet", sheetId, number: "S-628", name: "FLOOR OPENINGS AND WALL DETAILS", discipline: "structure", group: "Structural", sortOrder: 367.99998 },
+    { type: "create_sheet", sheetId, number: "S-628", name: "FLOOR OPENINGS AND WALL DETAILS", discipline: "structure", group: "Structural", sortOrder: 367.999994 },
     { type: "place_viewport", viewportId: "vp-s628-plan", sheetId, viewId: ids.plan, center: { x: 175, y: 130 } },
     { type: "place_viewport", viewportId: "vp-s628-walls", sheetId, viewId: ids.wallPlan, center: { x: 150, y: 330 } },
     { type: "place_viewport", viewportId: "vp-s628-east", sheetId, viewId: ids.elevation, center: { x: 400, y: 340 } },

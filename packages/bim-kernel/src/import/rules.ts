@@ -47,7 +47,7 @@ import { pipeMaterialRow } from "../routing/pipe/material-rows";
 import { pipeProductTable } from "../registry/pipe-product-point";
 import { instanceParameters, instanceValues, libraryParameters, readParameters, valuesLeftNote } from "./values";
 import { boxFromEvidence, matchesPartBox } from "./box-evidence";
-import { DEPTH_FIELD_OPTION, OUTLINE_PROPERTY_OPTION, footingBlock, statedOutlineBlock } from "./footing-block";
+import { DEPTH_FIELD_OPTION, OUTLINE_PROPERTY_OPTION, footingBlock, matchesExtrudedPrisms, statedOutlineBlock } from "./footing-block";
 import { LINKED_CURTAIN_WALL, LINKED_HOST, NO_HOST_IN_FILE, NO_WALL_HOLDS_IT, besideWall, openingMeshSpan, placeInWall } from "./host-from-shape";
 import { beamOutline, columnOutline, matchesCatalogueOutline, withNamedSectionChecked } from "./member-outline";
 import { capFace } from "./fitting-kinds";
@@ -3186,6 +3186,10 @@ function footingRecord(p: ImportProduct, ctx: ImportRuleContext, level: Level, b
         rotationDeg: rotation,
         placement: { kind: "point", levelId: level.id, position, offsetMm: pointOffset(bottomZ + depthMm, level), rotationDeg: rotation },
       };
+      // Ask the class to draw its own declared shape. The property values alone cannot prove the file's body.
+      const context = { elements: { [level.id]: level, [polygonal.id]: polygonal }, floorMm: level.elevationMm };
+      const parts = classSolidsOf(polygonal, context, activeClassRegistry(), "check");
+      if (!matchesExtrudedPrisms(p.geometry.extrusions, parts)) return fail("its drawn layers differ from the shape its properties describe");
       return { ok: true, records: [polygonal] };
     }
   }

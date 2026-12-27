@@ -82,7 +82,9 @@ function covered(outline: readonly Vec2[], face: readonly Vec2[]) {
 // The two end cuts are plumb, like the beams. Parallel planes separated by d
 // along their unit normal are d / normal.z apart at a fixed plan point.
 function blockOf(f: Omit<RafterInsulationFields, "values">, floorMm: number, thickness: number) {
-  const tilt = { at: f.outline[0]!, rise: f.rise };
+  const [at] = f.outline;
+  if (!at) throw new Error("This rafter insulation's outline is missing its first corner.");
+  const tilt = { at, rise: f.rise };
   const z0 = floorMm + f.baseOffsetMm;
   const z1 = z0 + thickness * Math.hypot(1, f.rise.x, f.rise.y);
   return { outline: f.outline, z0, z1, tilt0: tilt, tilt1: tilt };

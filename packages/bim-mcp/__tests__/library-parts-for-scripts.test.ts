@@ -36,8 +36,8 @@ describe("library parts for a script run", () => {
   });
 
   it("a part whose mounting a newer version wrote is still offered, with it as saved", () => {
-    const newer = { ...plain(exampleFloorDrain()), hosting: "suspended" };
-    expect(libraryPartTypesFor([item("lib.drain", newer)], ["*"])["lib.drain"]).toMatchObject({ hosting: "suspended" });
+    const newer = { ...plain(exampleFloorDrain()), hosting: "on_a_track" };
+    expect(libraryPartTypesFor([item("lib.drain", newer)], ["*"])["lib.drain"]).toMatchObject({ hosting: "on_a_track" });
   });
 
   it("an item whose definition no longer parses is left out, and says so", () => {

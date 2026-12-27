@@ -89,7 +89,11 @@ try {
   try {
     const assignments = Object.entries(model.getItemsOfCategories([/^IFCUNITASSIGNMENT$/])).flatMap(([, list]) => list);
     const stated = readStated((list, config) => model.getItemsData(list, config), kept, assignments);
-    kept.forEach(({ id }, i) => Object.assign(elements[i]!, stated.get(id)));
+    kept.forEach(({ id }, i) => {
+      const element = elements[i];
+      if (!element) throw new Error("A linked item has no surface to describe.");
+      Object.assign(element, stated.get(id));
+    });
   } catch {
     for (const element of elements) for (const key of ["name", "number", "typeName", "storey", "isExternal", "uValueWPerM2K", "shgc", "hostGlobalId", "occupancyType", "occupants"] as const) delete element[key];
   }

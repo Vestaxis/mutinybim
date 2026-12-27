@@ -590,16 +590,19 @@ export function placedLuminaire(
   const rotRad = rotationDeg * DEG;
   const tiltRad = photo.tiltDeg * DEG;
   const label = `${def.familyName} ${def.typeName}`.toLowerCase();
+  const mounts = partHosting(part.typeId, def)?.mode;
   const mountKind: "ceiling" | "wall" | "pendant" | "pole" | "bollard" =
-    /\b(pole|area\s*light|site\s*light|parking\s*light|shoebox)\b/.test(label)
-      ? "pole"
-      : /\b(bollard)\b/.test(label)
-        ? "bollard"
-        : partHosting(part.typeId, def)?.mode === "wall_face" || /\b(wall|sconce|pack|exit)\b/.test(label)
-          ? "wall"
-          : /\b(pendant|suspended|linear)\b/.test(label)
-            ? "pendant"
-            : "ceiling";
+    mounts === "suspended"
+      ? "pendant"
+      : /\b(pole|area\s*light|site\s*light|parking\s*light|shoebox)\b/.test(label)
+        ? "pole"
+        : /\b(bollard)\b/.test(label)
+          ? "bollard"
+          : mounts === "wall_face" || /\b(wall|sconce|pack|exit)\b/.test(label)
+            ? "wall"
+            : /\b(pendant|suspended|linear)\b/.test(label)
+              ? "pendant"
+              : "ceiling";
   return {
     id: part.id,
     mark: part.mark || part.id,

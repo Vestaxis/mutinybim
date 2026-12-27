@@ -502,15 +502,14 @@ async function handle(req: IncomingMessage, res: ServerResponse, clientJs: () =>
       return send(res, 400, "application/json", JSON.stringify({ error: err instanceof Error ? err.message : "Could not enqueue proposal." }));
     }
   }
-  const proposalAction = /^\/api\/dev\/proposals\/([^/]+)\/(approve|keep|plan|rebase|return|decline)$/.exec(url.pathname);
-  if (proposalAction && req.method === "POST") {
+  const [, rawId, action] = /^\/api\/dev\/proposals\/([^/]+)\/(approve|keep|plan|rebase|return|decline)$/.exec(url.pathname) ?? [];
+  if (rawId !== undefined && action !== undefined && req.method === "POST") {
     let id: string;
     try {
-      id = decodeURIComponent(proposalAction[1]!);
+      id = decodeURIComponent(rawId);
     } catch {
       return send(res, 400, "application/json", JSON.stringify({ error: "Invalid proposal id." }));
     }
-    const action = proposalAction[2]!;
     const bytes = await readRequestBody(req);
     if (!Buffer.isBuffer(bytes)) return send(res, 400, "application/json", JSON.stringify({ error: "Invalid JSON body." }));
     let body: { readonly [K in "reviewVersion" | "actor" | "overrideDeterminationIds" | "note" | "elementId" | "keep"]?: unknown } = {};

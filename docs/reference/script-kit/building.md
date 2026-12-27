@@ -64,6 +64,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.renameFoundationType`](#buildingrenamefoundationtype): Renames a foundation type's mark.
 - [`building.previewFoundationTypes`](#buildingpreviewfoundationtypes): Reads the model and returns the foundation types its untyped footings, pedestals and piers would get (mark, family, size, the marks they print today and the elements).
 - [`building.joinFootings`](#buildingjoinfootings): Joins two or more footings into one whose footprint is the exact union of theirs (an L stays an L, never a bounding rectangle).
+- [`building.footingStep`](#buildingfootingstep): Builds a step in a continuous footing the way the typical footing step (TYP FOOTING STEP) is drawn, so a step made here meets the limits `struct.footing_step` checks.
 - [`building.buttFooting`](#buildingbuttfooting): Links a strip footing to the pad footings it runs into (`struct.footing_butts_to`).
 - [`building.unbuttFooting`](#buildingunbuttfooting): Releases a strip footing from some or all of the pads it butts to (`from`; all when omitted).
 - [`building.pile`](#buildingpile): A round pile (`struct.pile`, IfcPile) of `diameter` at `at`, its top at `level` plus `baseOffset`, running down by `length` (a positive length is required on the pile or its type for takeoff and IFC export), with `mark`.
@@ -821,13 +822,13 @@ export default defineScript({
 
 ## building.roof
 
-A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) returns its id. Any form accepts `holes`, one ring of plan points per opening strictly inside the outline. Cut a roof already drawn with `building.roofOpening`. Pass `typeId` from `building.roofType`. `zones` makes a roof that falls to its drains: zones that tile the outline, each with its own `slopeRise` and `slopeDirectionDeg` from its low corner. Neighbouring planes must meet at the same height along shared edges. See the roof-drains example. Read the net plan area with `building.planArea`. Recreate the roof to change form, slope, zones or base offset. Roof materials include `architecture.clay_barrel_tile` (half-round clay courses in 3D, running along plan y; set `material.uv_rotation_deg` 90 for a roof sloping east-west), `architecture.asphalt_shingle` and `architecture.standing_seam_metal`; a ridge cap is a `building.sweep` with a `"half_round"` section.
+A flat, single-slope shed, two-slope gable, or four-slope hip roof (`architecture.roof`) returns its id. Any form accepts `holes`, one ring of plan points per opening strictly inside the outline. Cut a roof already drawn with `building.roofOpening`. Pass `typeId` from `building.roofType`. `zones` makes a roof that falls to its drains: zones that tile the outline, each with its own `slopeRise` and `slopeDirectionDeg` from its low corner. Neighbouring planes must meet at the same height along shared edges. See the roof-drains example. A plan prints the pitch as `6 in 12`, or in a metric model as `26.6°`, and in percent under 2 in 12. Read the net plan area with `building.planArea`. Recreate the roof to change form, slope, zones or base offset. Roof materials include `architecture.clay_barrel_tile` (half-round clay courses in 3D, running along plan y; set `material.uv_rotation_deg` 90 for a roof sloping east-west), `architecture.asphalt_shingle` and `architecture.standing_seam_metal`; a ridge cap is a `building.sweep` with a `"half_round"` section.
 
 ```ts
 roof(ctx: ScriptContext, spec: Omit<ChainSpec, "closed" | "topLevel" | "topOffset" | "top" | "base"> & { readonly holes?: readonly (readonly PlanPoint[])[]; readonly form?: "flat" | "shed" | "gable" | "hip"; readonly slopeRise?: number; readonly slopeDirectionDeg?: number; readonly baseOffset?: Measure; readonly zones?: readonly { readonly points: readonly PlanPoint[]; readonly slopeRise: number; readonly slopeDirectionDeg: number }[] }): string
 ```
 
-Topics: roof, roof openings, roof holes, roof type, gable, hip, shed, slope, slope zones, drain, low slope, metal roof, tile roof, barrel tile, clay tile, mission tile, spanish tile, architecture, material
+Topics: roof, roof openings, roof holes, roof type, gable, hip, shed, slope, roof pitch, pitch in degrees, slope zones, drain, low slope, metal roof, tile roof, barrel tile, clay tile, mission tile, spanish tile, architecture, material
 
 <details><summary>Example script</summary>
 
@@ -2462,7 +2463,7 @@ export default defineScript({
 
 ## building.joinFootings
 
-Joins two or more footings into one whose footprint is the exact union of theirs (an L stays an L, never a bounding rectangle). Explicit only: footings that overlap are never merged on their own, and a join states nothing about structural continuity. Tops must match within `tolerance` (default 1 mm, at most 50 mm). Footings of the same thickness join into one thickness. Footings of different thickness at the same top join into ONE footing with a stepped bottom (`struct.footing_steps`): each depth covers the area that is at least that deep, the overlap is counted once at the deeper depth, depths within the tolerance are one depth, and a deeper stretch that would enclose a hole is refused; section, 3D, schedule and takeoff follow the steps, and no single thickness is invented. A different class, type or material refuses unless `onConflict: "keepSurvivor"`, which keeps the survivor's and lists what it overrode. Tags and dimensions on a footing that goes away: `annotations: "retarget"` (default) moves each tag to the survivor (it then reads the survivor's mark, and the result says so) and each dimension reference whose footing has the survivor's very same position, and refuses, naming each and changing nothing, when any other can't be kept truthfully; `"drop"` also deletes just those; `"detach"` leaves them orphaned in place; `"refuse"` refuses if there are any. Footings that don't overlap or share an edge, meet only at a corner, or would enclose a hole are refused. The survivor (the first, or `survivor`) keeps its id, mark, type, class, material and schedule row; the others are deleted, their marks recorded in `struct.footing_joined_from`, and undo restores them. Release linked cuts first with `building.unbuttFooting`. Read `levels`, `component`, `drawing_item` and `dimension`, plus `view` and `sheet` for annotation owners. Returns `{ id, absorbed, areaMm2, volumeMm3, corners, depthsMm, overridden, droppedAnnotations, retargetedAnnotations, detachedAnnotations }`; the volume counts the concrete once. A footing with a stepped bottom exports to IFC as stacked solids and comes back linked, not native.
+Joins two or more footings into one whose footprint is the exact union of theirs (an L stays an L, never a bounding rectangle). Explicit only: footings that overlap are never merged on their own, and a join states nothing about structural continuity. Tops must match within `tolerance` (default 1 mm, at most 50 mm). Footings of the same thickness join into one thickness. Footings of different thickness at the same top join into ONE footing with a stepped bottom (`struct.footing_steps`): each depth covers the area that is at least that deep, the overlap is counted once at the deeper depth, depths within the tolerance are one depth, and a deeper stretch that would enclose a hole is refused; section, 3D, schedule and takeoff follow the steps, and no single thickness is invented. A different class, type or material refuses unless `onConflict: "keepSurvivor"`, which keeps the survivor's and lists what it overrode. Tags and dimensions on a footing that goes away: `annotations: "retarget"` (default) moves each tag to the survivor (it then reads the survivor's mark, and the result says so) and each dimension reference whose footing has the survivor's very same position, and refuses, naming each and changing nothing, when any other can't be kept truthfully; `"drop"` also deletes just those; `"detach"` leaves them orphaned in place; `"refuse"` refuses if there are any. Footings that don't overlap or share an edge, meet only at a corner, or would enclose a hole are refused. The survivor (the first, or `survivor`) keeps its id, mark, type, class, material and schedule row; the others are deleted, their marks recorded in `struct.footing_joined_from`, and undo restores them. Release linked cuts first with `building.unbuttFooting`. Read `levels`, `component`, `drawing_item` and `dimension`, plus `view` and `sheet` for annotation owners. Returns `{ id, absorbed, areaMm2, volumeMm3, corners, depthsMm, overridden, droppedAnnotations, retargetedAnnotations, detachedAnnotations }`; the volume counts the concrete once. A stepped bottom exports to IFC as stacked solids. It returns as editable when every layer matches the stated shape and stays linked otherwise.
 
 ```ts
 joinFootings(ctx: ScriptContext, spec: { readonly footings: readonly string[]; readonly survivor?: string; readonly tolerance?: Measure; readonly onConflict?: "refuse" | "keepSurvivor"; readonly annotations?: "retarget" | "refuse" | "drop" | "detach" }): { id: string; absorbed: string[]; areaMm2: number; volumeMm3: number; corners: number; depthsMm: number[]; overridden: string[]; droppedAnnotations: string[]; retargetedAnnotations: { id: string; kind: "tag" | "dimension"; from: string; to: string; note?: string }[]; detachedAnnotations: string[] }
@@ -2483,6 +2484,79 @@ export default defineScript({
     const b = building.footing(ctx, { level: "L1", at: { x: units.ft(12), y: units.ft(33) }, width: units.ft(4), depth: units.ft(10), thickness: units.in(18), mark: "F2" });
     const joined = building.joinFootings(ctx, { footings: [a, b], tolerance: units.mm(2) });
     ctx.report("Joined", joined);
+  },
+});
+```
+
+</details>
+
+## building.footingStep
+
+Builds a step in a continuous footing the way the typical footing step (TYP FOOTING STEP) is drawn, so a step made here meets the limits `struct.footing_step` checks. The top of footing steps down by `rise` in as many equal risers as the bottom has drops (two by default), each riser a whole number of 8 in. masonry courses so it aligns with the masonry. The higher footing's bottom drops in the same stages (each at most 24 in.) and meets the lower footing's bottom where the top has stepped all the way down; the drops are at least twice a drop apart and the last is at least 8 in. back from the first riser. The footings between two risers are thicker than T by the drops still to come. A value that would break one of these is refused with the limit named. Returns the higher, middle and lower footing ids, the drops and where they fall. A drafting standard from the typical detail, not a code, bearing, frost or reinforcement check.
+
+```ts
+footingStep(ctx: ScriptContext, spec: { readonly level: string; readonly at: PlanPoint; readonly towardLowDeg: number; readonly width: Measure; readonly thickness: Measure; readonly highTop: Measure; readonly rise: Measure; readonly stages?: number; readonly riserOffset?: Measure; readonly highLength?: Measure; readonly lowLength?: Measure; readonly mark?: string; readonly lowMark?: string }): { highId: string; midIds: string[]; lowId: string; riseMm: number; dropsMm: number[]; stationsMm: number[] }
+```
+
+Topics: footing step, stepped footing, step in footing, footing steps down, change in top of footing, top of footing step, typical footing step, continuous footing, strip footing, wall footing, step in strip footing, masonry course, CMU coursing, foundation, concrete, structure
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * A step in a continuous footing, built the way the typical footing step is drawn, and the same change drawn abruptly.
+ *
+ * WF1 to WF3 come from `building.footingStep`, built as the typical footing step is drawn: the top of footing
+ * steps down 16 in. in two risers of 8 in. (a whole 8 in. masonry course each). The higher footing's bottom drops 8 in.
+ * twice, the two drops 16 in. apart (twice a drop) and the last 8 in. back from the first riser. The footing between the
+ * risers is thicker than T by the 8 in. still to drop, and the lowest is T again with its bottom level with the deepest
+ * drop. WF4 and WF5 are two plain footings at the same two tops with no stepped bottom: the higher one's bottom drops
+ * 16 in. right at the riser. The `struct.footing_step` check holds both to the same limits and says what is short on
+ * the second.
+ *
+ * The limits are the owner's typical footing step: at most 24 in. a drop, a run of twice the drop, 8 in. back from
+ * the riser and a rise of whole 8 in. courses. They are a drafting standard, set for a project in the rule's
+ * settings. Nothing here checks bearing, frost depth, reinforcement or the lap of the bars.
+ *
+ * Run it: paste it to an assistant connected to the MutinyBIM tool server ("run this script"), or
+ * `npm run example -- footing-step`.
+ */
+import { building, checks, defineScript, units } from "@permitzip/bim-script";
+
+// Keep this example clear of the Showcase building.
+const at = (x: number, y: number) => ({ x: units.ft(1000 + x), y: units.ft(900 + y) });
+const inches = (mm: number) => Math.round((mm / 25.4) * 100) / 100;
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "A footing step built to the typical footing step, and the same rise drawn abruptly, on a sample away from the building." });
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+
+    // The step: 24 in. strip, 12 in. thick, top of footing 12 in. below the level, stepping down 16 in. in two risers.
+    const step = building.footingStep(ctx, {
+      level,
+      at: at(20, 0),
+      towardLowDeg: 0,
+      width: units.ft(2),
+      thickness: units.in(12),
+      highTop: units.in(-12),
+      rise: units.in(16),
+      mark: "WF1",
+      lowMark: "WF3",
+    });
+    ctx.report("Footing step", { high: step.highId, middle: step.midIds, low: step.lowId, dropsIn: step.dropsMm.map(inches), backFromRiserIn: step.stationsMm.map(inches) });
+
+    // The same rise drawn abruptly: two plain footings at the same two tops.
+    building.footing(ctx, { level, at: at(10, 20), width: units.ft(20), depth: units.ft(2), thickness: units.in(12), baseOffset: units.in(-12), mark: "WF4" });
+    building.footing(ctx, { level, at: at(30, 20), width: units.ft(20), depth: units.ft(2), thickness: units.in(12), baseOffset: units.in(-28), mark: "WF5" });
+
+    const findings = checks.clashes(ctx, { onlyRules: ["struct.footing_step"], scope: "touched" });
+    ctx.report("Footing step check", findings.map((f) => ({ footings: f.elementIds, message: f.message })));
+    ctx.label("WF1 to WF3 follow the typical footing step; WF4 to WF5 step abruptly and the check says what is short.");
   },
 });
 ```
@@ -5203,7 +5277,7 @@ Topics: phase, phasing, create phase, construction phase, phase 1, phase 2, exis
  * built in Phase 2, and a plan per phase shows each step. `building.phaseStatus` reads
  * what each plan draws. Walls join, and doors cut them, only where both stand in the
  * plan's phase: the Existing plan has no gap where the addition will meet, and no hole
- * for the new door.
+ * for the new door. The door first appears on the completed-work schedule in Phase 2.
  *
  * Run: npm run example -- phasing
  */
@@ -5247,13 +5321,25 @@ export default defineScript({
     const addEast = wall("reno-add-east", { x: 60, y: 0 }, { x: 60, y: 30 });
     const addition = [wall("reno-add-south", { x: 40, y: 0 }, { x: 60, y: 0 }), addEast, wall("reno-add-north", { x: 60, y: 30 }, { x: 40, y: 30 })];
     // A new door in an existing wall: the wall is drawn whole until Phase 2.
-    const newDoor = building.door(ctx, { id: "reno-new-door", wall: south, along: ft(8), width: ft(3), height: ft(7) });
+    const newDoor = building.door(ctx, { id: "reno-new-door", mark: "RENO-2", wall: south, along: ft(8), width: ft(3), height: ft(7) });
     building.setPhases(ctx, [...addition, newDoor], { created: phase2 });
 
     // A plan per phase: Existing shows the building as found, Phase 1 the demolition dashed, Phase 2 the addition and door.
     for (const [phase, name] of [["phase-existing", "Existing"], [phase1, "Phase 1 - demolition"], [phase2, "Phase 2 - addition"]] as const) {
       const view = documents.planView(ctx, { level, name: `Renovation plan - ${name}`, scale: 96 });
       ctx.edit({ type: "set_view_properties", viewId: view, props: { phaseId: phase, phaseFilterId: "pf-all" } });
+    }
+
+    // An unphased schedule counts all work. Limit each list to what stands at the end of its phase.
+    for (const [phaseId, name, expected] of [[phase1, "Phase 1", 0], [phase2, "Phase 2", 1]] as const) {
+      const viewId = documents.schedule(ctx, {
+        name: `Renovation doors - ${name}`, classes: ["arch.door"], columns: ["mark"],
+        filters: [{ path: "mark", op: "equals", value: "RENO-2" }],
+      });
+      ctx.edit({ type: "set_view_properties", viewId, props: { phaseId, phaseFilterId: "pf-complete" } });
+      const { totalRows } = documents.scheduleRows(ctx, viewId);
+      if (totalRows !== expected) throw new Error(`${name} should show ${expected} renovation doors, found ${totalRows}`);
+      ctx.report(`Doors after ${name}`, totalRows);
     }
 
     const ids = [parcel, south, partition, addEast, newDoor];
@@ -5298,7 +5384,7 @@ Topics: phase, phasing, existing, demolish, demolition, phase created, phase dem
  * built in Phase 2, and a plan per phase shows each step. `building.phaseStatus` reads
  * what each plan draws. Walls join, and doors cut them, only where both stand in the
  * plan's phase: the Existing plan has no gap where the addition will meet, and no hole
- * for the new door.
+ * for the new door. The door first appears on the completed-work schedule in Phase 2.
  *
  * Run: npm run example -- phasing
  */
@@ -5342,13 +5428,25 @@ export default defineScript({
     const addEast = wall("reno-add-east", { x: 60, y: 0 }, { x: 60, y: 30 });
     const addition = [wall("reno-add-south", { x: 40, y: 0 }, { x: 60, y: 0 }), addEast, wall("reno-add-north", { x: 60, y: 30 }, { x: 40, y: 30 })];
     // A new door in an existing wall: the wall is drawn whole until Phase 2.
-    const newDoor = building.door(ctx, { id: "reno-new-door", wall: south, along: ft(8), width: ft(3), height: ft(7) });
+    const newDoor = building.door(ctx, { id: "reno-new-door", mark: "RENO-2", wall: south, along: ft(8), width: ft(3), height: ft(7) });
     building.setPhases(ctx, [...addition, newDoor], { created: phase2 });
 
     // A plan per phase: Existing shows the building as found, Phase 1 the demolition dashed, Phase 2 the addition and door.
     for (const [phase, name] of [["phase-existing", "Existing"], [phase1, "Phase 1 - demolition"], [phase2, "Phase 2 - addition"]] as const) {
       const view = documents.planView(ctx, { level, name: `Renovation plan - ${name}`, scale: 96 });
       ctx.edit({ type: "set_view_properties", viewId: view, props: { phaseId: phase, phaseFilterId: "pf-all" } });
+    }
+
+    // An unphased schedule counts all work. Limit each list to what stands at the end of its phase.
+    for (const [phaseId, name, expected] of [[phase1, "Phase 1", 0], [phase2, "Phase 2", 1]] as const) {
+      const viewId = documents.schedule(ctx, {
+        name: `Renovation doors - ${name}`, classes: ["arch.door"], columns: ["mark"],
+        filters: [{ path: "mark", op: "equals", value: "RENO-2" }],
+      });
+      ctx.edit({ type: "set_view_properties", viewId, props: { phaseId, phaseFilterId: "pf-complete" } });
+      const { totalRows } = documents.scheduleRows(ctx, viewId);
+      if (totalRows !== expected) throw new Error(`${name} should show ${expected} renovation doors, found ${totalRows}`);
+      ctx.report(`Doors after ${name}`, totalRows);
     }
 
     const ids = [parcel, south, partition, addEast, newDoor];
@@ -5393,7 +5491,7 @@ Topics: phase, phase status, phasing, future, hidden by phase, not shown, missin
  * built in Phase 2, and a plan per phase shows each step. `building.phaseStatus` reads
  * what each plan draws. Walls join, and doors cut them, only where both stand in the
  * plan's phase: the Existing plan has no gap where the addition will meet, and no hole
- * for the new door.
+ * for the new door. The door first appears on the completed-work schedule in Phase 2.
  *
  * Run: npm run example -- phasing
  */
@@ -5437,13 +5535,25 @@ export default defineScript({
     const addEast = wall("reno-add-east", { x: 60, y: 0 }, { x: 60, y: 30 });
     const addition = [wall("reno-add-south", { x: 40, y: 0 }, { x: 60, y: 0 }), addEast, wall("reno-add-north", { x: 60, y: 30 }, { x: 40, y: 30 })];
     // A new door in an existing wall: the wall is drawn whole until Phase 2.
-    const newDoor = building.door(ctx, { id: "reno-new-door", wall: south, along: ft(8), width: ft(3), height: ft(7) });
+    const newDoor = building.door(ctx, { id: "reno-new-door", mark: "RENO-2", wall: south, along: ft(8), width: ft(3), height: ft(7) });
     building.setPhases(ctx, [...addition, newDoor], { created: phase2 });
 
     // A plan per phase: Existing shows the building as found, Phase 1 the demolition dashed, Phase 2 the addition and door.
     for (const [phase, name] of [["phase-existing", "Existing"], [phase1, "Phase 1 - demolition"], [phase2, "Phase 2 - addition"]] as const) {
       const view = documents.planView(ctx, { level, name: `Renovation plan - ${name}`, scale: 96 });
       ctx.edit({ type: "set_view_properties", viewId: view, props: { phaseId: phase, phaseFilterId: "pf-all" } });
+    }
+
+    // An unphased schedule counts all work. Limit each list to what stands at the end of its phase.
+    for (const [phaseId, name, expected] of [[phase1, "Phase 1", 0], [phase2, "Phase 2", 1]] as const) {
+      const viewId = documents.schedule(ctx, {
+        name: `Renovation doors - ${name}`, classes: ["arch.door"], columns: ["mark"],
+        filters: [{ path: "mark", op: "equals", value: "RENO-2" }],
+      });
+      ctx.edit({ type: "set_view_properties", viewId, props: { phaseId, phaseFilterId: "pf-complete" } });
+      const { totalRows } = documents.scheduleRows(ctx, viewId);
+      if (totalRows !== expected) throw new Error(`${name} should show ${expected} renovation doors, found ${totalRows}`);
+      ctx.report(`Doors after ${name}`, totalRows);
     }
 
     const ids = [parcel, south, partition, addEast, newDoor];
@@ -5606,7 +5716,7 @@ export default defineScript({
 
 ## building.ceiling
 
-A ceiling on a level at a height above it (`form`: flat ACT grid, soffit with vertical fascia skirt, cloud, sloped, or open_to_structure for a dashed plan boundary with no board in 3D, sections or IFC) with optional real-scale ACT `grid` (`preset: "2x4" | "2x2"` or custom `spacingX`/`spacingY`, `origin`, `rotationDeg`), `material`, and `holes`; returns its id. `height` is its underside; `thickness` (absent: its type's, else 20 mm) grows up from there. Sections and elevations cut it at that thickness, along its slope and broken at its holes, with a soffit's skirt up to the structure over it, and show it beyond the cut; a flat four-corner room cloud with no thickness draws as one line where cut. A ceiling plan and a tag print its height above the level; a sloped ceiling prints its lowest and highest, `9'-0" TO 11'-0"`, true wherever the tag sits. Ceilings brought in from an IFC file keep the file's thickness.
+A ceiling on a level at a height above it (`form`: flat ACT grid, soffit with vertical fascia skirt, cloud, sloped, or open_to_structure for a dashed plan boundary with no board in 3D, sections or IFC) with optional real-scale ACT `grid` (`preset: "2x4" | "2x2"` or custom `spacingX`/`spacingY`, `origin`, `rotationDeg`), `material`, and `holes`; returns its id. `height` is its underside; `thickness` (absent: its type's, else 20 mm) grows up from there. Sections and elevations cut it at that thickness, along its slope and broken at its holes, with a soffit's skirt up to the structure over it, and show it beyond the cut; a flat four-corner room cloud with no thickness draws as one line where cut. A ceiling plan and a tag print its height above the level; a sloped ceiling prints its lowest and highest, `9'-0" TO 11'-0"`, true wherever the tag sits. Its rise prints as `UP 3 IN 12`, or in a metric model as `UP 14°`, and in percent under 2 in 12. Ceilings brought in from an IFC file keep the file's thickness.
 
 ```ts
 ceiling(ctx: ScriptContext, spec: { level: string; outline: readonly PlanPoint[]; height: Measure; thickness?: Measure; space?: string; form?: "flat" | "sloped" | "cloud" | "soffit" | "open_to_structure"; grid?: CeilingGridSpec; holes?: readonly (readonly PlanPoint[])[]; slope?: { directionDeg: number; pitch: number }; reference?: PlanPoint; typeId?: string; material?: string; id?: string }): string

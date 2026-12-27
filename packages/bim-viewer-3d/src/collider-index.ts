@@ -2,6 +2,7 @@ import * as THREE from "three";
 import { readWhole } from "./hide-triangles";
 import { geometryRevision, isInstancedMesh, isMesh, type GeometryRevision } from "./scene-objects";
 import { SolidBatch } from "./solid-batch";
+import { StandIn } from "./waiting-draws";
 
 export const CELL_M = 4;
 /** A collider over more cells than this is tested by its bounds on every query instead of being listed in each cell. */
@@ -39,24 +40,13 @@ export function colliderSource(target: THREE.Object3D): { readonly object: THREE
   return instanceOwners.get(pieceOwners.get(target)?.object ?? target) ?? { object: target };
 }
 
-/** One collider's plan bounds. Its raycast target is only made when a walker comes near it. */
-class Entry {
+/** The plan bounds of something that can be touched. */
+abstract class Bounds {
   minX = Infinity;
   maxX = -Infinity;
   minZ = Infinity;
   maxZ = -Infinity;
   stamp = 0;
-  private targets: readonly THREE.Object3D[] | null = null;
-
-  constructor(
-    private readonly source: THREE.Mesh,
-    private readonly instance = -1,
-    /** Vertex indices of the triangles this chunk holds. Null: the whole mesh. */
-    readonly corners: number[] | null = null,
-    private readonly material: THREE.Material | THREE.Material[] = source.material,
-    /** The mesh's own number for each triangle in `corners`. */
-    readonly faces: number[] = [],
-  ) {}
 
   include(x: number, z: number): void {
     if (x < this.minX) this.minX = x;
@@ -74,6 +64,25 @@ class Entry {
   }
 
   /** False once the drawing it stands for is hidden, as a part's still drawing is while the part moves. */
+  abstract shown(): boolean;
+}
+
+/** One collider. Its raycast target is only made when a walker comes near it. */
+class Entry extends Bounds {
+  private targets: readonly THREE.Object3D[] | null = null;
+
+  constructor(
+    private readonly source: THREE.Mesh,
+    private readonly instance = -1,
+    /** Vertex indices of the triangles this chunk holds. Null: the whole mesh. */
+    readonly corners: number[] | null = null,
+    private readonly material: THREE.Material | THREE.Material[] = source.material,
+    /** The mesh's own number for each triangle in `corners`. */
+    readonly faces: number[] = [],
+  ) {
+    super();
+  }
+
   shown(): boolean {
     const { source, instance } = this;
     if (!source.visible) return false;
@@ -94,6 +103,11 @@ class Entry {
 
   colliders(): readonly THREE.Object3D[] {
     return (this.targets ??= this.build());
+  }
+
+  /** Read its mesh with nothing out of it. */
+  whole<T>(read: () => T): T {
+    return readWhole(this.source.geometry.getIndex(), read);
   }
 
   private build(): readonly THREE.Object3D[] {
@@ -196,20 +210,26 @@ function pieces(source: THREE.Mesh, material: THREE.Material | THREE.Material[],
   return out;
 }
 
-/** What is in a `Bundle`: smaller bundles, or chunks. */
-type Inside = { readonly bundles: readonly Bundle[] } | { readonly chunks: readonly Entry[] };
+/** What is in a `Bundle`: smaller bundles, chunks, or a drawing that wasn't made before. */
+type Inside = { readonly bundles: readonly Bundle[] } | { readonly chunks: readonly Entry[] } | { readonly drawn: THREE.Object3D };
 
 /**
- * Triangles nobody has been near yet: a whole mesh, or a run of it. Its bounds
- * hold all of them, so a query knows when it must look inside. It is read whole:
- * what is out of the picture for a while is back long before the next rebuild.
+ * Triangles nobody has been near yet: a drawing that isn't made, a whole mesh,
+ * or a run of it. Its bounds hold all of them, so a query knows when it must
+ * look inside. It is read whole: what is out of the picture for a while is back
+ * long before the next rebuild.
  */
-class Bundle extends Entry {
+class Bundle extends Bounds {
   private inside: (() => Inside) | null;
 
-  constructor(source: THREE.Mesh, instance: number, inside: () => Inside) {
-    super(source, instance);
-    this.inside = () => readWhole(source.geometry.getIndex(), inside);
+  /** `drawn` is how it was drawn, null for what isn't yet. */
+  constructor(private readonly drawn: Entry | null, inside: () => Inside) {
+    super();
+    this.inside = drawn ? () => drawn.whole(inside) : inside;
+  }
+
+  shown(): boolean {
+    return this.drawn?.shown() ?? true;
   }
 
   get opened(): boolean {
@@ -225,7 +245,7 @@ class Bundle extends Entry {
 }
 
 /** Colliders listed by plan cell, so a query reads those around it and not the building's. */
-class PlanCells<T extends Entry> {
+class PlanCells<T extends Bounds> {
   private readonly cells = new Map<number, T[]>();
   private wide: T[] = [];
 
@@ -327,8 +347,8 @@ class NearestFirst {
   }
 }
 
-/** A mesh of many triangles in runs of `BUNDLE_TRIANGLES`. `source` and `instance` are how it was drawn. */
-function runsOf(mesh: THREE.Mesh, source: THREE.Mesh, instance: number): Bundle[] {
+/** A mesh of many triangles in runs of `BUNDLE_TRIANGLES`. */
+function runsOf(mesh: THREE.Mesh, drawn: Entry): Bundle[] {
   const { geometry, matrixWorld } = mesh;
   const position = geometry.getAttribute("position");
   const index = geometry.getIndex();
@@ -348,7 +368,7 @@ function runsOf(mesh: THREE.Mesh, source: THREE.Mesh, instance: number): Bundle[
   forEachColliderRange(mesh, index?.count ?? position.count, (first, last, material) => {
     for (let from = first; from + 2 < last; from += 3 * BUNDLE_TRIANGLES) {
       const to = Math.min(last, from + 3 * BUNDLE_TRIANGLES);
-      const run = new Bundle(source, instance, () => ({ chunks: chunksOf(mesh, material, x, z, corner, from, to) }));
+      const run = new Bundle(drawn, () => ({ chunks: chunksOf(mesh, material, x, z, corner, from, to) }));
       for (let i = from; i < to; i++) run.include(x[corner(i)] ?? NaN, z[corner(i)] ?? NaN);
       // Without one place that is a number, nothing in it can be touched.
       if (run.minX <= run.maxX && run.minZ <= run.maxZ) out.push(run);
@@ -481,9 +501,25 @@ export class ColliderSpatialIndex {
   rebuild(roots: readonly THREE.Object3D[]): void {
     this.clear();
     this.builds++;
+    for (const root of roots) {
+      root.updateMatrixWorld(true);
+      this.list(root, (bundle) => this.close(bundle));
+    }
+  }
+
+  /** List all of a drawing. Its `matrixWorld` is current. `take` gets what has too many triangles to list one by one. */
+  private list(root: THREE.Object3D, take: (bundle: Bundle) => void): void {
     const box = new THREE.Box3();
     const pieceBox = new THREE.Box3();
     const instance = new THREE.Matrix4();
+    const lookInside = (bundle: Bundle, bounds: THREE.Box3) => {
+      // Bounds that aren't numbers can't say who is near, so every query looks inside.
+      const known = [bounds.min.x, bounds.min.z, bounds.max.x, bounds.max.z].every(Number.isFinite);
+      bundle.include(known ? bounds.min.x : -Infinity, known ? bounds.min.z : -Infinity);
+      bundle.include(known ? bounds.max.x : Infinity, known ? bounds.max.z : Infinity);
+      take(bundle);
+      this.meshCount++;
+    };
     const whole = (mesh: THREE.Mesh, at: number, bounds: THREE.Box3, world: THREE.Matrix4) => {
       box.copy(bounds).applyMatrix4(world);
       const entry = new Entry(mesh, at);
@@ -492,17 +528,12 @@ export class ColliderSpatialIndex {
       if (this.insert(entry)) this.meshCount++;
     };
     const close = (source: THREE.Mesh, at: number, bounds: THREE.Box3, world: THREE.Matrix4, mesh: () => THREE.Mesh) => {
-      const all = new Bundle(source, at, () => ({ bundles: runsOf(mesh(), source, at) }));
-      box.copy(bounds).applyMatrix4(world);
-      // Bounds that aren't numbers can't say who is near, so every query looks inside.
-      const known = [box.min.x, box.min.z, box.max.x, box.max.z].every(Number.isFinite);
-      all.include(known ? box.min.x : -Infinity, known ? box.min.z : -Infinity);
-      all.include(known ? box.max.x : Infinity, known ? box.max.z : Infinity);
-      this.close(all);
-      this.meshCount++;
+      const drawn = new Entry(source, at);
+      lookInside(new Bundle(drawn, () => ({ bundles: runsOf(mesh(), drawn) })), box.copy(bounds).applyMatrix4(world));
     };
     const visit = (obj: THREE.Object3D) => {
       if (!obj.visible || obj.userData?.nonPickable === true) return;
+      if (obj instanceof StandIn) return lookInside(new Bundle(null, () => ({ drawn: obj.arrive() })), obj.boundingBox);
       if (isMesh(obj) && obj.geometry) {
         if (obj instanceof SolidBatch) {
           obj.solids.forEach((_, piece) => {
@@ -531,10 +562,7 @@ export class ColliderSpatialIndex {
       }
       for (const child of obj.children) visit(child);
     };
-    for (const root of roots) {
-      root.updateMatrixWorld(true);
-      visit(root);
-    }
+    visit(root);
   }
 
   /** Open a bundle. What is in it stays closed unless `reached`. */
@@ -545,10 +573,12 @@ export class ColliderSpatialIndex {
       for (const chunk of inside.chunks) this.insert(chunk);
       return;
     }
-    for (const inner of inside.bundles) {
+    const take = (inner: Bundle) => {
       if (reached(inner)) this.unpack(inner, reached);
       else this.close(inner);
-    }
+    };
+    if ("bundles" in inside) inside.bundles.forEach(take);
+    else this.list(inside.drawn, take);
   }
 
   /** Open what is still closed, nearest to a point first, while there is time. True once nothing is left. */

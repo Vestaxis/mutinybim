@@ -85,6 +85,8 @@ describe("Showcase S-629", () => {
     const alone: ModelState = { ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([id, e]) => id.startsWith("s617-") || e.kind === "level")) };
     const found = withModelStatePacks(alone, () => { const e = new LintEngine(); e.build(alone, []); return e.check({ config: DEFAULT_LINT_CONFIG }).filter((f) => f.rule.startsWith("struct.") && f.elementIds.some((id) => own.has(id))); });
     expect(found.map((f) => `${f.elementIds[0]}: ${f.message}`)).toEqual([
+      's617-f-garden: Footing step S629-F6 to S629-F7: the step is 6", not a whole number of 8" courses.',
+      's617-f-garden: Footing step S629-F6 to S629-F7: the bottom drops right at the riser; keep the last drop 8" back.',
       "s617-f-garden: This footing was laid with bars at a junction that don't carry its own on.",
       "s617-f-lower: This footing was laid with a check that isn't met.",
     ]);

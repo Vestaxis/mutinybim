@@ -17,6 +17,7 @@ import { drawScheduleTable, layoutScheduleTable, type DocumentUrlResolver, type 
 export { columnDisplayOverride };
 
 export interface SchedulePaperOptions {
+  readonly phase?: ScheduleEngineContext["phase"];
   /** Host-neutral resolver for logical cut-sheet / document refs carried in schedule cells. */
   readonly resolveDocumentUrl?: DocumentUrlResolver;
 }
@@ -267,8 +268,8 @@ function problemTable(def: ScheduleDefinitionV2, messages: readonly string[]): S
  * with every field provider, as the model server's grid opens it. Never a v1
  * schedule: its bare column names keep their v1 reading.
  */
-function buildPaperRows(model: ScheduleModel, def: ScheduleDefinitionV2, ctx: ScheduleEngineContext): RowSet {
-  return ctx === PAPER_CONTEXT ? scheduleRowsOf(model, def).rows : openScheduleWithFallback(model, def, ctx).rows();
+function buildPaperRows(model: ScheduleModel, def: ScheduleDefinitionV2, ctx: ScheduleEngineContext, phase?: ScheduleEngineContext["phase"]): RowSet {
+  return ctx === PAPER_CONTEXT ? scheduleRowsOf(model, def, phase).rows : openScheduleWithFallback(model, def, phase ? { ...ctx, phase } : ctx).rows();
 }
 
 /** The schedule as it prints, at this model state. */
@@ -305,7 +306,7 @@ function scheduleV2PaperInScope(model: ScheduleModel, def: ScheduleDefinitionV2,
   }
   let rows: RowSet;
   try {
-    rows = buildPaperRows(model, def, ctx);
+    rows = buildPaperRows(model, def, ctx, opts?.phase);
   } catch (err) {
     if (err instanceof ScheduleDefinitionError) {
       console.error("[scheduleV2Paper] definition refused; printing its problems", { name: def.name, problems: err.problems });

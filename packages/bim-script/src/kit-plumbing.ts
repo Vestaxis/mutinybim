@@ -1766,8 +1766,8 @@ export const plumbing = {
             const resStretch = tryBatch(stretch.items, `s${stretchIdx}`);
             if (resStretch.ok) continue;
             const stretchErrMsg = resStretch.reason;
-            if (stretch.items.length === 1) {
-              const only = stretch.items[0]!;
+            const [only] = stretch.items;
+            if (only && stretch.items.length === 1) {
               skipped.push({ segmentId: only.segmentId, reason: stretchErrMsg });
               issues.push({ severity: "warning", message: `Skipped ${only.label} (${only.segmentId}): ${stretchErrMsg}`, elementIds: [only.segmentId] });
               continue;

@@ -5,7 +5,7 @@
  */
 import type { BimElement } from "@permitzip/bim-kernel";
 import {
-  adoptedValues, holeRulesOf, memberCatalogChanges, memberCatalogValues, memberRecordsFromCsv, memberValuesIssue, readMemberCatalog,
+  adoptedValues, holeRowsFromCatalog, holeRulesOf, judgeEngineered, memberCatalogChanges, memberCatalogValues, memberRecordsFromCsv, memberValuesIssue, readMemberCatalog,
   type HoleTable, type MemberCatalog, type MemberRecord,
 } from "../src";
 
@@ -136,5 +136,42 @@ describe("the maker's hole rules", () => {
     expect(at(16, 9.25, adoptedValues("cat", CATALOG, "No. 2"))).toMatchObject({ state: "unsupported" });
     expect(at(16, 11.875, { family: "i_joist" })).toMatchObject({ state: "none", why: expect.stringContaining("stated by hand") });
     expect(at(16, 11.875, joist, { ...CATALOG, source: { ...CATALOG.source, revision: "Rev B" } })).toMatchObject({ state: "stale" });
+  });
+});
+
+describe("the maker's hole rules, as the service check reads them", () => {
+  const values = adoptedValues("cat", CATALOG, "TJ 11-7/8");
+  const rules = (holes: Partial<HoleTable> = {}, spanFt = 18) => {
+    const c: MemberCatalog = { ...CATALOG, records: { ...CATALOG.records, "TJ 11-7/8": { ...JOIST, holes: { ...HOLES, ...holes } } } };
+    const r = holeRulesOf(only(c), adoptedValues("cat", c, "TJ 11-7/8") ?? values, { depthIn: 11.875, spanFt });
+    if (r.state !== "stated") throw new Error(r.why);
+    return r.rules;
+  };
+  const made = (holes: Partial<HoleTable> = {}, flange: number | undefined = 1.5) => { const r = holeRowsFromCatalog(rules(holes), ["TJ"], flange); if ("refused" in r) throw new Error(r.refused); return r; };
+  it("keeps each limit, and names the row it can't measure", () => {
+    const r = made();
+    expect(r.rows).toHaveLength(2);
+    // Twice the largest hole any row allows (12 in. long): 24 in., over the 12 in. stated.
+    expect(r.rows[0]).toMatchObject({ members: ["TJ"], shape: "round", max_mm: 101.6, from_support_mm: 304.8, spacing_mm: 609.6, flange_mm: 38.1, source: "Test Wood Co. (made up) TJ: TEST-1, Table 9", revision: "Rev A" });
+    // 1.5 in. of flange and 0.25 in. of web stay whole above and below.
+    expect(r.rows[0]?.zone?.depth_from).toBeCloseTo(1.75 / 11.875, 9);
+    expect(r.notes.join("\n")).toMatch(/"middle third".*left out/);
+    expect(made({ minSpacing: { inches: 12 } }).rows[0]?.spacing_mm).toBeCloseTo(304.8, 6);
+    expect(made({ measuredFrom: "support_center", measuredTo: "hole_center" }).notes.join("\n")).toMatch(/center of a support[\s\S]*center of a hole/);
+  });
+  it("refuses an I-joist with no flange depth, and a table with nothing to measure", () => {
+    expect(holeRowsFromCatalog(rules(), ["TJ"])).toMatchObject({ refused: expect.stringContaining("flange depth") });
+    expect(holeRowsFromCatalog(rules({ rows: HOLES.rows.slice(2) }), ["TJ"], 1.5)).toMatchObject({ refused: expect.stringContaining("middle third") });
+  });
+  it("judges a hole by them, and none in a joist that runs past a support", () => {
+    const joist = { label: "TJ", product: "i_joist", maker: "Test", depthMm: 11.875 * 25.4, lengthMm: 216 * 25.4, bearingMm: [88.9, 88.9] as const };
+    const hole = (at: number, d = 4) => ({ shape: "bore" as const, round: true, from: 11.875 / 2 - d / 2, to: 11.875 / 2 + d / 2, alongFrom: at, alongTo: at + d });
+    const judge = (at: number, d?: number, o = {}) => judgeEngineered({ ...joist, ...o }, hole(at, d), [], made().rows, (mm) => `${mm / 25.4} in`);
+    // Support face 3.5 in. in: 4 in. needs 12 in. more, 8 in. needs 48 in. more.
+    expect(judge(15.6).status).toBe("ok");
+    expect(judge(15.4).status).toBe("over");
+    expect(judge(51.6, 8).status).toBe("ok");
+    expect(judge(51.4, 8).status).toBe("over");
+    expect(judge(100, 4, { pastSupport: true })).toMatchObject({ status: "insufficient", missing: expect.stringContaining("continuous or cantilevered") });
   });
 });

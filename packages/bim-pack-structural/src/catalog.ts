@@ -9,6 +9,7 @@ import { WOOD_TRUSS_DATA_PARAM } from "./wood-truss-part";
 import { PRECAST_SECTIONS } from "./sections-precast";
 import { SECTION_DEFINITION_KEY, SECTION_DEFINITION_MAX_LENGTH } from "./sections-stated";
 import { framingPartParameters, WALL_FRAMING_CLASS, wallFramingParameters } from "./wood-framing/wall-framing-settings";
+import { holeRuleParameters } from "./framing-cuts/hole-rules";
 import { FLOOR_FRAMING_CLASS, floorFramingParameters, floorPartParameters } from "./wood-floor/floor-framing-settings";
 import { ROOF_FRAMING_CLASS, roofFramingParameters, roofPartParameters } from "./wood-roof/roof-framing-settings";
 import { GRAVITY_TRANSFER_CLASS, gravityTransferParameters } from "./gravity-transfer/transfer-settings";
@@ -18,6 +19,7 @@ import { WALL_BRACING_CLASS, wallBracingParameters } from "./wall-bracing/wall-b
 import { FIRE_BLOCKING_CLASS, fireBlockingParameters } from "./fire-blocking/fire-blocking-settings";
 import { CFS_FLOOR_CLASS, CFS_ROOF_CLASS, cfsDeckParameters } from "./cfs/cfs-deck-settings";
 import { cfsMemberClasses } from "./cfs/cfs-member-classes";
+import { LUMBER_ORDER_CLASS, lumberOrderParameters } from "./lumber-order/lumber-order-settings";
 import { CFS_WALL_CLASS, cfsWallParameters } from "./cfs/cfs-wall-settings";
 import { foundationParameters } from "./foundation-layout/foundation-parameters";
 import { FOUNDATION_DEPTH_CLASS, foundationDepthParameters } from "./foundation-depth/foundation-depth-settings";
@@ -67,6 +69,7 @@ export const STRUCT_CLASSES: readonly PackClass[] = [
   { id: MEMBER_CATALOG_CLASS, label: "Wood member catalog", discipline: "structure", parent: "arch.component", ifc: { entity: "IfcElementAssembly", predefinedType: "USERDEFINED", typeEntity: "IfcElementAssemblyType", exportOnly: true }, drawsUnder: "structure", description: "Design values from one document as the engineer enters them or loads them from a file the project may use: lumber, LVL, PSL, LSL, glulam or I-joists, which document and revision, on what terms, when they were compared with it, the product's limitations and the maker's hole table. A design copies the record it uses, and reads as stale when the record changes. No values come with the program." },
   { id: FIRE_BLOCKING_CLASS, label: "Fire blocking", discipline: "structure", parent: "arch.component", ifc: { entity: "IfcElementAssembly", predefinedType: "USERDEFINED", typeEntity: "IfcElementAssemblyType", exportOnly: true }, drawsUnder: "structure", description: "Fireblocking of a house's concealed stud spaces by IRC 2021 R302.11, worked out from its wall and floor framing on every read: which places the plates close, the blocks a wall running past a floor needs, and the places the engineer has to decide. Structural blocking, draftstopping and rated penetration firestops are told apart; no fire-resistance rating is stated." },
   { id: WALL_BRACING_CLASS, label: "Wall bracing", discipline: "structure", parent: "arch.component", ifc: { entity: "IfcElementAssembly", predefinedType: "USERDEFINED", typeEntity: "IfcElementAssemblyType", exportOnly: true }, drawsUnder: "structure", description: "A house's prescriptive wall bracing by IRC 2021 R602.10: the braced wall lines the engineer names, each with the length its table gives, checked against the panels, spacing and ends of the walls as they are drawn. An alternative to a designed lateral system, for buildings the section covers." },
+  { id: LUMBER_ORDER_CLASS, label: "Lumber order", discipline: "structure", parent: "arch.component", ifc: { entity: "IfcElementAssembly", predefinedType: "USERDEFINED", typeEntity: "IfcElementAssemblyType", exportOnly: true }, drawsUnder: "structure", description: "What an engineer states to buy lumber for wood framing and fire blocking: the sets, the species, grade and treatment of each size, the lengths sold and the saw cut. The lengths to buy and a cutting plan for each stick are worked out from the framing on every read. It draws nothing and changes no framing." },
   { id: CFS_WALL_CLASS, label: "Steel wall framing", discipline: "structure", parent: "arch.component", ifc: { entity: "IfcElementAssembly", predefinedType: "USERDEFINED", typeEntity: "IfcElementAssemblyType", exportOnly: true }, drawsUnder: "structure", description: "The cold-formed steel framing of one straight wall: tracks, studs, kings, jacks, headers, sills, cripples and bridging, worked out from the wall and its openings on every read. Every section, spacing and load is stated by the engineer, and bearing is stated, never assumed. Members are checked to AISI S100-16 where the project records that edition." },
   { id: CFS_FLOOR_CLASS, label: "Steel floor framing", discipline: "structure", parent: "arch.component", ifc: { entity: "IfcElementAssembly", predefinedType: "USERDEFINED", typeEntity: "IfcElementAssemblyType", exportOnly: true }, drawsUnder: "structure", description: "The cold-formed steel framing of a floor: joists, rim track, headers, trimmers, tails, girders, posts, blocking and bridging, worked out from the floor, its openings and its supports." },
   { id: CFS_ROOF_CLASS, label: "Steel roof framing", discipline: "structure", parent: "arch.component", ifc: { entity: "IfcElementAssembly", predefinedType: "USERDEFINED", typeEntity: "IfcElementAssemblyType", exportOnly: true }, drawsUnder: "structure", description: "The cold-formed steel framing of a roof: rafters, jacks, hips, a ridge that carries them, headers, trimmers, posts, blocking and bridging, worked out from the roof, its openings and its supports." },
@@ -197,6 +200,7 @@ export const STRUCT_PARAMETER_SET: PackParameterSet = {
     ...framingPartParameters(FRAMING_PART_CLASS_ID),
     ...floorFramingParameters(),
     ...floorPartParameters(FRAMING_PART_CLASS_ID),
+    ...holeRuleParameters(),
     ...roofFramingParameters(),
     ...roofPartParameters(FRAMING_PART_CLASS_ID),
     ...gravityTransferParameters(),
@@ -205,6 +209,7 @@ export const STRUCT_PARAMETER_SET: PackParameterSet = {
     ...memberCatalogParameters(),
     ...fireBlockingParameters(),
     ...wallBracingParameters(),
+    ...lumberOrderParameters(),
     ...cfsWallParameters(),
     ...cfsDeckParameters(FRAMING_PART_CLASS_ID),
     ...masonryWallParameters(),

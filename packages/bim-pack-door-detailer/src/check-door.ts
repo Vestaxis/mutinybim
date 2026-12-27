@@ -154,7 +154,8 @@ function mag1ConstantsFor(set: HardwareSetEntry, d: DetailingEntry): ModelConsta
   const fire = d.fireRelayCuts ?? DETAILING_DEFAULTS.fireRelayCuts;
   if (fire === "controller_input") return "MAG-1 models the fire relay cutting lock power or the main supply only";
   const grant = d.strikeTimeTicks ?? MAG1_DEFAULT_TIMERS.strikeTimeTicks;
-  const maxGrant = OPENING_MODELS["MAG-1"].timerLimits.GrantTicks!;
+  const maxGrant = OPENING_MODELS["MAG-1"].timerLimits.GrantTicks;
+  if (maxGrant === undefined) throw new Error("MAG-1 states no limit for its card grant timer.");
   if (grant > maxGrant) return `MAG-1 checks a card grant of at most ${maxGrant} ticks; the detailing's strikeTimeTicks is ${grant}`;
   return {
     GrantTicks: grant,
@@ -191,7 +192,8 @@ export function modelVerdict(opening: OpeningId, c: ModelConstants): ModelVerdic
   const x = explore(model.spec(c), { maxStates: model.maxStates });
   const violations = [...x.violations].sort((a, b) => a.trace.length - b.trace.length || order.indexOf(a.property) - order.indexOf(b.property));
   const verdict: ModelVerdict = { opening, constants: c, generated: x.generated, distinct: x.distinct, violations };
-  if (cache.size >= CACHE_LIMIT) cache.delete(cache.keys().next().value!);
+  const oldest = cache.keys().next();
+  if (cache.size >= CACHE_LIMIT && !oldest.done) cache.delete(oldest.value);
   cache.set(key, verdict);
   return verdict;
 }

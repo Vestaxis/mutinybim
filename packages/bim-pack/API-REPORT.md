@@ -129,6 +129,8 @@ Contract version: **1.41.0**
 - `* from @permitzip/bim-kernel/elements`
 - `* from @permitzip/bim-kernel/placement`
 - `type Aabb`
+- `aabbOfPoints`
+- `aabbOverlap`
 - `activePackSet`
 - `adapterForService`
 - `ADDON_TOOL_PACK_PREFIX`
@@ -646,6 +648,7 @@ Contract version: **1.41.0**
 - `LOAD_SAVE_CHECK_POINT`
 - `type LoadSaveCheckDef`
 - `type LoadSaveCheckInput`
+- `loftConvex`
 - `LOOKUP_TABLE_ITEM_TYPE`
 - `type LookupPoint`
 - `lookupTable`
@@ -674,6 +677,7 @@ Contract version: **1.41.0**
 - `type MaterialPattern`
 - `type MaterialSurfaceHatch`
 - `type MaterialTextureMaps`
+- `measurePair`
 - `MECHANICAL_MANIFEST`
 - `type MemberAxis`
 - `type MemberCandidate`
@@ -747,6 +751,7 @@ Contract version: **1.41.0**
 - `PackSetError`
 - `type PackSetOptions`
 - `type PackSummary`
+- `type PairMeasure`
 - `PARAMETER_SET_POINT`
 - `parentOf`
 - `parseHexColor`
@@ -755,6 +760,7 @@ Contract version: **1.41.0**
 - `PART_MODEL_SCHEMA_2`
 - `PART_SYMBOL_VIEWS`
 - `PART_TYPE_POINT`
+- `partApproximation`
 - `type PartBehavior`
 - `type PartBehaviorRow`
 - `partBehaviorRowProblems`
@@ -796,6 +802,7 @@ Contract version: **1.41.0**
 - `PLUMBING_GAS_MANIFEST`
 - `type PointContributor`
 - `pointOnFace`
+- `pointsInBand`
 - `POSITION_POLICY_POINT`
 - `type PositionPolicyDef`
 - `PRESSURE_TARGET_POINT`

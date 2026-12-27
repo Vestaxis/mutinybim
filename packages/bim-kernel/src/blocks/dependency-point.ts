@@ -11,15 +11,19 @@ import type { BimElement, ElementId } from "../types";
  */
 export interface BlockDependencyDef {
   readonly id: string;
-  /** `opts.rules`: the rules id the block renders under, when it names one (a record it names may be saved later). */
-  collect(elements: Readonly<Record<string, BimElement>>, id: ElementId, out: Set<ElementId>, opts?: { readonly rules?: string | null }): boolean;
+  /**
+   * `opts.rules`: the rules id the block renders under, when it names one (a record it names may be saved later).
+   * `opts.calc`: the calculation sheet template the block shows, for a template that reads more than others about the
+   * same element.
+   */
+  collect(elements: Readonly<Record<string, BimElement>>, id: ElementId, out: Set<ElementId>, opts?: { readonly rules?: string | null; readonly calc?: string }): boolean;
   /**
    * Whether a block about `id` would read `candidate`, an element `collect` could not list because it was not in the
    * model yet (a second Code of Record, a new design record): adding it redraws the sheets the block is on. Asked of
    * every changed element while a sheet's drawing is cached, so it reads the candidate and compares, no more. Leave it
    * out when nothing new can join the read.
    */
-  couldRead?(elements: Readonly<Record<string, BimElement>>, id: ElementId, candidate: BimElement): boolean;
+  couldRead?(elements: Readonly<Record<string, BimElement>>, id: ElementId, candidate: BimElement, opts?: { readonly calc?: string }): boolean;
 }
 
 function anchorInput(el: BimElement): boolean {

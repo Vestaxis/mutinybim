@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { clearanceBounds, intakeOf, mountBox, mountedConnectors, partBaseMm, partClearances, partHosting, resolveConnectors, resolveGeometry, type BimElement, type ClearanceFace, type ModelState, type PartInstance, type PartTypeDefinition, type PartTypeElement, type PlacedClearance, type ResolvedConnector } from "@permitzip/bim-kernel";
+import { clearanceBounds, intakeOf, isNonStandingHosting, mountBox, mountedConnectors, partBaseMm, partClearances, partHosting, resolveConnectors, resolveGeometry, type BimElement, type ClearanceFace, type ModelState, type PartInstance, type PartTypeDefinition, type PartTypeElement, type PlacedClearance, type ResolvedConnector } from "@permitzip/bim-kernel";
 import { clip, elementTypeReadIssue, feet, mountingOf, type RuleDef } from "@permitzip/bim-lint";
 import { isHydronicSystemKind } from "../connections/couplings";
 
@@ -115,13 +115,13 @@ function airNeeds(model: ModelState, el: BimElement): AirNeeds | null {
     intakes: open.map(({ connector }) => ({ connector, face: faceOf(connector, box) })),
     rejects: rejects === "yes",
     undecided: rejects === "unknown" || openings.some((o) => o.open === "unknown"),
-    hung: wall || mode === "wall_face" || mode === "ceiling" || mountingOf(el, type) === "hung",
+    hung: wall || isNonStandingHosting(mode) || mountingOf(el, type) === "hung",
   };
 }
 
 export const equipmentAirClearanceRule: RuleDef = {
   id: EQUIPMENT_AIR_CLEARANCE_RULE_ID,
-  version: 2,
+  version: 3,
   pack: "clearance",
   severity: "warning",
   title: "Standing equipment that takes in outdoor air or rejects heat, with no clearance declared where that air enters or leaves",

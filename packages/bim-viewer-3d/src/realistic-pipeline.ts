@@ -1095,21 +1095,16 @@ export class StudioAccumulationBackend implements RenderBackend {
       this.resetAccumulation();
     }
 
-    if (
-      frame.quality === "draft" ||
-      this.fallbackMode ||
-      !this.ensureAccumulationTargets(frame.renderer, frame.width, frame.height, frame.pixelRatio)
-    ) {
+    const ready =
+      frame.quality !== "draft" &&
+      !this.fallbackMode &&
+      this.ensureAccumulationTargets(frame.renderer, frame.width, frame.height, frame.pixelRatio);
+    const { accumA, accumB, accumMaterial: accumMat, accumQuad, outputPass } = this;
+    if (!ready || !accumA || !accumB || !accumMat || !accumQuad || !outputPass) {
       this.samples = 1;
       this.targetSamples = 1;
       return this.inner.render(frame);
     }
-
-    const accumA = this.accumA!;
-    const accumB = this.accumB!;
-    const accumMat = this.accumMaterial!;
-    const accumQuad = this.accumQuad!;
-    const outputPass = this.outputPass!;
 
     // Already converged and camera/scene stationary: blit cached accumulated frame directly.
     if (this.samples >= this.targetSamples) {

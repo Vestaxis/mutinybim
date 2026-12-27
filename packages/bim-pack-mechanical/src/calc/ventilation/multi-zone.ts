@@ -392,6 +392,30 @@ function withMinimumJudged(result: MultiZoneVentilationResult, need: JudgedNeed 
   return { ...result, conflicts: result.conflicts.map((c) => (c === before ? now : c)), issues: result.issues.map((i) => (i.code === "below_minimum" ? { ...i, message: now } : i)) };
 }
 
+/** Check Vbz before using it for either a full solve or a lower bound when supply airflow is missing. */
+function zoneAirflows(z: MultiZoneZoneInput, standard: VentilationStandardId): { vbzCfm: number; conflict: MultiZoneIssue | null } {
+  const fromZone = z.vozCfm * (z.ez ?? 1);
+  const known = (z.rpPzCfm ?? 0) + (z.raAzCfm ?? 0);
+  const complete = z.rpPzCfm != null && z.raAzCfm != null;
+  const vbzCfm = z.vbzCfm ?? (complete ? known : fromZone);
+  // Allow a thousandth of a cfm for sums of rounded room flows, plus
+  // half a unit in the sixth decimal of the model's effective Ez.
+  const flowTolerance = 0.001;
+  const zoneMismatch = Math.abs(vbzCfm - fromZone) > flowTolerance + 0.5e-6 * z.vozCfm;
+  const splitMismatch = complete ? Math.abs(known - vbzCfm) > flowTolerance : known > vbzCfm + flowTolerance;
+  if (!zoneMismatch && !splitMismatch) return { vbzCfm, conflict: null };
+  const std = VENTILATION_STANDARDS[standard];
+  const conflict: MultiZoneIssue = {
+    severity: "error",
+    code: "inconsistent_airflow",
+    message: zoneMismatch
+      ? `${z.name}: check the outdoor air inputs. Vbz (${round6(vbzCfm)} cfm) must equal Voz × Ez (${round6(fromZone)} cfm) before diversity.`
+      : `${z.name}: check the people and area flows. Their stated ${complete ? "total" : "portion"} is ${round6(known)} cfm. Together they must equal Vbz (${round6(vbzCfm)} cfm) before diversity.`,
+    cite: [standardCite(std, "vbz"), standardCite(std, "voz")],
+  };
+  return { vbzCfm, conflict };
+}
+
 /**
  * Pure ASHRAE 62.1-2019 §6.2.5 / Normative Appendix A (and IMC 403.3.1.1.2.3.3)
  * multi-zone system ventilation efficiency (Ev) and outdoor air intake (Vot) solver.
@@ -582,27 +606,10 @@ export function evaluateMultiZoneVentilation(input: MultiZoneVentilationInput): 
       issues.push({ severity: "error", message: `${z.name}: Vbz (${String(z.vbzCfm)} cfm) must be non-negative.`, cite: [citesMap.vou] });
     }
 
-    // Before diversity, Vbz = Voz × Ez = Rp·Pz + Ra·Az. Both a model
-    // reader and an explicit script can supply redundant, conflicting values.
-    const fromZone = z.vozCfm * ez;
-    const known = (rpPzCfm ?? 0) + (raAzCfm ?? 0);
-    const complete = rpPzCfm !== null && raAzCfm !== null;
-    const vbzCfm = z.vbzCfm ?? (complete ? known : fromZone);
-    // Allow a thousandth of a cfm for sums of rounded room flows, plus
-    // half a unit in the sixth decimal of the model's effective Ez.
-    const flowTolerance = 0.001;
-    const zoneMismatch = Math.abs(vbzCfm - fromZone) > flowTolerance + 0.5e-6 * z.vozCfm;
-    const splitMismatch = complete ? Math.abs(known - vbzCfm) > flowTolerance : known > vbzCfm + flowTolerance;
-    if (zoneMismatch || splitMismatch) {
+    const { vbzCfm, conflict } = zoneAirflows(z, standard);
+    if (conflict) {
       hasBlockingError = true;
-      issues.push({
-        severity: "error",
-        code: "inconsistent_airflow",
-        message: zoneMismatch
-          ? `${z.name}: check the outdoor air inputs. Vbz (${round6(vbzCfm)} cfm) must equal Voz × Ez (${round6(fromZone)} cfm) before diversity.`
-          : `${z.name}: check the people and area flows. Their stated ${complete ? "total" : "portion"} is ${round6(known)} cfm. Together they must equal Vbz (${round6(vbzCfm)} cfm) before diversity.`,
-        cite: [standardCite(std, "vbz"), standardCite(std, "voz")],
-      });
+      issues.push(conflict);
     }
 
     normalized.push({
@@ -1428,6 +1435,7 @@ function withHeatingCheck(cooled: MultiZoneVentilationResult, heatingCfm: number
   return {
     ...base,
     unitComparison: both,
+    ...(both === "insufficient_data" ? { votCfm: null, vot: null } : {}),
     unitMarginCfm: (both !== "meets" && both !== "short") || margins.length === 0 ? null : Math.min(...margins),
     unitCheck: { ...(base.unitCheck ?? { coolVotCfm: null }), heating, undecided: base === cooled ? [...(cooled.unitCheck?.undecided ?? []), ...reasons] : (base.unitCheck?.undecided ?? []) },
     steps: [...base.steps.slice(0, place), ...step, ...base.steps.slice(place)],
@@ -1630,7 +1638,7 @@ function solveSystem(
       missingMessages.push(
         `${vz.name}: zone primary airflow Vpz is missing. Set a supply/primary airflow parameter on the zone (${ZONE_PRIMARY_AIRFLOW_PARAMS[0]} / supply_cfm) or place supply air_terminal parts in its spaces.`,
       );
-      continue;
+      // Keep this zone for the consistency check below. Missing supply prevents a full solve.
     }
 
     const vdz = isRoom ? null : readZoneNumber(z, ZONE_DISCHARGE_AIRFLOW_PARAMS);
@@ -1644,7 +1652,7 @@ function solveSystem(
       vozCfm,
       ...partsOf(sums.cooling, vozCfm),
       ez,
-      primaryAirflowVpzCfm: vpz,
+      primaryAirflowVpzCfm: vpz ?? 0,
       ...(vdz !== null ? { dischargeAirflowVdzCfm: vdz } : {}),
       ...(ep !== null ? { primaryAirFractionEp: ep } : {}),
       ...(er !== null ? { localRecirculationEr: er } : {}),
@@ -1660,6 +1668,13 @@ function solveSystem(
   const unitCite = multiZoneCitations(standard, method, oneZone).vot;
 
   if (missingMessages.length > 0) {
+    // The lower bound uses every zone, including those without Vpz.
+    const conflicts: MultiZoneIssue[] = [];
+    for (const [index, zone] of zoneInputs.entries()) {
+      const warm = heatingDiffers ? heatingInputs[index] : undefined;
+      const conflict = zoneAirflows(zone, standard).conflict ?? (warm && zoneAirflows(warm, standard).conflict);
+      if (conflict) conflicts.push(conflict);
+    }
     // Vot = Voz for one zone, whatever its supply airflow is.
     const known = oneZone && vouSoFar !== null;
     const unitNeed: SystemNeed = {
@@ -1698,7 +1713,7 @@ function solveSystem(
       zones: [],
       steps: [],
       ...(diversity.use ? { occupantDiversity: diversity.use } : {}),
-      issues: [...missingMessages.map((message): MultiZoneIssue => ({ severity: "error", message, cite: [cite] })), ...(diversity.issue ? [diversity.issue] : [])],
+      issues: [...missingMessages.map((message): MultiZoneIssue => ({ severity: "error", message, cite: [cite] })), ...conflicts, ...(diversity.issue ? [diversity.issue] : [])],
       cites: [cite],
     }, unitNeed, zoned, unitCite, heatingOutdoorCfm);
   }

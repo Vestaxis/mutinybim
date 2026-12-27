@@ -218,6 +218,8 @@ export interface ApplyCall {
   /** Aborts when this call's client can no longer read an answer. Absent: it is taken to be there. */
   readonly left?: AbortSignal | undefined;
   readonly modelId: string | undefined;
+  /** Time already used by the script before it asked for a separate pending comparison. */
+  readonly elapsedMs?: number;
   /** The apply itself, run once. */
   readonly work: () => Promise<ToolResult>;
   /** Before an earlier apply's result is shown again: the caller may still read this model (refusal otherwise), and its revisions still count from where they did. */
@@ -552,7 +554,7 @@ export function createApplyLedger(options: ApplyLedgerOptions = {}): ApplyLedger
           console.error(`[mcp:${tool}] settling a call that answered pending failed`, err);
         }
       });
-      if (!before) return await_(call, entry, initialWaitMs, true);
+      if (!before) return await_(call, entry, Math.max(0, initialWaitMs - (call.elapsedMs ?? 0)), true);
       const result = await await_(call, entry, Math.max(initialWaitMs, HOLDS_MS), true);
       return shown(call, entry.access, result, entry.id, APPLY_ANSWER_MS - initialWaitMs);
     },

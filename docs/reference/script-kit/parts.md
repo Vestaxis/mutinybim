@@ -32,7 +32,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`parts.connectorAt`](#partsconnectorat): Reads one connector of a placed part in model terms: its centre (`x`, `y` in plan, `z` above the part's level, `elevation` above project zero), the unit `direction` it faces with its plan `headingDeg` (null facing up or down), its `size` (and, for a rectangular opening, the unit `widthAxis` its width lies along as placed), `domain`, `systemKind`, what it is `joinedTo`, and the part's placement (`part.base` is the base height above the level).
 - [`parts.connectorFit`](#partsconnectorfit): Checks that one named connector on a placed part lands on another and faces the right way: `result` pass, fail or unknown, `offBy`, `turnedDeg`, and where both are.
 - [`parts.placement`](#partsplacement): Reads where a placed part stands: `x`, `y` (insertion point in plan), `base` (its base height above its level: `equipment.place`'s `height`, stored as `offsetMm`), `levelId`, `levelElevation`, `baseElevation` above project zero, `rotationDeg` counter-clockwise from east, `typeId` and `mark`.
-- [`parts.hosting`](#partshosting): Reads what a part type in the model mounts on as drawn. `mode` is `free`, `wall_face`, `ceiling`, `floor` or null. `from` tells you which source supplied it.
+- [`parts.hosting`](#partshosting): Reads what a part type in the model mounts on as drawn. `mode` is `free`, `wall_face`, `ceiling`, `floor`, `suspended` (hung on rods or cables, such as a pendant), `ceiling_space` (above the ceiling, such as a VAV box or an inline fan) or null. `from` tells you which source supplied it.
 - [`parts.setConnectorDisposition`](#partssetconnectordisposition): Marks one connector on a placed part as intentionally open (`open_as_designed`, `capped`, or `future`) with an optional reason.
 
 ## parts.setAssetCare
@@ -373,10 +373,10 @@ export default defineScript({
 
 ## parts.part
 
-Build a part such as a rooftop unit with optional sizes, plan graphics and an assembly of components. Define internal ports, section links, a schematic, performance curves and an operating schedule in assembly. See the equipment-assembly example. Start one size of a custom part (equipment, a fixture, a device): declare optional `hosting` (`"wall_face"` snaps flush onto walls and auto-rotates, `"ceiling"`, `"floor"`, `"free"`), add bodies, connectors and annotative plan symbols, then build(). The runnable `inverse-trig-part-formulas` example reads formula results in degrees: atan2 45°/135°, asin 30°, acos 60°, atan 45°.
+Build a part such as a rooftop unit with optional sizes, plan graphics and an assembly of components. Define internal ports, section links, a schematic, performance curves and an operating schedule in assembly. See the equipment-assembly example. Start one size of a custom part (equipment, a fixture, a device): declare optional `hosting` (`"wall_face"` snaps flush onto walls and auto-rotates, `"ceiling"`, `"floor"`, `"free"`, `"suspended"` for what hangs on rods or cables at any height, `"ceiling_space"` for what goes above the ceiling), add bodies, connectors and annotative plan symbols, then build(). The runnable `inverse-trig-part-formulas` example reads formula results in degrees: atan2 45°/135°, asin 30°, acos 60°, atan 45°.
 
 ```ts
-part(name: string, start: { type: string; category: PartCategory; typeMark?: string; description?: string; hosting?: "free" | "wall_face" | "ceiling" | "floor"; tagFields?: string[]; sizes?: {name: string; values: Record<string, number | string | boolean>}[]; planDisplay?: "model" | "symbol" | "both"; visualAsset?: PartTypeDefinition["visualAsset"]; assembly?: Pick<PartTypeDefinition, "sections" | "sectionLinks" | "schematic" | "curves" | "scheduleKey"> }): PartBuilder
+part(name: string, start: { type: string; category: PartCategory; typeMark?: string; description?: string; hosting?: "free" | "wall_face" | "ceiling" | "floor" | "suspended" | "ceiling_space"; tagFields?: string[]; sizes?: {name: string; values: Record<string, number | string | boolean>}[]; planDisplay?: "model" | "symbol" | "both"; visualAsset?: PartTypeDefinition["visualAsset"]; assembly?: Pick<PartTypeDefinition, "sections" | "sectionLinks" | "schematic" | "curves" | "scheduleKey"> }): PartBuilder
 ```
 
 Topics: component, assembly, internal port, section links, equipment-assembly, performance curve, schedule, sizes, custom part, equipment, rooftop unit, rtu, water heater, panel, family, wall_face, hosting, formula, inverse trig, asin, acos, atan, atan2, degrees, atan2 quadrants, inverse-trig-part-formulas
@@ -1340,13 +1340,13 @@ export default defineScript({
 
 ## parts.hosting
 
-Reads what a part type in the model mounts on as drawn. `mode` is `free`, `wall_face`, `ceiling`, `floor` or null. `from` tells you which source supplied it. A known saved mode (`type`) wins, followed by the current `library` value for a saved built-in of the same category. A custom type under a built-in id skips that lookup. The `category` default for an air terminal is ceiling unless its only connector faces sideways. The no-host check also accounts for how each instance is mounted, so turning a terminal on its side can change the result. If no source applies, `mode` and `from` are null. `saved` keeps the original value or null if blank. An unfamiliar value stays in `saved` and allows the library or category fallback. The type must already be in the model. To set a mode on your own type, pass `hosting` to `parts.part`.
+Reads what a part type in the model mounts on as drawn. `mode` is `free`, `wall_face`, `ceiling`, `floor`, `suspended` (hung on rods or cables, such as a pendant), `ceiling_space` (above the ceiling, such as a VAV box or an inline fan) or null. `from` tells you which source supplied it. A known saved mode (`type`) wins, followed by the current `library` value for a saved built-in of the same category. The library can say so without its type saving it: a VAV box reads `ceiling_space` with `saved` null. A custom type under a built-in id skips that lookup. The `category` default for an air terminal is ceiling unless its only connector faces sideways. The no-host check also accounts for how each instance is mounted, so turning a terminal on its side can change the result. If no source applies, `mode` and `from` are null. `saved` keeps the original value or null if blank. An unfamiliar value stays in `saved` and allows the library or category fallback. The type must already be in the model. To set a mode on your own type, pass `hosting` to `parts.part`. `suspended` and `ceiling_space` are refused while the model is open on an older server that can't store them.
 
 ```ts
 hosting(ctx: ScriptContext, typeId: string): PartHostingRead
 ```
 
-Topics: hosting, mounting, ceiling mounted, wall mounted, recessed light, no-host, what does it mount on
+Topics: hosting, mounting, ceiling mounted, wall mounted, recessed light, no-host, what does it mount on, suspended, pendant, ceiling_space, above the ceiling, plenum equipment
 
 <details><summary>Example script</summary>
 

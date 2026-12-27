@@ -1,4 +1,7 @@
 {
+  "packages/bim-first-party/__tests__/lumber-order-model.test.ts": [
+    "struct.lumber_order_open"
+  ],
   "packages/bim-first-party/__tests__/foundation-depth-model.test.ts": [
     "struct.foundation_depth_short",
     "struct.foundation_depth_review"
@@ -430,6 +433,9 @@
   ],
   "packages/bim-script/__tests__/double-tee-clash-section.test.ts": [
     "struct.beam_end_unsupported"
+  ],
+  "packages/bim-script/__tests__/footing-step.test.ts": [
+    "struct.footing_step"
   ],
   "packages/bim-script/__tests__/footings-butt.test.ts": [
     "struct.footing_butt_inactive"

@@ -56,6 +56,7 @@ export default function CameraTools({ viewer, model, initialLevel, selectedId, r
   const route = useMemo(() => run && traceCameraRoute(model, run, entry), [model, run, entry])
   const storageKey = `mutinybim.camera-waypoints.v1.${model.modelId}`
   const [shots, setShots] = useState(() => readFlight(storageKey, viewer.camera3dState()))
+  const lastShot = shots[shots.length - 1]
   const [shotIndex, setShotIndex] = useState(0)
   const shot = shots[shotIndex]
   const saveShots = (next: Waypoint[]) => {
@@ -152,8 +153,8 @@ export default function CameraTools({ viewer, model, initialLevel, selectedId, r
         return { pose: trackingPose(pointAlong(route, at), camera), done: at >= route.length,
           status: `${(at / 1000).toFixed(1)} / ${(route.length / 1000).toFixed(1)} m · ${route.end}` }
       }, route.points)
-    } else if (mode === 'flight' && validFlight(shots)) {
-      const duration = shots[shots.length - 1]!.seconds
+    } else if (mode === 'flight' && lastShot && validFlight(shots)) {
+      const duration = lastShot.seconds
       play((_, seconds) => ({ pose: flightPose(shots, seconds), done: seconds >= duration, status: seconds >= duration ? 'Flyover complete' : `${seconds.toFixed(1)} / ${duration} s` }))
     }
   }
@@ -170,7 +171,7 @@ export default function CameraTools({ viewer, model, initialLevel, selectedId, r
     const { eye, target } = pose
     if (replace && shot) saveShots(shots.map((s, i) => i === shotIndex ? { ...s, eye, target } : s))
     else {
-      const seconds = shots.length ? shots[shots.length - 1]!.seconds + 4 : 0
+      const seconds = lastShot ? lastShot.seconds + 4 : 0
       saveShots([...shots, { seconds, eye, target }])
       setShotIndex(shots.length)
     }

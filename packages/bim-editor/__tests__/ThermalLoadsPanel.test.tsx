@@ -703,7 +703,7 @@ describe('ThermalLoadsPanel UI', () => {
     const model = modelWith(LEVEL_1, RICHMOND_SITE, spA, spB, rtuTypeEl, rtuPart, zone1, zone2)
     const onSelectElement = jest.fn()
 
-    render(
+    const { rerender } = render(
       <ThermalLoadsPanel
         model={model}
         canEdit={true}
@@ -721,6 +721,24 @@ describe('ThermalLoadsPanel UI', () => {
 
     fireEvent.click(screen.getByText('RTU-1'))
     expect(onSelectElement).toHaveBeenCalledWith('rtu-1')
+
+    // A plausible room-flow estimate must never clear a missing supply or an actual shortfall.
+    const partial = (oa: number) => modelWith(
+      LEVEL_1, RICHMOND_SITE, spA, spB, rtuTypeEl,
+      { ...rtuPart, values: { outdoor_cfm: oa, heating_outdoor_cfm: 950 } }, zone1, { ...zone2, values: {} },
+    )
+    for (const oa of [1100, 800]) {
+      rerender(
+        <ThermalLoadsPanel model={partial(oa)} canEdit={true} onSelectElement={onSelectElement} onClose={jest.fn()} />,
+      )
+      const section = screen.getByTestId('thermal-multizone-section')
+      expect(section).toHaveTextContent(oa === 800 ? 'OA short' : 'Needs airflow')
+      expect(section).toHaveTextContent('Vot: —')
+      if (oa === 800) expect(section).toHaveTextContent('Cooling requires at least 840 cfm')
+      expect(section).toHaveTextContent('Heating OA 950 cfm · needs verification')
+      expect(section).toHaveTextContent('Room-flow estimate (preview)')
+      expect(section).not.toHaveTextContent('OA meets Vot')
+    }
   })
 
   it('handles empty model, loading state, Esc key close, and setting default design conditions gracefully', async () => {

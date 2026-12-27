@@ -2,6 +2,7 @@
 import { elementsOfKind, isReadonlyArray, layoutCoordinateText } from "@permitzip/bim-kernel";
 import { describeLayoutBasis, layoutBasisOf, layoutPointToSite, readLayoutPoints, type LayoutPoint } from "@permitzip/bim-kernel/formats";
 import { ScriptRunError, type ScriptContext } from "./context";
+import { levelOf } from "./levels";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import type { ScriptLayoutPoint } from "./output";
 import { onWorking } from "./working";
@@ -47,11 +48,15 @@ export function layoutPoints(ctx: ScriptContext, spec: LayoutPointsSpec): Layout
   if (spec) assertKnownOptions(spec, LAYOUT_POINTS_OPTIONS, "documents.layoutPoints");
   if (!spec || typeof spec.level !== "string" || !spec.level.trim()) throw new ScriptRunError('documents.layoutPoints needs a level: { level: "Level 1", include: ["grid_intersections"] }.');
   if (!isReadonlyArray(spec.include) || spec.include.length === 0) throw new ScriptRunError('documents.layoutPoints needs include: ["grid_intersections", "sleeves", { walls: [ids] }].');
+  // With the levels read, a level that isn't there is refused with the levels
+  // there are (or "none yet" and how to make one); only a script that didn't
+  // read them falls through to the hint below.
+  const resolved = levelOf(ctx, spec.level.trim(), "documents.layoutPoints: the level");
   return onWorking(ctx, "documents.layoutPoints", (model): LayoutPointSet => {
-    const wanted = spec.level.trim();
+    const wanted = resolved;
     const direct = model.elements[wanted];
     const level = direct?.kind === "level" ? direct : elementsOfKind(model.elements, "level").find((el) => el.name.toLowerCase() === wanted.toLowerCase());
-    if (!level || level.kind !== "level") throw new ScriptRunError(`Level "${spec.level}" was not found. Add levels: true to reads.`);
+    if (!level || level.kind !== "level") throw new ScriptRunError(`Level "${spec.level}" isn't in what this script reads. Add levels: true to reads.`);
     let gridIntersections = false;
     let sleeves = false;
     const wallCorners: string[] = [];

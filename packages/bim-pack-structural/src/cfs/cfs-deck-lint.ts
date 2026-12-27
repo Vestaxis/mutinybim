@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-import { lengthText, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
-import { penetration, type Convex, type P3, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
+import { lengthText, surfaceFaceKinds, surfaceFaceRow, unitSystemOf, type BimElement, type ModelState } from "@permitzip/bim-kernel";
+import { activePackSet, HOST_VOID_POINT, penetration, type Convex, type P3, type RuleContext, type RuleDef } from "@permitzip/bim-pack/runtime";
 import { cfsDeckOf } from "./cfs-deck-from-model";
 import { pieceZ, type CfsPiece } from "./cfs-deck-members";
 import { savedCfsDeckPartIds } from "./cfs-deck-save";
@@ -41,6 +41,16 @@ export const cfsDeckReviewRule = (pack: string): RuleDef => ({
   id: CFS_DECK_REVIEW_RULE_ID, version: 1, pack, severity: "warning",
   title: "Steel floor or roof framing to review: a member or connection not checked, a support that does not bear, sizes accepted for other loads, a section the roll former can't make, or saved parts that no longer match",
   scope: "element", kinds: ["component"], dependencyIds,
+  // The set need not have a body near a changed member. Named dependencies
+  // identify the finding, but edit checks also need to revisit its owner.
+  get reads() {
+    const set = activePackSet();
+    return set.memo("struct.cfsDeckReview.reads", () => {
+      const hosts = surfaceFaceKinds(set).filter((kind) => kind === "slab" || surfaceFaceRow(kind, set)?.role === "roof");
+      const cuts = set.items(HOST_VOID_POINT).filter((row) => hosts.some((kind) => row.hostKinds.includes(kind))).map((row) => row.kind);
+      return ["part", "part_type", "level", "organization", "wall", "beam", "element_type", ...hosts, ...cuts] as NonNullable<RuleDef["reads"]>;
+    });
+  },
   limits: "Each open item stays open until its inputs are stated or the engineer says where it is settled. Nothing here approves a design.",
   run: run("warning", CFS_DECK_REVIEW_RULE_ID),
 });

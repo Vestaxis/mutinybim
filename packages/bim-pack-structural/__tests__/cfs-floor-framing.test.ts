@@ -4,9 +4,9 @@
  * Steel floor framing read against a model, built with the script kit: a 16 ft x 12 ft floor on two 5-1/2 in walls,
  * with 1000S162-54 joists at 16 in and a 4 ft x 3 ft hole. Loads, sizes and strengths are synthetic.
  */
-import { fieldProviderRegistry, playCopy } from "@permitzip/bim-kernel";
+import { asElementId, fieldProviderRegistry, playCopy, type Command } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
-import { building, checks, routes, structural, type SteelFloorSpec } from "@permitzip/bim-script";
+import { building, checks, parts as partKit, routes, structural, units, type SteelFloorSpec } from "@permitzip/bim-script";
 import { houseFramingCommands, proposeHouseFraming, cfsDeckMemberId, cfsGross, floorFramingOf, planCfsDeckSave, savedCfsDeckPartIds, parseCfsDesignation } from "../src";
 import { cfsDeckStrips } from "../src/cfs/cfs-deck-design";
 import { CFS_DECK_CLASH_RULE_ID } from "../src/cfs/cfs-deck-lint";
@@ -314,6 +314,11 @@ describe("loads and checks", () => {
     const m = await edit(await floor({ spec: { design } }), (ctx) => structural.acceptSteelFloor(ctx, "SF"));
     const r = read(m, "SF");
     expect([r.engineering, r.unresolved, r.choice]).toEqual(["complete", [], "current"]);
+    const saved = await edit(m, (ctx) => void structural.saveSteelFloor(ctx, "SF"));
+    expect(read(saved, "SF").engineering).toBe("complete");
+    const cut = apply(saved, [{ type: "delete_elements", ids: [r.members[0]!.id], policy: "disconnect" } as Command]);
+    expect(read(cut, "SF")).toMatchObject({ engineering: "open", complete: true, stale: true });
+    expect(read(cut, "SF").unresolved.join(" ")).toContain("Saved steel parts");
     const layout: SteelFloorSpec["layout"] = { joist: "1000S162-54", rim: "1000T200-54", spacingMm: 406.4, directionDeg: 0, supports: ["wW-1", "wE-1"], headerPlies: 2, trimmerPlies: 2 };
     const heavier = read(await edit(m, (ctx) => void structural.steelFloor(ctx, { floor: "FL2", layout, design: { ...design, patternPsf: 50 } })), "SF");
     expect(heavier.choice).toBe("stale");
@@ -375,6 +380,76 @@ describe("the model around it", () => {
     expect(read(back, "SF").saved).toBe(false);
   });
 
+  it("checks the phases a saved member must cover, without rejecting an earlier start", async () => {
+    const saved = await edit(await floor({ holes: [] }), (ctx) => void structural.saveSteelFloor(ctx, "FL2"));
+    const id = read(saved, "SF").members.find((m) => m.role === "joist")!.id;
+    const later = apply(saved, [{ type: "create_phase", phaseId: "later", name: "Later" }]);
+    const altered = (command: Command) => read(apply(later, [command]), "SF").stale;
+    expect(altered({ type: "set_element_phases", ids: [id], phaseCreated: "phase-existing" })).toBe(false);
+    expect(altered({ type: "set_element_phases", ids: [id], phaseCreated: "later" })).toBe(true);
+    expect(altered({ type: "demolish_elements", ids: [id] })).toBe(true);
+  });
+
+  it("checks the physical saved members even when the framing inputs have not changed", async () => {
+    const saved = await edit(await floor({ holes: [] }), (ctx) => void structural.saveSteelFloor(ctx, "FL2"));
+    const original = read(saved, "SF");
+    const id = original.members.find((m) => m.role === "joist")!.id;
+    const part = saved.elements[id];
+    if (part?.kind !== "part") throw new Error("missing saved joist");
+    expect(original.stale).toBe(false);
+    expect(original.dependsOn).toEqual(expect.arrayContaining([id, part.levelId, part.typeId]));
+    const copy = { ...part, id: asElementId("copied-joist") };
+    const parts = { ...saved.elements, [copy.id]: copy, [id]: { ...part, rotationDeg: part.rotationDeg + 360 + 1e-12 } };
+    expect(read({ ...saved, elements: parts }, "SF").stale).toBe(false);
+    const plan = planCfsDeckSave(parts, saved.elements.SF!, "L2");
+    if (!plan.ok) throw new Error(plan.reason);
+    expect(plan.replaced).not.toContain(copy.id);
+    for (const cmd of [
+      { type: "delete_elements", ids: [id], policy: "disconnect" },
+      { type: "set_element_class", elementIds: [id], classId: null },
+      { type: "set_element_class", elementIds: [id], classId: "struct.cfs_post" },
+      { type: "move_elements", ids: [id], delta: { x: 0, y: IN } },
+      { type: "move_elements", ids: [id], delta: { x: 0, y: 0 }, dzMm: IN },
+    ] as Command[]) {
+      const changed = apply(saved, [cmd]);
+      const current = read(changed, "SF");
+      expect(current).toMatchObject({ signature: original.signature, saved: true, stale: true });
+      expect(codes(current)).toContain("saved-stale");
+      const repaired = await edit(changed, (ctx) => void structural.saveSteelFloor(ctx, "FL2"));
+      expect(read(repaired, "SF").stale).toBe(false);
+      expect(repaired.elements[id]).toMatchObject({ classId: part.classId, position: part.position, offsetMm: part.offsetMm });
+    }
+  });
+
+  it("refuses a replacement solid model even if the steel type still lists its original extrusions", async () => {
+    const saved = await edit(await floor({ holes: [] }), (ctx) => void structural.saveSteelFloor(ctx, "FL2"));
+    const part = saved.elements[read(saved, "SF").members.find((m) => m.role === "joist")!.id];
+    if (part?.kind !== "part") throw new Error("missing saved joist");
+    const type = saved.elements[part.typeId];
+    if (type?.kind !== "part_type") throw new Error("missing member type");
+    const cube = partKit.part("Test cube", { type: "5 mm", category: "generic" });
+    cube.box({ length: units.mm(5), width: units.mm(5), height: units.mm(5) });
+    const { model } = cube.build();
+    if (!model) throw new Error("missing solid model");
+    const definition = { ...type.definition, model };
+    const changed = apply(saved, [{ type: "save_part_types", types: [{ typeId: type.id, definition }] }]);
+    expect(read(changed, "SF").stale).toBe(true);
+    expect(planCfsDeckSave(changed.elements, saved.elements.SF!, "L2")).toMatchObject({ ok: false, reason: expect.stringContaining(type.id) });
+  });
+
+  it("never reports a modified steel section as current or reuses its altered shape on save", async () => {
+    const saved = await edit(await floor(), (ctx) => void structural.saveSteelFloor(ctx, "FL2"));
+    const id = read(saved, "SF").members[0]!.id;
+    const part = saved.elements[id];
+    if (part?.kind !== "part") throw new Error("missing saved member");
+    const type = saved.elements[part.typeId];
+    if (type?.kind !== "part_type") throw new Error("missing member type");
+    const definition = { ...type.definition, geometry: type.definition.geometry.slice(1) };
+    const changed = { ...saved, elements: { ...saved.elements, [type.id]: { ...type, definition } } };
+    expect(read(changed, "SF").stale).toBe(true);
+    expect(planCfsDeckSave(changed.elements, saved.elements.SF!, "L2")).toMatchObject({ ok: false, reason: expect.stringContaining(type.id) });
+  });
+
   it("finds a duct and a beam through the joists, and not the walls that carry them", async () => {
     const m = await edit(await floor({ holes: [] }), (ctx) => {
       routes.along(ctx, { id: "duct", level: "L1", domain: "duct", size: routes.round(inch(6)), height: inch(114), system: { id: "sa", kind: "supply_air", name: "Supply" }, points: [{ x: ft(6), y: ft(1) }, { x: ft(6), y: ft(11) }] });
@@ -411,6 +486,9 @@ describe("the model around it", () => {
       fieldProviderRegistry().fieldsFor("struct.cfs_floor_framing").filter((f) => f.group === "Steel framing").map((f) => [f.label, f.read!(m.elements.SF!, { elements: m.elements })])));
     const m = await floor();
     expect(shown(m)).toMatchObject({ Section: "1000S162-54", Pieces: String(read(m, "SF").members.length), Layout: "Complete", Acceptance: "Not accepted", "Saved parts": "None" });
+    const saved = await edit(m, (ctx) => void structural.saveSteelFloor(ctx, "SF"));
+    expect(shown(saved)["Saved parts"]).toBe("Up to date");
+    expect(shown(playCopy(saved).model)["Saved parts"]).toContain("Not verified");
     const guest = shown(playCopy(m).model);
     expect([guest.Section, guest["Open items"], guest.Acceptance]).toEqual(["1000S162-54", null, null]);
     expect(guest.Engineering).toContain("this copy shares the drawing only");

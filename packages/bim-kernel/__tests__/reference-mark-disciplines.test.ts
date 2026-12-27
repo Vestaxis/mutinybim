@@ -126,8 +126,10 @@ describe("the sheet a section's title points back to", () => {
     ]),
   ]);
   /** The answer for "far", and how often it read a level. A Showcase sheet once read the levels again for every plan and section pair. */
-  const ask = (sections: number) => {
-    const model = placed(sections);
+  const ask = (sections: number, markerOnly = false) => {
+    const saved = placed(sections);
+    const cut = saved.elements["far"] as ViewElement;
+    const model = markerOnly ? { ...saved, elements: { ...saved.elements, far: { ...cut, props: { ...cut.props, level: undefined, markerLevelId: "L1" } } } } : saved;
     let levelReads = 0;
     const elements = new Proxy({ ...model.elements }, {
       get: (record, id, self) => {
@@ -148,6 +150,7 @@ describe("the sheet a section's title points back to", () => {
     expect(few.sheet).toBe("A-6");
     expect(few.levelReads).toBeGreaterThan(0);
     expect(ask(20)).toEqual(few);
+    expect(ask(20, true)).toEqual({ ...few, levelReads: few.levelReads + 1 }); // One id lookup across six plans.
     expect(few.levelReads).toBeLessThan(6); // fewer than one per plan
   });
 

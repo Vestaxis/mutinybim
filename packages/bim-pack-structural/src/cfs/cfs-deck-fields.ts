@@ -29,6 +29,6 @@ export const CFS_DECK_FIELD_PROVIDER: FieldProvider = {
     row("steel_framing_engineering", "Engineering", (r) => (r.settings.drawingOnly ? `Not shown: ${NOT_SHARED}` : ENGINEERING[r.engineering])),
     row("steel_framing_open", "Open items", (r) => { if (r.settings.drawingOnly) return null; const all = [...new Set([...r.findings.map((f) => f.message), ...r.unresolved])]; return all.length ? `${all.length}: ${all[0]}` : "None"; }),
     row("steel_framing_acceptance", "Acceptance", (r) => (r.settings.drawingOnly ? null : CHOICE[r.choice])),
-    row("steel_framing_saved", "Saved parts", (r) => (!r.saved ? "None" : r.stale ? "Out of date: the floor, roof, supports or settings changed since" : "Up to date")),
+    row("steel_framing_saved", "Saved parts", (r) => (!r.saved ? "None" : r.settings.drawingOnly ? "Not verified in this drawing copy" : r.stale ? "Missing or out of date: check the full model" : "Up to date")),
   ],
 };

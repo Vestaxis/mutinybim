@@ -658,6 +658,24 @@ export function phasesCoexist(org: Organization, a: BimElement, b: BimElement): 
   return lastStandingPhase(org, a, ca) >= cb && lastStandingPhase(org, b, cb) >= ca;
 }
 
+/**
+ * Phases to give a new element that must stand exactly while both owners do.
+ * Check coexistence first: demolition in a phase normally precedes new work,
+ * but a temporary owner both starts and ends in that phase.
+ */
+export function sharedPhases(org: Organization, a: BimElement, b: BimElement): { phaseCreated: string; phaseDemolished: string | null } | null {
+  if (!isOrganized(a) || !isOrganized(b) || !phasesCoexist(org, a, b)) return null;
+  const startA = phaseCreatedOf(org, a);
+  const startB = phaseCreatedOf(org, b);
+  const endA = phaseDemolishedOf(org, a);
+  const endB = phaseDemolishedOf(org, b);
+  const index = (id: string) => org.phaseIndex.get(id) ?? 0;
+  return {
+    phaseCreated: index(startA) >= index(startB) ? startA : startB,
+    phaseDemolished: endA === null || (endB !== null && index(endB) < index(endA)) ? endB : endA,
+  };
+}
+
 /** Last phase in which the element stands during new work. Temporary work stands in its creation phase. */
 function lastStandingPhase(org: Organization, el: BimElement, created: number): number {
   const id = phaseDemolishedOf(org, el);

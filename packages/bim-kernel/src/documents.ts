@@ -302,6 +302,9 @@ export const VIEW_FLOOR_UNDERLAY_FEATURE = "views:floor_underlay";
 /** Peers that store and draw a plan's site aerial/ortho imagery underlay (`ViewProps.siteImagery`). */
 export const VIEW_SITE_IMAGERY_FEATURE = "views:site_imagery";
 
+/** Sections and elevations can limit the plan marker independently of the geometry they show. */
+export const VIEW_MARKER_LEVEL_FEATURE = "views:marker_level";
+
 /** Peers that store and draw a plan's grid head settings (`ViewProps.gridHeads`: automatic jogs and hand-placed heads). */
 export const VIEW_GRID_HEADS_FEATURE = "views:grid_heads";
 
@@ -374,7 +377,7 @@ export const VIEW_TEMPLATE_LOCK_GROUP_KEYS: Readonly<Record<ViewTemplateLockKey,
 /** Reusable view settings stored on a `view_template` (including any pack-registered `ViewGraphicsHints`). */
 export type ViewTemplateProps = Omit<
   ViewProps,
-  "level" | "levelElevationMm" | "section" | "profile" | "chart" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "walkCourse" | "walkGame" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision" | "detailSource"
+  "level" | "markerLevelId" | "levelElevationMm" | "section" | "profile" | "chart" | "cropView" | "cropPolygon" | "showCropBox" | "camera3d" | "cropBox3d" | "walkCourse" | "walkGame" | "flythrough" | "workingFor" | "locked" | "schedule" | "formSchedule" | "scheduleV2" | "diagram" | "viewTemplateId" | "linkedElementIds" | "linkedSystemIds" | "lastReviewedRevision" | "detailSource"
 >;
 
 /** A saved, reusable view template bound live to any number of views via `ViewProps.viewTemplateId`. */
@@ -404,6 +407,7 @@ export interface ResolvedViewProps {
 export const KNOWN_VIEW_TEMPLATE_KERNEL_KEYS: ReadonlySet<string> = new Set([
   "viewTemplateId",
   "level",
+  "markerLevelId",
   "levelElevationMm",
   "scale",
   "cutHeightMm",
@@ -635,7 +639,9 @@ export function resolveViewElement(
 export interface ViewProps extends ViewGraphicsHints {
   /** Optional bound `view_template` element id; locked template groups override this view's local values live. */
   readonly viewTemplateId?: ElementId;
-  /** Level the plan belongs to (matches element partitions). */
+  /** Level whose plans show this section or elevation marker. Defaults to the view's level or all floors. */
+  readonly markerLevelId?: string;
+  /** Level of elements to draw (matches element partitions). */
   readonly level?: string;
   /** Level elevation above project zero, mm. */
   readonly levelElevationMm?: number;

@@ -122,6 +122,21 @@ export function paperLengthText(mm: number, units: UnitSystem = DEFAULT_UNIT_SYS
   return PAPER[units](mm * SI_PER_MM);
 }
 
+const METRIC_SLOPE = formatter("slope", PROFILE_METRIC_MM, { trimZeros: true });
+/** 2 in 12, where a roof stops being low-slope: metric drawings give the steeper ones in degrees and the falls in percent. */
+const LOW_SLOPE = 2 / 12;
+
+/**
+ * How steep a roof or ceiling is, from its rise over run: `6 in 12`, or in a
+ * metric model `26.6°`. A metric slope under 2 in 12 is a fall, printed in
+ * percent (`2%`) as floors, drains and roofs that fall to drains print theirs.
+ */
+export function pitchText(rise: number, units: UnitSystem = DEFAULT_UNIT_SYSTEM): string {
+  if (units !== "metric") return `${Math.round(rise * 12 * 10) / 10} in 12`;
+  if (Math.abs(rise) < LOW_SLOPE - 1e-9) return METRIC_SLOPE(rise);
+  return `${Math.round((Math.atan(rise) * 180 * 10) / Math.PI) / 10}°`;
+}
+
 const METRIC_NUMBER = formatter("length", PROFILE_METRIC_MM, { label: "none" });
 
 /** A sheet or frame size: `36" x 24"` or `914 x 610 mm` (one unit mark in metric, as a sheet size is written). */

@@ -200,3 +200,38 @@ it("keeps a page without fixed dimension units from reading or restoring them", 
   expect(fresh.outcomes[4]?.status).toBe("committed");
   fresh.close();
 });
+
+it("asks an older page to reload before it can print a marker on the wrong floor", async () => {
+  const feature = PROTOCOL_FEATURES.viewsMarkerLevel;
+  const seq = await Sequencer.start(new InMemoryCommitStore(seedModel()));
+  const hub = new SyncHub(seq);
+  const fresh = attach(hub, avery, "fresh");
+  await settle();
+  fresh.client.submit({ type: "create_level", levelId: "L1", name: "Ground", elevationMm: 0 });
+  await settle();
+  const section = { start: { x: 0, y: 0 }, end: { x: 10000, y: 0 }, depthMm: 3000, direction: 1 } as const;
+  fresh.client.submit({ type: "create_view", viewId: "cut", name: "Section", viewType: "section", props: { section, markerLevelId: "L1" } });
+  await settle();
+  expect(fresh.outcomes[1]?.status).toBe("committed");
+  const late = attach(hub, priya, "late", feature);
+  await settle();
+  expect(late.denials).toEqual([expect.stringContaining("separate marker level")]);
+  late.close();
+
+  fresh.client.submit({ type: "set_view_properties", viewId: "cut", props: { markerLevelId: null } });
+  await settle();
+  expect(fresh.outcomes[2]?.status).toBe("committed");
+  const older = attach(hub, priya, "older", feature);
+  await settle();
+  expect(older.denials).toEqual([]);
+  const undo = { type: "undo", revision: (await seq.head()).revision } as const;
+  fresh.client.submit(undo);
+  await settle();
+  expect(fresh.outcomes[3]?.status).toBe("rejected");
+  older.close();
+  await settle();
+  fresh.client.submit(undo);
+  await settle();
+  expect(fresh.outcomes[4]?.status).toBe("committed");
+  fresh.close();
+});

@@ -118,6 +118,7 @@ function tableInput(spec: FieldBlockSpec): BlockTableInput | null {
       ...(t.riseDropDetail !== undefined ? { riseDropDetail: t.riseDropDetail } : {}),
       ...(t.includeParts !== undefined ? { includeParts: t.includeParts } : {}),
       ...(t.includeCategories !== undefined ? { includeCategories: [...t.includeCategories] } : {}),
+      ...(t.excludeSystemIds !== undefined ? { excludeSystemIds: [...t.excludeSystemIds] } : {}),
       ...(t.excludeCategories !== undefined ? { excludeCategories: [...t.excludeCategories] } : {}),
       ...(t.showQuantities !== undefined ? { showQuantities: t.showQuantities } : {}),
       ...(t.groupBy !== undefined ? { groupBy: t.groupBy } : {}),

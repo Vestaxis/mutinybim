@@ -169,6 +169,15 @@ export function sourceTradeOf(elements: Elements, part: PartInstance): { adapter
   return null;
 }
 
+/** Resolve an existing link the same way as a newly selected outlet. */
+export function linkPortRules(elements: Elements, link: ServiceLink) {
+  const part = elements[link.source.elementId];
+  if (part?.kind !== "part") return null;
+  const source = sourceTradeOf(elements, part);
+  if (!source || usesLogicalPorts(link.adapter, source)) return null;
+  return source.adapter.sourcePort?.(elements, part, link.source.port, link.design?.[source.adapter.trade]) ?? null;
+}
+
 /** An explicit adapter other than the source's own supplies its own logical port names. */
 export function usesLogicalPorts(adapter: string | undefined, source: ReturnType<typeof sourceTradeOf>): boolean {
   return adapter !== undefined && source?.adapter.trade !== adapter;

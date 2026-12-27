@@ -173,10 +173,13 @@ function pointInPoly(pt: Vec2, poly: readonly Vec2[]): boolean {
   if (poly.length < 3) return false;
   let inside = false;
   for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const xi = poly[i]!.x;
-    const yi = poly[i]!.y;
-    const xj = poly[j]!.x;
-    const yj = poly[j]!.y;
+    const a = poly[i];
+    const b = poly[j];
+    if (a === undefined || b === undefined) throw new Error("A site outline is missing a corner.");
+    const xi = a.x;
+    const yi = a.y;
+    const xj = b.x;
+    const yj = b.y;
     const intersect = yi > pt.y !== yj > pt.y && pt.x < ((xj - xi) * (pt.y - yi)) / (yj - yi + 1e-12) + xi;
     if (intersect) inside = !inside;
   }
@@ -625,8 +628,9 @@ export function evaluateExteriorSitePhotometrics(
   if (propertyLine && !areaRingsProblem(propertyLine)) {
     let stationMm = 0;
     for (let i = 0; i < propertyLine.length; i++) {
-      const a = propertyLine[i]!;
-      const b = propertyLine[(i + 1) % propertyLine.length]!;
+      const a = propertyLine[i];
+      const b = propertyLine[(i + 1) % propertyLine.length];
+      if (!a || !b) throw new Error("The property line is missing a corner.");
       const segLen = Math.hypot(b.x - a.x, b.y - a.y);
       const steps = Math.max(1, Math.ceil(segLen / plStepMm));
       for (let s = 0; s < steps; s++) {

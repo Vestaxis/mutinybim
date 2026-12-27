@@ -93,8 +93,14 @@ describe("Showcase S-630", () => {
   it("has no check against it but the hold-down and S-629's lower garden wall, which fail on purpose, and the framing at the bay and the wing wall, which meet a corner at an angle", () => {
     const alone: ModelState = { ...model, elements: Object.fromEntries(Object.entries(model.elements).filter(([id, e]) => id.startsWith("s617-") || id.startsWith("s618-") || e.kind === "level" || e.kind === "determination")) };
     const found = withModelStatePacks(alone, () => { const e = new LintEngine(); e.build(alone, []); return e.check({ config: DEFAULT_LINT_CONFIG }).filter((f) => f.rule.startsWith("struct.") && f.elementIds.some((id) => id.startsWith("s61"))); });
-    expect(found.filter((f) => !(f.rule === "struct.wall_framing_review" && f.message.includes("with no corner or tee assembly"))).map((f) => `${f.rule}: ${f.message}`)).toEqual(["struct.foundation_depth_short: Hold-down HD2: anchor doesn't pass, 1.72 of its strength.", "struct.foundation_check_stale: This footing was laid with bars at a junction that don't carry its own on.", "struct.foundation_check_stale: This footing was laid with a check that isn't met."]);
+    expect(found.filter((f) => !(f.rule === "struct.wall_framing_review" && f.message.includes("with no corner or tee assembly"))).map((f) => `${f.rule}: ${f.message}`)).toEqual([
+      "struct.foundation_depth_short: Hold-down HD2: anchor doesn't pass, 1.72 of its strength.",
+      'struct.footing_step: Footing step S629-F6 to S629-F7: the step is 6", not a whole number of 8" courses.',
+      'struct.footing_step: Footing step S629-F6 to S629-F7: the bottom drops right at the riser; keep the last drop 8" back.',
+      "struct.foundation_check_stale: This footing was laid with bars at a junction that don't carry its own on.",
+      "struct.foundation_check_stale: This footing was laid with a check that isn't met.",
+    ]);
     expect(found.filter((f) => f.rule === "struct.foundation_check_stale").flatMap((f) => f.elementIds).filter((id) => !id.startsWith("s617-"))).toEqual([]);
-    expect(found).toHaveLength(6);
+    expect(found).toHaveLength(8);
   });
 });

@@ -24,6 +24,8 @@ export interface WoodCutListInfo {
   readonly boardFeet: number;
   /** Share of the stock's length left over, 0 to 1. No waste allowance is added. */
   readonly leftOver: number;
+  /** Sizes whose boards are a good plan, not proved the least that could be bought. */
+  readonly notLeast: readonly string[];
   /** Sawn pieces longer than any stock, and engineered wood, which its maker cuts. */
   readonly tooLong: readonly WoodCutInfo[];
   readonly engineered: readonly WoodCutInfo[];
@@ -41,6 +43,6 @@ export const woodOrder = {
     const elements = elementsOf(ctx);
     const sets = options.framing.flatMap((id) => { const el = elements[id]; if (!isWoodOrderSubject(el)) throw new ScriptRunError(`${call}: ${id} is not a wood framing or fire blocking set in what this script reads.`); return framingSetsOf(elements, el); });
     const o = woodOrderOf(elements, sets, { ...(options.stock ? { stockFeet: options.stock.map((s) => measureIn(s, "ft")) } : {}), ...(options.kerf ? { kerfMm: measureIn(options.kerf, "mm") } : {}) });
-    return { pieces: o.pieces.length, cuts: o.cuts.map(row), stock: o.stock.map((s) => ({ size: s.size, length: mm(s.stockFt * 304.8), count: s.count, boardFeet: Math.round(s.boardFeet * 10) / 10 })), boardFeet: Math.round(o.boardFeet), leftOver: Math.round(o.leftOver * 1000) / 1000, tooLong: o.tooLong.map(row), engineered: o.engineered.map(row), notes: o.notes };
+    return { pieces: o.pieces.length, cuts: o.cuts.map(row), stock: o.stock.map((s) => ({ size: s.size, length: mm(s.stockFt * 304.8), count: s.count, boardFeet: Math.round(s.boardFeet * 10) / 10 })), boardFeet: Math.round(o.boardFeet), leftOver: Math.round(o.leftOver * 1000) / 1000, notLeast: o.notLeast, tooLong: o.tooLong.map(row), engineered: o.engineered.map(row), notes: o.notes };
   },
 };

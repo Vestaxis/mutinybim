@@ -280,12 +280,10 @@ type Drag =
 
 /** Insert `pt` into `existing` waypoints at the position closest along the segment `a -> ... -> b`. */
 function insertWaypointOrdered(a: Vec2, b: Vec2, existing: readonly Vec2[], pt: Vec2): Vec2[] {
-  const chain = [a, ...existing, b]
   let bestIdx = 0
   let bestDist = Infinity
-  for (let i = 0; i + 1 < chain.length; i++) {
-    const p0 = chain[i]!
-    const p1 = chain[i + 1]!
+  let p0 = a
+  for (const [i, p1] of [...existing, b].entries()) {
     const dx = p1.x - p0.x
     const dy = p1.y - p0.y
     const l2 = dx * dx + dy * dy
@@ -295,6 +293,7 @@ function insertWaypointOrdered(a: Vec2, b: Vec2, existing: readonly Vec2[], pt: 
       bestDist = d
       bestIdx = i
     }
+    p0 = p1
   }
   const out = [...existing]
   out.splice(bestIdx, 0, pt)

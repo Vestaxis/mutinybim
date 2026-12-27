@@ -11,6 +11,7 @@ import {
   DEFAULT_PHASE_ID,
   elementLevel,
   elementsOfKind,
+  recordsOfKinds,
   extractLinkedOpenings,
   extractLinkedSpaces,
   extractLinkedWalls,
@@ -1187,13 +1188,12 @@ function resolveLinkedStoreyUpperMm(
  */
 export function sliceReader(slice: ModelSlice, current: () => ModelState): SliceReader {
   const reads = slice.reads;
-  const all = () => Object.values(current().elements).filter(isLiveElement);
   const sources = (): readonly LinkedSurfaceSource[] => slice.linkedSources ?? [];
   function ofKind<K extends BimElement["kind"]>(kind: K): Extract<BimElement, { kind: K }>[];
   function ofKind(kind: string): BimElement[];
   function ofKind(kind: string): BimElement[] {
     if (!reads.all && !reads.kinds?.includes(kind) && !(kind === "level" && reads.levels)) throw new ScriptReadError(`This script lists every ${kind}, which its reads don't name. Add "${kind}" to reads.kinds.`);
-    return all().filter((e) => e.kind === kind);
+    return recordsOfKinds(current().elements, [kind]).filter(isLiveElement);
   }
   return {
     revision: slice.revision,
@@ -1211,8 +1211,8 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState): Slice
       if (!reads.all && !reads.levels && !reads.kinds?.includes("level")) {
         throw new ScriptReadError('This script reads the levels, which its reads don\'t name. Set reads.levels to true (or include "level" in reads.kinds).');
       }
-      return all()
-        .filter((e): e is Level => e.kind === "level")
+      return elementsOfKind(current().elements, "level")
+        .filter(isLiveElement)
         .map((level) => {
           const rawElevation: unknown = (level as { elevationMm?: unknown }).elevationMm;
           if (typeof rawElevation !== "number" || !Number.isFinite(rawElevation)) {
@@ -1235,7 +1235,7 @@ export function sliceReader(slice: ModelSlice, current: () => ModelState): Slice
     },
     partTypes(pattern = "*") {
       if (!reads.partTypes?.length) throw new ScriptReadError(`This script reads part types, which its reads don't name. Add a pattern such as "${pattern}" to reads.partTypes.`);
-      return all().filter((e) => e.kind === "part_type" && globMatch(pattern, e.id) && (reads.partTypes ?? []).some((p) => globMatch(p, e.id)));
+      return elementsOfKind(current().elements, "part_type").filter((e) => isLiveElement(e) && globMatch(pattern, e.id) && (reads.partTypes ?? []).some((p) => globMatch(p, e.id)));
     },
     linkedModels() {
       return summarizeLinkedModels(sources(), current().elements);

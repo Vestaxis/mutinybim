@@ -14,6 +14,7 @@ import { changeHollowMetalWall, hollowMetalFrame as hollowMetalFrameImpl, type H
 import { alignWall as alignWallImpl, type AlignWallSpec, stemWall as stemWallImpl, stemWallRun as stemWallRunImpl, setWallSupport as setWallSupportImpl, wallSupport as wallSupportImpl, type SetWallSupportSpec, type StemWallRunSpec, type StemWallSpec } from "./kit-stem-walls";
 import { fitWalls as fitWallsImpl, scanDeviation as scanDeviationImpl, scanLinks as scanLinksImpl, scanSlice as scanSliceImpl, type FitWallsSpec, type ScanDeviationReport, type ScanDeviationSpec, type ScanLinkRead, type ScanSlice, type WallCandidate } from "./kit-scan";
 import { joinFootings as joinFootingsImpl, type JoinFootingsResult, type JoinFootingsSpec } from "./kit-footing-join";
+import { footingStep as footingStepImpl, type FootingStepResult, type FootingStepSpec } from "./kit-footing-step";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   activeClassRegistry,
@@ -2542,7 +2543,8 @@ export const building = {
     const stored = (e: number): number => (reversed ? (((n - 2 - e) % n) + n) % n : e);
     const read = readSlabEdgeThickenings(slab, onWorkingIfAny(ctx, unitSystemOf) ?? "imperial");
     const rows = slab.outline.map((from, edge) => {
-      const to = slab.outline[(edge + 1) % n]!;
+      const to = slab.outline[(edge + 1) % n];
+      if (!to) throw new ScriptRunError(`Slab ${slab.id}'s outline is missing a corner.`);
       return { edge, from: { x: from.x, y: from.y }, to: { x: to.x, y: to.y }, length: len(Math.hypot(to.x - from.x, to.y - from.y)) };
     });
     const rings = measuredPlanRings(slab);
@@ -2850,7 +2852,7 @@ export const building = {
     const given = spec.points && spec.points.length >= 2 ? spec.points.map((p, i) => planMm(p, `Railing point ${i + 1}`)) : null;
     if (spec.closed === true && !given) throw new Error("building.railing: closed: true needs points, the corners of the loop in order");
     const poly = given ? railingPathForDrawing(given, spec.closed) : null;
-    const start = poly ? poly[0]! : spec.from ? planMm(spec.from, "Railing start") : null;
+    const start = poly ? poly[0] ?? null : spec.from ? planMm(spec.from, "Railing start") : null;
     const end = poly ? railingPlacementEnd(poly) : spec.to ? planMm(spec.to, "Railing end") : null;
     if (!start || !end) {
       throw new Error("building.railing requires either { from, to } or { points } with at least 2 points");
@@ -2860,10 +2862,10 @@ export const building = {
     if (corners && corners.length > RAILING_PATH_MAX_POINTS) throw new ScriptRunError(`building.railing: the path has ${corners.length} points; give at most ${RAILING_PATH_MAX_POINTS}.`);
     // A path through more than two points goes as plan geometry (a polyline placement) wherever the model server takes
     // it; an older one takes it as text in a value, which holds at most 400 characters.
-    const asPolyline = corners !== null && poly!.length > 2 && hasSliceFeature(ctx, ELEMENTS_CREATE_POLYLINE_FEATURE);
+    const asPolyline = corners !== null && poly !== null && poly.length > 2 && hasSliceFeature(ctx, ELEMENTS_CREATE_POLYLINE_FEATURE);
     const pathText = !asPolyline && poly && poly.length > 2 ? encodeRailingPath(poly) : null;
-    if (pathText !== null && pathText.length > PARAM_TEXT_DEFAULT_MAX) {
-      throw new ScriptRunError(`building.railing: the model server this model is open on is an older version that takes a railing's path as text of at most ${PARAM_TEXT_DEFAULT_MAX} characters, and this path of ${corners!.length} points needs ${pathText.length}. Try again once the server is updated.`);
+    if (corners && pathText !== null && pathText.length > PARAM_TEXT_DEFAULT_MAX) {
+      throw new ScriptRunError(`building.railing: the model server this model is open on is an older version that takes a railing's path as text of at most ${PARAM_TEXT_DEFAULT_MAX} characters, and this path of ${corners.length} points needs ${pathText.length}. Try again once the server is updated.`);
     }
     const heightMm = spec.height !== undefined ? mm(spec.height, "Railing height") : undefined;
     const postSpacingMm = spec.postSpacing !== undefined ? mm(spec.postSpacing, "Railing post spacing") : undefined;
@@ -2884,7 +2886,7 @@ export const building = {
       elementId: spec.id ?? ctx.id("railing"),
       levelId: levelOf(ctx, spec.level),
       kind: "architecture.railing",
-      placement: asPolyline ? { kind: "polyline", points: [...corners!], ...(closed ? { closed: true } : {}) } : { kind: "line", start, end },
+      placement: asPolyline && corners ? { kind: "polyline", points: [...corners], ...(closed ? { closed: true } : {}) } : { kind: "line", start, end },
       ...(heightMm !== undefined ? { size: { heightMm } } : {}),
       ...(Object.keys(mergedValues).length > 0 ? { values: mergedValues } : {}),
     };
@@ -2934,11 +2936,12 @@ export const building = {
     if (!isReadonlyArray(spec.points) || spec.points.length < 2) throw new ScriptRunError("building.sweep: give points, at least two plan points along the path.");
     if (!isReadonlyArray(spec.section) || spec.section.length < 3) throw new ScriptRunError("building.sweep: give section, at least three corners (x out from the path, y up), or use building.trimProfile.");
     let path = spec.points.map((p, i) => planMm(p, `Sweep point ${i + 1}`));
-    const last = path[path.length - 1]!;
-    const repeated = path.length > 2 && Math.abs(path[0]!.x - last.x) < 0.05 && Math.abs(path[0]!.y - last.y) < 0.05;
+    const first = path[0], last = path[path.length - 1];
+    if (!first || !last) throw new ScriptRunError("building.sweep: the path is missing a point.");
+    const repeated = path.length > 2 && Math.abs(first.x - last.x) < 0.05 && Math.abs(first.y - last.y) < 0.05;
     if (spec.closed === false && repeated) throw new ScriptRunError("building.sweep: the last point is the first, which closes the loop. Remove the last point or pass closed: true.");
     const closed = spec.closed === true || repeated;
-    if (closed && !repeated) path = [...path, path[0]!];
+    if (closed && !repeated) path = [...path, first];
     if (closed && path.length < 4) throw new ScriptRunError("building.sweep: a closed sweep needs at least three different corners.");
     const side = spec.side ?? "left";
     if (!["left", "right", "outside", "inside"].includes(side)) throw new ScriptRunError(`building.sweep: side is "left", "right", "outside" or "inside", not "${String(side)}".`);
@@ -2949,6 +2952,8 @@ export const building = {
     const section = spec.section.map((p, i) => planMm(p, `Section corner ${i + 1}`)).map((p) => (mirror ? { x: -p.x, y: p.y } : p));
     const baseMm = spec.base !== undefined ? mm(spec.base, "Sweep base") : 0;
     const corners = closed ? path.slice(0, -1) : path;
+    const end = corners[corners.length - 1];
+    if (!end) throw new ScriptRunError("building.sweep: the path is missing a point.");
     if (corners.length > SWEEP_PATH_MAX_POINTS) throw new ScriptRunError(`building.sweep: the path has ${corners.length} points; give at most ${SWEEP_PATH_MAX_POINTS}.`);
     // A path through more than two points goes as plan geometry (a polyline placement) wherever the model server takes
     // it; an older one takes it as text in a value, which holds at most 400 characters.
@@ -2975,7 +2980,7 @@ export const building = {
       kind: "architecture.sweep",
       placement: asPolyline
         ? { kind: "polyline", points: corners, ...(closed ? { closed: true } : {}) }
-        : { kind: "line", start: path[0]!, end: closed ? path[path.length - 2]! : path[path.length - 1]! },
+        : { kind: "line", start: first, end },
       values: {
         ...(pathText !== null ? { "architecture.sweep_path": pathText } : {}),
         "architecture.sweep_section": sectionText,
@@ -3515,6 +3520,16 @@ export const building = {
   },
   joinFootings(ctx: ScriptContext, spec: JoinFootingsSpec): JoinFootingsResult {
     return joinFootingsImpl(ctx, spec);
+  },
+  /**
+   * A continuous footing whose top of footing steps, built as the typical footing step is drawn: the higher footing's bottom
+   * drops in stages (at most 2 ft each, two by default) toward the riser and meets the lower footing's bottom; each drop is at
+   * least twice a drop from the next, and the last is at least 8 in. back from the riser; the rise is a whole number of 8 in.
+   * masonry courses. A value that would break one of these is refused with the limit named. Makes two footings: the higher one
+   * (with a stepped bottom, as `joinFootings` makes) and the lower one. A drafting standard, not a code, bearing or frost check.
+   */
+  footingStep(ctx: ScriptContext, spec: FootingStepSpec): FootingStepResult {
+    return footingStepImpl(ctx, spec, { footing: building.footing });
   },
   /**
    * Link a strip footing to the pad footings it runs into (`struct.footing_butts_to`): an explicit, reversible
@@ -4341,7 +4356,8 @@ export const building = {
       if (typeof vals["architecture.door_handing"] === "string") {
         const h = vals["architecture.door_handing"].toUpperCase();
         const flipSwing: Readonly<Record<string, string>> = { LH: "LHR", LHR: "LH", RH: "RHR", RHR: "RH" };
-        if (flipSwing[h]) patch["architecture.door_handing"] = flipSwing[h]!;
+        const flipped = flipSwing[h];
+        if (flipped) patch["architecture.door_handing"] = flipped;
       }
     }
     if (which === "hinge" || which === "both") {
@@ -4352,7 +4368,8 @@ export const building = {
       const curH = typeof patch["architecture.door_handing"] === "string" ? patch["architecture.door_handing"] : typeof vals["architecture.door_handing"] === "string" ? vals["architecture.door_handing"].toUpperCase() : undefined;
       if (curH) {
         const flipHinge: Readonly<Record<string, string>> = { LH: "RH", RH: "LH", LHR: "RHR", RHR: "LHR" };
-        if (flipHinge[curH]) patch["architecture.door_handing"] = flipHinge[curH]!;
+        const flipped = flipHinge[curH];
+        if (flipped) patch["architecture.door_handing"] = flipped;
       }
     }
     ctx.edit({ type: "set_element_values", elementIds: [doorId], values: patch });

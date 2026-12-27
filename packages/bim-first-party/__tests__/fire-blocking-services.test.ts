@@ -81,6 +81,12 @@ describe("services through fireblocked framing", () => {
     const hits = found(m, [SERVICES]);
     expect(hits.map((f) => f.message)).toEqual([expect.stringMatching(/a fire block in a stud wall/)]);
     expect(hits[0]?.elementIds).toContain(riser);
+    // The block's own solid is in the shared clash check: that rule leaves the pair to this one.
+    const e = new LintEngine();
+    e.build(m, []);
+    const pair = (over: Partial<typeof config>) => e.check({ config: { ...config, ...over } }).filter((f) => f.rule === "clash-hard" && f.elementIds.includes(ids.fb as never) && f.elementIds.includes(riser as never));
+    expect(pair({})).toEqual([]);
+    expect(pair({ disabled_rules: [SERVICES] })).toHaveLength(1);
     expect(m.elements[riser]).toEqual(piped.elements[riser]);
   });
   it("reports each pipe once for each thing it passes through, and a stated seal clears only its own", async () => {

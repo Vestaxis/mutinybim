@@ -78,6 +78,20 @@ interface Layer {
  */
 class LookedUp {
   private readonly index = new ReadIndex();
+  private readonly cuts = new Map<string, Set<string>>();
+
+  /** A mixed-width continuation can depend on the other end of its neighbor. */
+  watchCut(arm: string, reader: string): void {
+    const readers = this.cuts.get(arm);
+    if (readers) readers.add(reader);
+    else this.cuts.set(arm, new Set([reader]));
+  }
+
+  staleCuts(stale: Set<string>): void {
+    if (!this.cuts.size) return;
+    // Only direct reads: the opposite-end probe itself never probes again.
+    for (const id of [...stale]) for (const reader of this.cuts.get(id) ?? NONE) stale.add(reader);
+  }
 
   /** What `work` finds out about a line, noting the records it reads. */
   note<T>(id: string, elements: Elements, work: (elements: Elements) => T): T {
@@ -245,8 +259,9 @@ function derive(base: Layer, from: Elements, to: Elements, changedIds: readonly 
     lines.set(id, now);
   }
   if (stale.size === 0) return base;
-  // An end is solved from the lines in its own cell, so only lines in a changed line's cells can be answered differently.
+  // Invalidate the local ends, then any arms that read those ends to agree on a shared cut.
   for (const key of near) for (const list of [lookupCell(base, key), cells.get(key) ?? NONE]) for (const id of list) stale.add(id);
+  looked.staleCuts(stale);
   const next: Layer = { parent: base, lines, cells, depth: base.depth + 1, phases, stale, looked, ...unsolved() };
   return next.depth > MAX_DEPTH ? fold(next) : next;
 }
@@ -506,7 +521,7 @@ function mostAcross(me: Frame, meets: readonly Meeting[]): Frame | null {
   return across;
 }
 
-function solveEnd(ctx: Ctx, me: Frame, end: End): EndSolve {
+function solveEnd(ctx: Ctx, me: Frame, end: End, checkOpposite = true): EndSolve {
   const at = end === "start" ? 0 : me.length;
   const free: EndSolve = { style: "free", with: [], left: at, right: at };
   if (instanceTrue(ctx.elements[me.line.id], DISALLOW_JOIN_KEYS[end])) return free;
@@ -580,9 +595,49 @@ function solveEnd(ctx: Ctx, me: Frame, end: End): EndSolve {
   if (meets.some((m) => inLine(me, m.frame) && priorityOf(ctx, m.frame) === priorityOf(ctx, me))) {
     return { style: "cross", with: ids, left: at, right: at };
   }
-  // Run to the outer face of the one most across it.
-  const across = mostAcross(me, meets);
-  return across ? result("cross", stopAt(across, (-faceToward(across, d)) as 1 | -1)) : { style: "cross", with: ids, left: at, right: at };
+  // Only the winning arm spans the stem. Its lower-priority continuation
+  // meets it at that same face, or both arms occupy the full crossing.
+  const across = mostAcross(top, meets);
+  if (!across) return { style: "cross", with: ids, left: at, right: at };
+  const near = faceToward(across, d);
+  const side = top === me ? (-near as 1 | -1) : near;
+  const cut = stopAt(across, side);
+  // An oblique cut can pass the free end of a short continuation on
+  // just one face. Both arms must then keep the square joint, or the
+  // longer arm would run into the one that could not take the cut.
+  const fits = (arm: Frame, joint: End, l: number | null, r: number | null) => {
+    if (l === null || r === null) return false;
+    const station = joint === "start" ? 0 : arm.length;
+    if (Math.abs(l - station) > reach || Math.abs(r - station) > reach) return false;
+    const start = joint === "start";
+    if (start ? Math.max(l, r) >= arm.length : Math.min(l, r) <= 0) return false;
+    // Two tees can each fit against the authored endpoints while together
+    // inverting a face. Compare with the other end's independent proposal.
+    // Both neighbors reach the same decision without recursing down the run.
+    if (!checkOpposite || (start ? Math.max(l, r) <= 0 : Math.min(l, r) >= arm.length)) return true;
+    if (arm !== me) ctx.layer.looked.watchCut(arm.line.id, me.line.id);
+    const opposite = solveEnd(ctx, arm, start ? "end" : "start", false);
+    return start ? l < opposite.left && r < opposite.right : l > opposite.left && r > opposite.right;
+  };
+  for (const other of meets) {
+    if (!other.end || !inLine(top, other.frame)) continue;
+    if (!cut || !fits(me, end, cut.left, cut.right) ||
+        !fits(other.frame, other.end, faceMeet(other.frame, 1, across, side), faceMeet(other.frame, -1, across, side))) {
+      // Endpoints can snap even when their stations differ. Use the winning
+      // arm's square end as the common plane, including on a slightly skew
+      // continuation. Keeping both authored ends would leave a gap or overlap.
+      const topEnd = top === me ? null : meets.find((m) => m.frame === top)?.end;
+      if (topEnd) {
+        const along = dot(me.u, top.u); // parallel or nearly parallel arms
+        const center = dot(sub(top.line[topEnd], me.line.start), top.u) / along;
+        const shift = me.half * dot(me.n, top.u) / along;
+        const left = center - shift, right = center + shift;
+        if (fits(me, end, left, right)) return { style: "cross", with: ids, left, right };
+      }
+      return { style: "cross", with: ids, left: at, right: at };
+    }
+  }
+  return result("cross", cut);
 }
 
 /** One joined line: its frame, how each end is cleaned up and where each face starts and ends. */

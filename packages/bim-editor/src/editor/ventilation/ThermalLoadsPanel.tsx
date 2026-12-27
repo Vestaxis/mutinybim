@@ -19,7 +19,6 @@ import {
   bagChannel,
   bagMeasure,
   elementsOfKind,
-  spacesOfZone,
   zonesServedBy,
   extractModelAnalyticalBoundaries,
   loadAnchorOf,
@@ -44,6 +43,7 @@ import {
   coilProcess,
   enthalpyBtuPerLbFromSI,
   evaluateMultiZoneSystemFromModel,
+  zoneAirflowsFromRooms,
   mixAir,
   psychrometricState,
   type MultiZoneVentilationResult,
@@ -286,6 +286,8 @@ export interface CoilCheckSummary {
 export interface MultiZoneSystemSummary {
   readonly unitId: ElementId
   readonly result: MultiZoneVentilationResult
+  /** A room-sum scenario cannot establish the actual unit intake or its verdict. */
+  readonly scenario?: { readonly source: 'saved' | 'preview'; readonly votCfm: number }
 }
 
 export interface ThermalPanelSnapshot {
@@ -1003,9 +1005,7 @@ export function computeThermalPanelSnapshot(
       servingUnitIds.add(z.servedBy)
     }
   }
-  const spaceSupplyById = new Map<ElementId, number>(
-    spaceRows.map((r) => [r.spaceId, (r.persistedAirflowOutOfDate ? undefined : r.persisted?.supplyCfm) ?? r.preview.supplyCfm]),
-  )
+  const roomsById = new Map(spaceRows.map((row) => [row.spaceId, row]))
   const multiZoneSystems: MultiZoneSystemSummary[] = [...servingUnitIds]
     .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
     .map((unitId) => {
@@ -1017,27 +1017,26 @@ export function computeThermalPanelSnapshot(
       if (direct.ev !== null) {
         return { unitId, result: direct }
       }
-      const zoneAirflows: Record<string, number> = {}
-      for (const z of zonesServedBy(model.elements, unitId)) {
-        let sumCfm = 0
-        for (const sp of spacesOfZone(model.elements, z.id)) {
-          const roomCfm = spaceSupplyById.get(sp.id) ?? 0
-          sumCfm += roomCfm
-          if (roomCfm > 0) zoneAirflows[sp.id] = roomCfm
-        }
-        if (sumCfm > 0) zoneAirflows[z.id] = sumCfm
-      }
-      if (Object.keys(zoneAirflows).length === 0) {
-        return { unitId, result: direct }
-      }
+      // Keep one operating point throughout. A partial set of saved room
+      // flows mixed with estimates can turn an undecided check into a pass.
+      const zones = zonesServedBy(model.elements, unitId)
+      const saved = zoneAirflowsFromRooms(model.elements, zones, (id) => {
+        const room = roomsById.get(id)
+        return room?.persistedAirflowOutOfDate ? null : room?.persisted?.supplyCfm
+      })
+      const zoneAirflows = saved ?? zoneAirflowsFromRooms(model.elements, zones, (id) => roomsById.get(id)?.preview.supplyCfm)
+      if (!zoneAirflows) return { unitId, result: direct }
+      const estimate = evaluateMultiZoneSystemFromModel(model.elements, unitId, {
+        engine: ventEngine,
+        standard: 'ashrae_62_1',
+        method: 'appendix_a',
+        zoneAirflows,
+      })
+      if (estimate.votCfm === null) return { unitId, result: direct }
       return {
         unitId,
-        result: evaluateMultiZoneSystemFromModel(model.elements, unitId, {
-          engine: ventEngine,
-          standard: 'ashrae_62_1',
-          method: 'appendix_a',
-          zoneAirflows,
-        }),
+        result: direct,
+        scenario: { source: saved ? 'saved' as const : 'preview' as const, votCfm: estimate.votCfm },
       }
     })
 
@@ -2156,7 +2155,7 @@ export function ThermalLoadsPanel({
                   <Wind className="size-3.5" aria-hidden="true" />
                   Multi-Zone 62.1 System Efficiency (Ev)
                 </div>
-                {snapshot.multiZoneSystems.map(({ unitId, result }) => (
+                {snapshot.multiZoneSystems.map(({ unitId, result, scenario }) => (
                   <div
                     key={unitId}
                     className="flex flex-col gap-1 rounded-md border border-border bg-muted/30 p-2 text-xs tabular-nums"
@@ -2200,6 +2199,23 @@ export function ThermalLoadsPanel({
                         </span>
                       ) : null}
                     </div>
+                    {result.unitCheck?.atLeast && result.unitCheck.coolVotCfm !== null && (
+                      <div className="mt-1 text-[11px] text-muted-foreground">
+                        Cooling requires at least {FMT_INT.format(result.unitCheck.coolVotCfm)} cfm of outdoor air.
+                      </div>
+                    )}
+                    {result.unitCheck?.heating && (
+                      <div className="mt-1 text-[11px] text-muted-foreground">
+                        Heating OA {FMT_INT.format(result.unitCheck.heating.outdoorCfm)} cfm · {result.unitCheck.heating.comparison === 'short'
+                          ? 'short'
+                          : result.unitCheck.heating.comparison === 'meets' ? 'meets' : 'needs verification'}
+                      </div>
+                    )}
+                    {scenario && (
+                      <div className="mt-1 text-[11px] text-muted-foreground">
+                        Room-flow estimate ({scenario.source}) {FMT_INT.format(scenario.votCfm)} cfm. Verify actual zone supply.
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

@@ -11,6 +11,7 @@ import { frameRoof, planeZ, type RoofMember, type RoofOpeningInput, type RoofSup
 import { canRoll, selectedProduct, twiceSelected, type CfsRolling } from "./cfs-catalog";
 import { designCfsDeck, type CfsDeckDesignRead } from "./cfs-deck-design";
 import { cfsPieces, cfsPostPieces, unit, webSide, type CfsDeckMember, type CfsDeckRole, type CfsDeckSupport, type CfsPiece } from "./cfs-deck-members";
+import { savedDeckStatus } from "./cfs-deck-parts";
 import { cfsDeckIndex, cfsDeckKind, drawnDeckSection, readCfsDeckSettings, type CfsDeckKind, type CfsDeckSettings } from "./cfs-deck-settings";
 import { studTrackMisfit, type CfsShape } from "./cfs-section";
 import { cfsCodeRecord } from "./cfs-wall-from-model";
@@ -128,8 +129,10 @@ function compute(elements: Elements, el: BimElement, kind: CfsDeckKind, units: U
   if (twins.length > 1) findings.push({ code: "framed-twice", severity: "warning", message: `The ${kind} ${hostId} also has steel framing sets ${twins.slice(1).join(", ")}, which frame nothing. Delete them.` });
   const { members } = laid;
 
-  const stale = settings.saved !== null && settings.saved.signature !== laid.signature;
-  if (stale) findings.push({ code: "saved-stale", severity: "warning", message: `The steel framing was saved as parts, and the ${kind}, its openings, its supports or its sizes have changed since. Save it again to replace the parts.` });
+  const parts = settings.saved ? savedDeckStatus(elements, el, host, members) : null;
+  const stale = settings.saved !== null && (settings.saved.signature !== laid.signature || settings.saved.count !== members.length || !!parts?.changed);
+  const mismatch = "Saved steel parts are missing or differ from the framing. Check the full model and framing inputs before saving again.";
+  if (stale) findings.push({ code: "saved-stale", severity: "warning", message: mismatch });
 
   const designed = designOf(el, laid, settings, code.ok ? null : code.reason);
   for (const key of designed.orphans) findings.push({ code: "orphan-member", severity: "warning", subject: key, message: `The steel design names member ${key}, which this ${kind} no longer has.` });
@@ -163,6 +166,7 @@ function compute(elements: Elements, el: BimElement, kind: CfsDeckKind, units: U
   }
   const used = [...new Set(members.filter((m) => m.role !== "strap").map((m) => m.designation))].sort();
   const unresolved = [
+    ...(stale ? [mismatch] : []),
     ...(complete ? [] : [`framing incomplete: ${findings.find((f) => f.severity === "error" || f.incomplete)?.message ?? "see its findings"}`]),
     ...(d ? [] : [settings.drawingOnly ? NOT_SHARED : "no loads are stated"]),
     ...designed.rows.filter((r) => r.status !== "ok").map((r) => `${r.target}: ${r.why}`), ...open.map((i) => `${i.label}: ${i.why}`),
@@ -184,7 +188,7 @@ function compute(elements: Elements, el: BimElement, kind: CfsDeckKind, units: U
   return {
     ...base, ...designed, members, findings, complete, openings: laid.openings, signature: laid.signature, stale, digest, choice, despite, unresolved, rolling,
     engineering: designed.engineering === "complete" && unresolved.length ? "open" : designed.engineering,
-    dependsOn: [...new Set([hostId, ...laid.reads, ...twins, ...records])].filter((id) => id !== el.id),
+    dependsOn: [...new Set([hostId, ...laid.reads, ...(parts?.reads ?? []), ...twins, ...records])].filter((id) => id !== el.id),
   };
 }
 

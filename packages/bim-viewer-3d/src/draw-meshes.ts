@@ -1,5 +1,5 @@
 import { BufferAttribute, BufferGeometry } from "three";
-import { cleanEdgesGeometry } from "./feature-edges";
+import { cleanEdgesGeometry, ownedEdgesGeometry } from "./feature-edges";
 import type { Solid } from "./native-geometry";
 
 type Mesh = NonNullable<Solid["mesh"]>;
@@ -43,6 +43,18 @@ export class DrawMeshes {
     const body = build();
     this.bodies.set(key, { mesh, laying, body });
     return body;
+  }
+
+  /** The outline of a shape that nothing else draws. */
+  linesOf(shape: BufferGeometry): BufferGeometry {
+    this.outlined += (shape.index ?? shape.getAttribute("position")).count / 3;
+    return cleanEdgesGeometry(shape, 30);
+  }
+
+  /** The same for a shape of several owners, and whose each line is. */
+  ownedLinesOf(shape: BufferGeometry, triangleOwner: ArrayLike<number>): ReturnType<typeof ownedEdgesGeometry> {
+    this.outlined += triangleOwner.length;
+    return ownedEdgesGeometry(shape, triangleOwner, 30);
   }
 
   /** The outline of `mesh`, which this draws as `body`. */

@@ -256,9 +256,9 @@ export function showcaseDataHall(): readonly Command[] {
 
   // Primary E-W Girders (20) & Secondary N-S Beams (18) — every end lands directly on a grid column
   for (const gy of gyDefs) {
-    for (let i = 0; i < gxDefs.length - 1; i++) {
-      const a = gxDefs[i]!;
-      const b = gxDefs[i + 1]!;
+    for (const [i, a] of gxDefs.entries()) {
+      const b = gxDefs[i + 1];
+      if (!b) break; // the last line of columns starts no girder
       const bmId = `bm-dh-ew-${gy.key}-${i + 1}`;
       shellStageIds.push(bmId);
       structCmds.push({
@@ -276,9 +276,9 @@ export function showcaseDataHall(): readonly Command[] {
     }
   }
   for (const gx of gxDefs) {
-    for (let i = 0; i < gyDefs.length - 1; i++) {
-      const a = gyDefs[i]!;
-      const b = gyDefs[i + 1]!;
+    for (const [i, a] of gyDefs.entries()) {
+      const b = gyDefs[i + 1];
+      if (!b) break; // the last line of columns starts no beam
       const bmId = `bm-dh-ns-${gx.key}-${i + 1}`;
       shellStageIds.push(bmId);
       structCmds.push({
@@ -1295,6 +1295,7 @@ export function assignDataHallMepStageCommands(model: ModelState): readonly Comm
   );
 
   const buswayIds = idsBy((el) => el.kind === "run_segment" && el.id.startsWith("show-hall-busway"));
+  const [firstBuswayId] = buswayIds;
   const crahIds = idsBy((el) => el.kind === "part" && el.id.startsWith("dc-crah-"));
 
   return [
@@ -1329,7 +1330,7 @@ export function assignDataHallMepStageCommands(model: ModelState): readonly Comm
     ...classify("firm:uniformat_ii", "D30", coolingIds),
     ...classify("firm:uniformat_ii", "D50", powerGearIds),
     // Live Construction Admin: Showcase RFI (Q-101) + Approved-as-Noted Submittal with Cut-Sheet Divergence (SUB-26-01)
-    ...(buswayIds.length > 0
+    ...(firstBuswayId !== undefined
       ? [
           {
             type: "add_question" as const,
@@ -1380,7 +1381,7 @@ export function assignDataHallMepStageCommands(model: ModelState): readonly Comm
           {
             type: "record_determination" as const,
             determinationId: "det-campus-busway-basis",
-            subject: { kind: "element" as const, id: buswayIds[0]! },
+            subject: { kind: "element" as const, id: firstBuswayId },
             key: "firm:data_hall.tier3_2n_busway",
             title: "Tier III 2N Overhead Busway Elevation & Clearance Basis",
             value: "10'-4\" AFF / 2N Concurrently Maintainable",

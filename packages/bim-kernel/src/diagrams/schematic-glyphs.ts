@@ -255,6 +255,7 @@ function buildPortAnchors(
   widthMm: number,
   heightMm: number,
   schematic?: PartSchematic,
+  minSidePitchMm = 0,
 ): Map<string, ComposedPortAnchor> {
   const anchors = new Map<string, ComposedPortAnchor>();
   for (const explicit of schematic?.ports ?? []) {
@@ -288,8 +289,9 @@ function buildPortAnchors(
     // The ports the part type places itself keep their spots: the rest stand clear of them.
     const taken = [...anchors.values()].filter((a) => a.side === side).map((a) => (upright ? a.point.y - center.y : a.point.x - center.x));
     const placed = taken.length > 0;
+    const pitch = Math.max(upright ? minSidePitchMm : 0, (spanMm * 0.72) / (list.length + 1));
     list.forEach((entry, i) => {
-      const even = ((i + 1) / (list.length + 1) - 0.5) * (spanMm * 0.72);
+      const even = (i - (list.length - 1) / 2) * pitch;
       const along = placed ? clearPortSpot(even, taken, spanMm) : even;
       if (placed) taken.push(along);
       const point =
@@ -585,7 +587,16 @@ export function composePartSchematic(
 
   // Compact named block fallback
   const widthMm = schematic?.widthMm ?? options.compactWidthMm ?? 30;
-  const heightMm = schematic?.heightMm ?? options.compactHeightMm ?? 14;
+  // Give automatic side ports one tag row each. Preserve authored port positions
+  // and fixed heights, including compact boxes sized by the caller.
+  const fixedHeight = schematic?.heightMm ?? options.compactHeightMm;
+  const pitch = fixedHeight == null && !schematic?.ports?.length ? PORT_PITCH_MM : 0;
+  const connectors = def.connectors ?? [];
+  const sideRows = Math.max(
+    connectors.filter(c => c.flowDirection === "in").length,
+    connectors.filter(c => c.flowDirection === "out").length,
+  );
+  const heightMm = fixedHeight ?? Math.max(14, pitch * sideRows);
   items.push({
     shape: "polyline",
     points: rectPoints(center, widthMm, heightMm),
@@ -601,7 +612,7 @@ export function composePartSchematic(
     nodeId,
     align: "center",
   });
-  const ports = buildPortAnchors(def, center, widthMm, heightMm, schematic);
+  const ports = buildPortAnchors(def, center, widthMm, heightMm, schematic, pitch);
   items.push(...stubItems(ports, nodeId));
   return {
     items,

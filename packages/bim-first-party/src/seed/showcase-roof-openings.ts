@@ -251,7 +251,7 @@ export function showcaseRoofOpeningsSheet(model: ModelState, run: SeedRunner, id
         { runs: [{ text: "SHOWCASE: OPENINGS THROUGH A PITCHED ROOF", bold: true }] },
         { runs: [{ text: "A flat, shed, gable or hip roof hosts openings as a floor slab does. Each opening is cut plumb, and its size is level, as a curb is measured, not along the slope." }] },
         { runs: [{ text: "READ IT ON THE SHEET", bold: true }] },
-        { runs: [{ text: "1. Plan: five openings, one an L-shaped chase for two ducts. The ridge line stops at the skylight and carries on past it. Slope marks stay clear of edges, on the lean-to too." }] },
+        { runs: [{ text: "1. Plan: five openings, one an L-shaped chase for two ducts. The ridge line stops at the skylight and carries on past it. Slope marks stay clear of edges, and print in degrees in a metric model." }] },
         { runs: [{ text: "2. Sections: each duct and curb comes up through its opening with at least 1 in clear, so the clash check has no finding for it." }] },
         { runs: [{ text: "3. Schedule: areas less the openings. The roof's type, R-1, gives the 10 in thickness." }] },
         { runs: [{ text: energyWords(model, run) }] },

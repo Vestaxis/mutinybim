@@ -1277,9 +1277,11 @@ function pictureFrameMm(
     if (v !== undefined && !(v >= 1)) throw new ScriptRunError(`${what}: the ${name} must be at least ${fineLengthText(1, units)}; it is ${Number.isFinite(v) ? fineLengthText(v, units) : String(v)}.`);
   }
   const aspect = picture.heightPx / picture.widthPx;
-  if (width === undefined && height === undefined) throw new ScriptRunError(`${what}: give the printed width or height (e.g. width: units.mm(40)); the other follows the picture's shape.`);
-  if (height === undefined) return { width: round(width!), height: round(width! * aspect) };
-  if (width === undefined) return { width: round(height / aspect), height: round(height) };
+  if (width === undefined) {
+    if (height === undefined) throw new ScriptRunError(`${what}: give the printed width or height (e.g. width: units.mm(40)); the other follows the picture's shape.`);
+    return { width: round(height / aspect), height: round(height) };
+  }
+  if (height === undefined) return { width: round(width), height: round(width * aspect) };
   if (!keepAspect) return { width: round(width), height: round(height) };
   const k = Math.min(width / picture.widthPx, height / picture.heightPx);
   return { width: round(picture.widthPx * k), height: round(picture.heightPx * k) };
@@ -1673,6 +1675,10 @@ export interface CeilingViewSpec extends PlanViewSpec {
 }
 
 export interface ViewChanges {
+  /** Sections and elevations only. Clear an existing storey filter to show every level in the crop. */
+  readonly level?: null;
+  /** Restrict the marker to plans on this level. Pass null to follow the view's own level again. */
+  readonly markerLevelId?: string | null;
   /** Replace grid bubble offsets in this plan by grid ID. Signed paper lengths up to 50 mm. Positive is right looking from start to end. Pass {} to reset. */
   readonly gridHeadOffsets?: Readonly<Record<string, Measure>>;
   /** Bind a `view_template` (id or name) or pass `null` to detach. */
@@ -1752,6 +1758,7 @@ export interface ViewChanges {
 }
 
 const VIEW_CHANGE_OPTIONS = knownOptionKeys<ViewChanges>({
+  level: true, markerLevelId: true,
   gridHeadOffsets: true,
   viewTemplate: true, discipline: true, scale: true, cutHeight: true, viewTop: true, viewTopRef: true, browserGroup: true, sortOrder: true,
   viewBottom: true, viewDepth: true, showFloorUnderlay: true, cutFill: true, siteImagery: true, detailLevel: true, visualStyle: true, surfaceColors: true, showLineCodes: true,
@@ -1895,7 +1902,9 @@ export interface VerticalViewSpec {
   readonly levelRightExtMm?: number;
   /** Drawing scale as a ratio (default 48 = 1/4" = 1'-0"). */
   readonly scale?: number;
-  /** Optional level whose plan shows this marker; absent: shown on every level's plan it overlaps. */
+  /** Show the marker only on plans of this level, independently of the geometry in the cut. */
+  readonly markerLevelId?: string;
+  /** Restrict the cut itself to this level. Also scopes the marker unless markerLevelId is given. */
   readonly level?: string;
   readonly discipline?: string;
   /** Optional Project Browser folder/group label for organizing this section/elevation. */
@@ -2151,8 +2160,9 @@ function toTemplateProps(spec: Omit<ViewTemplateSpec, "id" | "name" | "descripti
 function view(ctx: ScriptContext, viewType: CreateView["viewType"], spec: CeilingViewSpec): string {
   nameFits("View name", spec.name, VIEW_NAME_MAX_CHARS);
   const cropPolygon = spec.cropPolygon ? planPolyMm(spec.cropPolygon, "Crop polygon") : undefined;
-  const viewTemplateId = spec.viewTemplate
-    ? onWorking(ctx, "documents.planView", (m) => viewTemplateIn(m, spec.viewTemplate!).id)
+  const { viewTemplate } = spec;
+  const viewTemplateId = viewTemplate
+    ? onWorking(ctx, "documents.planView", (m) => viewTemplateIn(m, viewTemplate).id)
     : undefined;
   const props: ViewProps = {
     level: levelName(ctx, spec.level),
@@ -2210,6 +2220,7 @@ function verticalView(ctx: ScriptContext, viewType: "section" | "elevation", spe
     : undefined;
   const props: ViewProps = {
     ...(spec.level ? { level: levelName(ctx, spec.level) } : {}),
+    ...(spec.markerLevelId !== undefined ? { markerLevelId: spec.markerLevelId } : {}),
     ...(spec.discipline ? { discipline: spec.discipline } : {}),
     ...(spec.browserGroup !== undefined ? { browserGroup: spec.browserGroup } : {}),
     ...(spec.sortOrder !== undefined ? { sortOrder: spec.sortOrder } : {}),
@@ -2301,10 +2312,11 @@ function staticRowIndex(table: string, rows: readonly StaticScheduleRow[], ref: 
   const want = Object.entries(ref);
   if (want.length === 0) throw new ScriptRunError(`${what}: give a row index or at least one cell value to find the row by.`);
   const hits = rows.flatMap((r, i) => (want.every(([k, v]) => r[k] === v) ? [i] : []));
-  if (hits.length !== 1) {
+  const [hit] = hits;
+  if (hit === undefined || hits.length !== 1) {
     throw new ScriptRunError(`${what}: ${hits.length === 0 ? "no row" : `${hits.length} rows (${hits.join(", ")})`} of static table "${table}" ${hits.length === 0 ? "has" : "have"} ${want.map(([k, v]) => `${k} = ${JSON.stringify(v)}`).join(" and ")}. Pick exactly one row, by more cells or by its index.`);
   }
-  return hits[0]!;
+  return hit;
 }
 
 function staticCells(table: string, keys: ReadonlySet<string>, row: StaticTableRow, what: string): StaticTableRow {
@@ -2692,6 +2704,8 @@ export interface PlaceLegendOptions {
   readonly discipline?: string;
   /** Include active routed system line styles & inline codes (`true`, `false`, or explicit list of system kinds/ids; default `true`). */
   readonly includeSystems?: boolean | readonly string[];
+  /** Exclude the exact system IDs even if their service is included. */
+  readonly excludeSystemIds?: readonly string[];
   /** Include run rise/drop/tee transition symbols (`true` auto-detects from active runs/fittings across pipes, ducts, and conduits; `false` hides; or pass an explicit subset of `["elbow_up", "elbow_down", "tee_up", "tee_down", "up_and_down"]`). */
   readonly includeRiseDrop?: boolean | readonly ("elbow_up" | "elbow_down" | "tee_up" | "tee_down" | "up_and_down")[];
   /** Line representation for rise/drop symbols (`"auto"` detects single-line vs double-line and round vs rectangular from model runs). */
@@ -3205,6 +3219,8 @@ export const documents = {
   proofSheet(ctx: ScriptContext, sheet: string, spec: ProofSheetSpec = {}): ProofSheetReport {
     return onCompleteWorking(ctx, "documents.proofSheet", (model) => {
       const r = kernelSheetProof(model, resolveSheetElement(ctx, model, sheet).id, {
+        // The hash below needs the full base drawing. Proof overlays review marks without changing that base.
+        preparePrint: true,
         ...(spec.projectName !== undefined ? { projectName: spec.projectName } : {}),
         ...(spec.labelsOnly !== undefined ? { labelsOnly: spec.labelsOnly } : {}),
       });
@@ -3779,15 +3795,13 @@ export const documents = {
     const itemId = spec.id ?? ctx.id("callout");
     const polygon = spec.polygon ? planPolyMm(spec.polygon, "Callout polygon") : undefined;
     const polyBounds = polygon ? polygonBounds(polygon) : null;
-    if (!polyBounds && (!spec.from || !spec.to)) {
-      throw new ScriptRunError("documents.callout requires either `from` + `to` or a `polygon` of at least 3 corners.");
-    }
-    const min = polyBounds
-      ? polyBounds.min
-      : { x: Math.min(mm(spec.from!.x, "Callout x"), mm(spec.to!.x, "Callout x")), y: Math.min(mm(spec.from!.y, "Callout y"), mm(spec.to!.y, "Callout y")) };
-    const max = polyBounds
-      ? polyBounds.max
-      : { x: Math.max(mm(spec.from!.x, "Callout x"), mm(spec.to!.x, "Callout x")), y: Math.max(mm(spec.from!.y, "Callout y"), mm(spec.to!.y, "Callout y")) };
+    const givenBounds = () => {
+      const { from, to } = spec;
+      if (!from || !to) throw new ScriptRunError("documents.callout requires either `from` + `to` or a `polygon` of at least 3 corners.");
+      const x = [mm(from.x, "Callout x"), mm(to.x, "Callout x")], y = [mm(from.y, "Callout y"), mm(to.y, "Callout y")];
+      return { min: { x: Math.min(...x), y: Math.min(...y) }, max: { x: Math.max(...x), y: Math.max(...y) } };
+    };
+    const { min, max } = polyBounds ?? givenBounds();
     const useCustomPoly = polygon !== undefined && polygon.length >= 3 && !isAxisAlignedRectPolygon(polygon, 1.0);
     const resolved = onWorking(ctx, "documents.callout", (model) => {
       const owner = viewIn(model, spec.view, "view");
@@ -3887,15 +3901,17 @@ export const documents = {
   setView(ctx: ScriptContext, viewId: string, changes: ViewChanges): void {
     if (typeof changes !== "object" || changes === null || Array.isArray(changes)) throw new ScriptRunError("documents.setView: give the changes as an object, e.g. { scale: 48 }.");
     assertKnownOptions(changes, VIEW_CHANGE_OPTIONS, "documents.setView");
+    if (changes.level !== undefined && changes.level !== null) throw new ScriptRunError("documents.setView: use level: null to clear a section or elevation filter. Use markerLevelId to place its marker on one floor.");
     const linked = changes.references === undefined ? undefined : viewReferencesPatch(ctx, viewId, changes.references);
     const cropPolygon =
       changes.cropPolygon === undefined ? undefined : changes.cropPolygon === null ? null : planPolyMm(changes.cropPolygon, "Crop polygon");
+    const { viewTemplate } = changes;
     const resolvedTemplateId =
-      changes.viewTemplate === undefined
+      viewTemplate === undefined
         ? undefined
-        : changes.viewTemplate === null
+        : viewTemplate === null
           ? null
-          : onWorking(ctx, "documents.setView", (m) => viewTemplateIn(m, changes.viewTemplate!).id);
+          : onWorking(ctx, "documents.setView", (m) => viewTemplateIn(m, viewTemplate).id);
     const props = {
         ...(resolvedTemplateId !== undefined ? { viewTemplateId: resolvedTemplateId } : {}),
         ...(changes.discipline !== undefined ? { discipline: changes.discipline } : {}),
@@ -3917,6 +3933,8 @@ export const documents = {
         ...(changes.offsetStackedRuns !== undefined ? { offsetStackedRuns: changes.offsetStackedRuns } : {}),
         ...(changes.stackedRunSpacingMm !== undefined ? { stackedRunSpacingMm: changes.stackedRunSpacingMm } : {}),
         ...(changes.stackedRunCallout !== undefined ? { stackedRunCallout: changes.stackedRunCallout } : {}),
+        ...(changes.level === null ? { level: null } : {}),
+        ...(changes.markerLevelId !== undefined ? { markerLevelId: changes.markerLevelId } : {}),
         ...(changes.gridHeadOffsets !== undefined ? {
           gridHeadOffsetsMm: Object.fromEntries(Object.entries(changes.gridHeadOffsets).map(([id, value]) => [id, mm(value, "Grid head paper offset")])),
         } : {}),
@@ -3977,7 +3995,8 @@ export const documents = {
     }
     return onWorking(ctx, "documents.setDiagram", (model) => {
       const updated = viewIn(model, view.id, "diagram view");
-      const diag = updated.props!.diagram!;
+      const diag = updated.props?.diagram;
+      if (!diag) throw new ScriptRunError(`View "${updated.name}" is not a live diagram view (no props.diagram).`);
       return {
         viewId: updated.id,
         name: updated.name,
@@ -5883,14 +5902,13 @@ export const documents = {
       readonly detailViewId?: string | null;
     },
   ): void {
-    const existing = onWorking(ctx, "documents.updateTag", (m) => {
+    const cur = onWorking(ctx, "documents.updateTag", (m) => {
       const el = m.elements[tagId];
       if (!el || el.kind !== "drawing_item" || el.shape !== "tag" || !el.tag) {
         throw new ScriptRunError(`No tag "${tagId}" on this model.`);
       }
-      return el;
+      return el.tag;
     });
-    const cur = existing.tag!;
     const nextTag: Record<string, unknown> = {
       ...cur,
       ...(changes.element !== undefined ? { elementId: changes.element } : {}),
@@ -6062,10 +6080,10 @@ export const documents = {
         }
       }
       const overlaps: { readonly a: string; readonly b: string; readonly overlapAreaMm2: number }[] = [];
-      for (let i = 0; i < labels.length; i++) {
+      for (const [i, a] of labels.entries()) {
         for (let j = i + 1; j < labels.length; j++) {
-          const a = labels[i]!;
-          const b = labels[j]!;
+          const b = labels[j];
+          if (!b) continue;
           const ox = Math.min(a.box.maxX, b.box.maxX) - Math.max(a.box.minX, b.box.minX);
           const oy = Math.min(a.box.maxY, b.box.maxY) - Math.max(a.box.minY, b.box.minY);
           if (ox > 0.1 && oy > 0.1) {
@@ -6174,15 +6192,13 @@ export const documents = {
       });
       return;
     }
-    const existing = onWorking(ctx, "documents.updateKeynoteList", (m) => {
+    const cur = onWorking(ctx, "documents.updateKeynoteList", (m) => {
       const el = m.elements[itemId];
       if (!el || el.kind !== "drawing_item" || el.shape !== "field_block" || el.block?.table?.kind !== "keynotes") {
         throw new Error(`No live keynote list drawing item "${itemId}" in the script's reads.`);
       }
-      return el.block;
+      return el.block.table;
     });
-    const cur = existing.table!;
-    if (cur.kind !== "keynotes") throw new Error(`Drawing item "${itemId}" is not a keynote list block.`);
     const keyScope = changes.keyScope ?? cur.keyScope;
     const nextKeyBadge = changes.keyBadge !== undefined ? changes.keyBadge : cur.keyBadge;
     const nextShowGroups = changes.showGroups !== undefined ? changes.showGroups : cur.showGroups;
@@ -6411,6 +6427,7 @@ export const documents = {
           ...(opts.riseDropDetail !== undefined ? { riseDropDetail: opts.riseDropDetail } : {}),
           ...(opts.includeParts !== undefined ? { includeParts: opts.includeParts } : {}),
           ...(opts.includeCategories !== undefined ? { includeCategories: [...opts.includeCategories] } : {}),
+          ...(opts.excludeSystemIds !== undefined ? { excludeSystemIds: [...opts.excludeSystemIds] } : {}),
           ...(opts.excludeCategories !== undefined ? { excludeCategories: [...opts.excludeCategories] } : {}),
           ...(opts.showQuantities !== undefined ? { showQuantities: opts.showQuantities } : {}),
           ...(opts.groupBy !== undefined ? { groupBy: opts.groupBy } : {}),
@@ -6431,15 +6448,13 @@ export const documents = {
     itemId: string,
     changes: Omit<PlaceLegendOptions, "id" | "textSize" | "graphics"> & { readonly graphics?: SheetTableGraphics | null },
   ): void {
-    const existing = onWorking(ctx, "documents.updateLegend", (m) => {
+    const cur = onWorking(ctx, "documents.updateLegend", (m) => {
       const el = m.elements[itemId];
       if (!el || el.kind !== "drawing_item" || el.shape !== "field_block" || el.block?.table?.kind !== "legend") {
         throw new Error(`No live legend drawing item "${itemId}" in the script's reads.`);
       }
-      return el.block;
+      return el.block.table;
     });
-    const cur = existing.table!;
-    if (cur.kind !== "legend") throw new Error(`Drawing item "${itemId}" is not a legend block.`);
     const { graphics: graphicsChange, ...restChanges } = changes;
     const merged = { ...cur, ...restChanges };
     const nextGraphics = graphicsChange === null ? undefined : graphicsChange !== undefined ? graphicsChange : cur.graphics;
@@ -6459,6 +6474,7 @@ export const documents = {
         ...(merged.riseDropDetail !== undefined ? { riseDropDetail: merged.riseDropDetail } : {}),
         ...(merged.includeParts !== undefined ? { includeParts: merged.includeParts } : {}),
         ...(merged.includeCategories !== undefined ? { includeCategories: [...merged.includeCategories] } : {}),
+        ...(merged.excludeSystemIds !== undefined ? { excludeSystemIds: [...merged.excludeSystemIds] } : {}),
         ...(merged.excludeCategories !== undefined ? { excludeCategories: [...merged.excludeCategories] } : {}),
         ...(merged.showQuantities !== undefined ? { showQuantities: merged.showQuantities } : {}),
         ...(merged.groupBy !== undefined ? { groupBy: merged.groupBy } : {}),
@@ -6528,15 +6544,15 @@ export const documents = {
     itemId: string,
     changes: Pick<PlaceCalcBlockOptions, "title" | "subjectId" | "useBuiltinFallback" | "options"> & { readonly graphics?: SheetTableGraphics | null },
   ): void {
-    const existing = onWorking(ctx, "documents.updateCalcBlock", (m) => {
+    const calc = onWorking(ctx, "documents.updateCalcBlock", (m) => {
       const el = m.elements[itemId];
       if (!el || el.kind !== "drawing_item" || el.shape !== "field_block" || !el.block?.calc) {
         throw new Error(`No live calculation block "${itemId}" in the script's reads.`);
       }
-      return el.block;
+      return el.block.calc;
     });
     const nextOptions: Record<string, string | number | boolean> = {
-      ...((existing.calc?.options ?? {}) as Record<string, string | number | boolean>),
+      ...((calc.options ?? {}) as Record<string, string | number | boolean>),
       ...((changes.options ?? {}) as Record<string, string | number | boolean>),
       ...(changes.useBuiltinFallback !== undefined ? { useBuiltinFallback: changes.useBuiltinFallback } : {}),
     };
@@ -6546,7 +6562,7 @@ export const documents = {
       ...(changes.title !== undefined ? { title: changes.title } : {}),
       ...(changes.subjectId !== undefined ? { subjectId: changes.subjectId } : {}),
       calc: {
-        template: existing.calc!.template,
+        template: calc.template,
         ...(Object.keys(nextOptions).length > 0 ? { options: nextOptions } : {}),
       },
       ...(changes.graphics !== undefined ? { graphics: changes.graphics } : {}),
@@ -6634,10 +6650,10 @@ export const documents = {
           { min: { x: box.xMm, y: box.yMm }, max: { x: box.xMm + box.widthMm, y: box.yMm + box.heightMm } },
         ],
       }));
-      for (let i = 0; i < occupied.length; i++) {
+      for (const [i, a] of occupied.entries()) {
         for (let j = i + 1; j < occupied.length; j++) {
-          const a = occupied[i]!;
-          const b = occupied[j]!;
+          const b = occupied[j];
+          if (!b) continue;
           const hit = printedIntersection(a.boxes, b.boxes);
           if (hit) overlaps.push({ a: a.id, b: b.id, overlapAreaMm2: r2(hit.areaMm2) });
         }
@@ -6971,8 +6987,9 @@ export const documents = {
         const levels = Object.values(model.elements)
           .filter((el): el is Extract<typeof el, { kind: "level" }> => el.kind === "level")
           .sort((a, b) => a.elevationMm - b.elevationMm);
-        if (levels.length === 0) throw new ScriptRunError("Create at least one level before linking a CAD underlay.");
-        return levels[0]!.id;
+        const [lowest] = levels;
+        if (!lowest) throw new ScriptRunError("Create at least one level before linking a CAD underlay.");
+        return lowest.id;
       };
 
       let levelId: ElementId;

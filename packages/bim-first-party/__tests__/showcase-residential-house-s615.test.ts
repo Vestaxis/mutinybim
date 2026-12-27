@@ -91,7 +91,7 @@ describe("Showcase S-615 to S-618: the house", () => {
     expect(pairs("struct.framing_cut_limits")).toEqual([`${ids.floorFraming} + ${ids.runs.duct}-s1`, `${ids.runs.drain}-s1 + ${ids.wallFraming[1]}`]);
     expect(pairs("struct.floor_framing_clash")).toEqual([`${ids.floorFraming} + ${ids.wallFraming[3]}`, `${ids.floorFraming} + ${ids.wallFraming[2]}`].sort());
     expect(pairs("struct.roof_framing_clash")).toEqual([`${ids.roofFraming} + ${ids.wallFraming[7]}`, `${ids.roofFraming} + ${ids.wallFraming[6]}`].sort());
-    // The shared service clash rule also names every run inside the framing, sized right or not.
+    // The shared clash rule no longer lists runs in the framing: what is left of it is two pipes through a wall drawn as one solid.
     expect([...new Set(found.map((f) => f.rule))].sort()).toEqual(["clash-hard", "struct.floor_framing_clash", "struct.framing_cut_limits", "struct.roof_framing_clash"]);
     expect(found.filter((f) => f.rule === "struct.roof_framing_clash").every((f) => f.message.includes("(post, 6x6)"))).toBe(true);
   });

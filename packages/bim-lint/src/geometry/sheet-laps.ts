@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 import { convexHull2 } from "../shapes";
 import { aabbOfPoints, aabbOverlap, distance, growAabb, loftConvex, p3, type Aabb, type Convex, type P3 } from "./convex";
+import { joinStretches, uncoveredStretches, type Stretch } from "@permitzip/bim-kernel";
+
+export { joinStretches, uncoveredStretches, type Stretch } from "@permitzip/bim-kernel";
 
 /**
  * Thin sheets that lie on one another: their flat panels, the edges that are
@@ -63,9 +66,6 @@ export interface SheetEdge {
   readonly out: P3;
   readonly lengthMm: number;
 }
-
-/** A stretch of an edge, as shares of its length. */
-export type Stretch = readonly [number, number];
 
 /** A panel from the points of a body between two planes `thicknessMm` apart, seen along `normal`. Null when they make no area. */
 export function sheetPanel(points: readonly P3[], normal: P3, thicknessMm: number): SheetPanel | null {
@@ -159,33 +159,6 @@ function insideBody(from: P3, to: P3, body: Convex, growMm: number): Stretch | n
     if (t0 >= t1) return null;
   }
   return [t0, t1];
-}
-
-/** Overlapping stretches as one, in order. */
-export function joinStretches(stretches: readonly Stretch[]): Stretch[] {
-  const out: [number, number][] = [];
-  for (const [a, b] of [...stretches].sort((x, y) => x[0] - y[0])) {
-    const last = out.at(-1);
-    if (last && a <= last[1]) last[1] = Math.max(last[1], b);
-    else out.push([a, b]);
-  }
-  return out;
-}
-
-/** What is left of `of` outside `covered`, stretches shorter than `leastShare` left out. */
-export function uncoveredStretches(of: readonly Stretch[], covered: readonly Stretch[], leastShare = 0): Stretch[] {
-  const cuts = joinStretches(covered);
-  return of.flatMap(([a, b]) => {
-    const out: Stretch[] = [];
-    let from = a;
-    for (const [c, d] of cuts) {
-      if (d <= from || c >= b) continue;
-      if (c > from) out.push([from, c]);
-      from = d;
-    }
-    if (b > from) out.push([from, b]);
-    return out;
-  }).filter(([a, b]) => b - a > leastShare);
 }
 
 /** Where an edge touches any of `bodies`, to `growMm`: tested on both faces and the middle of the sheet, so its thickness doesn't matter. */

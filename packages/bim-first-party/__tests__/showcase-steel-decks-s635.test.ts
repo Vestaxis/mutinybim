@@ -74,6 +74,11 @@ describe("Showcase S-635, S-636, S-637 and S-638", () => {
     const out = cfsDeckValues({ ...input, products: [{ designation: "1000S162-54", maker: "SECRETMAKER", productId: "SECRETID-9", fyKsi: 57, fuKsi: 71, coating: "SECRETCOAT", source: "SECRETSOURCE", revision: "SECRETREV", status: "verified", selected: true, dimensions: { webIn: 10, flangeIn: 1.7, lipIn: 0.55, radiusIn: 0.12, thicknessIn: 0.06 } }] } as CfsFloorSettingsInput);
     if ("refused" in out) throw new Error(out.refused);
     const m = run(model, { type: "set_element_values", elementIds: [STEEL_DECKS.rect.set], values: out.values } as Command);
+    // A general link must not reveal an isolated study. Sharing its view gives only the drawn steel.
+    const hidden = withModelStatePacks(m, () => playCopy(m).model);
+    for (const { set, host, supports } of Object.values(STEEL_DECKS)) {
+      for (const id of [set, host, ...supports]) expect(hidden.elements[id]).toBeUndefined();
+    }
     const guest = withModelStatePacks(m, () => playCopy(m, GUEST_STUDY).model);
     const steel = (s: ModelState, k: Key) => deck(s, k).members.map((x) => [x.key, x.pieces]);
     expect(steel(m, "rect")).not.toEqual(steel(model, "rect"));

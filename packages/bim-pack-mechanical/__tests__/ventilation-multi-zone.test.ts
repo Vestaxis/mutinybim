@@ -494,14 +494,19 @@ describe("evaluateMultiZoneSystemFromModel & ventilationMultiZoneCalc end-to-end
   const dining = () => space("sp-dining", "101", "Dining", 0, 0, 40, 25, { use: pinned("restaurant_dining") });
   const kitchen = () => space("sp-kitchen", "102", "Kitchen", 50, 0, 25, 20, { use: pinned("kitchen_cooking") });
 
-  it("does not use contradictory room components as a minimum intake in model mode", () => {
+  it.each([true, false])("rejects contradictory room components even for a lower bound (kitchen supply stated: %s)", (stated) => {
     const full = new VentilationEngine({ uses: catalog });
     const m = model([
       dining(), kitchen(),
       zone("z-dining", "Dining", ["sp-dining"], "rtu-1", { supply_cfm: 1200 }),
-      zone("z-kitchen", "Kitchen", ["sp-kitchen"], "rtu-1", { supply_cfm: 800 }),
+      zone("z-kitchen", "Kitchen", ["sp-kitchen"], "rtu-1", stated ? { supply_cfm: 800 } : {}),
       part("rtu-1", "type-rtu", "RTU-1", -10, 0, { outdoor_cfm: 800 }),
     ]);
+    if (!stated) {
+      // With consistent room inputs the 840 cfm lower bound still establishes a shortfall.
+      const control = evaluateMultiZoneSystemFromModel(m.elements, asElementId("rtu-1"), { standard: "ashrae_62_1", engine: full });
+      expect(control).toMatchObject({ unitComparison: "short", unitCheck: { atLeast: true, coolVotCfm: 840 } });
+    }
     const result = evaluateMultiZoneSystemFromModel(m.elements, asElementId("rtu-1"), {
       standard: "ashrae_62_1",
       engine: {
@@ -515,6 +520,7 @@ describe("evaluateMultiZoneSystemFromModel & ventilationMultiZoneCalc end-to-end
       },
     });
     expect(result).toMatchObject({ unitComparison: "unknown", votCfm: null, unitCheck: { coolVotCfm: null } });
+    expect(result.issues).toContainEqual(expect.objectContaining({ code: "inconsistent_airflow", message: expect.stringMatching(/Kitchen.*Vbz/) }));
     expect(result.unitCheck?.undecided[0]).toMatch(/Vbz/);
   });
 
@@ -577,7 +583,8 @@ describe("evaluateMultiZoneSystemFromModel & ventilationMultiZoneCalc end-to-end
     // The need lies between 672 / 0.7485 and 840 / 0.8325 cfm, so 950 cfm for heating settles nothing.
     const enoughCool = check(1100, 950);
     expect(enoughCool.unitCheck?.heating?.comparison).toBe("unknown");
-    expect(enoughCool.unitComparison).not.toBe("meets");
+    expect(enoughCool).toMatchObject({ unitComparison: "insufficient_data", votCfm: null, vot: null, unitMarginCfm: null });
+    expect(enoughCool.unitCheck?.coolVotCfm).toBeCloseTo(672 / 0.7485, 5);
     expect(check(800, 950).unitCheck?.heating?.comparison).toBe("unknown");
     // Below the people limit and above the area limit, heating is settled either way.
     expect(check(1100, 850)).toMatchObject({ unitComparison: "short", unitCheck: { heating: { comparison: "short" } } });

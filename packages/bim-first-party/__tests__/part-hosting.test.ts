@@ -6,11 +6,11 @@
  * a light saved before the library said "ceiling" is blank. It is read from the library now, and nothing in the model moves.
  */
 import {
-  DEFAULT_SETTINGS, builtinPartType, builtinPartTypes, isWallFaceMountable, partGroupName, partHosting, snapsToWall, supersededBuiltinPartTypes, withUpgradePolicy,
+  DEFAULT_SETTINGS, PARTS_HUNG_HOSTING_FEATURE, builtinPartType, builtinPartTypes, isWallFaceMountable, partGroupName, partHosting, snapsToWall, supersededBuiltinPartTypes, withUpgradePolicy,
   type Command, type LibraryEntry, type ModelState, type PartInstance, type PartTypeDefinition,
 } from "@permitzip/bim-kernel";
 import { planCommit } from "@permitzip/bim-kernel";
-import { evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
+import { collectLuminaires, evaluateEgressPhotometrics, evaluateNormalPhotometrics } from "@permitzip/bim-pack-electrical";
 import { TREATMENT_GROUP } from "@permitzip/bim-pack-architecture";
 import { installFirstPartyAddOns } from "../src";
 
@@ -20,12 +20,16 @@ const ALL: readonly LibraryEntry[] = [...builtinPartTypes(), ...supersededBuilti
 const TROFFER = builtinPartType("builtin:troffer-2x4-led@1")!;
 const TERMINAL = ALL.find((e) => e.definition.category === "air_terminal" && e.definition.hosting === undefined)!;
 
+/** Whether a server from before the hung mountings would turn this library type away. */
+const tooNewForOlderServer = ({ id, definition }: LibraryEntry): boolean =>
+  new Site().try({ type: "save_part_types", types: [{ typeId: id, definition }] }, (feature) => feature !== PARTS_HUNG_HOSTING_FEATURE)?.includes("hang below a ceiling") ?? false;
+
 /** The type as a model saved it before the library said what it mounts on. */
 function old({ hosting: _said, ...definition }: PartTypeDefinition): PartTypeDefinition {
   return definition;
 }
 /** A type with a mounting a newer version wrote. */
-const newer = (definition: PartTypeDefinition, hosting = "suspended"): PartTypeDefinition => JSON.parse(JSON.stringify({ ...definition, hosting }));
+const newer = (definition: PartTypeDefinition, hosting = "on_a_track"): PartTypeDefinition => JSON.parse(JSON.stringify({ ...definition, hosting }));
 
 const from = (definition: PartTypeDefinition, source: PartTypeDefinition["source"]): PartTypeDefinition => ({ ...definition, source });
 /** What a person or a script made, saved under a library id. The part editor stamps its own parts "builtin" too. */
@@ -42,8 +46,8 @@ const EARLIER: PartTypeDefinition["source"] = { kind: "builtin", libraryVersion:
 class Site {
   head: ModelState = { modelId: "old-types", revision: 0 as ModelState["revision"], elements: {}, connections: [], settings: DEFAULT_SETTINGS };
   private readonly log: Parameters<typeof planCommit>[1][number][] = [];
-  try(command: Command): string | null {
-    return withUpgradePolicy(() => true, () => {
+  try(command: Command, reads: (feature: string) => boolean = () => true): string | null {
+    return withUpgradePolicy(reads, () => {
       const d = planCommit(this.head, this.log, { idempotencyKey: `key-${this.head.revision}-${command.type}`, baseRevision: this.head.revision, actor: { id: "person", name: "Person", kind: "human" }, command });
       if (!d.ok) return d.error.message;
       this.head = d.model;
@@ -110,6 +114,32 @@ describe("what a part mounts on", () => {
     const by = (hosting: PartTypeDefinition["hosting"]) => [...new Set(lights.filter((e) => e.definition.hosting === hosting).map((e) => e.definition.familyName))].sort();
     expect(by("ceiling")).toEqual(["Downlight, recessed LED", "Troffer, recessed LED"]);
     expect(by(undefined)).toEqual(["Exit sign, LED", "Linear pendant, LED"]);
+  });
+
+  it("says what hangs below a ceiling and what goes above it, without saving anything new", () => {
+    const families = (mode: string) => {
+      const found = ALL.filter((e) => partHosting(e.id, e.definition)?.mode === mode);
+      // The answer is the library's own: the definition a model saves is as blank as before, so an older server takes it.
+      expect(found.filter((e) => e.definition.hosting !== undefined || tooNewForOlderServer(e))).toEqual([]);
+      return [...new Set(found.map((e) => e.definition.familyName))].sort();
+    };
+    expect(families("suspended")).toEqual(["Linear pendant, LED"]);
+    expect(families("ceiling_space")).toEqual(["Inline cabinet exhaust fan", "Inline centrifugal fan", "Inline centrifugal fan, outdoor air", "VAV terminal unit, single duct"]);
+    expect(partHosting("firm:vav", ALL.find((e) => e.id === "builtin:vav-8@2")!.definition)).toBeUndefined();
+  });
+
+  it.each(["suspended", "ceiling_space"] as const)("saves %s on a type of your own only where every connected app can store it", (hosting) => {
+    const mine = { ...from(old(TROFFER.definition), { kind: "script" }), hosting };
+    const save = (definition: PartTypeDefinition): Command => ({ type: "save_part_types", types: [{ typeId: "firm:light", definition }] });
+    const older = (s: Site, command: Command) => s.try(command, (feature) => feature !== PARTS_HUNG_HOSTING_FEATURE);
+    const s = new Site();
+    expect(older(s, save(mine))).toMatch(/can't be saved yet.*hang below a ceiling or go above it/);
+    s.ok(save(mine));
+    expect(partHosting("firm:light", mine)).toEqual({ mode: hosting, from: "type" });
+    // One that is already there can still be renamed, or given a mounting the older app knows.
+    expect(older(s, save({ ...mine, typeName: "Renamed" }))).toBeNull();
+    expect(older(s, save(old(mine)))).toMatch(/can't be saved yet/);
+    expect(older(s, save({ ...mine, hosting: "ceiling" }))).toBeNull();
   });
 
   it("gives every built-in the same answer from an old blank copy as from the library's own", () => {
@@ -196,6 +226,17 @@ describe("an old copy of a type the library now puts on a wall", () => {
   });
 });
 
+it.each([["Wall pack on cables", "wall"], ["Area light on cables", "pole"], ["Bollard on cables", "bollard"]])("lights %s as a pendant when it hangs", (familyName, inferred) => {
+  const s = new Site();
+  s.ok({ type: "create_level", levelId: "L1", name: "Level 1", elevationMm: 0 });
+  const place = (partId: string, definition: PartTypeDefinition): Command =>
+    ({ type: "place_part", partId, typeId: `firm:${partId}`, partType: definition, levelId: "L1", position: { x: 0, y: 0 }, offsetMm: 2400 });
+  const mine = { ...from(old(TROFFER.definition), { kind: "script" }), familyName };
+  s.ok(place("blank", mine));
+  s.ok(place("hung", { ...mine, hosting: "suspended" }));
+  expect(Object.fromEntries(collectLuminaires(s.head, 1).map((l) => [l.id, l.mountKind]))).toEqual({ blank: inferred, hung: "pendant" });
+});
+
 describe("a mounting only a newer version knows, saved in a model", () => {
   it("does not attach a future mounting to a wall during an ordinary move", () => {
     const s = new Site();
@@ -211,7 +252,7 @@ describe("a mounting only a newer version knows, saved in a model", () => {
     s.ok({ type: "move_elements", ids: ["p"], delta: { x: 100, y: -1200 } });
     expect(s.part("p").host).toBeUndefined();
     expect(s.part("p").position).toEqual({ x: 2100, y: 300 });
-    expect(s.head.elements[id]).toMatchObject({ definition: { hosting: "suspended" } });
+    expect(s.head.elements[id]).toMatchObject({ definition: { hosting: "on_a_track" } });
   });
 
   it("is kept through a save, a move, a copy and undo, and reads as blank", () => {

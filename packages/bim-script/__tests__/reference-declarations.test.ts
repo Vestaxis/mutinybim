@@ -7,7 +7,7 @@
 import { runInNewContext } from "node:vm";
 import { API, ModuleKind, ScriptTarget } from "@typescript/native/sync";
 import { kitExampleSource } from "../src/example-source";
-import { DEFAULT_SETTINGS, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, PART_HOSTING_MODES, type BimElement, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import * as kit from "@permitzip/bim-script";
 import { PROTOCOL_FEATURES, serverProtocol } from "@permitzip/bim-sync";
 import { typeCheck } from "./support/type-check";
@@ -113,6 +113,21 @@ describe("kit reference declarations and examples", () => {
         builder.interaction({ id: "lever", name: "Lever", trigger: "use", moves: [1] });
         // @ts-expect-error parameter values are read-only
         result.values["door"]["leaf_turn"] = 90;
+      `],
+    ]);
+    expect(typeCheck(files)).toEqual([]);
+  }, 120_000);
+
+  it("declares every mounting parts.hosting can answer, and no other", () => {
+    const files = new Map<string, string>([
+      ["/kit/bim-script.d.ts", kitDeclarations()],
+      ["/ex/mountings.ts", `
+        import { parts, type ScriptContext } from "@permitzip/bim-script";
+        declare const ctx: ScriptContext;
+        const mode = parts.hosting(ctx, "type").mode;
+        ${PART_HOSTING_MODES.map((m) => `if (mode === "${m}") ctx.report("mounts", mode);`).join("\n        ")}
+        // @ts-expect-error not a mounting
+        if (mode === "on_a_track") ctx.report("mounts", mode);
       `],
     ]);
     expect(typeCheck(files)).toEqual([]);
