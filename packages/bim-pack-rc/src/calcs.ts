@@ -165,7 +165,7 @@ export const RC_PACK_READS: readonly PackReadDef[] = [
   },
 ];
 
-const RC_REVIEW_NOTE = "A licensed structural engineer must verify design lap lengths, bond conditions, and reinforcement ratios before construction.";
+const RC_REVIEW_NOTE = "Verify design lap lengths, bond conditions, and reinforcement ratios before construction.";
 
 const RC_RATIO_CITATION: Citation = {
   source: "method",
@@ -270,7 +270,7 @@ export const RC_LAP_LENGTH_CALC = defineCalc({
                 cite: [LAP_SCREENING],
               },
             ]),
-        { severity: "info" as const, message: "A licensed structural engineer must verify the design lap separately. For EN 1992-1-1:2004 §8.7.3, check bar stress, bond, confinement and the proportion of bars lapped. This screen omits those inputs.", cite: [LAP_SCREENING] },
+        { severity: "info" as const, message: "Calculate the design lap separately before construction. For EN 1992-1-1:2004 §8.7.3, check bar stress, bond, confinement and the proportion of bars lapped. This screen omits those inputs.", cite: [LAP_SCREENING] },
       ],
       detail: { requiredMm, providedMm: input.providedLapMm, marginMm, pass },
     };

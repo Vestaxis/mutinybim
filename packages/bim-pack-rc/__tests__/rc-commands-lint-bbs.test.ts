@@ -789,7 +789,7 @@ describe("Reinforcement edit and geometry invariants", () => {
         cite: [{ source: "design_criteria" }],
       });
       expect(calc.run.steps[0]!.label).toMatch(/screening/);
-      expect(calc.run.issues.some(i => i.message.includes("licensed structural engineer"))).toBe(true);
+      expect(calc.run.issues.some(i => i.message.includes("Calculate the design lap separately") && i.message.includes("bar stress, bond, confinement and the proportion of bars lapped"))).toBe(true);
     }
     const lapFindings = (model: ModelState) => runPackLint(model, PACK_SET).filter((f) => f.rule === RC_LINT.lapLength);
 
