@@ -39,4 +39,4 @@ node node_modules/tsx/dist/cli.mjs packages/bim-pack-bridge/examples/run-demo.ts
 
 ## What this is and isn't
 
-All geometry, loads, and limits are synthetic demonstration values. Every calculation and check requires licensed structural and geotechnical review before design, permit, bid, or construction use.
+All geometry, loads, and limits are synthetic demonstration values. Have the project’s structural and geotechnical engineers verify the loads, bearing reactions and rock data before using a result for design, permitting, bidding or construction.
