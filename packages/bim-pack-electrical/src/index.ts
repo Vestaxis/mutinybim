@@ -22,6 +22,7 @@ export * from "./script-reads";
 export * from "./annotation/electrical-symbols";
 export * from "./annotation/circuit-graphics";
 export * from "./calc/aggregation-rules";
+export * from "./calc/box-fill";
 export * from "./calc/demand";
 export * from "./calc/equipment-list";
 export * from "./calc/fault-current";

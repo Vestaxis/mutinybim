@@ -906,8 +906,11 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
     outgoing.set(edge.fromNodeId, (outgoing.get(edge.fromNodeId) ?? 0) + 1);
   }
   const obstacles: ObstacleBox[] = [];
+  const returnObstacles: ObstacleBox[] = [];
   for (const [id, comp] of composedById.entries()) {
     obstacles.push({ id, minX: comp.bounds.min.x, maxX: comp.bounds.max.x, minY: comp.bounds.min.y, maxY: comp.bounds.max.y });
+    const { min, max } = returnBounds.get(id) ?? comp.bounds;
+    returnObstacles.push({ id, minX: min.x, maxX: max.x, minY: min.y, maxY: max.y });
   }
   let supplyLane = 0;
   let returnLane = 0;
@@ -930,7 +933,6 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
     const pieceId = `piece:${edge.id}`;
     const dashed = edge.dashed ?? (kind === "return" || kind === "bypass" || kind === "control" || kind === "signal");
     const weight = kind === "control" || kind === "signal" ? "thin" : "medium";
-    const ignore = new Set<string>([edge.fromNodeId, edge.toNodeId]);
 
     let polyPoints: Vec2[];
     let labelX: number;
@@ -960,7 +962,9 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
         const dir = side === "left" ? -1 : side === "right" ? 1 : fallback;
         const x = side === "left" ? bounds?.min.x : side === "right" ? bounds?.max.x : tip.x;
         const preferred = r2((x ?? tip.x) + dir * (6 + returnLane * 4.5));
-        return findClearVerticalX(preferred, tip.y, laneY, obstacles, ignore, dir, 3.5);
+        // Only this leg's own port is exempt. The other end may be a wider
+        // box directly below it, with labels reaching beyond that box.
+        return findClearVerticalX(preferred, tip.y, laneY, returnObstacles, new Set([id]), dir, 3.5);
       };
       const dropX = legX(edge.fromNodeId, edge.fromPortId, startPt, leftToRight ? 1 : -1);
       const riseX = legX(edge.toNodeId, edge.toPortId, endPt, leftToRight ? -1 : 1);
@@ -997,6 +1001,7 @@ export function layoutHydronicSchematic(input: DiagramGraphLayoutInput): Diagram
         const branch = atSource ? startPt : endPt;
         const dir: 1 | -1 = branch.x >= jog.x ? 1 : -1;
         const preferredX = r2(jog.x + dir * (12 + (supplyLane % 4) * 4.5));
+        const ignore = new Set<string>([edge.fromNodeId, edge.toNodeId]);
         const midX = findClearVerticalX(preferredX, startPt.y, endPt.y, obstacles, ignore, dir, 3.5);
         supplyLane += 1;
         polyPoints = [startPt, pt(midX, startPt.y), pt(midX, endPt.y), endPt];

@@ -59,7 +59,7 @@ export function verifySelectedWrites(input: BranchMergeIntoInput, plan: BranchMe
     if (!written.has(id) && !sameMergeContent(input.source(id), input.target(id))) records.set(id, input.source(id));
   }
   for (const w of plan.writes) records.set(w.elementId, w.record);
-  const needs = mergeDependencies(records, { targetOf: input.target, connectionsOf: () => [] });
+  const needs = mergeDependencies(records, { targetOf: input.target, targetSettings: input.settings?.target, connectionsOf: () => [] });
   for (const id of written) {
     const missing = needs.get(id)?.filter(ref => !written.has(ref));
     if (missing?.length) throw new MergeSelectionError(`${id} needs changes to ${missing.slice(0, 5).join(", ")}. Include the required records and preview again.`);

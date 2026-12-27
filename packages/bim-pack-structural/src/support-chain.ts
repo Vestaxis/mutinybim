@@ -30,6 +30,14 @@ export interface SupportChain {
   readonly key: string;
 }
 
+/** Each path already stands together. Their union needs one shared phase
+ * and no conflicting separation groups, including on intermediate members. */
+export function chainsCoexist(model: StructureModel, a: SupportChain, b: SupportChain): boolean {
+  if (a === b) return true;
+  if (a.group && b.group && a.group !== b.group) return false;
+  return a.phases.every((p) => b.phases.every((q) => overlap(model, p, q)));
+}
+
 /**
  * The entire chain must stand together. Phase lifetimes are intervals, so checking each distinct
  * lifetime against the new member is sufficient. Ordinary unphased stacks reuse one state.

@@ -1,5 +1,6 @@
 import { tracePath, type PathTrace } from "./kit-trace-path";
 export type { PathTrace, PathPiece } from "./kit-trace-path";
+export type { AnchorFlag, AnchorPoint, AnchorPointSet, UnhostedAnchor } from "@permitzip/bim-kernel";
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   asElementId,
@@ -9,6 +10,7 @@ import {
   collectRunElements,
   fittingFamilies,
   isDoubleBranch,
+  isPlaced,
   isPlumbLeg,
   legalRunAngles,
   lengthText,
@@ -16,12 +18,16 @@ import {
   linkDesign,
   planOrthogonalLRoute,
   sub3,
+  supportAnchorPoints,
   unitSystemOf,
   reviewRouteSelection,
   reviewPipeBody,
   routeFittingSlotsFor,
   segmentWidthAxis,
   collectHeightChange,
+  anchorPointsFieldPath,
+  ANCHOR_POINTS_HINTS_KEY,
+  type AnchorPointSet,
   type BranchCollection,
   type Command,
   type HeightChangeSet,
@@ -45,8 +51,9 @@ import { ScriptRunError, type ScriptContext } from "./context";
 import { levelOf } from "./levels";
 import { runReachability, type ReachableFromOptions, type RunReachability } from "./kit-reachability";
 import { suggestConduitRoutes, type ConduitRouteSuggestions, type ConduitRouteSuggestionSpec } from "./kit-conduit-routes";
-import { onWorking } from "./working";
+import { onCompleteWorking, onWorking } from "./working";
 import { partTypeRef } from "./part-type-ref";
+import { resolveSheetElement } from "./sheet-reference";
 
 /**
  * `routes`: the kit's route helpers. Each one builds the kernel's own
@@ -303,11 +310,11 @@ function conduitOdMm(ctx: ScriptContext, size: RunSize): number {
 function offsetPolyline(pts: readonly { x: number; y: number }[], by: number): { x: number; y: number }[] {
   if (Math.abs(by) < 1e-9) return pts.map((p) => ({ ...p }));
   const dirs: { x: number; y: number }[] = [];
-  for (let i = 0; i + 1 < pts.length; i++) {
-    const a = pts[i]!;
-    const b = pts[i + 1]!;
+  for (const [i, b] of pts.entries()) {
+    const a = pts[i - 1];
+    if (!a) continue;
     const l = Math.hypot(b.x - a.x, b.y - a.y);
-    if (l < 1e-6) throw new ScriptRunError(`Duct bank points ${i + 1} and ${i + 2} are the same point.`);
+    if (l < 1e-6) throw new ScriptRunError(`Duct bank points ${i} and ${i + 1} are the same point.`);
     dirs.push({ x: (b.x - a.x) / l, y: (b.y - a.y) / l });
   }
   const left = (d: { x: number; y: number }) => ({ x: -d.y, y: d.x });
@@ -315,7 +322,9 @@ function offsetPolyline(pts: readonly { x: number; y: number }[], by: number): {
     const before = dirs[i - 1];
     const after = dirs[i];
     if (!before || !after) {
-      const n = left((before ?? after)!);
+      const only = before ?? after;
+      if (!only) throw new ScriptRunError("A duct bank needs at least two points.");
+      const n = left(only);
       return { x: p.x + n.x * by, y: p.y + n.y * by };
     }
     const n1 = left(before);
@@ -362,6 +371,47 @@ export interface TrimExtendRunsOptions {
   readonly cap?: boolean;
   readonly id?: string;
 }
+
+/** What `routes.anchorPoints` reads. */
+export interface AnchorPointsOptions {
+  /** Only supports placed on these levels (ids or names). Absent: every level. */
+  readonly levels?: readonly string[];
+  /** Only these parts (ids), whether or not they declare a run. Absent: every placed part that declares the run it carries. */
+  readonly supports?: readonly string[];
+  /** A hole closer than this to a slab edge or an opening is flagged. Default 6 in. (150 mm). */
+  readonly edgeZone?: Measure;
+  /** A hole closer than this to a beam face is flagged. Default 6 in. (150 mm). */
+  readonly beamZone?: Measure;
+}
+
+const ANCHOR_OPTIONS = knownOptionKeys<AnchorPointsOptions>({ levels: true, supports: true, edgeZone: true, beamZone: true });
+
+function zoneMm(m: Measure | undefined, name: string): number | undefined {
+  if (m === undefined) return undefined;
+  const v = measureIn(m, "mm");
+  if (!Number.isFinite(v) || v < 0) throw new ScriptRunError(`routes.anchorPoints ${name} is a length of zero or more, such as units.in(6).`);
+  return v;
+}
+
+/** What `routes.placeAnchorPoints` puts on a sheet. */
+export interface PlaceAnchorPointsSpec extends Pick<AnchorPointsOptions, "edgeZone" | "beamZone"> {
+  /** The support (a placed part id) whose holes the block lists. */
+  readonly support: string;
+  /** The sheet (id or number) the block goes on. */
+  readonly sheet: string;
+  /** The block's top-left corner on the sheet, paper mm from its top-left corner (y down). */
+  readonly at: { readonly x: Measure; readonly y: Measure };
+  /** A floor or ceiling plan view (id) that should ring and number this support's holes too. */
+  readonly view?: string;
+  /** The block's title. Default: "<mark> ANCHOR POINTS". */
+  readonly title?: string;
+  /** Text cap height on paper. Default the note size. */
+  readonly textSize?: Measure;
+  /** The block's id. Default a new one. */
+  readonly id?: string;
+}
+
+const PLACE_ANCHOR_OPTIONS = knownOptionKeys<PlaceAnchorPointsSpec>({ edgeZone: true, beamZone: true, support: true, sheet: true, at: true, view: true, title: true, textSize: true, id: true });
 
 const TRIM_EXTEND_OPTIONS = knownOptionKeys<TrimExtendRunsOptions>({
   mode: true, primaryId: true, targetIds: true, keepSide: true, end: true, toHeight: true, by: true, toFitting: true, closeWith: true, cap: true, id: true,
@@ -528,6 +578,77 @@ export const routes = {
   /** Declare the segment a placed saddle, hanger or rack supports. Null clears it. */
   setSupport(ctx: ScriptContext, partId: string, segmentId: string | null): void {
     ctx.edit({ type: "set_run_support", partId, segmentId });
+  },
+  /**
+   * Where to drill for each hanger, trapeze or rack that carries a run: its
+   * rods (vertical cylinders up to 1-1/2 in. in its type's geometry, or its
+   * insertion when it has none) projected up to the underside of the slab or
+   * deck above (deeper under a thickened slab edge), or to the bottom of a
+   * beam whose square-ended footprint holds it. Each point gives the
+   * support, its run, the host slab, the hole in model and shared site
+   * coordinates, the distance to the slab edge, beams and openings, and flags
+   * (`on_beam`, `near_beam`, `slab_edge`, `opening`). Points with nothing above
+   * are in `unhosted`, never in `points`. Layout data, not anchor design. A
+   * whole-model read: needs `reads: { all: true }`. `placeAnchorPoints` puts
+   * the same holes on a sheet, live.
+   */
+  anchorPoints(ctx: ScriptContext, options: AnchorPointsOptions = {}): AnchorPointSet {
+    assertKnownOptions(options, ANCHOR_OPTIONS, "routes.anchorPoints");
+    const levelIds = options.levels?.map((l) => levelOf(ctx, l));
+    const edgeZoneMm = zoneMm(options.edgeZone, "edgeZone");
+    const beamZoneMm = zoneMm(options.beamZone, "beamZone");
+    return onCompleteWorking(ctx, "routes.anchorPoints", (model) => supportAnchorPoints(model, {
+      ...(options.supports ? { supportIds: [...options.supports] } : {}),
+      ...(levelIds ? { levelIds } : {}),
+      ...(edgeZoneMm !== undefined ? { edgeZoneMm } : {}),
+      ...(beamZoneMm !== undefined ? { beamZoneMm } : {}),
+    }));
+  },
+  /**
+   * Put a support's anchor points on a sheet, live: a field block listing its
+   * holes (`{anchor_points}` with the support as subject) at `at`, and, with
+   * `view`, that plan ringing and numbering them (`anchorPoints` view setting).
+   * Both are read from the model at every print, so moving the support, its
+   * rods or the slab above updates the sheet. Returns the block's id.
+   */
+  placeAnchorPoints(ctx: ScriptContext, spec: PlaceAnchorPointsSpec): string {
+    assertKnownOptions(spec, PLACE_ANCHOR_OPTIONS, "routes.placeAnchorPoints");
+    const { sheetId, mark, hints } = onWorking(ctx, "routes.placeAnchorPoints", (m) => {
+      const part = m.elements[spec.support];
+      if (part?.kind !== "part" || !isPlaced(part)) throw new ScriptRunError(`routes.placeAnchorPoints: ${spec.support} is not a placed part. Name a support's id, such as one routes.anchorPoints lists.`);
+      let viewHints: { viewId: string; supportIds: string[] } | null = null;
+      if (spec.view !== undefined) {
+        const view = m.elements[spec.view];
+        if (view?.kind !== "view" || (view.viewType !== "floor_plan" && view.viewType !== "ceiling_plan")) {
+          throw new ScriptRunError(`routes.placeAnchorPoints: ${spec.view} is not a floor or ceiling plan view. Rings draw on plans only.`);
+        }
+        const prior = (view.props as Readonly<Record<string, unknown>> | undefined)?.[ANCHOR_POINTS_HINTS_KEY] as { readonly supportIds?: readonly string[] } | undefined;
+        // An empty setting follows all visible run supports, including future ones.
+        if (prior && prior.supportIds === undefined) {
+          if (part.supportedRunId === undefined) {
+            throw new ScriptRunError(`routes.placeAnchorPoints: ${view.id} shows all run supports. Link ${part.id} to its run with routes.setSupport first, or omit view to add only the block.`);
+          }
+        } else {
+          viewHints = { viewId: view.id, supportIds: [...new Set([...(prior?.supportIds ?? []), part.id])].sort() };
+        }
+      }
+      return { sheetId: resolveSheetElement(ctx, m, spec.sheet).id, mark: part.mark || part.id, hints: viewHints };
+    });
+    const itemId = spec.id ?? ctx.id("anchor-points");
+    ctx.edit({
+      type: "add_field_block",
+      itemId,
+      sheetId,
+      at: { x: measureIn(spec.at.x, "mm"), y: measureIn(spec.at.y, "mm") },
+      ...(spec.textSize !== undefined ? { textSize: measureIn(spec.textSize, "mm") } : {}),
+      block: {
+        template: `{${anchorPointsFieldPath(zoneMm(spec.edgeZone, "edgeZone"), zoneMm(spec.beamZone, "beamZone"))}}`,
+        title: spec.title ?? `${mark.toUpperCase()} ANCHOR POINTS`,
+        subjectId: spec.support,
+      },
+    });
+    if (hints) ctx.edit({ type: "set_view_properties", viewId: hints.viewId, props: { [ANCHOR_POINTS_HINTS_KEY]: { supportIds: hints.supportIds } } });
+    return itemId;
   },
   /** Read the declared run id, even when the target is outside this read. */
   supportedRun(ctx: ScriptContext, partId: string): string | null {
@@ -939,9 +1060,11 @@ export const routes = {
     const collected = riserSeed(ctx, spec.riser, "routes.moveRiser");
     const at = collected.position ?? { x: 0, y: 0 };
     const round = (v: number) => Math.round(v * 1000) / 1000;
-    const delta = spec.to
-      ? { x: round(mm(spec.to.x, "to.x") - at.x), y: round(mm(spec.to.y, "to.y") - at.y) }
-      : { x: mm(spec.by!.x, "by.x"), y: mm(spec.by!.y, "by.y") };
+    const { to, by } = spec;
+    const delta = to
+      ? { x: round(mm(to.x, "to.x") - at.x), y: round(mm(to.y, "to.y") - at.y) }
+      : by ? { x: mm(by.x, "by.x"), y: mm(by.y, "by.y") } : null;
+    if (!delta) throw new ScriptRunError("routes.moveRiser needs `to` (where the riser goes) or `by` (how far), one of the two.");
     if (Math.hypot(delta.x, delta.y) < 0.001) return { ...collected, movedIds: [], delta: { x: 0, y: 0 } };
     ctx.edit({ type: "move_elements", ids: [...collected.elementIds], delta });
     return { ...collected, movedIds: collected.elementIds, delta };

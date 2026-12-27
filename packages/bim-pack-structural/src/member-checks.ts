@@ -6,6 +6,7 @@ import { deepestOverlap, distance, effectiveRuleParams, elementPlacementOf, elem
 import type { FrameSupportColumn } from "./frame";
 import { beamEndColumn, beamEndColumnFit, BEARING_SLACK_MM, type ColumnFit } from "./load-path";
 import { memberMaterial, type MemberMaterial } from "./member-material";
+import { PLATE_REACH_MM, plateOf, plateSupportAt, WIDE_SPACING_MM, type PlateSupport } from "./plate-support";
 
 /**
  * Structure against structure (#1226): the coordination check's clash rules
@@ -404,6 +405,8 @@ type EndSupport =
   | { readonly kind: "seat"; readonly supportId: string; readonly lengthMm: number; readonly reachMm: number }
   /** Framed into a member that reaches down to its bottom face. */
   | { readonly kind: "framed" }
+  /** On a wood plate it only touches along an edge, as a sloped rafter does. `BeamEnd.plate` says what carries the plate. */
+  | { readonly kind: "plate"; readonly supportId: string }
   /**
    * No seat and no framed end, but a column at it, this far from it. The load path counts it only when it `bears`.
    * When it bears the end through the plates between them, `supportId` is the plate the end meets, else the column itself.
@@ -424,6 +427,8 @@ interface BeamEnd {
   /** A steel end measured as a seat: said to be seated, or check_steel. */
   readonly seated: boolean;
   readonly support: EndSupport;
+  /** The wood plate the end rests on, and what carries that plate there. */
+  readonly plate?: { readonly id: string; readonly support: PlateSupport };
   readonly at: { readonly level: string; readonly x_ft: number; readonly y_ft: number; readonly z_ft: number };
 }
 
@@ -629,6 +634,20 @@ function analyticalEnd(ctx: RuleContext, el: Extract<BimElement, { kind: "beam" 
   return { kind: "disconnected", supportId: post.id, why: short && !reaches(short, s.connectionMm) ? missText(ctx, short, s.connectionMm, units) : `isn't carried by ${nameOf(ctx, post.id)}, which is tied to its level` };
 }
 
+/** The member a beam end lies over and meets without a seat on it: a rafter whose slope lifts its end off a plate touches only the plate's inner edge. */
+function plateAtEdge(me: Member, tip: { readonly x: number; readonly y: number }, supports: readonly Member[], tolMm: number): Member | null {
+  let best: { readonly on: Member; readonly gapMm: number } | null = null;
+  for (const on of supports) {
+    if (on.kind !== "beam" || !on.frame) continue;
+    const [station, offset] = frameStations(on.frame, { ...tip, z: on.body.box.min.z });
+    const within = ([lo, hi]: readonly [number, number], v: number) => v >= lo - BEARING_SLACK_MM && v <= hi + BEARING_SLACK_MM;
+    if (!within(on.frame.ranges[0], station) || !within(on.frame.ranges[1], offset) || on.body.box.min.z >= me.body.box.max.z) continue;
+    const gapMm = clearance(me.pieces, on.pieces);
+    if (gapMm <= tolMm && gapMm < (best?.gapMm ?? Infinity)) best = { on, gapMm };
+  }
+  return best?.on ?? null;
+}
+
 function measureBeamEnds(ctx: RuleContext, el: Extract<BimElement, { kind: "beam" }>, s: SeatSettings): BeamEnds | null {
   const me = memberOf(ctx, el.id);
   const f = me?.frame;
@@ -662,7 +681,7 @@ function measureBeamEnds(ctx: RuleContext, el: Extract<BimElement, { kind: "beam
     const at = { level, x_ft: ft(mark.x), y_ft: ft(mark.y), z_ft: ft(mark.z) };
     const condition = textOf(ctx, el, END_CONDITION_KEYS[end]);
     const seated = material === "steel" && (s.checkSteel || condition === "seated");
-    const made = (support: EndSupport): BeamEnd => ({ end, at, seated, support });
+    const made = (support: EndSupport, plate?: BeamEnd["plate"]): BeamEnd => ({ end, at, seated, support, ...(plate ? { plate } : {}) });
     if (condition === "free") return made({ kind: "free" });
     if (material === "steel" && !seated) {
       const reach = analyticalEnd(ctx, el, end, f.ranges[2][1] - f.ranges[2][0], supports, frameParts, s);
@@ -674,10 +693,27 @@ function measureBeamEnds(ctx: RuleContext, el: Extract<BimElement, { kind: "beam
       const contact = seatAt(f, end, support, s.seatGapMm, s.endZoneMm);
       if (contact && (!seat || contact.lengthMm > seat.lengthMm)) seat = { supportId: support.id, ...contact };
     }
-    if (seat) return made({ kind: "seat", ...seat });
+    const tip = end === "start" ? el.start : el.end;
+    const run = Math.hypot(el.end.x - el.start.x, el.end.y - el.start.y) || 1;
+    const plateUnder = (support: Member): NonNullable<BeamEnd["plate"]> | null => {
+      const plate = plateOf(ctx.model, ctx.model.elements[support.id], support.body);
+      const under = plate && { id: plate.id, support: plateSupportAt(ctx, el.id, plate, tip, { x: (el.end.x - el.start.x) / run, y: (el.end.y - el.start.y) / run }, f.ranges[1][1] - f.ranges[1][0]) };
+      // A stud beside the end but within the load path's reach still takes it.
+      return under?.support.kind === "loose" && beamEndColumnFit(ctx.model, el.id, end)?.fit === "bears" ? null : under;
+    };
+    if (seat) {
+      const { supportId } = seat;
+      const on = supports.find((m) => m.id === supportId);
+      return made({ kind: "seat", ...seat }, (on && plateUnder(on)) ?? undefined);
+    }
     if (supports.some((support) => framedInto(f, end, support, s.tolMm, s.endZoneMm))) return made({ kind: "framed" });
     const found = beamEndColumnFit(ctx.model, el.id, end);
     const column = found && sameStructure(ctx, el.id, found.column.id) ? found.column : null;
+    if (found?.fit !== "bears" || !column) {
+      const on = plateAtEdge(me, tip, supports, s.tolMm);
+      const plate = on && plateUnder(on);
+      if (on && plate && plate.support.kind !== "unknown") return made({ kind: "plate", supportId: on.id }, plate);
+    }
     const nearbyPartId = found?.fit === "bears" && column ? undefined : nearbyFramePart(f, end, frameParts, s);
     const endPartId = found?.fit === "bears" && column ? undefined : framePartAtEnd(f, end, frameParts, s.tolMm);
     if (!found || !column || endPartId) return made({ kind: "none", ...(nearbyPartId ? { nearbyPartId } : {}), ...(endPartId ? { endPartId } : {}) });
@@ -704,8 +740,41 @@ function columnGapWords(fit: ColumnFit, beam: string, column: string, gap: strin
   }
 }
 
+/**
+ * One note per plate that carries beam ends between its studs, where the studs are wide apart or there is one plate only.
+ * The check knows where the ends are, never whether the plate can span there, so it says so instead of passing it.
+ */
+function notePlateSpans(ctx: RuleContext, el: Extract<BimElement, { kind: "beam" }>): void {
+  const body = memberOf(ctx, el.id)?.body;
+  const plate = plateOf(ctx.model, el, body);
+  if (!plate || !body) return;
+  let count = 0, widestMm = 0, fewest = Infinity;
+  for (const near of ctx.obstaclesNear(growAabb(body.box, BEARING_SLACK_MM))) {
+    const on = near.elementId ? ctx.model.elements[near.elementId] : undefined;
+    if (on?.kind !== "beam" || on.id === el.id) continue;
+    for (const end of beamEnds(ctx, on)?.ends ?? []) {
+      if (end.plate?.id !== el.id || end.plate.support.kind !== "between") continue;
+      const { spacingMm, plates } = end.plate.support;
+      if (spacingMm <= WIDE_SPACING_MM && plates > 1) continue;
+      count++;
+      widestMm = Math.max(widestMm, spacingMm);
+      fewest = Math.min(fewest, plates);
+    }
+  }
+  if (!count) return;
+  const f = memberOf(ctx, el.id)?.frame;
+  const mark = f ? framePoint(f, (f.ranges[0][0] + f.ranges[0][1]) / 2, (f.ranges[1][0] + f.ranges[1][1]) / 2, f.ranges[2][0]) : body.box.min;
+  const name = nameOf(ctx, el.id);
+  ctx.emit({
+    rule: BEARING_LENGTH_RULE_ID, severity: "info", elementIds: [el.id], at: { level: ctx.levelNameOf(el), x_ft: ft(mark.x), y_ft: ft(mark.y), z_ft: ft(mark.z) }, subject: "plate_span",
+    message: clip(`${count === 1 ? "1 beam end rests" : `${count} beam ends rest`} on ${name} between supports up to ${depthText(widestMm, unitSystemOf(ctx.model))} apart${fewest === 1 ? ", on one plate" : ""}. Plate bending isn't checked`),
+    fix: { tool: "bim_run_script", hint: clip(`have the engineer confirm ${name} can span there, or put a stud under each end`, 120) },
+  });
+}
+
 function runBearingLength(ctx: RuleContext, el: BimElement): void {
   if (el.kind !== "beam") return;
+  notePlateSpans(ctx, el);
   const measured = beamEnds(ctx, el);
   if (!measured) return;
   const { tolMm } = seatSettings(ctx);
@@ -719,9 +788,21 @@ function runBearingLength(ctx: RuleContext, el: BimElement): void {
   const { material } = measured;
   // A conflict is held to the stricter rule and reported, never excused.
   const precast = material === "precast" || material === "conflict" || (material === "unstated" && ctx.params["unstated_material"] !== "skip");
-  for (const { end, support, at, seated } of measured.ends) {
+  for (const { end, support, plate, at, seated } of measured.ends) {
     // A steel end that is not a seat is struct.steel_connectivity's.
     if (material === "steel" && !seated) continue;
+    if (plate?.support.kind === "gap") {
+      const { plateId, belowId, gapMm } = plate.support;
+      const [above, below, gap] = [nameOf(ctx, plateId), nameOf(ctx, belowId), depthText(gapMm, units)];
+      // One 1 1/2 in. plate is thinner than the load path's own allowance at the end, which can still count the stud.
+      const counted = beamEndColumnFit(ctx.model, el.id, end);
+      const effect = counted?.fit === "bears" && counted.column.id === belowId ? "the load path counts it, but nothing carries the plate there" : "it doesn't carry that end";
+      ctx.emit({
+        rule: BEARING_LENGTH_RULE_ID, severity: "error", elementIds: [el.id, plateId, belowId], at, subject: `support_gap:${end}`,
+        message: clip(`${below} stops ${gap} short of ${above}, the plate under ${name} at its ${end}: ${effect}`),
+        fix: { tool: "bim_run_script", hint: clip(`close the gap between ${above} and ${below}`, 120) },
+      });
+    }
     if (support.kind === "seat") {
       if ((!precast && !seated) || support.lengthMm >= required - EPS_MM) continue;
       const review = seatReview(ctx, el, material);
@@ -770,9 +851,31 @@ function runBeamEndUnsupported(ctx: RuleContext, el: BimElement): void {
   const bare = (s: EndSupport) => s.kind === "none" || (misses && s.kind === "disconnected");
   // A member said to be a cantilever has one end that is meant to be free.
   const bothFree = measured.ends.every((e) => e.support.kind === "free");
-  const supported = measured.ends.some(({ support }) => support.kind === "seat" || support.kind === "framed" || support.kind === "connected");
+  const supported = measured.ends.some(({ support }) => support.kind === "seat" || support.kind === "framed" || support.kind === "plate" || support.kind === "connected");
   const cantilever = textOf(ctx, el, "struct.boundary_condition") === "Cantilever" && supported;
-  for (const { end, support, at } of measured.ends) {
+  for (const { end, support, plate, at } of measured.ends) {
+    if (plate?.support.kind === "incompatible" && !cantilever) {
+      const { left, right } = plate.support;
+      ctx.emit({
+        rule: BEAM_END_UNSUPPORTED_RULE_ID, severity: "warning", elementIds: [el.id, plate.id, left, right], at, subject: end,
+        message: clip(`${name}'s ${end} rests on ${nameOf(ctx, plate.id)}, but no pair of supports stands together in the same phase and structure`),
+        fix: { tool: "bim_run_script", hint: "check the supports' construction and demolition phases and separation groups" },
+      });
+      continue;
+    }
+    if (plate?.support.kind === "loose" && !cantilever) {
+      const { carriedBy } = plate.support;
+      const on = nameOf(ctx, plate.id);
+      const reach = depthText(PLATE_REACH_MM, unitSystemOf(ctx.model));
+      ctx.emit({
+        rule: BEAM_END_UNSUPPORTED_RULE_ID, severity: "warning", elementIds: [el.id, plate.id, ...(carriedBy ? [carriedBy] : [])], at, subject: end,
+        message: clip(carriedBy
+          ? `${name}'s ${end} rests on ${on}, which only ${nameOf(ctx, carriedBy)} carries: nothing is under it on the other side within ${reach}`
+          : `${name}'s ${end} rests on ${on}, but nothing carries ${on} within ${reach} of it`),
+        fix: { tool: "bim_run_script", hint: clip(`add a stud under ${on} at ${name}, or on the open side`, 120) },
+      });
+      continue;
+    }
     if ((!bothFree && !bare(support)) || cantilever) continue;
     const under = support.kind === "none" ? support.nearbyPartId : undefined;
     const part = under ?? (support.kind === "none" ? support.endPartId : undefined);
@@ -956,7 +1059,7 @@ export function memberClashRule(pack: string): RuleDef {
 export function bearingLengthRule(pack: string): RuleDef {
   return {
     id: BEARING_LENGTH_RULE_ID,
-    version: 2,
+    version: 3,
     pack,
     coordinationGroup: "structure",
     pairsOnly: true,
@@ -967,23 +1070,23 @@ export function bearingLengthRule(pack: string): RuleDef {
     kinds: ["beam"],
     reads: ["element_type", "service_catalog"],
     params: BEARING_PARAMS,
-    limits: "The ACI criterion is for precast seats. An explicitly seated steel end or check_steel uses the threshold only to request a connection review. It establishes no connection capacity. Other steel ends are struct.steel_connectivity's. An end on a plate, itself a beam, needs only to meet it: the length of a timber seat, a birdsmouth and a tie are not checked. A column more than 12 in. below the member and not tied to its level is not read as its support.",
+    limits: "The ACI criterion is for precast seats. An explicitly seated steel end or check_steel uses the threshold only to request a connection review. It establishes no connection capacity. Other steel ends are struct.steel_connectivity's. An end on a plate, itself a beam, needs only to meet it: the length of a timber seat, a birdsmouth and a tie are not checked. A level wood plate up to 4 in. thick is followed down to what carries it: a stud, wall, slab or beam under the end, or one within 4 ft on each side. An end between two supports is accepted by position alone. Plate bending is never checked, and no code limit is applied: studs over 16 in. apart, or a single plate, get a note for the engineer. A sloped plate, or one on parts, is not followed. A column more than 12 in. below the member and not tied to its level is not read as its support.",
     partialReadIssue: membersReadIssue(BEARING_LENGTH_RULE_ID),
     run: runBearingLength,
   };
 }
 
-/** A beam end with no seat, no member it frames into and no column: a warning under its own id, since it may be a cantilever. */
+/** A beam end with no seat, no member it frames into and no column, or on a wood plate that nothing carries on one side of it: a warning under its own id, since it may be a cantilever. */
 export function beamEndUnsupportedRule(pack: string): RuleDef {
   return {
     id: BEAM_END_UNSUPPORTED_RULE_ID,
-    version: 2,
+    version: 3,
     pack,
     coordinationGroup: "structure",
     pairsOnly: true,
     pairObstacles: SUPPORT_OBSTACLES,
     severity: "warning",
-    title: "Beam end with no verified support. Check the seat, framing connection or cantilever",
+    title: "Beam end with no verified support, or on a wood plate that nothing carries on one side. Check the seat, framing connection or cantilever",
     scope: "element",
     kinds: ["beam"],
     reads: ["element_type", "service_catalog"],

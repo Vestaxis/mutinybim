@@ -188,7 +188,9 @@ export function reconcileCostReports(
     const approved = budgetRows.get(key)?.[0] ?? null;
     const rows = estimateRows.get(key)?.sort((a, b) => byId(a.sourceLine, b.sourceLine)) ?? [];
     const detail = rows.length > 0 ? { amount: total(rows.map((row) => row.amount), code), rows } : null;
-    const { category, line } = approved ?? rows[0]!;
+    const source = approved ?? rows[0];
+    if (!source) throw new Error("A cost line is in neither the budget nor the estimate. Check both reports.");
+    const { category, line } = source;
     const delta = approved && detail ? difference(approved.amount, detail.amount) : null;
     const status = delta ? standing(delta, roundingTolerance) : approved ? "missing_estimate" : "missing_budget";
     const comparison = { category, line, status, budget: approved, estimate: detail, difference: delta } satisfies CostLineComparison;

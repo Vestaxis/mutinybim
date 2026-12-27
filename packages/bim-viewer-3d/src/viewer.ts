@@ -2088,15 +2088,14 @@ export class ModelViewer3D {
       this.shownLevels()?.has(part.partition?.level ?? "L1") === false ||
       partSolids.length === 0 || partSolids.every((solid) => this.hiddenGroups.has(solid.group));
     if (hidden) return keepHidden ? null : "This part is hidden in the current view.";
-    const travels = type.definition.positions?.filter((position) => position.role === "travel" && position.sweep) ?? [];
+    const travels = type.definition.positions?.flatMap(({ role, sweep, id, name }) => (role === "travel" && sweep ? [{ id, name, sweep }] : [])) ?? [];
     if (travels.length === 0) return "This part type has no named travel to show.";
 
     const envelopes = partClearances(model, part);
     const staged: THREE.Mesh[] = [];
     try {
       for (const travel of travels) {
-        const sweep = travel.sweep!;
-        const result = partSweep(type.definition, part.values, sweep);
+        const result = partSweep(type.definition, part.values, travel.sweep);
         if ("refusedAt" in result) {
           const why = result.unloaded ? "the part geometry is not loaded" : result.why;
           throw new Error(`${travel.name} cannot be shown across its full travel because ${why}.`);
@@ -2104,14 +2103,12 @@ export class ModelViewer3D {
         if (result.uncertified && !result.reach) throw new Error(`${travel.name} has no guaranteed full-travel envelope because ${result.uncertified}.`);
         const envelope = envelopes.find((candidate) => candidate.id === `${travel.id}.swept`);
         if (!envelope) throw new Error(`${travel.name} has no full-travel envelope in the current model.`);
-        const placed = envelope.uncertified
-          ? placeClearance(
-              { ...envelope, min: envelope.reach!.min, max: envelope.reach!.max },
-              part,
-              partBaseMm(model, part),
-              partFloorMm(model, part),
-            )
-          : envelope;
+        let placed = envelope;
+        if (envelope.uncertified) {
+          if (!envelope.reach) throw new Error(`${travel.name} has no guaranteed full-travel envelope because ${envelope.uncertified}.`);
+          const { min, max } = envelope.reach;
+          placed = placeClearance({ ...envelope, min, max }, part, partBaseMm(model, part), partFloorMm(model, part));
+        }
         const geometry = travelEnvelopeGeometry(placed);
         const mesh = new THREE.Mesh(geometry, this.travelMaterial());
         mesh.renderOrder = 11;
@@ -4069,7 +4066,7 @@ export class ModelViewer3D {
 
     this.exposed = this.ownExposure();
     const seen = exposedBy(moodLight(applyInteriorEnclosureLighting(baseCfg, this.lastCameraEnclosure), lit), this.exposed);
-    const effectiveCfg = { ...seen, lightsRooms: this.lampsLightRooms() };
+    const effectiveCfg = { ...seen, lightsRooms: this.lampsLightRooms(), indoors: this.lastCameraEnclosure.enclosed };
     const shadowsEnabled = lit.useSolarTime
       ? effectiveCfg.sunShadows
       : lit.preset !== "no_shadows";
@@ -5208,7 +5205,10 @@ export class ModelViewer3D {
     const on = this.worn ? this.worn.view.props?.cropView !== false : this.cropOn;
     // 3 mm outward render epsilon prevents GPU clipping-plane z-shredding on model faces lying flush on the crop box boundary.
     const planes = box && on ? cropBoxScenePlanes(box, 3) : [];
-    const changed = planes.length !== this.cropBoxPlanes.length || planes.some((plane, i) => !plane.equals(this.cropBoxPlanes[i]!));
+    const changed = planes.length !== this.cropBoxPlanes.length || planes.some((plane, i) => {
+      const before = this.cropBoxPlanes[i];
+      return !before || !plane.equals(before);
+    });
     this.cropBoxPlanes = planes;
     this.applyClipping();
     if (changed) this.syncCropCaps();

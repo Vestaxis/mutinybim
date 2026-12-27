@@ -701,6 +701,11 @@ function boxForPlanCrop(model: ModelState, crop: Rect): CropBox3d {
   return boxFromAabb({ min: p(crop.min.x, crop.min.y, z.min.z), max: p(crop.max.x, crop.max.y, z.max.z) });
 }
 
+/** A plan crop at every height there can be, for asking what one view keeps without measuring the whole model. */
+export function boxAtEveryHeight(crop: Rect): CropBox3d {
+  return boxFromAabb({ min: p(crop.min.x, crop.min.y, -MAX_MM), max: p(crop.max.x, crop.max.y, MAX_MM) });
+}
+
 /** The box a 3D view crops to: its own, or (legacy views) its plan crop at every height. Null for other view types. */
 export function viewCropBox3d(model: ModelState, view: Pick<ViewElement, "viewType" | "cropMin" | "cropMax" | "props">): CropBox3d | null {
   if (view.viewType !== "three_d") return null;

@@ -335,10 +335,8 @@ function stripCommentsAndStrings(source: string, keepOffsets = false, parts?: { 
       i++;
       previous = i - 1;
     } else {
-      if (templates.length && (c === "{" || c === "}")) {
-        const top = templates.length - 1;
-        templates[top] = templates[top]! + (c === "{" ? 1 : -1);
-      }
+      const depth = templates.at(-1);
+      if (depth !== undefined && (c === "{" || c === "}")) templates[templates.length - 1] = depth + (c === "{" ? 1 : -1);
       if (keepOffsets && c === "/") i = patternEnd(source, i, previous);
       if (i === start) {
         if (keepOffsets && !/\s/.test(c ?? "")) previous = i;

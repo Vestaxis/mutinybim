@@ -190,7 +190,7 @@ const BEARING_HEIGHT_MM = 600;
  * A column that stops no further than this below a beam's underside, mm, was meant to carry it, and is named when it
  * doesn't. One further down (the stud of a low wall under a truss brace) says nothing about the beam. No code sets it.
  */
-const NEAR_MISS_MM = 300;
+export const NEAR_MISS_MM = 300;
 /**
  * A column carries a beam end only when its base is at least this far below the end's reference height, mm: 100 itself
  * counts. A modelling guard that tells a column under the beam from a post standing on or beside it. No code sets it,
@@ -202,7 +202,7 @@ const COLUMN_BASE_BELOW_MM = 100;
  * mm. Stored sizes and heights are rounded (a 1 1/2 in. plate is 38.1 mm or 38), so contact is rarely exact. It is far
  * less than the thinnest plate and measured afresh between each two members, so small gaps can't add up to a missing one.
  */
-const CONTACT_MM = 3;
+export const CONTACT_MM = 3;
 /** Adding a level's height and an offset leaves an error far below this, mm. */
 const HEIGHT_ROUNDOFF_MM = 1e-6;
 

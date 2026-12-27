@@ -13,7 +13,7 @@ import { usablesOf } from "../use/usable";
 import type { KindPlayFace, PlayContext } from "./face";
 import { playGame } from "./game";
 import { picturesLeft, playMaterial } from "./material";
-import { namedOnly, sentOf, type Decided } from "./named";
+import { namedOnly, playDiscipline, sentOf, type Decided } from "./named";
 import { playPartType } from "./part-type";
 import { playSky } from "./sky";
 import { playValues } from "./values";
@@ -36,8 +36,14 @@ function play<K extends Kernel>(
   }];
 }
 
-/** How the view looks. */
-const VIEW_LOOK: readonly (keyof ViewProps)[] = ["projection", "visualStyle", "detailLevel", "phaseId", "phaseFilterId", "groupDisplay", "hiddenCategories", "hiddenElementIds", "categoryOverrides"];
+/** A curved wall's path with only the points and bends that draw it, piece by piece. */
+function curveOnly(placement: KindOf<"wall">["placement"]): Partial<KindOf<"wall">> {
+  if (placement?.kind !== "path") return {};
+  return { placement: { ...placement, segments: placement.segments.map((s) => (s.kind === "arc" ? { kind: s.kind, to: s.to, bulge: s.bulge } : { kind: s.kind, to: s.to })) } };
+}
+
+/** How the view looks. What it hides one by one is gone through (`playView`). */
+const VIEW_LOOK: readonly (keyof ViewProps)[] = ["projection", "visualStyle", "detailLevel", "phaseId", "phaseFilterId", "groupDisplay", "hiddenCategories", "categoryOverrides"];
 /** Where a walk starts and what there is to play in it. Never what it is called, or whose view it is. A game goes word by word (`playGame`). */
 const VIEW_3D: Decided<Pick<ViewProps, keyof typeof view3dPropsShape>> = { camera3d: true, walkProfile: true, walkCourse: true, walkGame: false, cropBox3d: true, workingFor: false };
 const VIEW_PROPS: readonly (keyof ViewProps)[] = [...VIEW_LOOK, ...(Object.keys(VIEW_3D) as (keyof typeof VIEW_3D)[]).filter((key) => VIEW_3D[key])];
@@ -45,7 +51,7 @@ const VIEW_PROPS: readonly (keyof ViewProps)[] = [...VIEW_LOOK, ...(Object.keys(
 function playView(view: KindOf<"view">, ctx: PlayContext): Partial<KindOf<"view">> | null {
   if (!ctx.viewIds.has(view.id)) return null;
   const from = resolveViewProps(ctx.elements, view).props;
-  const { atmosphere, level, walkGame } = from;
+  const { atmosphere, discipline, level, walkGame, hiddenElementIds } = from;
   const props: Record<string, unknown> = {};
   for (const key of VIEW_PROPS) if (from[key] !== undefined) props[key] = from[key];
   // A box that isn't cropping is the host's own, so a guest hears only that nothing is cut off. Left out, the view would be.
@@ -55,9 +61,14 @@ function playView(view: KindOf<"view">, ctx: PlayContext): Partial<KindOf<"view"
   }
   // Nobody arrives in the others, so where they look from stays behind.
   if (view.id !== ctx.startViewId) delete props.camera3d;
+  // What another view shows, or something drawn needs, is hidden here and sent. Of the rest a guest isn't told that it is there.
+  const hidden = hiddenElementIds?.filter((id) => ctx.sent(id)) ?? [];
+  if (hidden.length > 0) props.hiddenElementIds = hidden;
   const game = walkGame && playGame(walkGame);
   if (game) props.walkGame = game;
   if (atmosphere) props.atmosphere = playSky(atmosphere);
+  // What isn't of it is faded.
+  if (discipline) props.discipline = playDiscipline(discipline);
   if (level !== undefined) {
     const own = modelLevels({ elements: ctx.elements }).find((l) => l.id === level || l.name === level);
     if (own) props.level = own.id;
@@ -136,7 +147,7 @@ const RUN = ["domain", "systemId", "levelId", "insulation"] as const;
 export const KERNEL_PLAY: Readonly<Partial<Record<Kernel, KindPlayFace | false>>> = {
   ...Object.fromEntries([
     play("level", ["elevationMm", "buildingStory"], { shape: (level) => ({ name: level.id }) }),
-    play("wall", ["start", "end", "thickness", "height", "endAttachments", "bodyProfile", "placement"], { shape: (wall) => ({ wallType: wordsOnly(wall.wallType, WALL_WORDS) || "Wall" }) }),
+    play("wall", ["start", "end", "thickness", "height", "endAttachments", "bodyProfile", "placement"], { shape: (wall) => ({ wallType: wordsOnly(wall.wallType, WALL_WORDS) || "Wall", ...curveOnly(wall.placement) }) }),
     play("slab", ["outline", "thickness", "edgeThickenings", "placement"]),
     play("column", ["material", "position", "size", "height", "sectionOutline", "sectionHole", "placement"]),
     play("beam", ["start", "end", "widthMm", "depthMm", "sectionOutline", "sectionHole", "placement"], { shape: (beam) => ({ sectionName: beam.sectionName ? SECTION_NAME.exec(beam.sectionName)?.[0] ?? "" : "" }) }),

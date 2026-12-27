@@ -8,6 +8,7 @@ import {
   activeClassRegistry,
   activeServiceRegistry,
   classSolidsOf,
+  unionPlanRegion,
   componentBaseMm,
   componentHeightMm,
   rectCorners,
@@ -896,6 +897,26 @@ export function exportIfc4Architecture(opts: IfcExportOptions): IfcExportResult<
   return withModelInForce(opts.model.modelId, () => writeIfc(opts, IFC4_ARCHITECTURE_SCHEMA));
 }
 
+type ClassSolids = NonNullable<ReturnType<typeof classSolidsOf>>;
+type FootingPrism = Extract<ClassSolids[number]["shape"], { form: "prism" }>;
+
+/** A trimmed footing's pieces as the one prism they fill, when they do: a trim leaves its concrete in convex pieces. */
+function oneFootingPiece(parts: ClassSolids | null): FootingPrism | null {
+  const prisms = (parts ?? []).flatMap((p) => (p.shape.form === "prism" ? [p.shape] : []));
+  const first = prisms[0];
+  if (!first || prisms.length !== parts?.length || prisms.some((p) => p.z0 !== first.z0 || p.z1 !== first.z1)) return null;
+  if (prisms.length === 1) return first;
+  const whole = unionPlanRegion(prisms.map((p) => p.outline));
+  const outline = whole.ok && whole.pieces.length === 1 ? whole.pieces[0] : undefined;
+  return outline ? { ...first, outline } : null;
+}
+
+/** Four corners, each on one of two lines along the footing and one of two across it: the block an importer proves by itself. */
+function squareInFrame(p: readonly { readonly x: number; readonly y: number }[]): boolean {
+  const lines = (v: readonly number[]) => v.every((n) => Math.min(Math.abs(n - Math.min(...v)), Math.abs(n - Math.max(...v))) < 0.01);
+  return p.length === 4 && lines(p.map((q) => q.x)) && lines(p.map((q) => q.y));
+}
+
 /** A rolled profile's nominal area can include fillets the corner model omits. Keep the two bases explicit, and say when the section was given with the member instead of taken from the catalogue. */
 function recordCatalogue(bag: PropertyBag, profile: NonNullable<ReturnType<typeof catalogueSectionOf>>): void {
   bag.set("MutinyBIM_Placement", { kind: "text", name: "SectionSource", value: profile.stated ? "Stated" : "Catalogue" });
@@ -962,6 +983,8 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
   const elements: BimElement[] = (pass ? [...pass.records] : Object.values(model.elements)).sort(byId);
   // Resolve required dimensions before the per-product writer can downgrade an error to a warning.
   const pileLengths = new Map<string, number>();
+  /** Footings trimmed where they butt to others: the outline each is drawn with, in its own frame. */
+  const trimmedOutlines = new Map<string, string>();
   for (const el of elements) {
     if (el.kind === "component" && (el.category === "pile" || el.classId === "struct.pile")) {
       const field = fields.field("struct.pile", "pile_length") ?? (opts.registry && fieldProviderRegistry().field("struct.pile", "pile_length"));
@@ -1220,7 +1243,9 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       const values = derived ? { ...stored, ...derived } : stored;
       // An unmarked pile can inherit its entire length from the type.
       const length = pileLengths.get(element.id);
+      const outline = trimmedOutlines.get(element.id);
       if (length !== undefined) parameterValues(bag, { ...values, "struct.pile_length_mm": length }, undefined, entity);
+      else if (outline) parameterValues(bag, { ...values, "struct.footing_outline": outline }, undefined, entity);
       else if (element.kind === "opening" && element.openingType === "door" && elementTypeValue(els, element, pocketKey) !== undefined) {
         // An occurrence can override the operation on a type that still declares a pocket.
         parameterValues(bag, { ...values, [pocketKey]: activePocket(element) }, undefined, entity);
@@ -1722,7 +1747,9 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
               const bodies = partBodyMeshes(type.definition, el.values, "fine");
               // A mesh file's triangles are written with its own numbers, unrounded (`mesh-file.ts`).
               const file = meshFileBodyOf(type.definition);
-              body = file ? geo.meshes([meshFileExact(file) ?? bodies[0]!.mesh].map((m) => ({ positions: mountedPositions(m.positions, el.mount), indices: m.indices })), true, true)
+              const fileMesh = file ? meshFileExact(file) ?? bodies[0]?.mesh : undefined;
+              if (file && !fileMesh) throw new Error("Its mesh file has no body to write.");
+              body = fileMesh ? geo.meshes([{ positions: mountedPositions(fileMesh.positions, el.mount), indices: fileMesh.indices }], true, true)
                 : geo.meshes(bodies.map((b) => ({ positions: mountedPositions(b.mesh.positions, el.mount), indices: b.mesh.indices })), true);
             } else {
               if (type.definition.model) warn(`${el.id}: the geometry engine isn't loaded, so its modeled body is written as its box`);
@@ -2200,7 +2227,9 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       } else if (el.kind === "component" && el.category === "footing" && el.size.x > 0 && el.size.y > 0) {
         // Use the same class body as sections and takeoff. Only the pad class
         // supplies a default depth. A fabricated depth becomes real concrete on re-import.
-        const parts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
+        const drawnParts = classSolidsOf(el, { elements: els, floorMm: 0 }, registry);
+        const trimmed = typeof el.values?.["struct.footing_butts_to"] === "string" ? oneFootingPiece(drawnParts) : null;
+        const parts = trimmed ? [{ shape: trimmed }] : drawnParts;
         const shape = parts?.length === 1 ? parts[0]?.shape : null;
         const stepSlabs = parts && parts.length > 1 ? parts.map((x) => x.shape) : null;
         if (stepSlabs && stepSlabs.every((sh) => sh.form === "prism" && sh.z1 > sh.z0)) {
@@ -2213,8 +2242,11 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
           // (`struct.footing_butts_to`), is written as its drawn outline extruded, in the footing's own frame, never as its size box.
           const polygonal = (typeof el.values?.["struct.footing_outline"] === "string" || typeof el.values?.["struct.footing_butts_to"] === "string") && shape.outline.length >= 3;
           const turn = (-el.rotationDeg * Math.PI) / 180;
+          const local = shape.outline.map((p) => ({ x: (p.x - el.position.x) * Math.cos(turn) - (p.y - el.position.y) * Math.sin(turn), y: (p.x - el.position.x) * Math.sin(turn) + (p.y - el.position.y) * Math.cos(turn) }));
+          // Trimmed to anything but a square-ended strip, its body is what the file states as its outline: the link that trimmed it names this model's elements.
+          if (trimmed && (typeof el.values?.["struct.footing_outline"] === "string" || !squareInFrame(local))) trimmedOutlines.set(el.id, JSON.stringify(local.map((p) => [Math.round(p.x * 1000) / 1000 + 0, Math.round(p.y * 1000) / 1000 + 0])));
           body = polygonal
-            ? geo.prism(shape.outline.map((p) => ({ x: (p.x - el.position.x) * Math.cos(turn) - (p.y - el.position.y) * Math.sin(turn), y: (p.x - el.position.x) * Math.sin(turn) + (p.y - el.position.y) * Math.cos(turn) })), shape.z0 - offsetZ, shape.z1 - shape.z0)
+            ? geo.prism(local, shape.z0 - offsetZ, shape.z1 - shape.z0)
             : geo.box({ x: -el.size.x / 2, y: -el.size.y / 2, z: shape.z0 - offsetZ }, { x: el.size.x / 2, y: el.size.y / 2, z: shape.z1 - offsetZ });
         } else {
           warn(`${el.id}: this footing has no block to export. Check its thickness and class. The file keeps the footing without a body.`);

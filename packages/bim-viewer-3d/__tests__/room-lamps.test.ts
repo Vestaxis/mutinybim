@@ -84,15 +84,6 @@ describe("a lamp in a room", () => {
     expect(fromBelow(hall.hemi)).toBeCloseTo(near, 6);
   });
 
-  it("has its room tinted less than its own light", () => {
-    const own = new THREE.Color(0xffa95c);
-    const hall = room([{ ...lamp("a", 4000, 4000, 3000), colorHex: 0xffa95c }], NIGHT);
-    hall.standAt(4, 4);
-    const back = hall.hemi.groundColor;
-    expect(back.r / back.b).toBeGreaterThan(1.3);
-    expect(back.r / back.b).toBeLessThan((own.r / own.b) * 0.5);
-  });
-
   it("goes out with the lamps: when they flicker, and when there are none left", () => {
     const hall = room([lamp("a", 4000, 4000, 4900)], NIGHT);
     hall.standAt(4, 4);

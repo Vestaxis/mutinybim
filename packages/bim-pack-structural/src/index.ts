@@ -11,7 +11,7 @@ export { COLUMN_HEAD_CONTACT, CREATE_COLUMN_HEAD_CONTACT, readColumnHeadContact,
 export { STRUCTURAL_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 export { STRUCTURAL_LINKED_REFERENCE } from "./linked-reference";
 export { STRUCT_LIBRARY_ROWS } from "./library-rows";
-export { BEAM_SCHEDULE, COLUMN_SCHEDULE, FOOTING_SCHEDULE, PEDESTAL_SCHEDULE, PRECAST_SCHEDULE, STRUCTURAL_SCHEDULE_TEMPLATES, WOOD_TRUSS_SCHEDULE } from "./schedules";
+export { BEAM_SCHEDULE, COLUMN_SCHEDULE, FOOTING_CHECK_SCHEDULE, STEM_WALL_CHECK_SCHEDULE, FOOTING_SCHEDULE, PEDESTAL_SCHEDULE, PRECAST_SCHEDULE, STRUCTURAL_SCHEDULE_TEMPLATES, WOOD_TRUSS_SCHEDULE } from "./schedules";
 export { FLOOR_DECK_PLAN_GRAPHICS, FOOTING_PLAN_GRAPHICS, PAD_FOOTING_PLAN_GRAPHICS, PRECAST_BEAM_PLAN_GRAPHICS, ROOF_DECK_PLAN_GRAPHICS, STEEL_BEAM_PLAN_GRAPHICS, STEEL_COLUMN_PLAN_GRAPHICS, STRUCTURAL_PLAN_GRAPHICS } from "./graphics";
 export { FOOTING_BODY, PAD_FOOTING_BODY, PEDESTAL_BODY, PILE_BODY, PILE_CAP_BODY, PRECAST_BEAM_BODY, STEEL_BEAM_BODY, STEEL_COLUMN_BODY, STRUCTURAL_BODIES, beamTopZ, convexSections, extrudeProfile, precastBlockoutsOf, precastSectionOf, sweptConvexPieces } from "./bodies";
 export { BLOCKOUTS_KEY, BLOCKOUT_SIDES, MAX_BLOCKOUTS, blockedOutPlanOutline, blockedOutSweep, blockedOutVolumeMm3, blockoutSegments, blockoutsProblem, encodeBlockouts, parseBlockouts, readBlockouts, type Blockout, type BlockoutSegment, type BlockoutSide } from "./blockouts";
@@ -141,7 +141,7 @@ export { WOOD_TRUSS_CONFIGURATIONS, woodTrussLayout, type WoodTrussConfiguration
 export { planWoodTrussRun, readWoodTruss, WOOD_TRUSS_DATA_PARAM, WOOD_TRUSS_IFC_RELATIONS, woodTrussPartType, type WoodTrussRead, type WoodTrussRunInput, type WoodTrussType } from "./wood-truss-part";
 export { STRUCTURAL_COMPONENT_FORMS, STRUCTURAL_DETAIL_COMPONENTS, STRUCTURAL_DETAIL_SYMBOLS, BAR_SIZES, barDiameterMm, standardHook, hookCenterline, hatchBox, type StandardHook } from "./detail-components";
 export * from "./annotation-public";
-export { FOOTING_JOINED_KEY, FOOTING_OUTLINE_KEY, containsPoint, outlineProblem, outlineText, perimeter as footingPerimeter, polygonArea, readFootingOutline, unionPolygons, unionRegion, FOOTING_STEPS_KEY, readFootingSteps, stepsText, stepsProblem, stepsVolumeMm3, stepsDeepestMm, type FootingStep, type StepsRead, type OutlineRead, type UnionResult } from "./footing-outline";
+export { FOOTING_JOINED_KEY, FOOTING_OUTLINE_KEY, containsPoint, outlineChords, outlineCornersText, outlineProblem, outlineText, type OutlineCorner, perimeter as footingPerimeter, polygonArea, readFootingOutline, unionPolygons, unionRegion, FOOTING_STEPS_KEY, readFootingSteps, stepsText, stepsProblem, stepsVolumeMm3, stepsDeepestMm, type FootingStep, type StepsRead, type OutlineRead, type UnionResult } from "./footing-outline";
 export { footingButt, footingButtReads, footingFootprintMm2, footingPlanFootprint, type FootingPlanFootprint, footingMeasuredAreaMm2, footingPlanOutline, footingTopMm, footingVolumeMm3, drawnFootingThicknessMm, statedFootingThicknessMm } from "./bodies";
 export { toLocal, toWorld } from "./footing-outline";
 export { outlineExtent } from "./footing-outline";
@@ -166,6 +166,8 @@ export * from "./wood-products";
 export * from "./fire-blocking";
 export * from "./cfs";
 export * from "./masonry";
+export * from "./foundation-depth";
+export * from "./foundation-layout";
 export { otherWallMaterial, type WallMaterial, type WallMaterialConflict } from "./wall-material";
 export * from "./wall-bracing";
 export * from "./framing-cuts";
@@ -181,6 +183,7 @@ export {
   CONTINUOUS_ASPECT, STRUCT_STEM_WALL_CLASS, STRUCT_WALL_CLASS, WALL_ALIGNMENT_KEY, WALL_FC_KEY, WALL_MARK_KEY, WALL_MATERIAL_ID, WALL_OFFSET_KEY, WALL_REINF_NOTES_KEY, WALL_SUPPORT_KEY, WALL_SUPPORT_MODE_KEY,
   footingFacts, footingRun, isStructuralWall, isWallFooting, overFooting, planStemWall, planStemWallPerimeter, planWallAlignment, planWallSupport, wallSupportStatus,
   type FootingRun, type PerimeterInput, type Plan, type PlannedWall, type StemWallInput, type StructuralWallKind, type SupportState, type SupportStatus, type WallAlignment, type WallSupportMode,
+  bearingReads,
 } from "./stem-walls";
 export { FOOTING_SURFACE_FACE_ROW, STEM_WALL_SUPPORT_RULE_ID, stemWallSupportRule } from "./stem-wall-rules";
 export * from "./house-framing";

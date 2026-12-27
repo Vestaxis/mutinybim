@@ -203,7 +203,8 @@ export function createUploads(db: WebRest, current: UploadBackend, previous: rea
       const { id, result } = await reserve(user, model, input.name, input.size, input.category, undefined, selected.id);
       if (result !== "reserved") return result === "full" ? "full" : null;
       if (selected.managed) return managedUploadTarget(model, id);
-      const target = valueOrThrow(await selected.store.signPutUrl!(id, input.size, 900));
+      if (!selected.store.signPutUrl) throw new Error("This file storage can't make upload links. Connect storage that can sign uploads.");
+      const target = valueOrThrow(await selected.store.signPutUrl(id, input.size, 900));
       return { id, ...target };
     },
     async receive(user: string, model: string, id: string, size: number, body: AsyncIterable<Uint8Array>, authorized: () => Promise<boolean>) {

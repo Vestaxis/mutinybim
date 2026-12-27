@@ -76,6 +76,7 @@ describe("annual facility meters with more than one reporting frequency", () => 
     const report = parseAnnualEnergyResults({ meterCsv }, 100);
     expect(report.monthlyKwh).toEqual(days.map((n, i) => i === 0 ? 0 : n * 24));
     expect(report.totalSiteKwh).toBe(8760 - 744);
+    expect(report.incompleteYear).toBeUndefined();
     expect(report.warnings.join(" ")).toContain(`Used Electricity:Facility [J](${frequency})`);
 
     // A gap in the interval series cannot supply a missing month or bring sizing days back.
@@ -186,5 +187,56 @@ describe("annual facility meters with more than one reporting frequency", () => 
     expect(parseAnnualEnergyResults({ meterCsv: ambiguous }, 100).monthlyKwh[6]).toBe(0);
     const leap = mixed.join("\n").replaceAll("02/28", "02/29").replace("2419200000", "2505600000");
     expect(parseAnnualEnergyResults({ meterCsv: leap }, 100).totalSiteKwh).toBe(8784);
+  });
+
+  it("keeps daily subtotals with missing or repeated dates out of annual savings", () => {
+    const days = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    const rows = days.flatMap((count, month) => Array.from({ length: count }, (_, day) => `${month + 1}/${day + 1},24,12`));
+    const all = ["Date/Time,Electricity:Facility [kWh](Daily),NaturalGas:Facility [kWh](Daily)", ...rows].join("\n");
+    expect(parseAnnualEnergyResults({ meterCsv: all }, 100).incompleteYear).toBeUndefined();
+    const missing = all.replace("2/1,24,12\n", "");
+    const partial = parseAnnualEnergyResults({ meterCsv: missing }, 100);
+    expect(partial.monthlyKwh[1]).toBe(27 * 36);
+    expect(partial.incompleteYear).toBe(true);
+    expect(partial.warnings.join(" ")).toContain("missing or repeated dates");
+    expect(parseAnnualEnergyResults({ meterCsv: all.replace("2/1,", "2/2,") }, 100).incompleteYear).toBe(true);
+    expect(parseAnnualEnergyResults({ meterCsv: missing, summaryJson: { totalSiteKwh: 13140 } }, 100).incompleteYear).toBeUndefined();
+  });
+
+  it("requires all fuels before using a meter subtotal as the annual site total", () => {
+    const days = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    const rows = days.flatMap((count, month) => Array.from({ length: count }, (_, day) =>
+      `${month + 1}/${day + 1},24,${month !== 1 && day + 1 === count ? count * 12 : ""}`,
+    ));
+    const meterCsv = ["Date/Time,DistrictHeatingWater:Facility [kWh](Daily),DistrictHeatingSteam:Facility [kWh](Monthly)", ...rows].join("\n");
+    const partial = parseAnnualEnergyResults({ meterCsv }, 100);
+    expect(partial.monthlyKwh[1]).toBe(672);
+    expect(partial.totalSiteKwh).toBe(12804);
+    expect(partial.incompleteYear).toBe(true);
+    for (const summaryJson of [{ totalSiteKwh: 13140 }, { endUses: { heatingKwh: 13140 } }, { monthlyKwh: [1116, 1008] }]) {
+      const full = parseAnnualEnergyResults({ meterCsv, summaryJson }, 100);
+      expect(full.totalSiteKwh).toBe(13140);
+      expect(full.incompleteYear).toBeUndefined();
+    }
+  });
+
+  it("does not fill missing steam with a monthly electricity table", () => {
+    const tabularCsv = "Monthly Electricity\n,Month,Electricity:Facility [kWh]\n,February,100";
+    const months = "January February March April May June July August September October November December".split(" ");
+    function report(february: string | null, summaryJson?: { monthlyKwh: number[] }) {
+      const meterCsv = [
+        "Date/Time,Electricity:Facility [kWh](Monthly),DistrictHeatingSteam:Facility [kWh](Monthly)",
+        ...months.flatMap((month) => month === "February" && february === null ? [] : [`${month},100,${month === "February" ? february : 50}`]),
+      ].join("\n");
+      return parseAnnualEnergyResults({ meterCsv, tabularCsv, summaryJson }, 100);
+    }
+    for (const absent of ["", null]) {
+      expect(report(absent)).toMatchObject({ incompleteYear: true, totalSiteKwh: 1750 });
+      const restored = report(absent, { monthlyKwh: [150, 150] });
+      expect(restored.totalSiteKwh).toBe(1800);
+      expect(restored.incompleteYear).toBeUndefined();
+    }
+    expect(report("0").totalSiteKwh).toBe(1750);
+    expect(report("0").incompleteYear).toBeUndefined();
   });
 });

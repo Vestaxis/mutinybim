@@ -20,6 +20,8 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`routes.tracePath`](#routestracepath): Trace a physical conductor path through 1–128 ordered rigid segments and smooth bends on one level and system.
 - [`routes.setSupport`](#routessetsupport): Attach a support declaration to one straight run on the same level.
 - [`routes.supportedRun`](#routessupportedrun): Read the declared segment id on a support part, or null.
+- [`routes.anchorPoints`](#routesanchorpoints): List where to drill for each hanger, trapeze or rack that carries a run.
+- [`routes.placeAnchorPoints`](#routesplaceanchorpoints): Put a support's anchor points on a sheet, live: a field block listing its holes (the {anchor_points} field with the support as subject) at a top-left corner in paper mm, and, with view, that floor or ceiling plan ringing and numbering them A1, A2, ... (the anchorPoints view setting).
 - [`routes.serviceRuns`](#routesserviceruns): Read the run segment IDs assigned to a service link, including edits in this script.
 - [`routes.reviewSelection`](#routesreviewselection): Review native route connections.
 - [`routes.suggestConduit`](#routessuggestconduit): Level, square routes for one conduit between two known ends, for a person to choose from.
@@ -559,6 +561,142 @@ export default defineScript({
     }
     ctx.report("Saddle", { segment: routes.supportedRun(ctx, support),
       findings: checks.clashes(ctx, { ids: [support], involving: true }).map(f => [f.rule, f.elementIds]) });
+  },
+});
+```
+
+</details>
+
+## routes.anchorPoints
+
+List where to drill for each hanger, trapeze or rack that carries a run. Each rod (a vertical cylinder up to 1-1/2 in. in the part type's geometry, else the insertion point) is projected up to the underside of the slab or deck above (deeper under a thickened slab edge), or to the bottom of a beam whose square-ended footprint holds it. Each point gives the support, its run, the host slab, the hole in model and shared site coordinates, the drop, and the distance to the slab edge, beams and openings. Flags: on_beam, near_beam, slab_edge, opening (default zone 6 in.). Points with nothing above go in unhosted, never in points. Layout data only: no anchor capacity, embedment or tendon check. Needs reads: { all: true }. To print the same points live on a sheet, use routes.placeAnchorPoints.
+
+```ts
+anchorPoints(ctx: ScriptContext, options?: AnchorPointsOptions): AnchorPointSet
+```
+
+Topics: anchor points, drill points, hanger anchors, ceiling anchors, drilling robot, layout points, trapeze rods, hanger rods, slab underside, insert layout, point file, overhead drilling, beam hit, slab edge distance, anchor points on a sheet, live anchor list
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Where to drill the ceiling anchors for the run supports on Level 1: each
+ * support's rods projected up to the underside of the slab above, in model
+ * and site coordinates, with the distance to the slab edge, beams and
+ * openings. On the Showcase, RS-1 (the HP-1 feeder saddle on E-104) hangs
+ * from two rods; E-105 rings the two holes on a reflected ceiling plan and
+ * lists them in a live block, both read from the model at every print.
+ * Nothing in the model changes. Layout data, not anchor design.
+ *
+ * Run it: `npm run example -- anchor-drill-points --showcase`, or paste it to
+ * an assistant connected to the MutinyBIM tool server ("run this script").
+ */
+import { defineScript, documents, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    zoneIn: { type: "number", default: 6, min: 0, max: 48, label: "Flag holes closer than this to an edge, opening or beam, in." },
+    onSheet: { type: "boolean", default: false, label: "Also list each support's holes live on a new sheet (an edit to preview and approve)" },
+  },
+  run(ctx, { zoneIn, onSheet }) {
+    const zone = units.in(zoneIn);
+    const anchors = routes.anchorPoints(ctx, { levels: ["Level 1"], edgeZone: zone, beamZone: zone });
+    ctx.report("Anchor points", anchors.points.length ? anchors.points.map((p) => ({
+      point: p.id,
+      support: p.mark,
+      run: p.runId,
+      slab: p.hostSlabId,
+      beam: p.beamId,
+      drill: { x_mm: p.at.x, y_mm: p.at.y, elevation_mm: p.at.z },
+      site: { east_mm: p.site.eastWest, north_mm: p.site.northSouth, elevation_mm: p.site.elevation },
+      drop_mm: p.dropMm,
+      edge_mm: p.edgeDistanceMm,
+      beam_mm: p.beamDistanceMm,
+      opening_mm: p.openingDistanceMm,
+      flags: p.flags.length ? p.flags : ["clear"],
+    })) : "No support on Level 1 declares the run it carries. Use routes.setSupport first.");
+    ctx.report("No structure above", anchors.unhosted.length ? anchors.unhosted.map((u) => `${u.mark || u.supportId}: ${u.reason}`) : "none");
+    if (!anchors.siteDefined) ctx.report("Site", "This model has no site, so the site coordinates equal model coordinates.");
+    const supports = [...new Set(anchors.points.map((p) => p.supportId))].slice(0, 6);
+    if (onSheet && supports.length > 0) {
+      // Live blocks, not typed rows: each re-reads its support's holes from the model at every print.
+      ctx.note({ publicNote: "Listed the run supports' anchor drill points live on sheet E-ANCHOR." });
+      const sheet = documents.sheet(ctx, { number: "E-ANCHOR", name: "ANCHOR DRILL POINTS" });
+      const blocks = supports.map((support, i) => routes.placeAnchorPoints(ctx, { support, sheet, edgeZone: zone, beamZone: zone, at: { x: units.mm(40), y: units.mm(40 + 70 * i) } }));
+      ctx.report("Live anchor lists", { sheet, blocks });
+    }
+  },
+});
+```
+
+</details>
+
+## routes.placeAnchorPoints
+
+Put a support's anchor points on a sheet, live: a field block listing its holes (the {anchor_points} field with the support as subject) at a top-left corner in paper mm, and, with view, that floor or ceiling plan ringing and numbering them A1, A2, ... (the anchorPoints view setting). Nothing is typed in: both are read from the model at every print, so moving the support, its rods or the slab above updates the sheet. Returns the block's id. Refuses a part id that isn't a placed part and a view that isn't a plan.
+
+```ts
+placeAnchorPoints(ctx: ScriptContext, spec: PlaceAnchorPointsSpec): string
+```
+
+Topics: anchor points on a sheet, live anchor list, drill points on a sheet, ring anchor holes, anchor point plan, hanger anchors, ceiling anchors, field block
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Where to drill the ceiling anchors for the run supports on Level 1: each
+ * support's rods projected up to the underside of the slab above, in model
+ * and site coordinates, with the distance to the slab edge, beams and
+ * openings. On the Showcase, RS-1 (the HP-1 feeder saddle on E-104) hangs
+ * from two rods; E-105 rings the two holes on a reflected ceiling plan and
+ * lists them in a live block, both read from the model at every print.
+ * Nothing in the model changes. Layout data, not anchor design.
+ *
+ * Run it: `npm run example -- anchor-drill-points --showcase`, or paste it to
+ * an assistant connected to the MutinyBIM tool server ("run this script").
+ */
+import { defineScript, documents, routes, units } from "@permitzip/bim-script";
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {
+    zoneIn: { type: "number", default: 6, min: 0, max: 48, label: "Flag holes closer than this to an edge, opening or beam, in." },
+    onSheet: { type: "boolean", default: false, label: "Also list each support's holes live on a new sheet (an edit to preview and approve)" },
+  },
+  run(ctx, { zoneIn, onSheet }) {
+    const zone = units.in(zoneIn);
+    const anchors = routes.anchorPoints(ctx, { levels: ["Level 1"], edgeZone: zone, beamZone: zone });
+    ctx.report("Anchor points", anchors.points.length ? anchors.points.map((p) => ({
+      point: p.id,
+      support: p.mark,
+      run: p.runId,
+      slab: p.hostSlabId,
+      beam: p.beamId,
+      drill: { x_mm: p.at.x, y_mm: p.at.y, elevation_mm: p.at.z },
+      site: { east_mm: p.site.eastWest, north_mm: p.site.northSouth, elevation_mm: p.site.elevation },
+      drop_mm: p.dropMm,
+      edge_mm: p.edgeDistanceMm,
+      beam_mm: p.beamDistanceMm,
+      opening_mm: p.openingDistanceMm,
+      flags: p.flags.length ? p.flags : ["clear"],
+    })) : "No support on Level 1 declares the run it carries. Use routes.setSupport first.");
+    ctx.report("No structure above", anchors.unhosted.length ? anchors.unhosted.map((u) => `${u.mark || u.supportId}: ${u.reason}`) : "none");
+    if (!anchors.siteDefined) ctx.report("Site", "This model has no site, so the site coordinates equal model coordinates.");
+    const supports = [...new Set(anchors.points.map((p) => p.supportId))].slice(0, 6);
+    if (onSheet && supports.length > 0) {
+      // Live blocks, not typed rows: each re-reads its support's holes from the model at every print.
+      ctx.note({ publicNote: "Listed the run supports' anchor drill points live on sheet E-ANCHOR." });
+      const sheet = documents.sheet(ctx, { number: "E-ANCHOR", name: "ANCHOR DRILL POINTS" });
+      const blocks = supports.map((support, i) => routes.placeAnchorPoints(ctx, { support, sheet, edgeZone: zone, beamZone: zone, at: { x: units.mm(40), y: units.mm(40 + 70 * i) } }));
+      ctx.report("Live anchor lists", { sheet, blocks });
+    }
   },
 });
 ```

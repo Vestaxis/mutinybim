@@ -194,7 +194,8 @@ function followWallFaceHosts(base: ModelState, working: Record<string, BimElemen
   const wallFaceAllowed = peerReads(PARTS_WALL_FACE_HOST_FEATURE);
   const initialCount = touchedIds.length;
   for (let i = 0; i < initialCount; i++) {
-    const id = touchedIds[i]!;
+    const id = touchedIds[i];
+    if (id === undefined) continue;
     const next = working[id];
     if (next?.kind !== "part" || next.planned !== undefined) continue;
     const prev = base.elements[id];

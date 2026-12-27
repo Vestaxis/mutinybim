@@ -175,7 +175,7 @@ import {
   BOTTOM_RAIL_KEY, doorLeafSizeProblem, doorLeafSizes, encodeGlazingDividers, LEAF_SIZE_KEYS, leafDoorOf, leafSizeProblem, STILE_KEY,
   hasLeafSizes, isCurtainWall, mullionValues, readGlazingDividers, resolveDoorOperation, type GlazingDividers, type LeafSize, type LeafSizes, type MullionSettings,
 } from "@permitzip/bim-pack-architecture";
-import { STRUCT_STEM_WALL_CLASS, STRUCT_WALL_CLASS, WALL_FC_KEY, WALL_MARK_KEY, WALL_MATERIAL_ID, WALL_REINF_NOTES_KEY, type SupportStatus, N_PER_KIP, straightBarMat, type RebarMatSpec, FOOTING_OUTLINE_KEY, outlineProblem, outlineText, BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, parseHssDesignation, precastSectionOf, SECTION_DEFINITION_KEY, sectionDefinitionText, sectionProblem, statedSectionNamed, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection, type WideFlangeDefinition } from "@permitzip/bim-pack-structural";
+import { STRUCT_STEM_WALL_CLASS, STRUCT_WALL_CLASS, WALL_FC_KEY, WALL_MARK_KEY, WALL_MATERIAL_ID, WALL_REINF_NOTES_KEY, type SupportStatus, N_PER_KIP, straightBarMat, type RebarMatSpec, FOOTING_OUTLINE_KEY, outlineChords, outlineCornersText, outlineProblem, BLOCKOUTS_KEY, blockoutsProblem, doubleTeeOfWidth, encodeBlockouts, isPrecastSection, memberSectionById, parseBlockouts, parseHssDesignation, precastSectionOf, SECTION_DEFINITION_KEY, sectionDefinitionText, sectionProblem, statedSectionNamed, STRUCTURAL_MATERIAL, type Blockout, type MemberSection, type PrecastSection, type WideFlangeDefinition } from "@permitzip/bim-pack-structural";
 import { pinSpaceUse, pinnedUseForCommand } from "@permitzip/bim-calc";
 import { resolveSurfaceThermalAssembly, type AssemblySurface } from "@permitzip/bim-pack-thermal";
 import { emergencyModeOnEnable } from "@permitzip/bim-pack-electrical";
@@ -3423,7 +3423,7 @@ export const building = {
       readonly width?: Measure;
       readonly depth?: Measure;
       /** A simple polygon footprint (concave allowed) as corners relative to `at`, in the footing's frame, before `rotationDeg`. */
-      readonly outline?: readonly PlanPoint[];
+      readonly outline?: readonly (PlanPoint & { /** The edge from this corner to the next is an arc: the tangent of a quarter of its angle, positive turning left. */ readonly bulge?: number })[];
       readonly thickness?: Measure;
       readonly rotationDeg?: number;
       readonly baseOffset?: Measure;
@@ -3441,12 +3441,13 @@ export const building = {
     let size: ElementSize | undefined;
     if (spec.outline) {
       if (spec.width !== undefined || spec.depth !== undefined) throw new Error("A footing with an outline takes its size from the outline. Leave width and depth out.");
-      const corners = spec.outline.map((p, i) => ({ x: mm(p.x, `Footing outline corner ${i + 1} x`), y: mm(p.y, `Footing outline corner ${i + 1} y`) }));
-      const problem = outlineProblem(corners);
+      const corners = spec.outline.map((p, i) => ({ x: mm(p.x, `Footing outline corner ${i + 1} x`), y: mm(p.y, `Footing outline corner ${i + 1} y`), ...(p.bulge ? { bulge: p.bulge } : {}) }));
+      if (corners.some((c) => "bulge" in c && !(Math.abs(c.bulge ?? 0) <= 1))) throw new Error("A footing outline's bulge is at most 1 either way, a half circle.");
+      const chords = outlineChords(corners), problem = outlineProblem(chords);
       if (problem) throw new Error(`This footing outline can't be used: ${problem}. Give 3 or more corners of a simple polygon (no crossing edges, no repeated corners, some area).`);
-      outlineValue = outlineText(corners);
-      const xs = corners.map((c) => c.x);
-      const ys = corners.map((c) => c.y);
+      outlineValue = outlineCornersText(corners);
+      const xs = chords.map((c) => c.x);
+      const ys = chords.map((c) => c.y);
       size = { widthMm: Math.max(...xs) - Math.min(...xs), depthMm: Math.max(...ys) - Math.min(...ys) };
     } else {
       if (spec.width === undefined) throw new Error("A footing needs a width, or an outline of corners.");

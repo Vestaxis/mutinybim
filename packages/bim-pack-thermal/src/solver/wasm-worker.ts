@@ -257,10 +257,11 @@ export function parseEnergyPlusSummaryOutput(
         if (!isPlainRecord(item)) continue;
         const zNameRaw = typeof item.zoneName === "string" ? item.zoneName : typeof item.zone === "string" ? item.zone : "";
         const directSpaceId = typeof item.spaceId === "string" ? item.spaceId : undefined;
+        const directZoneName = directSpaceId ? compiled.spaceToZoneName.get(directSpaceId as ElementId) : undefined;
         const match =
           (zNameRaw ? zoneByUpper.get(normalizeZoneKey(zNameRaw)) : undefined) ??
-          (directSpaceId && compiled.spaceToZoneName.has(directSpaceId as ElementId)
-            ? { spaceId: directSpaceId as ElementId, zoneName: compiled.spaceToZoneName.get(directSpaceId as ElementId)! }
+          (directSpaceId && directZoneName !== undefined
+            ? { spaceId: directSpaceId as ElementId, zoneName: directZoneName }
             : undefined);
         if (!match) {
           if (zNameRaw) warnings.push(`Solver returned unknown zone "${zNameRaw}" not present in compiled model.`);
@@ -283,9 +284,8 @@ export function parseEnergyPlusSummaryOutput(
                 : 0,
           ),
         );
-        const outdoorAirRaw =
-          numOrNull(item.outdoorAirM3PerS) ??
-          (numOrNull(item.outdoorAirCfm) !== null ? convert(numOrNull(item.outdoorAirCfm)!, "cfm", "m3/s") : null);
+        const outdoorAirCfm = numOrNull(item.outdoorAirCfm);
+        const outdoorAirRaw = numOrNull(item.outdoorAirM3PerS) ?? (outdoorAirCfm !== null ? convert(outdoorAirCfm, "cfm", "m3/s") : null);
         const outdoorAirM3PerS = outdoorAirRaw === null || outdoorAirRaw < 0 ? null : round6(outdoorAirRaw);
         // A solver says what its numbers cover; one that does not is read as the room's own load.
         const complete = coolingLatentW !== null && outdoorAirM3PerS !== null;
@@ -388,7 +388,7 @@ export function parseEnergyPlusSummaryOutput(
     latentReason =
       "The EnergyPlus worker returned no ideal-loads time series (eplusout.eso), so only the room's sensible load was read: no latent load and no outdoor-air load. Update the thermal worker, or raise its time-series size limit.";
   } else {
-    const reading = readIdealLoadsDesignDayPeaks(variablesEso!);
+    const reading = readIdealLoadsDesignDayPeaks(variablesEso);
     warnings.push(...reading.problems);
     let missing = 0;
     for (const [spaceId, base] of resultsBySpace) {

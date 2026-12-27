@@ -35,17 +35,29 @@ interface Props {
   readonly alone?: boolean
 }
 
+type WalkHint = { text: string; usable: boolean; driving?: WalkDriving | undefined }
+
 /** Everything drawn over a walk: what you can use, the course, the meeting and the keys. */
 export function WalkShell({ walk, shown, units, link, invite, assistant, alone = false }: Props) {
   const { viewer, walking, meet } = walk
+  const [hint, setHint] = useState<WalkHint>({ text: '', usable: false })
+  useEffect(() => {
+    if (!walking || !viewer || !shown) return
+    const stop = viewer.startWalkUse((text, usable, driving) => setHint({ text, usable, driving }), walk.me.id)
+    return () => { stop?.(); setHint({ text: '', usable: false }) }
+  }, [viewer, walking, shown, walk.me.id])
   return (
     <>
-      {walking && viewer && shown && <OnFoot viewer={viewer} walk={walk} />}
-      {/* One column between the walk's own controls, so the meeting never lies over the game. In a short window the meeting shrinks and scrolls first. */}
-      <div className={cn('pointer-events-none absolute bottom-26 left-1 top-12 z-30 flex max-w-[calc(100%-0.5rem)] flex-col items-start gap-2 overflow-y-auto p-2 pointer-coarse:bottom-52', alone && 'max-sm:top-32')} data-testid="walk-panels">
-        {walking && viewer && shown && <WalkGames viewer={viewer} games={walk.games} units={units} />}
-        {walking && viewer && shown && <WalkStressPanel viewer={viewer} />}
-        {meet.room && <MeetPanel meet={meet} room={meet.room} link={link} invite={invite} assistant={assistant} open={walk.panelOpen} onOpen={walk.openPanel} onClose={walk.closePanel} />}
+      {walking && viewer && shown && <OnFoot viewer={viewer} walk={walk} hint={hint} />}
+      {/* The keys take the height they need, more lines in a narrow window, and the panels end above them. */}
+      <div className={cn('pointer-events-none absolute inset-x-0 bottom-3 top-12 z-30 flex flex-col', alone && 'max-sm:top-32')} data-testid="walk-stack">
+        {/* One column, so the meeting never lies over the game. In a short window the meeting shrinks and scrolls first. */}
+        <div className={cn('ml-1 flex min-h-0 max-w-[calc(100%-0.5rem)] flex-1 flex-col items-start gap-2 self-start overflow-y-auto p-2', !walking && 'mb-23')} data-testid="walk-panels">
+          {walking && viewer && shown && <WalkGames viewer={viewer} games={walk.games} units={units} />}
+          {walking && viewer && shown && <WalkStressPanel viewer={viewer} />}
+          {meet.room && <MeetPanel meet={meet} room={meet.room} link={link} invite={invite} assistant={assistant} open={walk.panelOpen} onOpen={walk.openPanel} onClose={walk.closePanel} />}
+        </div>
+        {walking && viewer && shown && <Keys viewer={viewer} walk={walk} hint={hint} />}
       </div>
       {alone && viewer && (
         <div className="absolute right-3 top-3 z-30 flex flex-col items-end gap-1.5">
@@ -61,18 +73,7 @@ export function WalkShell({ walk, shown, units, link, invite, assistant, alone =
   )
 }
 
-function OnFoot({ viewer, walk: { me, view } }: Pick<Props, 'walk'> & { readonly viewer: ModelViewer3D }) {
-  const [flying, setFlying] = useState(false)
-  useEffect(() => viewer.onGameFlightChange?.(setFlying), [viewer])
-
-  const [light, setLight] = useState<'none' | 'off' | 'on'>('none')
-  useEffect(() => {
-    setLight(viewer.walkLight?.() ?? 'none')
-    return viewer.onWalkLightChange?.(setLight)
-  }, [viewer])
-
-  const [behind, setBehind] = useState(() => viewer.walkBehind?.() ?? false)
-  useEffect(() => viewer.onWalkBehindChange?.(setBehind), [viewer])
+function OnFoot({ viewer, hint, walk: { me, view } }: Pick<Props, 'walk'> & { readonly viewer: ModelViewer3D; readonly hint: WalkHint }) {
   useEffect(() => viewer.nameWalker?.(me), [viewer, me])
 
   // Moved by hand: it can change every frame.
@@ -84,17 +85,10 @@ function OnFoot({ viewer, walk: { me, view } }: Pick<Props, 'walk'> & { readonly
     dot.current.dataset.seen = String(seen)
   }), [viewer])
 
-  const [hint, setHint] = useState<{ text: string; usable: boolean; driving?: WalkDriving | undefined }>({ text: '', usable: false })
-  useEffect(() => viewer.startWalkUse((text, usable, driving) => setHint({ text, usable, driving }), me.id), [viewer, me.id])
-
   const course = view?.props?.walkCourse
   const viewId = view?.id
   const [reached, setReached] = useState(0)
   useEffect(() => course && viewer.startWalkCourse(course, setReached), [viewer, course, viewId])
-
-  const point = useCallback(() => {
-    if (!viewer.pointInWalk(me)) toast('Nothing there to point at. Look at something closer.')
-  }, [viewer, me])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -133,10 +127,32 @@ function OnFoot({ viewer, walk: { me, view } }: Pick<Props, 'walk'> & { readonly
           <strong className="truncate">{course.checkpoints[reached]?.label ?? 'Course complete'}</strong>
         </div>
       )}
+    </>
+  )
+}
+
+function Keys({ viewer, hint, walk: { me, view } }: Pick<Props, 'walk'> & { readonly viewer: ModelViewer3D; readonly hint: WalkHint }) {
+  const [flying, setFlying] = useState(false)
+  useEffect(() => viewer.onGameFlightChange?.(setFlying), [viewer])
+
+  const [light, setLight] = useState<'none' | 'off' | 'on'>('none')
+  useEffect(() => {
+    setLight(viewer.walkLight?.() ?? 'none')
+    return viewer.onWalkLightChange?.(setLight)
+  }, [viewer])
+
+  const [behind, setBehind] = useState(() => viewer.walkBehind?.() ?? false)
+  useEffect(() => viewer.onWalkBehindChange?.(setBehind), [viewer])
+
+  const point = useCallback(() => {
+    if (!viewer.pointInWalk(me)) toast('Nothing there to point at. Look at something closer.')
+  }, [viewer, me])
+
+  return (
+    <>
       <TouchWalkKeys light={light !== 'none'} driving={hint.driving} />
       <div
-        // Keyboard letters are no use on a touch screen, and on a phone they covered the buttons.
-        className="pointer-events-none absolute bottom-3 left-1/2 z-20 flex w-max max-w-[62%] -translate-x-1/2 flex-wrap justify-center gap-x-3 gap-y-1 text-center rounded-xl border bg-background/90 px-3.5 py-1.5 text-xs text-foreground shadow-md pointer-coarse:hidden"
+        className="pointer-coarse:hidden flex w-max max-w-[62%] shrink-0 flex-wrap justify-center gap-x-3 gap-y-1 self-center text-center rounded-xl border bg-background/90 px-3.5 py-1.5 text-xs text-foreground shadow-md"
         data-testid="walk-controls-hud"
       >
         <WalkControls flying={flying} onPoint={point} abilities={view?.props?.walkProfile?.abilities} light={light} behind={behind} />

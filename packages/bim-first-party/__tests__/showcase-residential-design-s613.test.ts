@@ -9,10 +9,10 @@ import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { buildSheetBaseScene, buildViewScene, commandSchema, executeCommand, playCopy, sheetProof, updatePlayCopy, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { connectorSetOf, fireBlockingOf, lateralSystemOf } from "@permitzip/bim-pack-structural";
-import { createShowcaseDemoModel } from "../src/seed/showcase";
-import { RESIDENTIAL_DESIGN_IDS, RESIDENTIAL_DESIGN_SHEETS } from "../src/seed/showcase-residential-design";
+import { GUEST_STUDY, guestStudy } from "../testing/showcase";
+import { RESIDENTIAL_DESIGN_GROUP, RESIDENTIAL_DESIGN_IDS, RESIDENTIAL_DESIGN_SHEETS } from "../src/seed/showcase-residential-design";
 
-const model = createShowcaseDemoModel("showcase-s613");
+const model = guestStudy("showcase-s613", RESIDENTIAL_DESIGN_GROUP);
 const ids = RESIDENTIAL_DESIGN_IDS;
 const el = (m: ModelState, id: string): BimElement => { const e = m.elements[id]; if (!e) throw new Error(`${id} missing`); return e; };
 const run = (m: ModelState, ...cmds: Command[]): ModelState => withUpgradePolicy(() => true, () => cmds.reduce((acc, c) => {
@@ -82,7 +82,7 @@ describe("Showcase S-613 and S-614", () => {
     expect(sheetProof(metric, sheet, { projectName: "Showcase" }).findings.filter((f) => f.kind === "unit_leak" && f.source === "generated").map((f) => f.message)).toEqual([]);
   });
   it("gives a guest where the hardware and blocks are, and nothing they came from", () => {
-    const guest = playCopy(model).model;
+    const guest = playCopy(model, GUEST_STUDY).model;
     const keys = (id: string) => { const e = el(guest, id); return e.kind === "component" ? Object.keys(e.values ?? {}) : []; };
     expect([keys(ids.connectors), keys(ids.fireBlocking), keys(ids.lateral)]).toEqual([["struct.connectors_drawn"], ["struct.fire_blocks_drawn"], ["struct.lateral_hold_downs_drawn"]]);
     expect(JSON.stringify([ids.connectors, ids.fireBlocking, ids.lateral].map((id) => el(guest, id)))).not.toMatch(/Synthetic|HU210|IRC|SDPWS/);
@@ -96,8 +96,8 @@ describe("Showcase S-613 and S-614", () => {
     expect(added.kind).toBe(kind);
     const now: ModelState = { ...model, elements: { ...model.elements, [id]: added } };
     const drawn = (m: ModelState) => Object.fromEntries([ids.lateral, ids.connectors, ids.fireBlocking].map((set) => { const e = el(m, set); return [set, e.kind === "component" ? e.values : null]; }));
-    const before = playCopy(model);
-    const [was, want] = [drawn(before.model), drawn(playCopy(now).model)];
+    const before = playCopy(model, GUEST_STUDY);
+    const [was, want] = [drawn(before.model), drawn(playCopy(now, GUEST_STUDY).model)];
     for (const set of moved) expect(want[set]).not.toEqual(was[set]);
     expect(drawn(updatePlayCopy(before, now, [id])!.copy.model)).toEqual(want);
   });

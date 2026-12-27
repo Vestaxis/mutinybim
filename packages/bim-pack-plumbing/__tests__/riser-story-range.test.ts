@@ -1,4 +1,4 @@
-import { evaluateDiagram } from "@permitzip/bim-kernel";
+import { asElementId, evaluateDiagram, type DiagramHints } from "@permitzip/bim-kernel";
 import { COPPER, CW, K15Model, PVC, SAN } from "../../bim-kernel/__tests__/k15-fixtures";
 
 function tower() {
@@ -54,4 +54,23 @@ it("uses gas floor bands for high mains and ignores a hidden system on another f
   const hidden = Array.from({ length: 14 }, (_, i) => "lvl-" + (i + 1));
   expect(riser(m, "Gas only", [...hidden, CW.id]).labels).toEqual(["LEVEL 3"]);
   expect(riser(m, "Both systems", hidden).labels).toEqual(expect.arrayContaining(["LEVEL 3", "LEVEL 8"]));
+});
+
+it("leaves a hidden floor unmarked on an isometric, even where a riser keeps it because a pipe crosses it", () => {
+  const m = tower();
+  m.ok({ type: "create_level", levelId: "lvl-ceiling", name: "Level 2 Ceiling", elevationMm: 6300, buildingStory: false });
+  m.ok({ type: "route_run", idPrefix: "stack", levelId: "lvl-1", domain: "pipe", size: COPPER(1), system: CW,
+    elevationMm: -500, points: [{ x: 0, y: 0 }, { x: 0, y: 0, elevationMm: 7700 }] });
+  const floors = (hints: DiagramHints) => {
+    const saved = m.el("Riser");
+    if (saved.kind !== "view") throw new Error("Missing riser");
+    const view = { ...saved, id: asElementId("iso"), props: { diagram: { kind: "plumbing_isometric", hints: { showFloorDatums: true, ...hints } } } };
+    return evaluateDiagram(m.head.elements, view, "imperial")?.texts.map(t => t.text.toUpperCase()).filter(s => s.startsWith("LEVEL ")).map(s => s.replace(/ \(.*/, "")).sort();
+  };
+  expect(riser(m, "Riser", ["lvl-2"]).labels).toContain("LEVEL 2");
+  expect(floors({})).toEqual(["LEVEL 1", "LEVEL 2", "LEVEL 3"]);
+  expect(floors({ hidden: ["lvl-2"] })).toEqual(["LEVEL 1", "LEVEL 3"]);
+  // Ceilings asked for can be hidden one by one too.
+  expect(floors({ showCeilingLevels: true })).toEqual(["LEVEL 1", "LEVEL 2", "LEVEL 2 CEILING", "LEVEL 3"]);
+  expect(floors({ showCeilingLevels: true, hidden: ["lvl-ceiling", "lvl-1"] })).toEqual(["LEVEL 2", "LEVEL 3"]);
 });

@@ -8,10 +8,10 @@
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { buildViewScene, commandSchema, executeCommand, playCopy, updatePlayCopy, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { cfsSolids, cfsStrapSolids, cfsWallFramingIndex, cfsWallOf, cfsWallValues, readCfsWallSettings, type CfsWallSettingsInput } from "@permitzip/bim-pack-structural";
-import { createShowcaseDemoModel } from "../src/seed/showcase";
-import { STEEL_FRAMING_IDS } from "../src/seed/showcase-steel-framing";
+import { GUEST_STUDY, guestStudy } from "../testing/showcase";
+import { STEEL_FRAMING_GROUP, STEEL_FRAMING_IDS } from "../src/seed/showcase-steel-framing";
 
-const showcase = createShowcaseDemoModel("cfs-guest");
+const showcase = guestStudy("cfs-guest", STEEL_FRAMING_GROUP);
 const south = STEEL_FRAMING_IDS.steel[0];
 type Product = NonNullable<CfsWallSettingsInput["products"]>[number];
 
@@ -44,7 +44,7 @@ const at = (m: ModelState) => withModelStatePacks(m, () => {
     others: STEEL_FRAMING_IDS.steel.slice(1).map((id) => cfsSolids(cfsWallOf(m.elements, m.elements[id]!, "imperial")!)),
   };
 });
-const guestOf = (m: ModelState): ModelState => withModelStatePacks(m, () => playCopy(m).model);
+const guestOf = (m: ModelState): ModelState => withModelStatePacks(m, () => playCopy(m, GUEST_STUDY).model);
 const sent = (m: ModelState): BimElement & { values?: Record<string, unknown> } => guestOf(m).elements[south] as never;
 const shapes = (m: ModelState): unknown => {
   const v = Object.entries(sent(m).values ?? {}).filter(([k]) => k.startsWith("struct.cfs_shapes")).map(([, x]) => String(x)).join("");
@@ -127,10 +127,10 @@ it("keeps a header's size back until an opening uses it, and follows the opening
   const own = [product(layout.header!, { webIn: 7.8 })];
   let m = set(showcase, { products: own });
   expect(shapes(m)).toEqual({ [layout.header!]: { webIn: 7.8 } });
-  let copy = withModelStatePacks(m, () => playCopy(m));
+  let copy = withModelStatePacks(m, () => playCopy(m, GUEST_STUDY));
   for (const id of STEEL_FRAMING_IDS.openings) {
     m = run(m, { type: "delete_elements", ids: [id], policy: "disconnect" } as Command);
-    copy = withModelStatePacks(m, () => updatePlayCopy(copy, m, [id])?.copy ?? playCopy(m));
+    copy = withModelStatePacks(m, () => updatePlayCopy(copy, m, [id])?.copy ?? playCopy(m, GUEST_STUDY));
     expect(copy.model.elements[south]).toEqual(sent(m));
   }
   expect(shapes(m)).toBeNull();
@@ -138,7 +138,7 @@ it("keeps a header's size back until an opening uses it, and follows the opening
 
 it("follows the product: another size, another selection, or none", () => {
   let now = made;
-  let copy = withModelStatePacks(now, () => playCopy(now));
+  let copy = withModelStatePacks(now, () => playCopy(now, GUEST_STUDY));
   const seen: unknown[] = [at(now).solids];
   const steps: Product[][] = [
     PRODUCTS.map((p) => (p.designation === layout.stud ? { ...p, dimensions: { ...p.dimensions, flangeIn: 1.95 } } : p)),

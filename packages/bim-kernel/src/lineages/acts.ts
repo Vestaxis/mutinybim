@@ -11,7 +11,9 @@ import { asElementId, type Connection, type ElementId } from "../types";
 import { ancestorAnchor, assertActAllowed, lineageChain, type LineageLookup } from "./chain";
 import { lineageDelta, lineageDeltaDigest, type LineageSide } from "./compare";
 import { LINEAGE_WORDS, LineageError, type LineageAct, type LineageAnchor, type ReviewOutcomeId } from "./types";
+import { turnsOnSetup } from "../organization/setup";
 import { withModelStatePacks } from "../packs/scope";
+import { acceptBackRefusal, newRecordsNeeded } from "./record-words";
 
 /**
  * Review and accept back (D1), as signed sign-off chain events. Both target
@@ -200,7 +202,8 @@ export interface AcceptBackInput {
 
 export type AcceptBackResult =
   | { readonly ok: true; readonly act: LineageAct; readonly anchor: LineageAnchor; readonly landing: ExecuteResult }
-  | { readonly ok: false; readonly conflicts: readonly MergeConflict[]; readonly anchor: LineageAnchor };
+  /** `words`: what a person reads, with the records named. */
+  | { readonly ok: false; readonly conflicts: readonly MergeConflict[]; readonly words: string; readonly anchor: LineageAnchor };
 
 /**
  * Accept chosen records from a child back onto an ancestor (`target`), as
@@ -231,24 +234,45 @@ export function acceptBack(input: AcceptBackInput): AcceptBackResult {
   const dependencyRecords = new Map<ElementId, ReturnType<ElementAt>>();
   for (const id of onChild) {
     if (chosen.has(id)) continue;
-    if (targetAt(id)) onTarget.add(id);
-    else {
-      const record = childRecord(id);
-      if (record?.kind === "service_catalog" && !baseAt(id)) dependencyRecords.set(id, record);
-    }
+    const current = targetAt(id);
+    if (current) onTarget.add(id);
+    const record = childRecord(id);
+    // A switch can already exist but be off. Let the shared dependency check
+    // compare it to the target's live switches and legacy settings.
+    if (turnsOnSetup(record) || (!current && record?.kind === "service_catalog" && !baseAt(id))) dependencyRecords.set(id, record);
   }
-  const merge = withModelStatePacks(target.head, () => threeWayMerge(baseAt, targetAt, childRecord, ids, onTarget, {
-    branch: touching(netConnectionChanges(child.changes, anchor.revision, child.head.revision), chosen),
-    main: netConnectionChanges(target.changes, anchor.revision, target.head.revision),
-  }));
-  if (merge.conflicts.length > 0) return { ok: false, conflicts: merge.conflicts, anchor };
-  // A chosen write needs any new catalog record it names. Existing records can be edited separately.
+  const branchChanges = netConnectionChanges(child.changes, anchor.revision, child.head.revision);
+  const mainChanges = netConnectionChanges(target.changes, anchor.revision, target.head.revision);
+  const preview = (selection: ElementId[], selected: ReadonlySet<string>, original: ElementAt) =>
+    withModelStatePacks(target.head, () => threeWayMerge(original, targetAt, childRecord, selection, onTarget, {
+      branch: touching(branchChanges, selected), main: mainChanges,
+    }));
+  const merge = preview(ids, chosen, baseAt);
+  if (merge.conflicts.length > 0) {
+    // A note edit can coexist with a new catalog reference on the target.
+    // Check all suggested additions in one dry merge before promising a retry.
+    const additions = new Set(merge.conflicts.flatMap((conflict) =>
+      conflict.kind === "deleted_on_branch" ? (conflict.dependentIds ?? []).filter((id) => onChild.has(id) && !chosen.has(id)) : []));
+    if (additions.size) {
+      const selection = [...ids, ...additions].sort();
+      const original = stateAt(child.head, anchor.revision, child.changes, [...selection, ...onTarget]);
+      const retry = preview(selection, new Set(selection), (id) => original[id] ?? null);
+      for (const conflict of retry.conflicts) {
+        additions.delete(conflict.elementId);
+        for (const id of conflict.dependentIds ?? []) additions.delete(id);
+      }
+    }
+    const targetName = lookup(target.lineageId)?.name ?? target.lineageId;
+    const words = acceptBackRefusal(merge.conflicts, { base: baseAt, target: targetAt, child: childRecord, chosen, changedOnChild: onChild, releases: additions, targetName });
+    return { ok: false, conflicts: merge.conflicts, words, anchor };
+  }
+  // A chosen write needs any new catalog or setup record it relies on.
   if (dependencyRecords.size && merge.writes.length) {
     for (const w of merge.writes) dependencyRecords.set(w.elementId, w.record);
-    const needs = withModelStatePacks(target.head, () => mergeDependencies(dependencyRecords, { targetOf: targetAt, connectionsOf: () => [] }));
+    const needs = withModelStatePacks(target.head, () => mergeDependencies(dependencyRecords, { targetOf: targetAt, targetSettings: target.head.settings, connectionsOf: () => [] }));
     for (const w of merge.writes) {
-      const missing = needs.get(w.elementId)?.find((id) => !chosen.has(id));
-      if (missing) throw new LineageError(`${w.elementId} needs ${missing}. Select both records and try again.`);
+      const missing = needs.get(w.elementId)?.filter((id) => !chosen.has(id)) ?? [];
+      if (missing.length > 0) throw new LineageError(newRecordsNeeded(w.elementId, missing, childRecord, onChild));
     }
   }
   const landing = landMergePart(target.head, merge.writes, { add: merge.addConnections, remove: merge.removeConnections });

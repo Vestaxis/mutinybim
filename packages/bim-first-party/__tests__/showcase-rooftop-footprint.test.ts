@@ -9,7 +9,7 @@
  * `building.surfacesAt` reads. The sheet's note says what the check reports;
  * this holds the note to the model.
  */
-import { asElementId, buildViewScene, hostState, sheetProof, surfacesAt, validateModel, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, buildSheetSceneFor, buildViewScene, hostState, sceneToSvg, sheetProof, surfacesAt, validateModel, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine, type Finding } from "@permitzip/bim-lint";
 import { installFirstPartyAddOns } from "../src";
 import { createShowcaseDemoModel } from "../src/seed";
@@ -78,6 +78,9 @@ describe("Showcase M-212: rooftop equipment and the modeled footprint", () => {
     const { scene } = buildViewScene(m, ROOFTOP_FOOTPRINT_VIEW);
     const texts = scene.primitives.flatMap((p) => (p.kind === "text" ? [p.text] : []));
     for (const mark of ["M212-1", "M212-2", "M212-3", "M212-4", "M212-5"]) expect(texts.some((t) => t.includes(mark))).toBe(true);
+    // The trim and the light print their own mark, so nothing else on the sheet may repeat it.
+    const printed = sceneToSvg(buildSheetSceneFor(m, ROOFTOP_FOOTPRINT_SHEET, { projectName: "Showcase" }));
+    for (const mark of ["M212-4", "M212-5"]) expect([mark, printed.split(`>${mark}<`).length - 1]).toEqual([mark, 1]);
     expect(validateModel(m).filter((i) => i.elementIds?.some((id) => rooftopIds.has(id)))).toEqual([]);
   });
 

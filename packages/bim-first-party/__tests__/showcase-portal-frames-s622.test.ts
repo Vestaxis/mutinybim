@@ -8,10 +8,10 @@ import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { commandSchema, executeCommand, playCopy, sheetProof, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { FND_KEYS, FND_THICKNESS_KEY, readWallBracingSettings, WALL_BRACING_PLAN_GRAPHICS, WALL_BRACING_SHEET_ID, wallBracingOf, wallBracingSheetSpec, wallBracingValues, type PanelConstruction, type WallBracingLine } from "@permitzip/bim-pack-structural";
-import { createShowcaseDemoModel } from "../src/seed/showcase";
-import { PORTAL_FRAMES_IDS as ids, PORTAL_FRAMES_SHEET } from "../src/seed/showcase-portal-frames";
+import { GUEST_STUDY, guestStudy } from "../testing/showcase";
+import { PORTAL_FRAMES_GROUP, PORTAL_FRAMES_IDS as ids, PORTAL_FRAMES_SHEET } from "../src/seed/showcase-portal-frames";
 
-const model = createShowcaseDemoModel("showcase-s622");
+const model = guestStudy("showcase-s622", PORTAL_FRAMES_GROUP);
 const run = (m: ModelState, ...cmds: Command[]): ModelState => withUpgradePolicy(() => true, () => cmds.reduce((acc, c) => {
   const r = executeCommand(acc, commandSchema.parse(c));
   if (!r.ok) throw new Error(r.error.message);
@@ -144,7 +144,7 @@ describe("Showcase S-622: portal frames", () => {
     expect(spec.citations?.find((c) => c.section === "Not covered")?.note).toMatch(/R602\.10\.8.*R602\.10\.9.*No pass is given/);
     const proof = sheetProof(model, PORTAL_FRAMES_SHEET, { projectName: "Showcase" });
     expect(proof.findings.map((f) => f.message)).toEqual([]);
-    const guest = playCopy(model).model;
+    const guest = playCopy(model, GUEST_STUDY).model;
     expect(JSON.stringify(guest)).not.toMatch(/needLb|headerGridIn|8d common|calcEdgeIn|Synthetic anchor/);
   });
 });

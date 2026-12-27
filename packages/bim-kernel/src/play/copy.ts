@@ -1,6 +1,5 @@
 import { hostIdOf, ReadIndex, withElementReads, type ReadSource } from "../elements/reads";
 import { elementClass } from "../categories/element";
-import { isRegisteredDiscipline } from "../disciplines/registry";
 import { modelStatePackSet, withPackSet } from "../packs/scope";
 import { avatarOf } from "../part-model/avatar";
 import { parseContentDigest } from "../authorship/canonical";
@@ -10,13 +9,16 @@ import { ORGANIZATION_ZONE } from "../organization/model";
 import { GLOBAL_LEVEL } from "../partition";
 import { elementKindTable, kernelKindRow } from "../registry/element-kind-point";
 import { asElementId } from "../types";
-import { elementKeys, elementsOfKind } from "../store";
+import { hostedIds } from "../qto/hosted";
+import { elementKeys, elementsOfKind, elementValues } from "../store";
 import type { BimElement, ModelSettings, ModelState, ParamValue, Partition } from "../types";
-import { answersMarker } from "./answer-record";
+import { answersMarker, Said } from "./answer-record";
 import { PlayAnswers } from "./answers";
 import { soundsLeft } from "./game";
-import { hasOutsideFile, playPartType, wordsIn } from "./part-type";
+import { hasOutsideFile, playPartType } from "./part-type";
 import type { KindPlayFace, PlayContext } from "./face";
+import { playDiscipline } from "./named";
+import { GuestViewUnavailable, hasGame, sharedPlayView, playShown, playViews, readPlayView, standsSomewhere, type KeptInCrop, type PlayView } from "./shown";
 import { addClassValues, neverSeen, playValues } from "./values";
 
 /** Every guest's copy says it is this model, so the project's own id stays behind. */
@@ -46,8 +48,13 @@ export interface PlayCopy {
 }
 
 interface Following {
-  /** The saved views in the copy (`playViews`). */
-  readonly viewIds: ReadonlySet<string>;
+  /** The view guests were to start in. It may not be there now, and may come back (`playStartView`). */
+  readonly wanted: string | null;
+  /** The saved views in the copy, the one guests start in first (`playViews`). */
+  views: readonly PlayView[];
+  readonly kept: KeptInCrop;
+  /** What none of those views shows, so that nothing names it. Its light still shines (`Said`). */
+  readonly hidden: Set<string>;
   readonly readers: ReadIndex;
   /** When a record's kind or host stays behind, keep just that dependency metadata for deletion. */
   readonly omitted: Map<string, ReadSource>;
@@ -61,6 +68,7 @@ interface Following {
   readonly files: Files;
   /** What the add-ons say of its lamps, and of what turns off what. */
   readonly answers: PlayAnswers;
+  readonly said: Said;
 }
 
 /** The mesh files of the part types in a copy. A file stays while any of them is drawn from it. */
@@ -96,6 +104,8 @@ export interface PlayChange {
 const SLICE = 4;
 /** An edit that asks the add-ons again about more than this is followed by a fresh copy, which is made a slice at a time. */
 const MANY_ANSWERS = 1000;
+/** So is one that shows or hides more than this at once. */
+const SHOWN_AT_ONCE = 500;
 
 /** undefined: nobody has said what a walk needs of this kind. False: someone has, and it is nothing. */
 function faceOf(kind: string): KindPlayFace | false | undefined {
@@ -105,29 +115,27 @@ function faceOf(kind: string): KindPlayFace | false | undefined {
   return row?.nature === "document" || row?.nature === "record" || row?.nature === "intent" || neverSeen(kind) ? false : undefined;
 }
 
-/** The view guests start in: the one asked for, else the arrival view a script saved for them. Null: the 3D model as everyone else opens it. */
+/** Only a link with no requested or saved arrival view can open the default model. */
 export function playStartView(model: Pick<ModelState, "elements">, wanted?: string | null): string | null {
-  const named = (id: string | null | undefined) => {
-    const view = id ? model.elements[asElementId(id)] : undefined;
-    return view?.kind === "view" && view.viewType === "three_d" && !view.deleted && !view.props?.workingFor ? view.id : null;
-  };
-  return named(wanted) ?? named("guest-start");
+  const view = resolvedStart(model, wanted);
+  if (view === undefined) throw new GuestViewUnavailable();
+  return view;
 }
 
-/** Whether a saved view has a game that anyone in a walk may play. Somebody's own working view stays theirs. */
-const hasGame = (el: BimElement | undefined): boolean => el?.kind === "view" && el.viewType === "three_d" && !el.deleted && !el.props?.workingFor && el.props?.walkGame !== undefined;
-
-/** The views that go: where guests start, and every game, which they can play from anywhere in a walk as everyone else can. */
-function playViews(model: Pick<ModelState, "elements">, startViewId: string | null): Set<string> {
-  const ids = new Set(elementsOfKind(model.elements, "view").filter(hasGame).map((view) => view.id as string));
-  if (startViewId !== null) ids.add(startViewId);
-  return ids;
+/** Undefined means that an expected view is unavailable. Null means the default model. */
+function resolvedStart(model: Pick<ModelState, "elements">, wanted?: string | null): string | null | undefined {
+  const id = wanted ?? "guest-start";
+  const view = model.elements[asElementId(id)];
+  if (wanted == null && !view) return null;
+  if (!sharedPlayView(view) || view.id !== id) return undefined;
+  return view.id;
 }
 
-/** Levels go by id here, because their names stay behind. A discipline somebody made up for the project is drawn like any general one. */
+const idsOf = (views: readonly PlayView[]): Set<string> => new Set(views.flatMap(({ view }) => (view ? [view.id as string] : [])));
+
+/** Levels go by id here, because their names stay behind. */
 function partitionFor(el: BimElement, elements: ModelState["elements"], byLevelName: Set<string>): Partition {
-  const own = el.partition?.discipline;
-  const discipline = own !== undefined && isRegisteredDiscipline(own) ? own : "general";
+  const discipline = playDiscipline(el.partition?.discipline);
   if (el.partition?.zone === ORGANIZATION_ZONE) return { level: GLOBAL_LEVEL, zone: ORGANIZATION_ZONE, discipline };
   if (el.partition?.level === GLOBAL_LEVEL) return { level: GLOBAL_LEVEL, zone: "Z1", discipline };
   const level = levelOf(elements, el)?.id;
@@ -196,19 +204,21 @@ function count(placed: Map<string, number>, type: string | undefined, by: 1 | -1
 const levelName = (el: BimElement | undefined): string | undefined => (el?.kind === "level" && !gone(el) ? el.name : undefined);
 const levelNames = (elements: ModelState["elements"]) => new Map(elementsOfKind(elements, "level").flatMap((l) => (gone(l) ? [] : [[l.id as string, l.name] as const])));
 
+interface Maker {
+  make(id: string): BimElement | null;
+  /** What the views' settings now show and the copy lacks, or the other way round. A few reads for each record. */
+  reshown(has: (id: string) => boolean): string[];
+}
+
 /** Makes one record of the copy at a time, noting what each one read on the way. */
-function maker(model: ModelState, startViewId: string | null, { viewIds, readers, omitted, placed, left, byLevelName, files }: Following): (id: string) => BimElement | null {
-  const viewWords = new Set<string>();
-  for (const id of viewIds) {
-    const view = model.elements[asElementId(id)];
-    // A game's own field names are no words of it: a part's "text" or "role" isn't asked for by a rule that says something.
-    if (view?.kind === "view") wordsIn([view.props?.walkGame, view.props?.walkCourse], viewWords, false);
-  }
+function maker(model: ModelState, startViewId: string | null, { views, kept, hidden, readers, omitted, placed, left, byLevelName, files }: Following): Maker {
+  const viewIds = idsOf(views);
+  const viewWords = new Set(views.flatMap(({ words }) => [...words]));
+  const shown = playShown(model, views, kept);
   const usesType = (id: string) => {
     const type = model.elements[asElementId(id)];
     return viewWords.has(id) || (placed.get(id) ?? 0) > 0 || (type?.kind === "part_type" && avatarOf(type.definition) !== null);
   };
-  const ctx = { startViewId, viewIds, viewWords, usesType };
   /** The records of mesh files that decided whether the one being made is drawn whole. */
   const asked = new Set<string>();
   /** Whether the model's own record names this mesh file, which is what lets it be given out. */
@@ -217,39 +227,59 @@ function maker(model: ModelState, startViewId: string | null, { viewIds, readers
     asked.add(meshFileId(digest));
     return meshFileNamed(model.elements, digest) !== null;
   };
+  const sent = (id: string) => {
+    const el = model.elements[asElementId(id)];
+    return el !== undefined && shown.sent(el);
+  };
+  const ctx = { startViewId, viewIds, viewWords, usesType, sent };
   const make = (id: string): BimElement | null => {
     asked.clear();
-    const el = model.elements[asElementId(id)];
-    const face = el && faceOf(el.kind);
-    const without = el && leftOf(el, face, model, ctx, given);
-    if (without) left.set(id, without);
-    else left.delete(id);
-    let own: BimElement | null = null;
-    if (el && face && el.kind !== "view") {
-      // Each answer gets its own view so a cached lookup never hides a second reader.
-      const { result, reads } = withElementReads(model.elements, (elements) => {
-        // An opening's level comes from its host, read by partitionFor on the original model.
-        if (el.kind === "opening") void elements[el.hostId];
-        for (const file of asked) void elements[asElementId(file)];
-        return projected(el, face, { ...ctx, elements }, model, byLevelName);
-      });
-      readers.put(id, reads);
-      own = result;
-    } else {
+    const stored = model.elements[asElementId(id)];
+    if (!stored) {
+      left.delete(id);
+      hidden.delete(id);
+      omitted.delete(id);
       readers.put(id, null);
-      // `updatePlayCopy` and `needsNew` know what the views read.
-      if (el && face) own = projected(el, face, { ...ctx, elements: model.elements }, model, byLevelName);
+      files.put(id, null);
+      return null;
     }
-    if (el && (!own || el.kind !== own.kind || hostIdOf(el) !== hostIdOf(own))) omitted.set(id, { kind: el.kind, hostId: hostIdOf(el) });
+    // Each answer gets its own view so a cached lookup never hides a second reader.
+    const { result: own, reads } = withElementReads(model.elements, (elements) => {
+      const el = shown.sent(stored, elements) ? stored : undefined;
+      if (el) hidden.delete(id);
+      else hidden.add(id);
+      const face = el && faceOf(el.kind);
+      const without = el && leftOf(el, face, model, ctx, given);
+      if (without) left.set(id, without);
+      else left.delete(id);
+      if (!el || !face) return null;
+      // `updatePlayCopy` and `reachOf` know what the views read, so they need no notes.
+      if (el.kind === "view") return projected(el, face, { ...ctx, elements: model.elements }, model, byLevelName);
+      // An opening's level comes from its host, read by partitionFor on the original model.
+      if (el.kind === "opening") void elements[el.hostId];
+      for (const file of asked) void elements[asElementId(file)];
+      return projected(el, face, { ...ctx, elements }, model, byLevelName);
+    });
+    readers.put(id, reads);
+    if (!own || stored.kind !== own.kind || hostIdOf(stored) !== hostIdOf(own)) omitted.set(id, { kind: stored.kind, hostId: hostIdOf(stored) });
     else omitted.delete(id);
-    return own;
-  };
-  return (id) => {
-    const own = make(id);
     files.put(id, own);
     return own;
   };
+  const reshown = (has: (id: string) => boolean) => {
+    const out: string[] = [];
+    for (const el of elementValues(model.elements)) {
+      if (!standsSomewhere(el.kind) || !faceOf(el.kind) || gone(el) || (el.kind === "part" && el.planned)) continue;
+      const { result: may, reads } = withElementReads(model.elements, (elements) => shown.mayShow(el, elements));
+      readers.add(el.id, reads);
+      if (may !== has(el.id)) out.push(el.id);
+    }
+    return out;
+  };
+  return { make, reshown };
 }
+
+const isType = (model: ModelState, id: string): boolean => model.elements[asElementId(id)]?.kind === "part_type";
 
 /** A copy's own settings: how to read it. Who approves, and which rules govern, stay behind. */
 function playSettings({ minStraightMm, tapEndClearanceMm, minTapSpacingMm, connectorToleranceMm, packs, unitSystem }: ModelSettings): ModelSettings {
@@ -266,16 +296,22 @@ export function* makePlayCopy(model: ModelState, wantedView?: string | null): Ge
   const elements: Record<string, BimElement> = Object.create(null) as Record<string, BimElement>;
   const packs = modelStatePackSet(model);
   const answers = withPackSet(packs, () => new PlayAnswers());
-  const following: Following = { viewIds: playViews(model, startViewId), answers, readers: new ReadIndex(), omitted: new Map(), placed: new Map(), left: new Map(), levels: levelNames(model.elements), byLevelName: new Set(), files: new Files() };
-  for (const part of elementsOfKind(model.elements, "part")) count(following.placed, typeOfPlaced(part), 1);
-  const make = maker(model, startViewId, following);
-  const all = elementKeys(model.elements);
+  const following: Following = {
+    wanted: wantedView ?? null, views: playViews(model.elements, startViewId), kept: new Map(), hidden: new Set(), answers, said: new Said(model.modelId), readers: new ReadIndex(), omitted: new Map(),
+    placed: new Map(), left: new Map(), levels: levelNames(model.elements), byLevelName: new Set(), files: new Files(),
+  };
+  const { make } = maker(model, startViewId, following);
+  // Types come last: which ones a guest needs follows from the parts they get.
+  const all = [...elementKeys(model.elements)].filter((id) => !isType(model, id));
+  for (const type of elementsOfKind(model.elements, "part_type")) all.push(type.id);
   for (let from = 0; from < all.length; from += SLICE) {
     // Other work runs between slices, and may be about a model with other add-ons.
     withPackSet(packs, () => {
       for (const id of all.slice(from, from + SLICE)) {
         const own = make(id);
-        if (own) elements[id] = own;
+        if (!own) continue;
+        elements[id] = own;
+        count(following.placed, typeOfPlaced(own), 1);
       }
     });
     yield;
@@ -288,9 +324,18 @@ export function* makePlayCopy(model: ModelState, wantedView?: string | null): Ge
       for (let i = 0; i < SLICE && asking; i++) {
         const answer = answers.next();
         asking = answer !== undefined;
-        if (answer?.[1]) elements[answer[0]] = answer[1];
+        if (answer) following.said.put(...answer);
       }
     });
+    yield;
+  }
+  // Only now is it known which hidden things give light.
+  const said = following.said.ids();
+  for (let from = 0; from < said.length; from += SLICE) {
+    for (const id of said.slice(from, from + SLICE)) {
+      const own = following.said.forGuests(id, following.hidden);
+      if (own) elements[own.id] = own;
+    }
     yield;
   }
   return {
@@ -305,40 +350,76 @@ export function* makePlayCopy(model: ModelState, wantedView?: string | null): Ge
 /** Fields that say an edit happened and nothing a walk shows. */
 const says = (el: BimElement | undefined): string => (el ? JSON.stringify({ ...el, version: 0 }) : "");
 
-/** Whether an edit reaches further than the records that read the ones it changed: a view that goes, a level that is gone, or which add-ons are on. */
-function needsNew({ model: own, following: { levels, viewIds } }: PlayCopy, model: ModelState, ids: ReadonlySet<string>): boolean {
-  if (JSON.stringify(playSettings(model.settings)) !== JSON.stringify(own.settings)) return true;
-  for (const viewId of viewIds) {
-    const view = model.elements[asElementId(viewId)];
-    const template = view?.kind === "view" ? view.props?.viewTemplateId : undefined;
-    if (ids.has(viewId) || (template !== undefined && ids.has(template))) return true;
+/** What decides, for everything at once, whether a view shows it. */
+const SHOWN_BY: readonly string[] = ["group", "phase", "phase_filter", "settings"];
+
+/**
+ * How far an edit reaches. "all": another copy is needed, because the edit
+ * changes where guests start, what one of their views crops to, what a game
+ * says or whether there is one, a level is gone or moved in or out of a crop,
+ * or other add-ons are on. "shown": their views may show or hide anything now.
+ * A list: they may show or hide these, besides the records that read the ones
+ * it changed.
+ */
+function reachOf({ startViewId, model: own, following }: PlayCopy, model: ModelState, ids: ReadonlySet<string>): "all" | "shown" | readonly string[] {
+  if (JSON.stringify(playSettings(model.settings)) !== JSON.stringify(own.settings)) return "all";
+  const { views, levels, wanted } = following;
+  if (resolvedStart(model, wanted) !== startViewId) return "all";
+  const others = new Set<string>();
+  let shown = false;
+  const next: PlayView[] = [];
+  for (const had of views) {
+    const id = had.view?.id;
+    const template = had.view?.props?.viewTemplateId;
+    if (id === undefined || !(ids.has(id) || (template !== undefined && ids.has(template)))) {
+      next.push(had);
+      continue;
+    }
+    const view = model.elements[id];
+    if (!sharedPlayView(view) || (id !== startViewId && !hasGame(view))) return "all";
+    if (view.props?.viewTemplateId !== undefined && !model.elements[view.props.viewTemplateId]) return "all";
+    const now = readPlayView(model.elements, id);
+    if (now.key !== had.key) return "all";
+    next.push(now);
+    if (now.settings !== had.settings) shown = true;
+    for (const one of had.hidden) if (!now.hidden.has(one)) others.add(one);
+    for (const one of now.hidden) if (!had.hidden.has(one)) others.add(one);
   }
+  const byLevel = next.some((one) => one.byLevel), viewIds = idsOf(next);
   for (const id of ids) {
     const el = model.elements[asElementId(id)];
-    if (levels.has(id) && levelName(el) === undefined) return true;
-    if (hasGame(el)) return true;
+    if (hasGame(el) && !viewIds.has(id)) return "all";
     const had = own.elements[asElementId(id)];
-    if ([el, had].some((one) => one?.kind === "organization" && one.entry.type === "addon")) return true;
+    if (levels.has(id) && levelName(el) === undefined) return "all";
+    if (byLevel && el?.kind === "level" && (levelName(el) !== levels.get(id) || had?.kind !== "level" || had.elevationMm !== el.elevationMm)) return "all";
+    for (const one of [el, had]) {
+      if (one?.kind !== "organization") continue;
+      if (one.entry.type === "addon") return "all";
+      if (SHOWN_BY.includes(one.entry.type)) shown = true;
+    }
   }
-  return false;
+  following.views = next;
+  return shown ? "shown" : [...others];
 }
 
 /**
  * The copy after an edit, and what guests are told about it: never who made
  * the edit, how, or that something they don't have changed. Null when a new
- * copy is needed instead (`needsNew`). The one given is changed in place, so
+ * copy is needed instead (`reachOf`). The one given is changed in place, so
  * an edit costs what it touched however big the building is. If this throws,
  * the one given is no good any more either.
  */
 export function updatePlayCopy(copy: PlayCopy, model: ModelState, changedIds: Iterable<string>): { readonly copy: PlayCopy; readonly change: PlayChange } | null {
   const { startViewId, following } = copy;
-  const { viewIds, readers, omitted, placed, left, levels, byLevelName, answers } = following;
   const changed = new Set(changedIds);
-  if (needsNew(copy, model, changed)) return null;
+  const reach = reachOf(copy, model, changed);
+  if (reach === "all") return null;
+  const { views, readers, omitted, placed, left, levels, byLevelName, kept, hidden, answers, said } = following;
   const packs = modelStatePackSet(model);
   withPackSet(packs, () => answers.change(model.elements));
   if (answers.waiting > MANY_ANSWERS) return null;
   const elements = copy.model.elements as Record<string, BimElement>;
+  const { make, reshown } = maker(model, startViewId, following);
   const touched = readers.touchedBy([...changed].map((id) => ({ id, was: omitted.get(id) ?? elements[id], is: model.elements[asElementId(id)] })));
   const ids = new Set([...changed, ...touched]);
   for (const id of changed) {
@@ -346,38 +427,63 @@ export function updatePlayCopy(copy: PlayCopy, model: ModelState, changedIds: It
     if (called !== undefined && called !== levels.get(id)) {
       levels.set(id, called);
       for (const one of byLevelName) ids.add(one);
-      for (const one of viewIds) ids.add(one);
+      for (const { view } of views) if (view) ids.add(view.id);
     }
-    const was = typeOfPlaced(elements[id]);
-    const is = typeOfPlaced(model.elements[asElementId(id)]);
-    if (was === is) continue;
-    count(placed, was, -1);
-    count(placed, is, 1);
-    // The first of a type brings it, and the last takes it away.
-    for (const type of [was, is]) if (type !== undefined) ids.add(type);
   }
-  const make = maker(model, startViewId, following);
+  const other = reach === "shown" ? withPackSet(packs, () => reshown((id) => id in elements)) : reach;
+  if (other.length > SHOWN_AT_ONCE) return null;
+  for (const id of other) ids.add(id);
+  // Whether a door is there can follow from its wall, and the other way round.
+  for (const id of [...ids]) {
+    const host = hostIdOf(model.elements[asElementId(id)]);
+    if (host !== null) ids.add(host);
+    for (const inIt of hostedIds(model.elements, id)) ids.add(inIt);
+  }
+  // A view names what it hides one by one only when a guest has it.
+  const things = [...ids];
+  for (const { view, hidden: named } of views) if (view && (reach === "shown" || things.some((id) => named.has(id)))) ids.add(view.id);
+  for (const answers of kept.values()) for (const id of ids) answers.delete(id);
   const put: BimElement[] = [];
   const removed: string[] = [];
-  const leftBefore = [...ids].map((id) => left.get(id));
   const plainBefore = answers.plainLamps;
-  withPackSet(packs, () => {
-    for (const id of ids) {
-      const own = make(id);
-      const had = elements[id];
-      if (own && says(own) !== says(had)) put.push(own);
-      if (!own && had) removed.push(id);
+  let leftChanged = false;
+  const remake = (id: string) => {
+    const before = left.get(id), wasHidden = hidden.has(id);
+    const own = make(id);
+    const had = elements[id];
+    if (left.get(id) !== before) leftChanged = true;
+    if (hidden.has(id) !== wasHidden) for (const answer of said.about(id)) about.add(answer);
+    const [was, is] = [typeOfPlaced(had), typeOfPlaced(own ?? undefined)];
+    if (was !== is) {
+      count(placed, was, -1);
+      count(placed, is, 1);
+      // The first of a type brings it, and the last takes it away.
+      for (const type of [was, is]) if (type !== undefined) types.add(type);
     }
+    give(id, own);
+  };
+  /** Which answers are others now, or speak of something that has just been hidden or shown. */
+  const about = new Set<string>();
+  const give = (id: string, own: BimElement | null) => {
+    const had = elements[id];
+    // What says the same stays the record guests were sent, so someone who comes back has nothing to draw again.
+    if (own && says(own) === says(had)) return;
+    if (own) put.push(elements[id] = own);
+    else if (had) {
+      removed.push(id);
+      delete elements[id];
+    }
+  };
+  const types = new Set([...ids].filter((id) => isType(model, id) || elements[id]?.kind === "part_type"));
+  withPackSet(packs, () => {
+    for (const id of ids) if (!types.has(id)) remake(id);
+    for (const id of types) remake(id);
     for (let answer = answers.next(); answer !== undefined; answer = answers.next()) {
-      if (!answer) continue;
-      const [id, own] = answer;
-      if (own && says(own) !== says(elements[id])) put.push(own);
-      if (!own && elements[id]) removed.push(id);
+      if (answer) for (const id of said.put(...answer)) about.add(id);
     }
   });
-  for (const el of put) elements[el.id] = el;
-  for (const id of removed) delete elements[id];
-  const leftOut = plainBefore !== answers.plainLamps || [...ids].some((id, i) => left.get(id) !== leftBefore[i]) ? leftOutOf(following) : copy.leftOut;
+  for (const id of about) give(id, said.forGuests(id, hidden));
+  const leftOut = leftChanged || plainBefore !== answers.plainLamps ? leftOutOf(following) : copy.leftOut;
   return { copy: { ...copy, leftOut, model: { ...copy.model, revision: model.revision } }, change: { put, removed } };
 }
 

@@ -256,6 +256,9 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
   { name: "anchor-base-plates", title: "Base plates and anchor rods",
     builds: "Models three steel base plates with anchor rods on pad footings: a rectangular 2 x 2 rod pattern, a plate turned 45 degrees with rods placed by edge distance, and a custom list of rod coordinates on a footing narrower than its plate (a warning, not an error). Every size, rod diameter, length and embedment is stated by the script and stored as given; nothing is designed or computed from a load. Puts an Anchor Rod Schedule and a Base Plate Schedule in the model (plate volume and weight come from the plate geometry) and reads their rows and the geometric findings back.",
     topics: ["anchor rod", "anchor bolt", "base plate", "baseplate", "anchorage", "anchorage.assembly", "struct.anchor_assembly", "embedment", "rod pattern", "rod coordinates", "plate weight", "anchor rod schedule", "base plate schedule", "column base", "pedestal", "footing", "plate rotation"] },
+  { name: "warehouse-bay-starter", title: "Warehouse starter with a rule trace",
+    builds: "Builds a single-storey warehouse of repeated bays (grid, per-bay dock and back walls, a dock door in each bay, end walls, interior columns, and an office traced from its walls with the office space use) from a rule table whose every rule says its source: the firm's standard, a code with its citation, or a rule of thumb. A value the person gives (bays, bay width, nominal wall and column height) wins over the rule. Reports each rule's use and a rule trace (element, field, value, from: given or the rule id, basis), and stamps each element so starters.read and the live rule trace schedule read it back. Stable ids: the same values build the same model.",
+    topics: ["starter", "building type", "warehouse", "warehouse bay", "dock door", "office", "rule table", "rule trace", "firm standard", "rule of thumb", "code citation", "given value", "defaults", "value basis", "repeated building"] },
   { name: "precast-parking-bay", title: "Precast parking bay",
     builds: "Draws one bay of a precast parking structure from the precast catalogue: PC24X24 columns on pad footings, an L42/24 exterior beam and an IT42/24 interior girder, three 12DT30 double tees spanning 60 ft on their ledges, and SP72/8 spandrels. Reports concrete cubic yards and tons by member class from the true sections and prices them with a synthetic private estimator's book.",
     topics: ["precast", "prestressed", "double tee", "12DT30", "inverted tee", "L-beam", "spandrel", "parking garage", "parking structure", "precast column", "concrete volume", "cubic yards", "takeoff", "pricing", "cost"] },
@@ -1227,6 +1230,12 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     topics: ["structural", "precast", "double tee", "inverted tee", "piece mark", "framing plan", "tag beams", "tag columns", "tag slabs", "autoTag", "dedupeBy", "one tag per mark", "midspan", "same_piece", "no_mark"],
   },
   {
+    name: "box-fill",
+    title: "Check wires and devices against a box's volume",
+    builds: "Checks three electrical boxes under NEC 2023 314.16: a receptacle and a switch that each count by their own wire size, a junction box that is over its limit, and one that can't be verified because its clamps and terminal blocks weren't stated. Volumes and wires are example inputs. Makes no edits.",
+    topics: ["box fill", "junction box", "outlet box", "device box", "cubic inches", "NEC 314.16", "grounds", "read only"],
+  },
+  {
     name: "insert-disconnect",
     title: "Insert a local disconnect on a 120/208 V panel",
     builds: "Feeds a three-phase load through a 30 A starter and a 120 V load through a one-pole fused disconnect.",
@@ -1388,6 +1397,13 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     builds: "Inspect the feeder saddle on E-104. Remove its support declaration to see the separation warning, then restore the named span.",
     fixture: "showcase",
     topics: ["run support", "saddle", "hanger", "trapeze", "support contact", "clash-soft", "raceway clamp"],
+  },
+  {
+    name: "anchor-drill-points",
+    title: "Ceiling anchor drill points",
+    builds: "List where to drill for the run supports on Level 1: RS-1's two rods on E-104 projected up to the Level 2 slab underside, in model and site coordinates, with slab edge, beam and opening distances and flags. Changes nothing unless onSheet is on: then each support's holes go on a new sheet as a live list (routes.placeAnchorPoints).",
+    fixture: "showcase",
+    topics: ["anchor points", "drill points", "hanger anchors", "drilling robot", "layout points", "trapeze rods", "ceiling inserts", "slab underside", "anchor points on a sheet"],
   },
   {
     name: "service-runs",
@@ -1728,6 +1744,24 @@ const ABOUT: readonly Omit<KitExample, "source">[] = [
     title: "A cold-formed steel wall and its systems",
     builds: "A 28 ft steel stud bearing wall taken all the way from stated SAMPLE loads: a selected maker's stud, joists between studs bending the top track, the box header as assembled, head and sill track, uplift to its anchors, a tall strap-braced bay and a sheathed panel, with what changes when the joists or the uplift do. Then continuous spans, built-up columns, a Type II shear wall, weak-axis bending and torsion, and the prescriptive standard for a house.",
     topics: ["structural", "cold-formed steel", "light gauge", "steel stud", "track", "CFS", "AISI S100", "AISI S240", "AISI S400", "AISI S230", "header", "uplift", "hold-down", "strap", "shear wall", "Type II", "built-up", "continuous", "torsion", "prescriptive"],
+  },
+  {
+    name: "residential-foundation-layout",
+    title: "House footings laid out from named bearing walls and posts",
+    builds: "The foundation of a small house from the walls and posts named as bearing: strip footings that butt at corners and tees so concrete is counted once, 8 in stem walls, pads with pedestals under two posts, and a footing that steps down under a garden wall. Reads the concrete, checks soil pressure and footing strength from stated SAMPLE soil, bars and loads, shows a layout it refuses, and leaves an unnamed partition alone.",
+    topics: ["structural", "foundation", "footing", "strip footing", "continuous footing", "pad footing", "stem wall", "pedestal", "bearing wall", "stepped footing", "soil bearing", "concrete", "takeoff", "residential", "layout"],
+  },
+  {
+    name: "foundation-frost-depth",
+    title: "Footing depth against frost and grade, and sill bolts",
+    builds: "The foundation of a small house on sloping ground: each footing's depth below the lowest ground beside it, measured from the ground surfaces, against a confirmed frost depth and the IRC 2021 least depth, a heated-space exception stated with its source, and anchor bolts laid out through the sill plates by IRC 2021 R403.1.6, clear of the studs, in plates cut to 16 ft, each bolt checked where it stands to ACI 318-19 and the NDS under stated loads. Shows that an informational frost depth checks nothing, that a footing in low ground comes up short, and what a bank near a footing (IRC R403.1.7) and twice the shear do. SAMPLE values.",
+    topics: ["structural", "foundation", "frost", "frost depth", "frost line", "embedment", "footing depth", "grade", "terrain", "anchor bolt", "sill plate", "slope setback", "plate washer", "concrete breakout", "ACI 318", "NDS", "IRC", "residential"],
+  },
+  {
+    name: "foundation-under-framing",
+    title: "Footings that take their loads from the framing above",
+    builds: "A small framed floor on two walls, a wing wall leaving a corner at an angle, and two porch posts on one pad. The footings take a line load under the joists and a point load under each door jamb from the gravity transfer, each with the members it came from; the walls' own weight and the wind are stated. Checks soil pressure, uplift, plain concrete, bending along the strip on soil springs and the shared pad to ACI 318-19 on SAMPLE values, shows what a load left out does, and lays the plan again wider on the same footings.",
+    topics: ["structural", "foundation", "footing", "strip footing", "combined footing", "plain concrete", "gravity load", "load path", "uplift", "soil bearing", "subgrade reaction", "ASCE 7", "ACI 318", "replace", "residential"],
   },
   {
     name: "residential-wood-design",

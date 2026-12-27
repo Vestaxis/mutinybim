@@ -10,6 +10,7 @@ import {
 } from "@permitzip/bim-kernel";
 import {
   acceptBack,
+  changedRecordNames,
   ancestorAnchor,
   commonAncestor,
   compareLineages,
@@ -202,7 +203,7 @@ export class LineageService {
         const child = await this.side(msg.lineageId, anchor.revision);
         if (msg.atRevision !== undefined && child.head.revision !== msg.atRevision) throw new LineageError(LINEAGE_DELTA_WORDS.moved);
         const whole = lineageDelta(lookup, child, msg.to);
-        if (!msg.recordIds) return { type: "lineage_delta_result", requestId, anchor: whole.anchor, headRevision: child.head.revision, changedIds: whole.changedIds, deltaDigest: whole.deltaDigest };
+        if (!msg.recordIds) return { type: "lineage_delta_result", requestId, anchor: whole.anchor, headRevision: child.head.revision, changedIds: whole.changedIds, names: changedRecordNames(child, anchor.revision, whole.changedIds), deltaDigest: whole.deltaDigest };
         const chosen = [...new Set(msg.recordIds)].sort();
         const changed = new Set<string>(whole.changedIds);
         const missing = chosen.find((id) => !changed.has(id));
@@ -238,7 +239,7 @@ export class LineageService {
         const result = withUpgradePolicy(policy, () =>
           acceptBack({ lookup, child, target, recordIds: msg.recordIds, deltaDigest: msg.deltaDigest }),
         );
-        if (!result.ok) throw new LineageError(`${result.conflicts.length} of these records were also changed on the copy they go back to. Look at the differences again, then pick records that weren't.`);
+        if (!result.ok) throw new LineageError(result.words);
         if (!result.landing.ok) throw new LineageError(result.landing.error.message);
         const landed = result.landing;
         const writes: MergeWrite[] = [

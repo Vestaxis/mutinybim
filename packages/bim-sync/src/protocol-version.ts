@@ -8,7 +8,7 @@ import { FINDINGS_LEDGER_FEATURE } from "@permitzip/bim-kernel/findings";
 import { GATES_RECORDS_FEATURE } from "@permitzip/bim-kernel/lifecycle";
 import { LINEAGES_ACCEPT_BACK_FEATURE, LINEAGES_REVIEW_FEATURE, LINEAGES_ROLES_FEATURE } from "@permitzip/bim-kernel/lineages";
 import { VALUES_BASIS_FEATURE } from "@permitzip/bim-kernel/basis";
-import { ANALYSIS_RESULTS_FEATURE, BLOCKS_CALC_FEATURE, DIAGRAM_FAULT_CURRENT_FEATURE, DIAGRAM_FILTERS_FEATURE, DIAGRAM_LINK_LOADS_FEATURE, DIAGRAM_SCHEMATIC_HINTS_FEATURE, GRAPH_DETERMINATIONS_FEATURE, MODEL_PERFORMANCE_DATA_FEATURE, ORGANIZATION_ELEMENT_LOCKS_FEATURE, SHEET_MARKUPS_FEATURE, SITE_LOCATION_FEATURE, TYPICALS_MIRROR_FEATURE, VIEWPORT_NORTH_ARROW_OFFSET_FEATURE, VIEWPORT_TITLE_FEATURE, VIEW_3D_ANNOTATIONS_FEATURE, VIEW_ANALYSIS_OVERLAY_FEATURE, VIEW_COMPONENT_FOOTPRINTS_FEATURE, VIEW_CUT_FILL_FEATURE, VIEW_FLOOR_UNDERLAY_FEATURE, VIEW_GRID_HEADS_FEATURE, VIEW_HASH_MARKS_FEATURE, VIEW_HIDDEN_ELEMENTS_FEATURE, VIEW_LINK_ROUTING_FEATURE, VIEW_RANGE_AND_BROWSER_FEATURE, VIEW_SCHEMATIC_DETAIL_FEATURE, VIEW_SITE_IMAGERY_FEATURE, VIEW_SURFACE_COLORS_FEATURE, VIEW_SYMBOL_SCALE_FEATURE, VIEW_TEMPLATES_FEATURE, VIEW_TYP_LABELS_FEATURE } from "@permitzip/bim-kernel";
+import { ANALYSIS_RESULTS_FEATURE, BLOCKS_CALC_FEATURE, DIAGRAM_FAULT_CURRENT_FEATURE, DIAGRAM_FILTERS_FEATURE, DIAGRAM_LINK_LOADS_FEATURE, DIAGRAM_PIPING_HINTS_FEATURE, DIAGRAM_SCHEMATIC_HINTS_FEATURE, GRAPH_DETERMINATIONS_FEATURE, MODEL_PERFORMANCE_DATA_FEATURE, ORGANIZATION_ELEMENT_LOCKS_FEATURE, SHEET_MARKUPS_FEATURE, SITE_LOCATION_FEATURE, TYPICALS_MIRROR_FEATURE, VIEWPORT_NORTH_ARROW_OFFSET_FEATURE, VIEWPORT_TITLE_FEATURE, VIEW_3D_ANNOTATIONS_FEATURE, VIEW_ANALYSIS_OVERLAY_FEATURE, VIEW_COMPONENT_FOOTPRINTS_FEATURE, VIEW_CUT_FILL_FEATURE, VIEW_FLOOR_UNDERLAY_FEATURE, VIEW_GRID_HEADS_FEATURE, VIEW_HASH_MARKS_FEATURE, VIEW_HIDDEN_ELEMENTS_FEATURE, VIEW_LINK_ROUTING_FEATURE, VIEW_RANGE_AND_BROWSER_FEATURE, VIEW_SCHEMATIC_DETAIL_FEATURE, VIEW_SITE_IMAGERY_FEATURE, VIEW_SURFACE_COLORS_FEATURE, VIEW_SYMBOL_SCALE_FEATURE, VIEW_TEMPLATES_FEATURE, VIEW_TYP_LABELS_FEATURE } from "@permitzip/bim-kernel";
 import { PACKS_OUTSIDE_PINS_FEATURE } from "@permitzip/bim-kernel/packs";
 import { PARTS_FORMULA_INVERSE_TRIG_FEATURE, PARTS_SUPPORT_SOLIDS_FEATURE } from "@permitzip/bim-kernel";
 import { FITTING_FINISH_FEATURE, DIAGRAM_OPEN_KINDS_FEATURE, LIBRARY_ADDON_ROWS_FEATURE, ROUTING_INSERT_PART_FEATURE, ROUTING_TAP_OFFSET_FEATURE } from "@permitzip/bim-kernel";
@@ -422,6 +422,8 @@ export const PROTOCOL_FEATURES = {
   partsSchematic: PARTS_SCHEMATIC_FEATURE,
   /** Composable system-schematic diagram hints (`showInternalSections`, `showControls`, `systemScope`). */
   diagramsSchematicHints: DIAGRAM_SCHEMATIC_HINTS_FEATURE,
+  /** Dec 2026: a piping isometric's viewing corner and floor marks, and a riser's ceiling levels (`azimuth`, `showFloorDatums`, `showCeilingLevels`). An older peer's strict hints schema refuses them, so writers refuse first. Advertised by both peers. */
+  diagramsPipingHints: DIAGRAM_PIPING_HINTS_FEATURE,
   /** Project-embedded operating schedules and shared performance curves stored in `organization` records. */
   modelPerformanceData: MODEL_PERFORMANCE_DATA_FEATURE,
   /** Per-connector network role (`source` / `load` / `passthrough`) on part types. Advertised by both peers. */
@@ -799,10 +801,10 @@ export const SERVER_FEATURES: readonly string[] = [
 
 /** This client's protocol: the release's features plus every gated record shape its kernel registered (it reads them). */
 export function clientProtocol(extra: readonly string[] = []): Protocol {
-  return { version: PROTOCOL_VERSION, features: [...new Set([...CLIENT_FEATURES, PROTOCOL_FEATURES.spacesReferenceMeasurements, PROTOCOL_FEATURES.exactBatchRevision, PROTOCOL_FEATURES.partsSections, PROTOCOL_FEATURES.partsSchematic, PROTOCOL_FEATURES.diagramsSchematicHints, PROTOCOL_FEATURES.modelPerformanceData, ...gatedRecordFeatures(), ...extra])] };
+  return { version: PROTOCOL_VERSION, features: [...new Set([...CLIENT_FEATURES, PROTOCOL_FEATURES.spacesReferenceMeasurements, PROTOCOL_FEATURES.exactBatchRevision, PROTOCOL_FEATURES.partsSections, PROTOCOL_FEATURES.partsSchematic, PROTOCOL_FEATURES.diagramsSchematicHints, PROTOCOL_FEATURES.diagramsPipingHints, PROTOCOL_FEATURES.modelPerformanceData, ...gatedRecordFeatures(), ...extra])] };
 }
 
 /** This server's protocol: the release's features plus every gated record shape its kernel registered (it stores and forwards them). */
 export function serverProtocol(extra: readonly string[] = []): Protocol {
-  return { version: PROTOCOL_VERSION, features: [...new Set([...SERVER_FEATURES, PROTOCOL_FEATURES.spacesReferenceMeasurements, PROTOCOL_FEATURES.exactBatchRevision, PROTOCOL_FEATURES.partsSections, PROTOCOL_FEATURES.partsSchematic, PROTOCOL_FEATURES.diagramsSchematicHints, PROTOCOL_FEATURES.modelPerformanceData, ...gatedRecordFeatures(), ...extra])] };
+  return { version: PROTOCOL_VERSION, features: [...new Set([...SERVER_FEATURES, PROTOCOL_FEATURES.spacesReferenceMeasurements, PROTOCOL_FEATURES.exactBatchRevision, PROTOCOL_FEATURES.partsSections, PROTOCOL_FEATURES.partsSchematic, PROTOCOL_FEATURES.diagramsSchematicHints, PROTOCOL_FEATURES.diagramsPipingHints, PROTOCOL_FEATURES.modelPerformanceData, ...gatedRecordFeatures(), ...extra])] };
 }

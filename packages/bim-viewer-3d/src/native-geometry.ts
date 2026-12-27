@@ -7,6 +7,8 @@
  * its floor), and a floor only for a model with no level records.
  */
 import {
+  forEachRingEdge,
+  signedPolygonArea,
   beamDimensions,
   beamSectionMesh,
   columnSectionHolePlan,
@@ -785,8 +787,7 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
           const mx = (el.start.x + el.end.x) / 2;
           const my = (el.start.y + el.end.y) / 2;
           const allSlabs = getOverheadIndex(model, rules).allSlabs;
-          for (let si = 0; si < allSlabs.length; si++) {
-            const slab = allSlabs[si]!;
+          for (const slab of allSlabs) {
             if (Math.abs(slab.floor - nextZ) > 50) continue;
             // Strictly interior wall (both endpoints & midpoint inset inside slab footprint) stops at slab underside.
             if (mx > slab.minX + inset && mx < slab.maxX - inset && my > slab.minY + inset && my < slab.maxY - inset) {
@@ -839,8 +840,8 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
           for (const blk of prismBlocks) {
             const extPoly = clipHalfPlane2d(blk.outline, distance);
             const intPoly = clipHalfPlane2d(blk.outline, (p) => -distance(p));
-            if (extPoly.length >= 3 && polyArea2(extPoly) > 10) extBlocks.push({ ...blk, outline: extPoly });
-            if (intPoly.length >= 3 && polyArea2(intPoly) > 10) intBlocks.push({ ...blk, outline: intPoly });
+            if (extPoly.length >= 3 && Math.abs(signedPolygonArea(extPoly)) > 10) extBlocks.push({ ...blk, outline: extPoly });
+            if (intPoly.length >= 3 && Math.abs(signedPolygonArea(intPoly)) > 10) intBlocks.push({ ...blk, outline: intPoly });
           }
           const out: Solid[] = [];
           const extSolid = extBlocks.length > 0 ? prismsSolid(el.id, el.version, "wall", extBlocks) : null;
@@ -1137,13 +1138,11 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
         const undersideZ = overheadSlabUndersideMm(model, rules, cx, cy, nextLevelZ);
         const skirtTop = Math.max(body.z1, undersideZ);
         const skirtThick = 75;
-        for (let i = 0; i < c.outline.length; i++) {
-          const a = c.outline[i]!;
-          const b = c.outline[(i + 1) % c.outline.length]!;
+        forEachRingEdge(c.outline, (a, b) => {
           const dx = b.x - a.x;
           const dy = b.y - a.y;
           const len = Math.hypot(dx, dy);
-          if (len < 10) continue;
+          if (len < 10) return;
           const nx = (-dy / len) * (skirtThick / 2);
           const ny = (dx / len) * (skirtThick / 2);
           blocks.push({
@@ -1157,7 +1156,7 @@ function rawElementSolids(el: BimElement, rules: ElevationRules = DEFAULT_ELEVAT
             z1: skirtTop,
             ...(tilt ? { tilt0: tilt } : {}),
           });
-        }
+        });
       }
       const solid = prismsSolid(el.id, el.version, "slab", blocks);
       return solid ? [solid] : [];
@@ -1201,8 +1200,7 @@ function overheadSlabUndersideMm(model: ModelState | undefined, rules: Elevation
   if (!model) return topLevelZ;
   let underside = topLevelZ;
   const allSlabs = getOverheadIndex(model, rules).allSlabs;
-  for (let i = 0; i < allSlabs.length; i++) {
-    const slab = allSlabs[i]!;
+  for (const slab of allSlabs) {
     if (Math.abs(slab.floor - topLevelZ) > 50) continue;
     if (x >= slab.minX && x <= slab.maxX && y >= slab.minY && y <= slab.maxY) {
       underside = Math.min(underside, topLevelZ - slab.thickness);
@@ -1243,16 +1241,6 @@ function getOverheadIndex(model: ModelState, rules: ElevationRules): OverheadInd
   const index: OverheadIndex = { rules, levels: elementsOfKind(model.elements, "level"), allSlabs };
   overheadIndexCache.set(model.elements, index);
   return index;
-}
-
-function polyArea2(poly: readonly Vec2[]): number {
-  let s = 0;
-  for (let i = 0; i < poly.length; i++) {
-    const a = poly[i]!;
-    const b = poly[(i + 1) % poly.length]!;
-    s += a.x * b.y - b.x * a.y;
-  }
-  return Math.abs(s) / 2;
 }
 
 /** A ceiling's board, drawn up from its height. */
@@ -1745,6 +1733,10 @@ export function modelSolids(model: ModelState, rules: ElevationRules = DEFAULT_E
   return withModelPacks(model.modelId, () => modelSolidsInScope(model, rules, levels, standing));
 }
 
+function noRecord(id: string): Error {
+  return new Error(`The model lists element ${id} but has no record for it, so its 3D view can't be drawn.`);
+}
+
 function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: ReadonlySet<string> | undefined, standing: PhaseStanding | undefined): Solid[] {
   const hasClass = hasClassSolids();
   const classRegistry = activeClassRegistry();
@@ -1767,8 +1759,9 @@ function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: Re
     if (snap.elements === elements) {
       const out: Solid[] = [];
       for (const list of snap.byId.values()) {
-        if (list.length === 1) out.push(list[0]!);
-        else if (list.length > 1) out.push(...list);
+        const only = list[0];
+        if (list.length === 1 && only !== undefined) out.push(only);
+        else out.push(...list);
       }
       return out;
     }
@@ -1783,10 +1776,11 @@ function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: Re
     for (const id in elements) {
       if (!Object.prototype.hasOwnProperty.call(elements, id)) continue;
       totalNow++;
-      const el = elements[id]!;
+      const el = elements[id];
       const prev = prevElements[id];
       if (prev !== undefined) existingInNow++;
       if (prev === el) continue;
+      if (el === undefined) throw noRecord(id);
       if (!LOCAL_ONLY_KINDS.has(el.kind) || (prev !== undefined && !LOCAL_ONLY_KINDS.has(prev.kind))) {
         allLocal = false;
         break;
@@ -1798,7 +1792,8 @@ function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: Re
       for (const id in prevElements) {
         if (!Object.prototype.hasOwnProperty.call(prevElements, id)) continue;
         if (id in elements) continue;
-        const prev = prevElements[id]!;
+        const prev = prevElements[id];
+        if (prev === undefined) throw noRecord(id);
         if (!LOCAL_ONLY_KINDS.has(prev.kind)) {
           allLocal = false;
           break;
@@ -1862,8 +1857,9 @@ function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: Re
       };
       const out: Solid[] = [];
       for (const list of nextById.values()) {
-        if (list.length === 1) out.push(list[0]!);
-        else if (list.length > 1) out.push(...list);
+        const only = list[0];
+        if (list.length === 1 && only !== undefined) out.push(only);
+        else out.push(...list);
       }
       return out;
     }
@@ -1884,12 +1880,14 @@ function modelSolidsInScope(model: ModelState, rules: ElevationRules, levels: Re
   for (const id in elements) {
     if (!Object.prototype.hasOwnProperty.call(elements, id)) continue;
     elementCount++;
-    const el = elements[id]!;
+    const el = elements[id];
+    if (el === undefined) throw noRecord(id);
     if (levels && !levels.has(levelOf(el.partition))) continue;
     const solids = cachedElementSolids(el, rules, model, levelElevByKey, hasLevels, fullClassReg, fittingFamilies, standing);
     if (solids.length > 0) {
       byId.set(id, solids);
-      if (solids.length === 1) out.push(solids[0]!);
+      const only = solids[0];
+      if (solids.length === 1 && only !== undefined) out.push(only);
       else out.push(...solids);
     }
   }

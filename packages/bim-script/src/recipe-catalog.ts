@@ -87,6 +87,7 @@ const CLASSIFICATIONS: Readonly<Record<string, RecipePlanning>> = {
   "Hosted model branching": { stage: "setup" },
   "Photorealistic rendering, PBR materials & walkthroughs": { stage: "document" },
   "Pool, fountain or pond (water as a material)": { stage: "model", packs: ["civil", "architecture"] },
+  "A building-type starter with a rule trace": { stage: "model", packs: ["architecture"] },
   "Precast concrete framing and its concrete volume": { stage: "model", packs: ["struct"] },
   "Beam concrete volume": { stage: "document", packs: ["struct"] },
   "Steel members with their own section": { stage: "model", packs: ["struct"] },

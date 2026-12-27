@@ -22,4 +22,30 @@ export interface BlockDependencyDef {
   couldRead?(elements: Readonly<Record<string, BimElement>>, id: ElementId, candidate: BimElement): boolean;
 }
 
-export const BLOCK_DEPENDENCY_POINT = defineExtensionPoint<BlockDependencyDef>({ id: "kernel.block_dependency", version: 1, label: "Block dependencies", idOf: (d) => d.id });
+function anchorInput(el: BimElement): boolean {
+  return el.kind === "slab" || el.kind === "beam" || el.kind === "level" || el.kind === "site"
+    || (el.kind === "organization" && el.entry.type === "phase");
+}
+
+/**
+ * A run support's anchor points (`{anchor_points}`) read the structure above
+ * it: every slab, beam and level, and the site for shared coordinates. Adds
+ * them and never claims the support, so a trade's own row still applies.
+ */
+const ANCHOR_STRUCTURE_READS: BlockDependencyDef = {
+  id: "anchor_points",
+  collect(elements, id, out) {
+    const el = elements[id];
+    if (el?.kind !== "part" || el.supportedRunId === undefined) return false;
+    for (const other of Object.values(elements)) {
+      if (anchorInput(other)) out.add(other.id);
+    }
+    return false;
+  },
+  couldRead: (elements, id, candidate) => {
+    const el = elements[id];
+    return el?.kind === "part" && el.supportedRunId !== undefined && anchorInput(candidate);
+  },
+};
+
+export const BLOCK_DEPENDENCY_POINT = defineExtensionPoint<BlockDependencyDef>({ id: "kernel.block_dependency", version: 1, label: "Block dependencies", idOf: (d) => d.id, builtins: () => [ANCHOR_STRUCTURE_READS] });

@@ -16,7 +16,7 @@
  */
 import { canonicalJson } from "../canonical";
 import { canonicalize, sha256HexOf } from "../authorship/canonical";
-import { finish, withReportingSettings, type ExecuteResult } from "../command-core";
+import { finish, guard, withReportingSettings, type ExecuteResult } from "../command-core";
 import { TrackedReader } from "../model";
 import { mergedPhaseOrderProblem } from "../organization/phase-order";
 import { currentSchemaVersion, schemaSteps, schemaVersionOf } from "../schema-version/registry";
@@ -32,6 +32,8 @@ import type { ElementCoverage } from "../responsibility/types";
 import { danglingReferenceConflicts, mergeElementName, resolvedJointConflicts } from "./merge-refs";
 export { mergeElementName } from "./merge-refs";
 import { identifyMergeConflicts } from "./merge-conflict-summary";
+import { addonsPinnedBy, turnsOnSetup } from "../organization/setup";
+import { withModelStatePacks } from "../packs/scope";
 import { boundedConflict, hasMergeResolutionValue, MODEL_SETTINGS_MERGE_ID, type ConnectionChanges, type ElementAt, type MergeBase, type MergeConflict, type MergeConflictKind, type MergeFieldConflict, type MergePart, type MergeResolution, type MergeSideNames, type MergeWrite, type SettingsMergeResult, type ThreeWayMerge } from "./merge-types";
 import { rebuilt, storedFields, type StoredFields } from "../stored-record";
 
@@ -1494,6 +1496,11 @@ export function settingsDeltaDigest(baseRevision: number, settings: ModelSetting
  * edit gates read them as stored records: a value they already carried
  * round-trips, they are derived like any write, and an issue they already
  * have stays open instead of refusing. They are not read from Main.
+ *
+ * A landing that turns on an add-on or pins a discipline can bring the work
+ * filed under it: refused without the setup, it is read again with it on. Not
+ * the other way round, as an add-on's own checks don't refuse the work a
+ * branch did before turning it on: they report it from the next edit.
  */
 export function landMergePart(
   main: ModelState,
@@ -1501,6 +1508,22 @@ export function landMergePart(
   connections: { readonly add: readonly Connection[]; readonly remove: readonly Connection[] } = { add: [], remove: [] },
   settings?: ModelSettings,
   asStored: readonly ElementId[] = [],
+): ExecuteResult {
+  const land = () => landRecords(main, writes, connections, settings, asStored);
+  const setup = new Set(writes.flatMap((w) => (turnsOnSetup(w.record) ? [w.elementId] : [])));
+  const inSettings = settings !== undefined && addonsPinnedBy(main.settings, settings).length > 0;
+  if (setup.size === writes.length || (setup.size === 0 && !inSettings)) return land();
+  const without = guard(land);
+  if (without.ok) return without;
+  return withModelStatePacks({ ...withStoredRecords(main, writes, setup), ...(settings ? { settings: readModelSettings(settings) } : {}) }, land);
+}
+
+function landRecords(
+  main: ModelState,
+  writes: readonly MergeWrite[],
+  connections: { readonly add: readonly Connection[]; readonly remove: readonly Connection[] },
+  settings: ModelSettings | undefined,
+  asStored: readonly ElementId[],
 ): ExecuteResult {
   const nextSettings = settings !== undefined ? readModelSettings(settings) : undefined;
   const settingsChanged = nextSettings !== undefined && changedSettingsKeys(main.settings, nextSettings).length > 0;

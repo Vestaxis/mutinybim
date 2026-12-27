@@ -18,7 +18,7 @@ import { parseLinkedElementKey } from "../reference-geometry/index-geometry";
 import { ANNOTATION_LINKED_ANCHORS_FEATURE } from "../reference-geometry/linked-anchors";
 import { TAGS_MASK_LEADER_FEATURE } from "../organization/model";
 import { DIMENSION_FIXED_UNITS_FEATURE, DIMENSION_TEXT_FEATURE, PLACEMENT_ANCHORS_FEATURE } from "../contract-features";
-import { DIAGRAM_FAULT_CURRENT_FEATURE, DIAGRAM_FILTERS_FEATURE, DIAGRAM_LINK_LOADS_FEATURE, DIAGRAM_SCHEMATIC_HINTS_FEATURE } from "../diagrams/definition";
+import { DIAGRAM_FAULT_CURRENT_FEATURE, DIAGRAM_FILTERS_FEATURE, DIAGRAM_LINK_LOADS_FEATURE, DIAGRAM_PIPING_HINTS_FEATURE, DIAGRAM_SCHEMATIC_HINTS_FEATURE } from "../diagrams/definition";
 import { newViewGraphicsHints, viewGraphicsHintsRefusal, viewGraphicsRowByKey, type ViewGraphicsHints } from "../layout/view-graphics-point";
 import { SCHEDULE_LIST_FILTER_OPS, SCHEDULE_VALUE_FILTER_OPS, normalizeScheduleDefinitionV2, staticScheduleSourceSchema } from "../schedules/definition";
 import { SCHEDULE_AUTO_COUNT_FEATURE } from "../schedules/definition";
@@ -1533,6 +1533,14 @@ function checkProps(viewType: ViewElement["viewType"], props: ViewProps, viewId:
   ) {
     fail("Diagram schematic hints can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated.", [viewId]);
   }
+  if (
+    (props.diagram?.hints?.azimuth !== undefined ||
+      props.diagram?.hints?.showFloorDatums !== undefined ||
+      props.diagram?.hints?.showCeilingLevels !== undefined) &&
+    !peerReads(DIAGRAM_PIPING_HINTS_FEATURE)
+  ) {
+    fail("The viewing corner, floor marks and ceiling levels of a piping diagram can't be saved yet: the model server this model is open on is an older version. Try again once the server is updated.", [viewId]);
+  }
   if (props.showLineCodes !== undefined && !peerReads(VIEW_SCHEMATIC_DETAIL_FEATURE)) fail("Inline service code settings can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
   if (props.symbolScale !== undefined && !peerReads(VIEW_SYMBOL_SCALE_FEATURE)) fail("View symbol scale can't be saved yet: the model server this model is open on is an older version. Try again once it is updated.", [viewId]);
   refuseUngatedCallouts(viewId, props.hiddenDraftingCategories);
@@ -2144,8 +2152,9 @@ export function executeViewCommand(model: ModelState, command: ViewCommand): Exe
             checkViewGraphicsPatch(vt, command.props, tpl.id);
           }
         }
-        if (command.name !== undefined) {
-          const clash = docs().viewTemplates.find((t) => t.id !== tpl.id && t.name.trim().toLowerCase() === command.name!.trim().toLowerCase());
+        const { name } = command;
+        if (name !== undefined) {
+          const clash = docs().viewTemplates.find((t) => t.id !== tpl.id && t.name.trim().toLowerCase() === name.trim().toLowerCase());
           if (clash) fail(`A view template named "${clash.name}" already exists. Pick another name.`, [clash.id], "already_exists");
         }
         const nextProps = command.props ? (mergeProps(tpl.props as ViewProps, command.props) as ViewTemplateProps) : tpl.props;

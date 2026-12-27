@@ -258,7 +258,7 @@ test('taking a guest out says the link lets nobody else in, and what to do about
   fireEvent.click(screen.getByTestId('meet'))
   await waitFor(() => expect(r.sent).toHaveLength(1))
   r.event({ ...state('avery', 'avery', 'avery', 'sam'), people: people('avery', 'sam').map((p) => (p.id === 'sam' ? { ...p, guest: true } : p)) } as MeetingEvent)
-  expect(screen.getByTestId('meet-invite')).toHaveTextContent(/walk, play and talk in this building for two hours, without an account.*hidden ones too, and the names shown on parts.*No drawings, notes or files/)
+  expect(screen.getByTestId('meet-invite')).toHaveTextContent(/walk, play and talk in this building for two hours, without an account.*a copy of what the 3D view they start in shows, and what the view of each game shows, with the names shown on parts.*every game.*No drawings, notes or files.*may keep/)
   fireEvent.click(screen.getByTestId('meet-invite-copy'))
   expect(invite.copy).toHaveBeenCalledTimes(1)
   fireEvent.click(screen.getByRole('button', { name: 'Take sam out of the meeting' }))

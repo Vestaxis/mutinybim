@@ -79,6 +79,7 @@ export type { ViewAtmosphere, WalkGame, WalkGameEffect, WalkGameLogEntry, WalkGa
 export type { StraightSliderAttachment, SavedSliderStatus } from "@permitzip/bim-kernel";
 export { inTurns, type Steps } from "@permitzip/bim-lint";
 export * from "./kit-checks";
+export * from "./kit-starters";
 export type { CompareRegistersSpec, RegisterCell, RegisterComparison, RegisterDifference, RegisterRow, RegisterSide } from "@permitzip/bim-kernel";
 export * from "./landed";
 export { BUILDING_CODE_RULE_IDS, evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeRuleState, type BuildingCodeSpec } from "./kit-building-code";
@@ -111,6 +112,8 @@ export type { FrameRoofSpec, RoofFramingInfo, RoofMemberDesignInfo, RoofMemberDe
 export type { AddedLoadSpec, GravityTransferInfo, GravityTransferSpec, StatedLoad, TransferForces } from "./kit-gravity-transfer";
 export type { LateralSystemInfo, LateralSystemSpec } from "./kit-lateral";
 export type { ConnectorPointInfo, ConnectorSetInfo, ConnectorSetSpec } from "./kit-connectors";
+export type { FoundationColumnSpec, FoundationInfo, FoundationSpec, FoundationWallSpec, LaidFoundation } from "./kit-foundation-layout";
+export type { FoundationDepthInfo, FoundationDepthSpec } from "./kit-foundation-depth";
 export type { WoodProductCatalogInfo, WoodProductCatalogSpec, WoodProductChangeInfo, WoodProductComparisonInfo, WoodProductFilter, WoodProductInfo } from "./kit-wood-products";
 export type { MasonryCheckInput, MasonryWallInfo, MasonryWallSpec } from "./kit-masonry";
 export type { SteelProfile, SteelWallInfo, SteelWallSpec } from "./kit-steel-framing";

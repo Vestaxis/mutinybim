@@ -869,7 +869,7 @@ function openEndFinding(model: ModelState, e: OpenEnd): Finding {
       y_ft: Math.round((e.at.y / MM_PER_FT) * 100) / 100,
       z_ft: Math.round((e.at.z / MM_PER_FT) * 100) / 100,
     },
-    message: `${e.elementName}: ${e.domain} ${what} ${e.port} is open. ${fix[0]!.toUpperCase()}${fix.slice(1)}.`.slice(0, 160),
+    message: `${e.elementName}: ${e.domain} ${what} ${e.port} is open. ${fix.charAt(0).toUpperCase()}${fix.slice(1)}.`.slice(0, 160),
     fix: { tool: "bim_run_script", hint: fix },
   };
 }

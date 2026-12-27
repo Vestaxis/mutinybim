@@ -119,6 +119,22 @@ export class OutlineGrid<T extends { readonly outline: readonly Vec2[] }> {
     return out;
   }
 
+  /** For geometric ties, preserve insertion order across local and broad outlines. */
+  inOrderAt(p: Vec2): T[] {
+    const local = this.bucket(p);
+    const out: T[] = [];
+    let i = 0, j = 0;
+    while (i < local.length || j < this.wide.length) {
+      const near = local[i], broad = this.wide[j];
+      const next = near && (!broad || near.id < broad.id) ? near : broad;
+      if (!next) break;
+      if (next === near) i++;
+      else j++;
+      if (this.contains(next.item.outline, p)) out.push(next.item);
+    }
+    return out;
+  }
+
   /** For opaque paint, merge the two lists newest first and stop at the first covering outline. */
   lastAt(p: Vec2): T | undefined {
     const local = this.bucket(p);

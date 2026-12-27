@@ -109,6 +109,7 @@ export function partialApplyPlan(input: PartialApplyInput): PartialApplyPlan {
     records.set(asElementId(id), el && isLiveElement(el) ? el : null);
   }
   const deps = withModelStatePacks(after, () => mergeDependencies(records, {
+    targetSettings: before.settings,
     connectionsOf: topologyConnections(after),
     targetOf: (id) => {
       const el = before.elements[id];

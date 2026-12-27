@@ -26,6 +26,8 @@ your browser. The hosted app is at [app.mutinybim.com](https://app.mutinybim.com
   has a row for each capability
 - [Decisions: portal frames and narrow braced panels](structural-decisions/portal-frames.md)
 - [Decisions: concealed spaces and the space under a stair](structural-decisions/concealed-spaces.md)
+- [Decisions: residential foundation layout](structural-decisions/foundation-layout.md)
+- [Decisions: frost depth, slopes and sill anchorage](structural-decisions/frost-and-anchorage.md)
 - [Writing an add-on](ADD-ON-CONTRACT.md) and [your first add-on](YOUR-FIRST-ADD-ON.md)
 - [Release a data pack](PACK-SDK.md): scaffold, test, build, sign and publish with `mutiny pack`
 - [Conformance suite](CONFORMANCE.md): show a pack, a build or an IFC export behaves

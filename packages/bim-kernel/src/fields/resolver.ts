@@ -9,6 +9,7 @@ import { isParamFieldPath, resolveParamField } from "./params";
 import { PIPE_FIELD_PATHS, resolvePipingField } from "./piping";
 import { RECORD_FIELDS } from "./records";
 import { fillTemplate, parseFieldTemplate } from "./template";
+import { ANCHOR_POINTS_FIELD_RESOLVER } from "../anchor-points-sheet";
 
 /**
  * Field paths: the one place that says what a value printed on a drawing
@@ -130,8 +131,8 @@ const PARAMS: FieldResolverDef = {
   resolvable: isParamFieldPath,
 };
 
-/** Field resolvers (v1). The built-in rows answer pipe paths, a space's people, `param.<name>` and what a log prints of a question, determination or decision (`record.*`); each trade's are its pack's. */
-export const FIELD_RESOLVER_POINT = defineExtensionPoint<FieldResolverDef>({ id: "kernel.field_resolver", version: 1, label: "Field resolvers", idOf: (r) => r.id, builtins: () => [PIPING, OCCUPANCY, RECORD_FIELDS, PARAMS] });
+/** Field resolvers (v1). The built-in rows answer pipe paths, a space's people, a support’s anchor points, `param.<name>` and what a log prints of a question, determination or decision (`record.*`); each trade's are its pack's. */
+export const FIELD_RESOLVER_POINT = defineExtensionPoint<FieldResolverDef>({ id: "kernel.field_resolver", version: 1, label: "Field resolvers", idOf: (r) => r.id, builtins: () => [PIPING, OCCUPANCY, ANCHOR_POINTS_FIELD_RESOLVER, RECORD_FIELDS, PARAMS] });
 
 interface ResolverTable {
   readonly byResolve: readonly FieldResolverDef[];

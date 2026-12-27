@@ -8,10 +8,10 @@ import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { buildSheetSceneFor, commandSchema, executeCommand, playCopy, sceneToSvg, sheetProof, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { fireBlockingOf } from "@permitzip/bim-pack-structural";
-import { createShowcaseDemoModel } from "../src/seed/showcase";
-import { CONCEALED_SPACES_IDS as ids, CONCEALED_SPACES_SHEET, concealedSpacesValues } from "../src/seed/showcase-concealed-spaces";
+import { GUEST_STUDY, guestStudy } from "../testing/showcase";
+import { CONCEALED_SPACES_GROUP, CONCEALED_SPACES_IDS as ids, CONCEALED_SPACES_SHEET, concealedSpacesValues } from "../src/seed/showcase-concealed-spaces";
 
-const model = createShowcaseDemoModel("showcase-s623");
+const model = guestStudy("showcase-s623", CONCEALED_SPACES_GROUP);
 const run = (m: ModelState, ...cmds: Command[]): ModelState => withUpgradePolicy(() => true, () => cmds.reduce((acc, c) => {
   const r = executeCommand(acc, commandSchema.parse(c));
   if (!r.ok) throw new Error(r.error.message);
@@ -67,12 +67,12 @@ describe("Showcase S-623: concealed spaces", () => {
     // No column is so narrow that its heading breaks inside a word.
     const svg = withModelStatePacks(model, () => sceneToSvg(buildSheetSceneFor(model, CONCEALED_SPACES_SHEET, { projectName: "Showcase" })));
     for (const head of ["PLACE", "SECTION", "CLOSED BY", "STATUS", "SPACES", "SURFACE", "WHERE", "COVERED BY"]) expect(svg).toContain(`>${head}<`);
-    const guest = playCopy(model).model;
+    const guest = playCopy(model, GUEST_STUDY).model;
     expect(JSON.stringify(guest)).not.toMatch(/26 gauge sheet steel|under_stair|SYNTHETIC 000/);
     // The guest still sees the blocks, and a refreshed copy follows the stair.
     const drawn = (m: ModelState) => JSON.parse(String((m.elements[ids.fireBlocking] as { values?: Record<string, unknown> }).values?.["struct.fire_blocks_drawn"] ?? "[]")) as number[][];
     expect(drawn(guest)).toHaveLength(14);
     const taller = run(model, { type: "set_element_values", elementIds: [ids.stair], values: { "architecture.risers": 20 } } as Command);
-    expect(drawn(playCopy(taller).model)).not.toEqual(drawn(guest));
+    expect(drawn(playCopy(taller, GUEST_STUDY).model)).not.toEqual(drawn(guest));
   });
 });

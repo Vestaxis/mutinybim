@@ -145,6 +145,7 @@ describe("the catalogue", () => {
       "mech.unit_selection",
       "mech.ventilation_multi_zone",
       "mech.ventilation_outdoor_air",
+      "nec.box_fill",
       "nec.conductor_ampacity",
       "nec.conduit_fill",
       "nec.demand_load",

@@ -68,6 +68,8 @@ export interface EffectRead {
   readonly nodes?: readonly EffectNode[];
   readonly uses?: readonly EffectUse[];
   readonly handles?: readonly EffectHandle[];
+  /** Nodes it leaves off until someone turns them on. A switch that is drawn off says so by itself: this is for something nobody draws. */
+  readonly off?: readonly string[];
   /** Links the model leaves open, in words: what is missing and what to add. */
   readonly unstated?: readonly string[];
   /** Groups this record is in, by any name. What its records state together is asked of `readGroup`. */
@@ -122,6 +124,8 @@ const RUNNING = "running:";
 
 /** The node that is on while an element runs. One nothing turns on or off has none, and what follows it is always on. */
 export const runningNode = (elementId: string): string => `${RUNNING}${elementId}`;
+/** Whose node that is; undefined for any other node. */
+export const runsAt = (node: string): string | undefined => (node.startsWith(RUNNING) ? node.slice(RUNNING.length) : undefined);
 
 const SENT = /^sent:[0-9a-f]{24}$/;
 
@@ -273,6 +277,7 @@ export class EffectGraph {
         if (left.length > 0) this.handlesOn.set(elementId, left);
         else this.handlesOn.delete(elementId);
       }
+      if (before.off) this.draw(piece, NOTHING);
       this.open.delete(piece);
       this.pieces.delete(piece);
     }
@@ -287,6 +292,7 @@ export class EffectGraph {
       item.uses = placed(item.uses, piece, use);
     }
     for (const handle of read.handles ?? NOTHING) this.handlesOn.set(handle.elementId, placed(this.handlesOn.get(handle.elementId) ?? NOTHING, piece, handle));
+    if (read.off?.length) this.draw(piece, read.off);
     if (read.unstated?.length) this.open.set(piece, read.unstated);
   }
 
@@ -296,10 +302,15 @@ export class EffectGraph {
     return item;
   }
 
-  /** The nodes whose handles an element draws off. */
-  draw(elementId: string, off: readonly string[]): void {
-    const before = this.drawnOff.get(elementId) ?? NOTHING;
-    if (before.length === off.length && before.every((id, i) => id === off[i])) return;
+  /** The nodes an element draws off. */
+  drawnOffAt(elementId: string): readonly string[] {
+    return this.drawnOff.get(elementId) ?? NOTHING;
+  }
+
+  /** The nodes whose handles an element draws off, or that a piece leaves off. False when it already did. */
+  draw(elementId: string, off: readonly string[]): boolean {
+    const before = this.drawnOffAt(elementId);
+    if (before.length === off.length && before.every((id, i) => id === off[i])) return false;
     for (const [ids, by] of [[before, -1], [off, 1]] as const) {
       for (const id of ids) {
         this.touch(id);
@@ -310,6 +321,7 @@ export class EffectGraph {
     }
     if (off.length > 0) this.drawnOff.set(elementId, off);
     else this.drawnOff.delete(elementId);
+    return true;
   }
 
   private touchElement(id: ElementId): Item {

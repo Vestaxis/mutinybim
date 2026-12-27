@@ -6,10 +6,10 @@
 import { sheetProof, playCopy } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { gravityTransferOf, isWallFraming, proposeHouseFraming, readFramingSettings, roofFramingOf } from "@permitzip/bim-pack-structural";
-import { createShowcaseDemoModel } from "../src/seed/showcase";
-import { HOUSE_SETUP_IDS as ids, HOUSE_SETUP_SHEET } from "../src/seed/showcase-house-setup";
+import { GUEST_STUDY, guestStudy } from "../testing/showcase";
+import { HOUSE_SETUP_LOADS_GROUP, HOUSE_SETUP_IDS as ids, HOUSE_SETUP_SHEET } from "../src/seed/showcase-house-setup";
 
-const model = createShowcaseDemoModel("showcase-s625");
+const model = guestStudy("showcase-s625", HOUSE_SETUP_LOADS_GROUP);
 const roles = (id: string) => { const r = withModelStatePacks(model, () => roofFramingOf(model.elements, model.elements[id]!, "imperial")!); return { complete: r.complete, roles: new Set(r.members.map((m) => m.role as string)) }; };
 
 describe("Showcase S-625: house framing setup", () => {
@@ -37,6 +37,6 @@ describe("Showcase S-625: house framing setup", () => {
   });
   it("prints clean on its sheet, and a guest's copy holds no load or source", () => {
     expect(sheetProof(model, HOUSE_SETUP_SHEET, { projectName: "Showcase" }).findings.map((f) => f.message)).toEqual([]);
-    expect(JSON.stringify(playCopy(model).model.elements[ids.transfer] ?? {})).not.toMatch(/Synthetic/);
+    expect(JSON.stringify(playCopy(model, GUEST_STUDY).model.elements[ids.transfer] ?? {})).not.toMatch(/Synthetic/);
   });
 });

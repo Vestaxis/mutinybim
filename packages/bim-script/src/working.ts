@@ -71,7 +71,8 @@ export class ScriptBuildError extends Error {
 }
 
 function runInWorkingScope<T>(w: Working, fn: () => T): T {
-  const run = w.features ? () => withUpgradePolicy((f) => w.features!.has(f), fn) : fn;
+  const { features } = w;
+  const run = features ? () => withUpgradePolicy((f) => features.has(f), fn) : fn;
   return withPackSet(w.packs, run);
 }
 

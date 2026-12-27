@@ -1,5 +1,6 @@
 import { convexHullCcw, cross, distanceToOutline, dot, length, pointInOutline, pointSegmentDistanceMm, previewRoomFromWalls, sub, surfaceFaceRow, type BimElement, type Vec2 } from "@permitzip/bim-kernel";
-import { growAabb, measurePair, type PairMeasure } from "../../geometry/convex";
+import { boxConvex, growAabb, measurePair, type PairMeasure } from "../../geometry/convex";
+import { linkedClearanceMiss } from "../../geometry/linked-faces";
 import type { BodyRecord, Surface } from "../../index-state";
 import type { RuleContext } from "../registry";
 
@@ -109,7 +110,9 @@ function freeOutside(ctx: RuleContext, part: BimElement, body: BodyRecord): bool
 export function bearsOnShell(ctx: RuleContext, part: BimElement): BodyRecord | null {
   const body = ctx.body(part.id);
   if (!body) return null;
-  const tol = ctx.config.tolerance_in * MM_PER_IN;
+  // Include exact contact at the limit despite roundoff in the world
+  // coordinates and the face test's strict interior check.
+  const tol = ctx.config.tolerance_in * MM_PER_IN + 1e-6;
   let pieces: ReturnType<BodyRecord["pieces"]> | null = null;
   for (const other of ctx.bodiesNear(growAabb(body.box, tol))) {
     if (other.key === body.key || !(isWallBody(ctx, other) || isRoofBody(ctx, other))) continue;
@@ -117,7 +120,12 @@ export function bearsOnShell(ctx: RuleContext, part: BimElement): BodyRecord | n
     if (body.layer !== null && other.layer !== null && body.layer !== other.layer) continue;
     if (other.elementId !== null && !ctx.coexists(part.id, other.elementId)) continue;
     pieces ??= body.pieces();
-    if (meets(measurePair(pieces, other.pieces(), tol + 1, "intersection", tol), tol)) return other;
+    if (!meets(measurePair(pieces, other.pieces(), tol + 1, "intersection", tol), tol)) continue;
+    // A linked roof's prism spans its full rise. A closed mesh can prove even
+    // the expanded part box misses the slope.
+    if (other.linkedKind === "roof" && other.trianglesMm &&
+        linkedClearanceMiss(boxConvex(growAabb(body.box, tol)), other.box, other.trianglesMm)) continue;
+    return other;
   }
   return null;
 }

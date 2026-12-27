@@ -143,6 +143,7 @@ it("refuses to accept a wall that names a color the parent removed after the for
   await p.send(p.main, remove);
   expect(await acceptFromCopy(p, [WALL])).toMatchObject({
     ok: false, conflicts: [{ elementId: WALL, kind: "deleted_on_main", dependentIds: [RED] }],
+    words: "wall w-1 uses Red, which was deleted on Design after this copy was made. Put it back there, change wall w-1 on the copy, or leave wall w-1 out.",
   });
 });
 
@@ -154,6 +155,7 @@ it("accepts removal of a color only together with the change that releases it on
   await p.send(copy.at, remove);
   expect(await acceptFromCopy(p, [RED])).toMatchObject({
     ok: false, conflicts: [{ elementId: RED, kind: "deleted_on_branch", dependentIds: [WALL] }],
+    words: "Red can't be deleted on Design yet: wall w-1 still uses it there. Pick wall w-1 as well, then accept again.",
   });
   expect(await acceptFromCopy(p, [RED, WALL])).toMatchObject({ ok: true, landing: { ok: true, removedIds: [RED] } });
 });
@@ -169,6 +171,43 @@ it("requires a new color only when a chosen wall uses it", async () => {
   expect(red).toMatchObject({ ok: true, landing: { ok: true } });
   if (red.ok && red.landing.ok) expect(red.landing.model.elements[green]).toBeUndefined();
   await p.send(copy.at, { type: "set_element_values", elementIds: [WALL], values: { zz_color: "Green" } });
-  await expect(acceptFromCopy(p, [WALL])).rejects.toThrow(`${WALL} needs ${green}`);
+  await expect(acceptFromCopy(p, [WALL])).rejects.toThrow("wall w-1 uses Green, which is new on this copy. Pick Green as well, then accept again.");
   expect(await acceptFromCopy(p, [WALL, green])).toMatchObject({ ok: true, landing: { ok: true } });
+});
+
+it("says to change a use the parent added itself, which the copy can't bring along", async () => {
+  const p = await project(1);
+  const [copy] = p.lines;
+  if (!copy) throw new Error("no branch");
+  await p.send(copy.at, remove);
+  await p.send(p.main, paint);
+  expect(await acceptFromCopy(p, [RED])).toMatchObject({
+    ok: false, words: "Red can't be deleted on Design yet: wall w-1 still uses it there. Change wall w-1 on Design first, or leave Red out.",
+  });
+});
+
+it("names a record both sides changed", async () => {
+  const p = await project(1);
+  const [copy] = p.lines;
+  if (!copy) throw new Error("no branch");
+  await p.send(copy.at, { type: "set_element_values", elementIds: [WALL], values: { note: "copy" } });
+  await p.send(p.main, { type: "set_element_values", elementIds: [WALL], values: { note: "design" } });
+  expect(await acceptFromCopy(p, [WALL])).toMatchObject({
+    ok: false, words: "wall w-1 also changed on Design after this copy was made. Compare the two, then leave it out.",
+  });
+});
+
+it("does not recommend picking a note edit that leaves the target color in use", async () => {
+  const note = (value: string): Command => ({ type: "set_element_values", elementIds: [WALL], values: { note: value } });
+  const p = await project(1, [note("base")]);
+  const [copy] = p.lines;
+  if (!copy) throw new Error("no branch");
+  await p.send(copy.at, note("copy"));
+  await p.send(copy.at, remove);
+  await p.send(p.main, paint);
+  for (const ids of [[RED], [RED, WALL]]) {
+    expect(await acceptFromCopy(p, ids)).toMatchObject({
+      ok: false, words: "Red can't be deleted on Design yet: wall w-1 still uses it there. Change wall w-1 on Design first, or leave Red out.",
+    });
+  }
 });

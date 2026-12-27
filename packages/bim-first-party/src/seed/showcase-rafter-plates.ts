@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { Command } from "@permitzip/bim-kernel";
+import { SHOWCASE_CEILING_LEVEL } from "./branch-merge-into-showcase";
 
 /**
  * S-535: what carries a rafter on a stud wall. Two 2x4 stud walls, 12 in. on centre with double top plates, and two
- * 2x12 rafters at 4:12 across them. Each rafter end rests on the upper plate and comes down through both plates on the
- * stud under it, so the gravity load path gives that stud the reaction.
+ * 2x12 rafters at 4:12 across them. R-1's ends rest on the upper plate over a stud and come down through both plates on
+ * it, so the gravity load path gives that stud the reaction. R-2's ends rest between two studs. Those carry the plates on
+ * both sides, so the check accepts the position, but the load path gives them no share yet.
  *
  * At the high wall the rafters run 1 3/4 in. past the plate. Their undersides are 1 3/4 in. above it there and meet it
  * at its inner edge. That is a joint, and `struct.bearing_length` has nothing to report. Raise a rafter clear of the
@@ -21,6 +23,8 @@ const X0 = 580_000;
 const Y0 = 400_000;
 /** Feet along x between the studs, and the four stations of each wall. */
 const STUDS_FT = [0, 1, 2, 3] as const;
+/** R-1 over the second stud of each wall, R-2 halfway between the third and the fourth, inches. */
+const RAFTERS_IN = [12, 30] as const;
 /** From the low wall's outer face, inches: the high wall's inner face. */
 const HIGH_FACE_IN = 94.25;
 const SLOPE = 1 / 3;
@@ -48,6 +52,8 @@ export const RAFTER_PLATES_IDS = {
 } as const;
 export const RAFTER_PLATES_SHEET = "sheet-s535-rafter-plates";
 export const RAFTER_PLATES_GROUP = "group-s535-rafter-plates";
+/** Levels of other demonstrations, whose lines would cross these small walls. */
+const OTHER_LEVELS = ["L1_CLG", SHOWCASE_CEILING_LEVEL];
 const PLAN = "view-s535-plan";
 const SECTION = "view-s535-section";
 const DETAIL = "view-s535-detail";
@@ -80,9 +86,9 @@ export function showcaseRafterPlates(): readonly Command[] {
         };
       }),
     ]),
-    ...RAFTER_PLATES_IDS.rafters.map((id, i): Command => ({
-      type: "create_element", elementId: id, levelId: "L1", kind: "beam", label: `R-${i + 1}`,
-      placement: { kind: "line", start: at(i * 24 + 12, 0), end: at(i * 24 + 12, endIn) },
+    ...RAFTERS_IN.map((xIn, i): Command => ({
+      type: "create_element", elementId: `s535-rafter-${i + 1}`, levelId: "L1", kind: "beam", label: `R-${i + 1}`,
+      placement: { kind: "line", start: at(xIn, 0), end: at(xIn, endIn) },
       baseOffsetMm: (LOW_PLATE_IN + RAFTER_IN) * IN, endOffsetMm: (LOW_PLATE_IN + endIn * SLOPE + RAFTER_IN) * IN,
       size: { widthMm: 1.5 * IN, depthMm: RAFTER_IN * IN }, values: { mark: `R-${i + 1}`, ...wood },
     })),
@@ -96,7 +102,7 @@ export function showcaseRafterPlates(): readonly Command[] {
       type: "create_view", viewId: SECTION, name: "Section Along Rafter R-1", viewType: "section",
       crop: { min: { x: 0, y: -1.5 * FT }, max: { x: 12.5 * FT, y: 13 * FT } },
       props: {
-        scale: 24, discipline: "structure", groupDisplay: show,
+        scale: 24, discipline: "structure", groupDisplay: show, hiddenElementIds: OTHER_LEVELS,
         section: { start: at(12, -24), end: at(12, 126), depthMm: Math.round(1 * FT), direction: 1, referencingViewId: PLAN, showInDisciplines: ["structure"] },
       },
     },
@@ -104,12 +110,12 @@ export function showcaseRafterPlates(): readonly Command[] {
       type: "create_view", viewId: DETAIL, name: "R-1 On The High Plates", viewType: "section",
       crop: { min: { x: (HIGH_FACE_IN + 24 - 8) * IN, y: (HIGH_PLATE_IN - 9) * IN }, max: { x: (HIGH_FACE_IN + 24 + 12) * IN, y: (HIGH_PLATE_IN + 9) * IN } },
       props: {
-        scale: 4, discipline: "structure", groupDisplay: show,
+        scale: 4, discipline: "structure", groupDisplay: show, hiddenElementIds: ["L2", ...OTHER_LEVELS],
         section: { start: at(12, -24), end: at(12, 126), depthMm: Math.round(1 * FT), direction: 1, referencingViewId: PLAN, showInDisciplines: [] },
       },
     },
     tag(DETAIL, "s535-plate-high-upper", (HIGH_FACE_IN + 24 + 8) * IN, (HIGH_PLATE_IN - 1) * IN), tag(DETAIL, "s535-stud-high-1", (HIGH_FACE_IN + 24 + 8) * IN, (HIGH_PLATE_IN - 6) * IN),
-    planTag("s535-rafter-1", 12, 48), planTag("s535-rafter-2", 36, 48),
+    planTag("s535-rafter-1", 12, 48), planTag("s535-rafter-2", 30, 48),
     cutTag("s535-stud-low-1", 10, 48), cutTag("s535-stud-high-1", 86, 48), cutTag("s535-rafter-1", 48, 131), cutTag("s535-plate-low-upper", -10, 95), cutTag("s535-plate-high-upper", 110, 126),
     { type: "create_sheet", sheetId: RAFTER_PLATES_SHEET, number: "S-535", name: "RAFTERS ON STUD WALL PLATES", discipline: "structure", group: "Structural", sortOrder: 535 },
     { type: "place_viewport", viewportId: "vp-s535-plan", sheetId: RAFTER_PLATES_SHEET, viewId: PLAN, center: { x: 130, y: 300 } },
@@ -119,10 +125,10 @@ export function showcaseRafterPlates(): readonly Command[] {
       type: "create_text_note", itemId: "note-s535", ownerId: RAFTER_PLATES_SHEET, at: { x: 40, y: 500 }, width: 480, textSize: 3,
       paragraphs: [
         { runs: [{ text: "WHAT CARRIES EACH RAFTER END (struct.bearing_length)", bold: true }] },
-        { runs: [{ text: "1. EACH END RESTS ON THE UPPER PLATE. THE LOAD PATH TAKES IT THROUGH BOTH PLATES TO THE STUD UNDER IT: R-1 TO SL-2 AND SH-2, R-2 TO SL-4 AND SH-4." }] },
+        { runs: [{ text: "1. R-1 RESTS ON THE PLATES OVER A STUD. THE LOAD PATH TAKES EACH END THROUGH BOTH PLATES TO IT: SL-2 AND SH-2. R-2 RESTS BETWEEN STUDS 3 AND 4, WHICH CARRY THE PLATES ON BOTH SIDES, SO NOTHING IS REPORTED. THE LOAD PATH GIVES THOSE STUDS NO SHARE YET." }] },
         { runs: [{ text: "2. AT THE HIGH WALL THE RAFTER RUNS PAST THE PLATE AND ITS SLOPE LIFTS ITS END OFF IT. IT STILL MEETS THE PLATE'S INNER EDGE, SO NOTHING IS REPORTED. DETAIL 3 SHOWS IT." }] },
-        { runs: [{ text: "3. RAISE A RAFTER CLEAR OF THE PLATE AND THE CHECK REPORTS AN ERROR AND THE GAP." }] },
-        { runs: [{ text: "4. POSITION ONLY. THE BIRDSMOUTH, THE TIE AND THE PLATE'S STRENGTH ARE NOT CHECKED. SYNTHETIC, NOT FOR CONSTRUCTION." }] },
+        { runs: [{ text: "3. RAISE A RAFTER CLEAR OF THE PLATE, OR CUT THE STUD UNDER IT SHORT, AND THE CHECK REPORTS AN ERROR AND THE GAP. TAKE AWAY THE STUDS ON ONE SIDE OF R-2 AND IT WARNS." }] },
+        { runs: [{ text: "4. POSITION ONLY. THE BIRDSMOUTH, THE TIE AND THE PLATE'S STRENGTH AND BENDING ARE NOT CHECKED. SYNTHETIC, NOT FOR CONSTRUCTION." }] },
       ],
     },
   ];

@@ -4,7 +4,7 @@
  * (kernel `play/answers.ts`): the same lamps and breakers as for a member,
  * without the names, notes and light files they are read from.
  */
-import { EffectRun, effectLinksOf, elementsOfKind, elementValues, LampIndex, PartPlay, PLAY_MODEL_ID, playCopy, resolveViewProps, simulateWalkGame, updatePlayCopy, type BimElement, type ModelState, type PartInstance, type ViewAtmosphere, type WalkGame } from "@permitzip/bim-kernel";
+import { EffectRun, effectLinksOf, elementsOfKind, elementValues, LampIndex, PartPlay, PLAY_MODEL_ID, playCopy, resolveViewProps, simulateWalkGame, updatePlayCopy, type BimElement, type Lamp, type ModelState, type PartInstance, type ViewAtmosphere, type WalkGame } from "@permitzip/bim-kernel";
 import { withModelPacks } from "@permitzip/bim-kernel/packs";
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
@@ -44,18 +44,32 @@ function walker(of: ModelState) {
   }, () => uses.ids());
   play.connect(run);
   const lamps = lampsOf(of);
-  return { play, run, uses, dark: () => lamps.flatMap(({ elementId }) => (elementId && run.isRunning(elementId) === false ? [elementId] : [])) };
+  return { play, run, uses, lamps, dark: () => lamps.flatMap(({ elementId }) => (elementId && run.isRunning(elementId) === false ? [elementId] : [])) };
 }
 
-test("a guest gets the same lamps as a member", () => {
+/** Where each of these lamps is and how it shines, whatever it goes by. */
+const light = (lamps: readonly Lamp[]) => lamps.map(({ id: _, elementId: __, ...rest }) => JSON.stringify(rest)).sort();
+
+/** What the room's view shows, which is all of the building a guest in it gets. */
+const inRoom = (id: string | undefined) => id !== undefined && id in copy.model.elements;
+
+test("a guest gets the same light as a member, from what their view hides too", () => {
   const theirs = lampsOf(copy.model);
   expect(copy.model.modelId).toBe(PLAY_MODEL_ID);
   expect(theirs.map((lamp) => lamp.id)).toEqual(expect.arrayContaining(LIGHTS));
-  expect(theirs).toEqual(lampsOf(model));
+  const everyone = lampsOf(model);
+  expect(light(theirs)).toEqual(light(everyone));
+  // Whatever the view shows goes by its own name, and the rest only by one that nothing else goes by.
+  expect(theirs.filter((lamp) => inRoom(lamp.elementId))).toEqual(everyone.filter((lamp) => inRoom(lamp.elementId)));
+  const others = theirs.filter((lamp) => !inRoom(lamp.elementId));
+  expect(others.length).toBeGreaterThan(100);
+  const said = JSON.stringify(copy.model);
+  for (const { id, elementId } of everyone) if (!inRoom(elementId)) expect([id, said.includes(`"${id}"`)]).toEqual([id, false]);
+  for (const { id, elementId } of others) expect([id, elementId]).toEqual([expect.stringMatching(/^unseen-/), expect.stringMatching(/^unseen-/)]);
   expect(copy.leftOut.lamps).toBe(0);
 });
 
-test("wherever a guest comes in, every game's view has the building's lamps, breakers and mesh files", () => {
+test("whichever game a guest comes in on, they get the lamps, breakers and mesh files that the games' views show", () => {
   const views = elementsOfKind(model.elements, "view").filter((el) => el.props?.walkGame && !el.props.workingFor);
   const files = (of: ModelState) => elementsOfKind(of.elements, "part_type").flatMap((type) => type.definition.model?.features.flatMap((f) => (f.kind === "imported" ? [f.body.contentHash] : [])) ?? []).sort();
   // The 3D model as everyone else opens it, and then each of the games.
@@ -63,11 +77,16 @@ test("wherever a guest comes in, every game's view has the building's lamps, bre
   if (!first) throw new Error("no copy");
   expect(views.length).toBeGreaterThan(1);
   expect(elementsOfKind(first.elements, "view").map((el) => el.id)).toEqual(expect.arrayContaining(views.map((el) => el.id)));
-  expect(lampsOf(first)).toEqual(lampsOf(model));
+  const everyone = lampsOf(model);
+  expect(light(lampsOf(first))).toEqual(light(everyone));
   expect(files(first).length).toBeGreaterThan(0);
-  for (const own of rest) {
-    expect(answers(own)).toEqual(answers(first));
-    expect(files(own)).toEqual(files(first));
+  // Whichever game they start in, they get what all of the games show.
+  const [one, ...others] = rest;
+  if (!one) throw new Error("no game");
+  expect(light(lampsOf(one))).toEqual(light(everyone));
+  for (const own of others) {
+    expect(answers(own)).toEqual(answers(one));
+    expect(files(own)).toEqual(files(one));
   }
 }, 180_000);
 
@@ -94,6 +113,42 @@ test("a thrown breaker darkens them on a guest's side, as on a member's", () => 
   }
   expect(guest.dark()).toEqual(LIGHTS);
   expect([guest.dark(), guest.run.without("showcase-power-door")]).toEqual([member.dark(), "No power"]);
+});
+
+test("with every fixture and switch of the room hidden, the same lamps are lit for both, and go dark together", () => {
+  const view = model.elements[ROOM];
+  if (view?.kind !== "view") throw new Error("no view");
+  const SWITCH = "showcase-power-switch";
+  const hides = [...LIGHTS, SWITCH];
+  // One of the lamps follows another breaker besides, by what its own record says.
+  const follower = part(LIGHTS[0] ?? "");
+  const hidden = withElements(model, { ...view, props: { ...view.props, hiddenElementIds: [...(view.props?.hiddenElementIds ?? []), ...hides] } }, { ...follower, values: { ...follower.values, "use.follows": `${PANEL}#ckt_3` } });
+  // The switch is drawn on, and then off.
+  const use = walker(hidden).uses.usesOf(SWITCH).find(({ id }) => id === "toggle");
+  const off = use?.states?.find(({ name }) => name === use.turns?.off);
+  if (!off) throw new Error("the switch has no off");
+  const drawnOff = withElements(hidden, { ...part(SWITCH), values: { ...part(SWITCH).values, ...off.values } });
+  let own = playCopy(hidden, ROOM);
+  for (const [of, startsDark] of [[hidden, false], [drawnOff, true], [hidden, false]] as const) {
+    const after = updatePlayCopy(own, of, [SWITCH]);
+    if (!after) throw new Error("a small edit made a whole new copy");
+    own = after.copy;
+    expect(after.change.put.length + after.change.removed.length).toBeLessThan(3);
+    const said = JSON.stringify(own.model);
+    for (const id of hides) expect([id, said.includes(id)]).toEqual([id, false]);
+    // The copy is changed in place, and a guest's page has a record set of its own.
+    const both = [walker(of), walker({ ...own.model, elements: { ...own.model.elements } })];
+    const dark = () => both.map((one) => light(one.lamps.filter(({ elementId }) => elementId && one.run.isRunning(elementId) === false)));
+    const [members, guests] = dark();
+    expect(guests).toEqual(members);
+    if (startsDark) expect(guests?.length).toBeGreaterThan(0);
+    for (const { play } of both) expect(play.use(PANEL, "ckt_1")).toBe(true);
+    expect(dark()[1]).toEqual(dark()[0]);
+    expect(dark()[1]?.length).toBeGreaterThanOrEqual(LIGHTS.length);
+    for (const { play } of both) expect([play.use(PANEL, "ckt_1"), play.use(PANEL, "ckt_3")]).toEqual([true, true]);
+    expect(dark()[1]).toEqual(dark()[0]);
+    expect(dark()[1]?.length).toBeGreaterThan(members?.length === 0 ? 0 : 3);
+  }
 });
 
 test("an edit to a circuit reaches a guest who is already in", () => {
@@ -132,11 +187,13 @@ describe("a view that is dark by its template", () => {
     expect(JSON.stringify(own)).not.toContain("dark-template");
   });
 
-  test("goes along with an edit to the template: guests are given a fresh copy", () => {
+  test("goes along with an edit to the template", () => {
     const { of, template } = from();
     const next = withElements(of, { ...template, props: { atmosphere: { ...DARK, darkness: 0.2 } } } as unknown as BimElement);
-    expect(updatePlayCopy(playCopy(of, ROOM), next, ["dark-template"])).toBeNull();
-    expect(light(playCopy(next, ROOM).model)).toMatchObject({ darkness: 0.2 });
+    const after = updatePlayCopy(playCopy(of, ROOM), next, ["dark-template"]);
+    // Nothing else of theirs is another one, so they hear of the view alone.
+    expect(after?.change).toMatchObject({ put: [{ id: ROOM }], removed: [] });
+    for (const { model: own } of [after?.copy, playCopy(next, ROOM)].flatMap((one) => one ?? [])) expect(light(own)).toMatchObject({ darkness: 0.2 });
   });
 });
 
@@ -177,7 +234,8 @@ test("the answers hold no name, note, description or circuit id of the project's
   expect(JSON.stringify(own)).not.toContain("ZQLINK");
   // Both still call a breaker the same thing, and it does the same.
   const [member, guest] = [walker(of), walker(own)];
-  for (const id of new Set([...member.uses.ids(), ...guest.uses.ids()])) expect([id, guest.uses.usesOf(id).map((use) => use.id)]).toEqual([id, member.uses.usesOf(id).map((use) => use.id)]);
+  expect([...guest.uses.ids()].length).toBeGreaterThan(3);
+  for (const id of new Set([...[...member.uses.ids()].filter(inRoom), ...guest.uses.ids()])) expect([id, guest.uses.usesOf(id).map((use) => use.id)]).toEqual([id, member.uses.usesOf(id).map((use) => use.id)]);
   for (const { play } of [member, guest]) play.use(PANEL, "ckt_1");
   expect(guest.dark()).toEqual(member.dark());
   expect(guest.dark().length).toBeGreaterThan(0);
@@ -205,7 +263,8 @@ test("an old name for a breaker in a saved game and a light goes no further, and
     rules: [{ id: "old", when: [{ kind: "timer", seconds: 1 }], do: [{ kind: "set", part: "panel", interaction: old, state: "Off" }] }, { id: "now", when: [{ kind: "timer", seconds: 3 }], do: [{ kind: "set", part: "panel", interaction: place, state: "Off" }] }],
   };
   const light = part("showcase-power-light-5");
-  const of = withElements({ ...model, elements: renamed }, { ...view, props: { ...view.props, walkGame: game } }, { ...light, values: { ...light.values, "use.follows": `${panel}#${old}` } });
+  // That panel is in another room, so this view shows the whole building.
+  const of = withElements({ ...model, elements: renamed }, { ...view, props: { ...view.props, cropBox3d: undefined, cropView: false, level: undefined, levelElevationMm: undefined, walkGame: game } }, { ...light, values: { ...light.values, "use.follows": `${panel}#${old}` } });
   const theirs = playCopy(of, ROOM).model;
   // The id is in what somebody typed, and nowhere else.
   expect(elementValues(theirs.elements).filter((el) => JSON.stringify(el).includes("ZQOLD")).map((el) => el.id).sort()).toEqual([light.id, ROOM].sort());

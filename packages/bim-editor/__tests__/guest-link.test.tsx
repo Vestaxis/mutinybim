@@ -66,7 +66,7 @@ test('nothing is said about missing things when nothing is missing, and a closed
 test('whoever makes the link is told before that every game can be played', async () => {
   render(<Panel link={port()} />)
   await settled()
-  expect(screen.getByTestId('meet-invite')).toHaveTextContent('Guests can play every game in this model.')
+  expect(screen.getByTestId('meet-invite')).toHaveTextContent('They can play every game in this model.')
 })
 
 test('an older answer never hides a new link or brings an ended one back, and a check asked for meanwhile runs once after', async () => {

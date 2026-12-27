@@ -58,14 +58,14 @@ export function reachesPlanBox(model: ModelState, el: BimElement, box: PlanBox):
       growBox(area, el.start);
       growBox(area, el.end);
       if (el.kind === "run_segment" && el.flex) for (const point of el.flex.path) growBox(area, point);
-      if (overlap(area, box, extent)) return true;
+      if (planBoxesMeet(area, box, extent)) return true;
     }
     if (el.kind === "grid") {
       const arc = gridArcOf(el);
       if (!arc) return false;
       const area = nothing();
       for (const q of gridCurveExtremes(arc)) growBox(area, q);
-      return overlap(area, box);
+      return planBoxesMeet(area, box);
     }
     return addOnReaches(model, el, box);
   }
@@ -73,16 +73,23 @@ export function reachesPlanBox(model: ModelState, el: BimElement, box: PlanBox):
   if ("outline" in el) {
     const area = nothing();
     for (const q of el.outline) growBox(area, q);
-    return overlap(area, box);
+    return planBoxesMeet(area, box);
   }
   // A queryable surface can have neither an outline nor a placement point.
   // Its centroid may be far beyond a close-up that still cuts the surface.
   const surface = kindRowOf(el.kind)?.surfaceQuery?.(el, model.elements);
-  return surface ? overlap(surface.boundsMm(), box) : null;
+  return surface ? planBoxesMeet(surface.boundsMm(), box) : null;
+}
+
+/** The box round these points. One with none meets nothing. */
+export function planBoxOf(points: readonly Vec2[]): PlanBox {
+  const box = nothing();
+  for (const q of points) growBox(box, q);
+  return box;
 }
 
 /** False for a box with nothing in it, or one that isn't finite. */
-function overlap(a: PlanBox, b: PlanBox, reach = 0): boolean {
+export function planBoxesMeet(a: PlanBox, b: PlanBox, reach = 0): boolean {
   return a.maxX + reach >= b.minX && a.minX - reach <= b.maxX && a.maxY + reach >= b.minY && a.minY - reach <= b.maxY;
 }
 
@@ -106,7 +113,7 @@ function bodyReaches(model: ModelState, el: Extract<BimElement, { readonly posit
     case "column":
       return within(el.position, Math.hypot(el.size.x, el.size.y) / 2, box);
     case "component":
-      return overlap(componentBox(model, el), box);
+      return planBoxesMeet(componentBox(model, el), box);
     case "run_fitting": {
       const ports = nothing();
       let reach = 0;
@@ -115,7 +122,7 @@ function bodyReaches(model: ModelState, el: Extract<BimElement, { readonly posit
         reach = Math.max(reach, runReach(port.size));
       }
       growBox(ports, el.position);
-      return overlap(ports, box, reach);
+      return planBoxesMeet(ports, box, reach);
     }
     default:
       return addOnReaches(model, el, box);
@@ -126,7 +133,7 @@ function bodyReaches(model: ModelState, el: Extract<BimElement, { readonly posit
 function addOnReaches(model: ModelState, el: BimElement, box: PlanBox): boolean {
   const row = kindRowOf(el.kind);
   if (!row?.solid && !row?.shape?.points) return false;
-  return overlap(measuredBody(model, el, (own) => {
+  return planBoxesMeet(measuredBody(model, el, (own) => {
     for (const q of row.shape?.points?.(el) ?? []) growBox(own, q);
   }), box);
 }
@@ -246,7 +253,7 @@ function partReaches(model: ModelState, part: PartInstance, box: PlanBox): boole
   if (!within(part.position, reach, box)) return false;
   const placed = nothing();
   for (const x of [local.minX, local.maxX]) for (const y of [local.minY, local.maxY]) growBox(placed, partToWorld(part, { x, y }));
-  return overlap(placed, box);
+  return planBoxesMeet(placed, box);
 }
 
 /** The body's feature bounds and the plan symbol at model size. Paper-size symbols are left to the drawing's margin. */

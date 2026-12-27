@@ -211,7 +211,9 @@ export function discardBranchChanges(model: ModelState, command: DiscardBranchCh
         touched.add(asElementId(host));
       }
     }
-    for (const fitting of hostedOn(working[id]!)) {
+    const element = working[id];
+    if (!element) refuse("invalid_value", `${id} was not put back, so what sits on it can't be checked.`, [asElementId(id)]);
+    for (const fitting of hostedOn(element)) {
       if (!other(fitting)) refuse("invalid_value", `On ${parent}, ${fitting} sat on ${id}, and it isn't on this branch; discard ${fitting} too, or keep ${id}.`, [asElementId(id), asElementId(fitting)]);
     }
   }

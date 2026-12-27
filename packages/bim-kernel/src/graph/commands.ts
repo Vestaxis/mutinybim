@@ -729,25 +729,26 @@ function setRecordNotes(model: ModelState, c: Extract<GraphCommand, { type: "set
     const out = { ...body };
     if (c.publicNote === null) delete out.publicNote;
     else if (c.publicNote !== undefined) out.publicNote = c.publicNote;
-    if (c.privateNote !== undefined) {
+    const { privateNote } = c;
+    if (privateNote !== undefined) {
       const current = Array.isArray(out.privateNotes) ? (out.privateNotes as readonly PartyPrivateNote[]) : [];
-      const rest = current.filter((n) => n.partyId !== c.privateNote!.partyId);
+      const rest = current.filter((n) => n.partyId !== privateNote.partyId);
       const updated =
-        c.privateNote.text === null
+        privateNote.text === null
           ? rest
           : [
               ...rest,
               {
-                partyId: c.privateNote.partyId,
-                text: c.privateNote.text,
-                ...(c.privateNote.updatedBy ? { updatedBy: c.privateNote.updatedBy } : {}),
-                ...(c.privateNote.updatedAt ? { updatedAt: c.privateNote.updatedAt } : {}),
+                partyId: privateNote.partyId,
+                text: privateNote.text,
+                ...(privateNote.updatedBy ? { updatedBy: privateNote.updatedBy } : {}),
+                ...(privateNote.updatedAt ? { updatedAt: privateNote.updatedAt } : {}),
               },
             ];
       if (updated.length > 0) out.privateNotes = updated;
       else delete out.privateNotes;
       // An older note with no party is the project team's, so writing the team's note replaces it.
-      if (c.privateNote.partyId === PROJECT_TEAM_PARTY) delete out.privateNote;
+      if (privateNote.partyId === PROJECT_TEAM_PARTY) delete out.privateNote;
     }
     return out;
   });

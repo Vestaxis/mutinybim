@@ -11,10 +11,10 @@ import { openScheduleWithFallback } from "@permitzip/bim-kernel/schedules";
 import { buildSheetBaseScene, buildViewScene, commandSchema, executeCommand, playCopy, sheetProof, updatePlayCopy, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { LATERAL_KEYS, LATERAL_SYSTEM_BODY, lateralReviewValues, lateralSheetSpec, lateralSystemOf, readLateralSettings, lateralSettingValues } from "@permitzip/bim-pack-structural";
-import { createShowcaseDemoModel } from "../src/seed/showcase";
+import { GUEST_STUDY, guestStudy } from "../testing/showcase";
 import { LATERAL_SHOWCASE_GROUP, LATERAL_SHOWCASE_IDS, LATERAL_SHOWCASE_SHEET, showcaseLateralValues } from "../src/seed/showcase-lateral";
 
-const model = createShowcaseDemoModel("showcase-s612");
+const model = guestStudy("showcase-s612", LATERAL_SHOWCASE_GROUP);
 const ids = LATERAL_SHOWCASE_IDS;
 const LB = 4.4482216152605;
 const FT = 304.8;
@@ -224,7 +224,7 @@ describe("Showcase S-612: lateral load path", () => {
   it("gives a guest the hold-downs where they stand, none of what they came from, and moves them with an edit", () => {
     const rods = (m: ModelState) => withModelStatePacks(m, () => LATERAL_SYSTEM_BODY.solids(el(m, ids.system), { elements: m.elements, floorMm: 0 } as Parameters<typeof LATERAL_SYSTEM_BODY.solids>[1]));
     const values = (m: ModelState) => { const e = el(m, ids.system); return e.kind === "component" ? Object.keys(e.values ?? {}) : []; };
-    const guest = playCopy(model);
+    const guest = playCopy(model, GUEST_STUDY);
     expect(rods(model)?.length).toBeGreaterThan(5);
     expect(rods(guest.model)).toEqual(rods(model));
     // Positions only: no force, capacity, source, wall type or review.
@@ -243,11 +243,11 @@ describe("Showcase S-612: lateral load path", () => {
     const door = Object.values(model.elements).find((e) => e.kind === "opening" && (ids.lowerWalls as readonly string[]).includes(e.hostId));
     if (!door) throw new Error("no opening");
     const gone = run(model, { type: "delete_elements", ids: [door.id], policy: "disconnect" } as Command);
-    const next = updatePlayCopy(playCopy(model), gone, [door.id]);
+    const next = updatePlayCopy(playCopy(model, GUEST_STUDY), gone, [door.id]);
     expect(rods(gone)).not.toEqual(rods(model));
     expect(rods(next!.copy.model)).toEqual(rods(gone));
     // A new copy never saw the door. Restoring it must still invalidate the host.
-    const fresh = playCopy(gone);
+    const fresh = playCopy(gone, GUEST_STUDY);
     const affectedBy = (kind: BimElement["kind"]) => fresh.following.readers.touchedBy([{ id: "new-record", was: undefined, is: { kind } }]).has(ids.system);
     expect(affectedBy("determination")).toBe(true);
     expect(affectedBy("sheet")).toBe(false);

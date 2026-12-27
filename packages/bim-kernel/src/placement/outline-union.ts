@@ -1,4 +1,5 @@
 import { pointInPolygon } from "../drawing/polygon-clip";
+import { pathPieces } from "./geometric-math";
 import { signedPolygonArea as signedArea, type PlanPoint as Pt } from "./area-pieces";
 
 /** Simple, hole-free plan outlines in millimetres. */
@@ -17,6 +18,29 @@ export function isPlanOutlineCorners(value: unknown): value is readonly (readonl
     if (!Array.isArray(pair) || pair.length !== 2 || !Number.isFinite(pair[0]) || !Number.isFinite(pair[1])) return false;
   }
   return true;
+}
+/** The same, where a corner may have a third number: the bulge of the edge that leaves it, a half circle at most. */
+export function isBentOutlineCorners(value: unknown): value is readonly (readonly [x: number, y: number, bulge?: number])[] {
+  if (!Array.isArray(value) || value.length < OUTLINE_MIN_VERTICES || value.length > OUTLINE_MAX_VERTICES) return false;
+  for (const c of value) {
+    if (!Array.isArray(c) || (c.length !== 2 && c.length !== 3) || !Number.isFinite(c[0]) || !Number.isFinite(c[1])) return false;
+    const bulge: unknown = c[2];
+    if (c.length === 3 && !(typeof bulge === "number" && Math.abs(bulge) <= 1)) return false;
+  }
+  return true;
+}
+/** A corner, and the bulge of the edge from it to the next. */
+export interface OutlineCorner { readonly x: number; readonly y: number; readonly bulge?: number }
+/** Corners with their curved edges in chords, each at most 1 mm off its arc (coarser only past 80 to an edge). */
+export function outlineChords(corners: readonly OutlineCorner[]): Pt[] {
+  return corners.flatMap((c, i) => {
+    const from = { x: c.x, y: c.y }, next = corners[i + 1] ?? corners[0];
+    if (!c.bulge || !next) return [from];
+    const arc = pathPieces({ start: from, segments: [{ kind: "arc", to: { x: next.x, y: next.y }, bulge: c.bulge }] })[0];
+    if (arc?.kind !== "arc") return [from];
+    const n = Math.min(80, Math.max(2, Math.ceil(Math.abs(arc.sweep) / (2 * Math.acos(Math.max(0, 1 - 1 / arc.radiusMm))))));
+    return Array.from({ length: n }, (_, k) => { if (k === 0) return from; const a = arc.startAngle + (arc.sweep * k) / n; return { x: arc.center.x + arc.radiusMm * Math.cos(a), y: arc.center.y + arc.radiusMm * Math.sin(a) }; });
+  });
 }
 
 /** Indexed neighbors must exist in the validated ring. A sparse or

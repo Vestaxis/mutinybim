@@ -79,7 +79,7 @@ export interface ViewAtmosphere {
   readonly exposureOffset?: number;
   /** Master emitter brightness multiplier in `[0, 2]`. */
   readonly emitterDimmer?: number;
-  /** Optional Kelvin color temperature override for emitters (`[1800, 12000]`), or `null` for native tint. */
+  /** Optional Kelvin color temperature override for emitters (`[1800, 12000]`), or `null` for native tint. Eyes in a realistic room get used to an ordinary one (2500 to 8000 K), so it looks warm or cool, not orange or blue. */
   readonly emitterColorTempK?: number | null;
   /** Enable primary interior spot shadows within GPU sampler budgets. */
   readonly interiorSpotShadows?: boolean;

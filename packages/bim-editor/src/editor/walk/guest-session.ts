@@ -1,4 +1,4 @@
-import { displayContextOf, elementsOfKind, siteOf, viewCropBox3d, type Actor, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
+import { elementsOfKind, playDisplayContext, siteOf, viewCropBox3d, type Actor, type ModelState, type ViewElement } from '@permitzip/bim-kernel'
 import type { ModelViewer3D } from '@permitzip/bim-viewer-3d'
 import { GuestClient } from '@permitzip/bim-sync/guest-client'
 import { loadAddOns } from '../../contracts/building-model/add-ons'
@@ -151,7 +151,7 @@ export class GuestSession {
     viewer.setProjectOrigin(origin)
     viewer.setOriginGizmo(origin, false)
     // Everything a saved view says about how the building looks, as the editor shows it.
-    viewer.setDisplayContext(view ? displayContextOf(view) : { phaseFilterId: 'pf-complete' })
+    viewer.setDisplayContext(playDisplayContext(view))
     viewer.setCategoryView(view)
     viewer.setVisualStyle(view ? view.props?.visualStyle ?? 'shaded_edges' : 'realistic')
     viewer.setWalkVisualStyle(view?.props?.visualStyle ? null : 'realistic')

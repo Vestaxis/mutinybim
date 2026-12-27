@@ -1118,6 +1118,20 @@ export default defineScript({
     topics: ["supported run", "support host", "support contact", "hanger", "saddle"],
   },
   {
+    name: "routes.anchorPoints",
+    summary: "List where to drill for each hanger, trapeze or rack that carries a run. Each rod (a vertical cylinder up to 1-1/2 in. in the part type's geometry, else the insertion point) is projected up to the underside of the slab or deck above (deeper under a thickened slab edge), or to the bottom of a beam whose square-ended footprint holds it. Each point gives the support, its run, the host slab, the hole in model and shared site coordinates, the drop, and the distance to the slab edge, beams and openings. Flags: on_beam, near_beam, slab_edge, opening (default zone 6 in.). Points with nothing above go in unhosted, never in points. Layout data only: no anchor capacity, embedment or tendon check. Needs reads: { all: true }. To print the same points live on a sheet, use routes.placeAnchorPoints.",
+    signature: "anchorPoints(ctx: ScriptContext, options?: AnchorPointsOptions): AnchorPointSet",
+    example: kitExampleSource("anchor-drill-points"),
+    topics: ["anchor points", "drill points", "hanger anchors", "ceiling anchors", "drilling robot", "layout points", "trapeze rods", "hanger rods", "slab underside", "insert layout", "point file", "overhead drilling", "beam hit", "slab edge distance", "anchor points on a sheet", "live anchor list"],
+  },
+  {
+    name: "routes.placeAnchorPoints",
+    summary: "Put a support's anchor points on a sheet, live: a field block listing its holes (the {anchor_points} field with the support as subject) at a top-left corner in paper mm, and, with view, that floor or ceiling plan ringing and numbering them A1, A2, ... (the anchorPoints view setting). Nothing is typed in: both are read from the model at every print, so moving the support, its rods or the slab above updates the sheet. Returns the block's id. Refuses a part id that isn't a placed part and a view that isn't a plan.",
+    signature: "placeAnchorPoints(ctx: ScriptContext, spec: PlaceAnchorPointsSpec): string",
+    example: kitExampleSource("anchor-drill-points"),
+    topics: ["anchor points on a sheet", "live anchor list", "drill points on a sheet", "ring anchor holes", "anchor point plan", "hanger anchors", "ceiling anchors", "field block"],
+  },
+  {
     name: "routes.serviceRuns",
     summary: "Read the run segment IDs assigned to a service link, including edits in this script. An unassigned feeder returns []. Read the service_link first. A listed conduit can represent a partial route.",
     signature: "serviceRuns(ctx: ScriptContext, linkId: string): readonly string[]",
@@ -4096,6 +4110,13 @@ export default defineScript({
     topics: ["photometric overlay", "iso-contours", "footcandle grid", "egress plan", "life safety plan"],
   },
   {
+    name: "electrical.boxFill",
+    summary: "Checks one outlet, device or junction box against NEC 314.16(B) (2020 or 2023, by the project's recorded code unless you give necEdition). You give the box volume and its contents; nothing is read from the model or assumed. Each device strap takes two allowances for each gang by the largest conductor connected to it, all internal clamps take one by the largest conductor in the box, studs and hickeys one for each kind, grounds one for the first four and a quarter for each more, and terminal blocks one each from 2023. On ok, run.values has the volume of each part, required_in3, available_in3, utilization_pct and result: `Within the limit`, `Over the limit` or `Not verified`. Anything left out, a conductor over 6 AWG, or a terminal block under NEC 2020 gives `Not verified` with the reason in run.issues, so say 0 or [] for none. Compared before rounding. Doesn't cover conduit bodies, pull boxes (314.28), box depth (314.24) or the canopy exception, and doesn't choose a box.",
+    signature: "boxFill(ctx: ScriptContext, spec: BoxFillSpec): RunResult",
+    example: kitExampleSource("box-fill"),
+    topics: ["box fill", "junction box size", "outlet box volume", "device box", "cubic inches", "too many wires in a box", "NEC 314.16", "volume allowance", "nec.box_fill"],
+  },
+  {
     name: "electrical.supplyFromHost",
     summary: "Say that parts mounted on another part (`equipment.place({ onPart })`: heads on a powered track rail, a fixture on a busway plug) take their supply from it (`electrical.supply_from_host`). They are then on the circuit feeding the part they hang on, appear as supplied when the head has one power input and the host has a single branch circuit, and their load counts on that circuit and panel (`ctx.read(\"electrical.loads\")` lists them with `throughHost`). A head with a circuit of its own counts there instead. Circuit multi-input devices directly. For a passive rail, declare load_va as zero to distinguish it from a missing load. `on: false` clears it.",
     signature: "supplyFromHost(ctx: ScriptContext, parts: string | PlacedPart | readonly (string | PlacedPart)[], on?: boolean): readonly string[]",
@@ -5545,10 +5566,10 @@ export default defineScript({
   },
   {
     name: "documents.diagram",
-    summary: "Creates a live diagram view derived from the model by any active pack (`\"one_line\"`, `\"electrical_riser\"`, `\"controls_diagram\"`, `\"air_schematic\"`, `\"plumbing_riser\"`, `\"plumbing_isometric\"`, …; `documents.diagramKinds(ctx)` lists all available kinds). Supports `compact`, `maxWidthMm`, `sheetIndex`, `sheetCount`, and `sheetNumbers` (top-level or inside `hints`), plus `faultCurrent`, `lengthMode`, `showLoads`, `minLoadRatingA`, `phaseScope`, `systemKinds`, and `pipeLabels`. On a plumbing riser, include level IDs in `hints.hidden` to omit unused floors above or below the visible piping. Occupied and intermediate floors stay on the drawing (see `fuel-gas-hybrid-pressure`). On a domestic water riser, `hints: { detail: \"schematic\", pipeLabels: [] }` keeps fixture marks while hiding fixture units and pipe labels. Set `showLoads` in the hints to show or hide fixture loads independently. Full detail shows them by default. `maxWidthMm` is the widest the drawing may be; `documents.printedSize` reports the fitted frame, 8 mm wider on each side. An `\"air_schematic\"` fits by tightening its stations (size over airflow, as `compact: true`), then wraps onto rows joined by lettered marks; `sheetIndex` / `sheetCount` draw one sheet of it with CONT. ON SHEET / CONT. FROM SHEET marks; `hints.title` prints over it and `hints.notes` under it as a numbered block; `hints.roots` (unit or duct system ids) draws only those trees, so a system added later stays off it (the `air-schematic-fit` example). An `\"electrical_riser\"` fits by tightening its columns, then wraps onto rows joined by lettered marks that name the source (the `electrical-riser-fit` example). For four equipment type views before placement use `mechanical.equipment_views` with `hints: { roots: [typeId] }` and a saved solid part. Routed air schematics print airflow in L/s on metric models and CFM on imperial models. Returns the view id.",
+    summary: "Creates a live diagram view derived from the model by any active pack (`\"one_line\"`, `\"electrical_riser\"`, `\"controls_diagram\"`, `\"air_schematic\"`, `\"plumbing_riser\"`, `\"plumbing_isometric\"`, …; `documents.diagramKinds(ctx)` lists all available kinds). Supports `compact`, `maxWidthMm`, `sheetIndex`, `sheetCount`, and `sheetNumbers` (top-level or inside `hints`), plus `faultCurrent`, `lengthMode`, `showLoads`, `minLoadRatingA`, `phaseScope`, `systemKinds`, and `pipeLabels`. On a plumbing riser, include level IDs in `hints.hidden` to omit unused floors above or below the visible piping. Occupied and intermediate floors stay on the drawing (see `fuel-gas-hybrid-pressure`). On a domestic water riser, `hints: { detail: \"schematic\", pipeLabels: [] }` keeps fixture marks while hiding fixture units and pipe labels. On a `\"plumbing_isometric\"`, `hints: { azimuth: \"se\", showFloorDatums: true }` draws it seen from the southeast (`\"sw\"`, the default, `\"se\"`, `\"nw\"` or `\"ne\"`) and marks each floor, with its name and height, where a standing pipe passes it. `showCeilingLevels: true` adds ceiling levels to those marks and to a riser. Level IDs in `hints.hidden` leave those floors unmarked. Set `showLoads` in the hints to show or hide fixture loads independently. Full detail shows them by default. `maxWidthMm` is the widest the drawing may be; `documents.printedSize` reports the fitted frame, 8 mm wider on each side. An `\"air_schematic\"` fits by tightening its stations (size over airflow, as `compact: true`), then wraps onto rows joined by lettered marks; `sheetIndex` / `sheetCount` draw one sheet of it with CONT. ON SHEET / CONT. FROM SHEET marks; `hints.title` prints over it and `hints.notes` under it as a numbered block; `hints.roots` (unit or duct system ids) draws only those trees, so a system added later stays off it (the `air-schematic-fit` example). An `\"electrical_riser\"` fits by tightening its columns, then wraps onto rows joined by lettered marks that name the source (the `electrical-riser-fit` example). For four equipment type views before placement use `mechanical.equipment_views` with `hints: { roots: [typeId] }` and a saved solid part. Routed air schematics print airflow in L/s on metric models and CFM on imperial models. Returns the view id.",
     signature: "diagram(ctx: ScriptContext, spec: { name: string; kind: string; hints?: DiagramHints; id?: string } & DiagramPaginationHints): string",
     example: layout(`    const sld = documents.diagram(ctx, { name: "E-201 One-Line Diagram", kind: "one_line", compact: true, maxWidthMm: 780, hints: { faultCurrent: true, lengthMode: "shortest", showLoads: true } });\n    const sheet = documents.sheet(ctx, { number: "E-201", name: "Electrical Diagrams", discipline: "electrical", sortOrder: 502 });\n    documents.place(ctx, sheet, sld, { x: units.mm(300), y: units.mm(300) }, 1);`),
-    topics: ["diagram", "live diagram", "equipment type views", "equipment views", "part builder", "sheet view", "controls diagram", "lighting controls diagram", "one-line", "fault current", "afc", "feeder length", "riser", "water riser", "schematic water riser", "hide empty floors", "plumbing riser levels", "hide unused levels", "shorten riser", "riser height", "riser floor range", "fixture marks", "fixture loads", "pipe labels", "isometric", "air schematic", "multi-sheet", "fit to sheet", "maxWidthMm", "compact", "sheetIndex", "sheetCount", "diagram title", "diagram notes"],
+    topics: ["diagram", "live diagram", "equipment type views", "equipment views", "part builder", "sheet view", "controls diagram", "lighting controls diagram", "one-line", "fault current", "afc", "feeder length", "riser", "water riser", "schematic water riser", "hide empty floors", "plumbing riser levels", "hide unused levels", "shorten riser", "riser height", "riser floor range", "fixture marks", "fixture loads", "pipe labels", "isometric", "azimuth", "floor marks", "showFloorDatums", "showCeilingLevels", "air schematic", "multi-sheet", "fit to sheet", "maxWidthMm", "compact", "sheetIndex", "sheetCount", "diagram title", "diagram notes"],
   },
   {
     name: "documents.setDiagram",
@@ -7282,6 +7303,36 @@ export default defineScript({
     example: layout(`    const lv = building.level(ctx, { name: "Level 1", elevation: units.m(0) });\n    const mirrorWallId = building.wall(ctx, { level: lv, from: { x: units.m(0), y: units.m(0) }, to: { x: units.m(4), y: units.m(0) }, height: units.m(3), thickness: units.mm(150) });\n    rendering.setMaterialPlanarReflection(ctx, mirrorWallId, { enabled: true, opacity: 0.85 });`, "{ levels: true }"),
     topics: ["rendering", "material", "reflection", "mirror", "water", "planar"],
   },
+  {
+    name: "starters.rules",
+    summary: "A building-type starter's rule table, checked: each rule has an id (lower case words joined by dots or underscores, such as bay.clear_height), a value (a length as a measure, a plain number, or words such as a space use id) and a source: firm (the firm's standard), code (give cite: the table and edition, such as the ventilationCite building.spaceUses gives) or rule_of_thumb. A rule with no source or an unknown one, a code rule with no citation, a repeated id or a length of zero stops the script, naming the rule. Pass the table to starters.begin.",
+    signature: "rules(list: readonly StarterRuleSpec[]): StarterRules",
+    example: kitExampleSource("warehouse-bay-starter"),
+    searchPhrases: ["rule table with sources", "defaults that say where they came from"],
+    topics: ["starter", "building type", "rule table", "rules", "defaults", "firm standard", "rule of thumb", "code citation", "source", "warehouse", "warehouse bay", "housing unit", "classroom", "repeated building"],
+  },
+  {
+    name: "starters.begin",
+    summary: "Start a building-type starter: the rule table, the values the person gave (by rule id; a given value always wins over the rule; leave an id out or pass undefined to use the rule, while an empty text or a zero length is refused) and a trace. value(id) is the value to build with; set(elementId, field, id) records that the starter set that element's field (length, height, thickness, width, depth or use) from it, once per field; finish() checks every recorded value against the model (a wall built at another height stops the script) and stamps each element with its trace under architecture.starter_trace, and returns the trace (element, field, value, from: given or the rule id, source, the value basis it would carry) and each rule's use (how many fields it set, and the rule's own value where the person overrode it). The basis is reported, not stored: the model's value bases have no writer yet.",
+    signature: "begin(ctx: ScriptContext, spec: StarterBeginSpec): StarterSession",
+    example: kitExampleSource("warehouse-bay-starter"),
+    searchPhrases: ["rule trace", "which rule set this value", "given value beats the rule"],
+    topics: ["starter", "building type", "rule trace", "trace", "given value", "override", "provenance", "value basis", "where values came from", "warehouse", "dock door", "clear height", "bay width", "office"],
+  },
+  {
+    name: "starters.read",
+    summary: "The starter traces stamped in the model, each value compared with the element as it is now: as_written (within 0.5 mm for a length), changed, or unreadable (a field the element no longer has). rows groups them by the rule or given value that set them with how many it set, how many still hold it and how many changed; problems lists stamps that can't be read, by element, and totals counts everything. starter keeps one starter's traces (an empty name is refused rather than read as all). Reads every element, so the script needs reads: { all: true }; a partial read is refused. The Showcase's live rule trace schedule (architecture.starter_trace form) prints the same rows.",
+    signature: "read(ctx: ScriptContext, opts?: { starter?: string }): StarterRead",
+    example: `import { defineScript, starters } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: { all: true },\n  parameters: {},\n  run(ctx) {\n    const trace = starters.read(ctx, { starter: "warehouse_bay" });\n    ctx.report("Rule trace", trace.rows.map((r) => ({ rule: r.key, from: r.source, set: r.set, changed: r.changed })));\n    ctx.report("Unreadable", trace.problems);\n  },\n});\n`,
+    topics: ["starter", "rule trace", "read trace", "changed since", "as written", "audit defaults", "which values changed"],
+  },
+  {
+    name: "starters.sources",
+    summary: "The sources a starter rule can name: firm, code and rule_of_thumb.",
+    signature: "sources(): readonly StarterRuleSource[]",
+    example: `import { defineScript, starters } from "@permitzip/bim-script";\nexport default defineScript({\n  kind: "layout",\n  reads: {},\n  parameters: {},\n  run(ctx) {\n    ctx.report("Rule sources", starters.sources());\n  },\n});\n`,
+    topics: ["starter", "rule source", "firm", "code", "rule of thumb"],
+  },
 ];
 
 export const KIT_ENTRIES: readonly KitEntry[] = KIT_ENTRIES_ALL;
@@ -7866,6 +7917,21 @@ const authoredRecipes = defineRecipes([
     uses: ["parts.pieceAlong", "equipment.place", "checks.clashes"],
     topics: ["railing", "stair railing", "handrail", "balustrade", "baluster", "post", "sloped rail", "raked baluster", "several solids", "many pieces", "oriented_extrusion", "pushed along", "IfcRailing", "IFC railing", "linked railing", "bounding box", "clash"],
     example: kitExampleSource("railing-pieces"),
+  },
+  {
+    name: "A building-type starter with a rule trace",
+    task: "building type starter",
+    summary: "Build a repeated building type (a single-storey warehouse of bays with a dock door each and an office) from a rule table whose every default says where it came from, take the person's values over the rules, and report and stamp which one set each value written.",
+    steps: [
+      "starters.rules([{ id, value, source, cite? }]): firm, code (with the citation building.spaceUses gives) or rule_of_thumb.",
+      "starters.begin(ctx, { starter, rules, given }): given values by rule id win; a quantity parameter left at 0 maps to undefined, so the rule answers.",
+      "Build with s.value(id) and record each written field with s.set(elementId, field, id). Give stable ids so the same values build the same model.",
+      "s.finish() checks each value against the model, stamps each element (architecture.starter_trace) and returns the trace and each rule's use for ctx.report.",
+      "Later: starters.read(ctx) (reads: { all: true }) says which traced values someone has changed since; a schedule view with formSchedule kind architecture.starter_trace prints the same live.",
+    ],
+    uses: ["starters.rules", "starters.begin", "building.spaceUses", "building.wall", "building.door", "building.column", "building.spaceInWalls", "starters.read"],
+    topics: ["starter", "building type", "warehouse", "warehouse bay", "dock door", "rule table", "rule trace", "defaults", "firm standard", "rule of thumb", "given value"],
+    example: kitExampleSource("warehouse-bay-starter"),
   },
   {
     name: "Precast concrete framing and its concrete volume",

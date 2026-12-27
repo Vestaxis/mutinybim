@@ -216,8 +216,8 @@ function rebaseCommandsInner(
   const conflicts: RebaseConflict[] = [];
   const placementSteps = new Map<ElementId, number>();
 
-  for (let i = 0; i < commands.length; i++) {
-    let cmd = commands[i]!;
+  for (const [i, command] of commands.entries()) {
+    let cmd = command;
 
     if (autoRefreshTargetedNotes && isTargetedNoteEdit(cmd)) {
       const itemId = (cmd as { readonly itemId?: string }).itemId;
@@ -302,9 +302,11 @@ function rebaseCommandsInner(
       (id) => headModel.elements[id] ?? null, (id) => headCur.elements[id] ?? null, writes,
     );
     for (const c of mixed) {
-      const stepIndex = placementSteps.get(c.elementId)!;
+      const stepIndex = placementSteps.get(c.elementId);
+      const placed = stepIndex === undefined ? undefined : commands[stepIndex];
+      if (stepIndex === undefined || !placed) throw new Error(`No edit on this branch places ${c.elementId}, so its schedule overlap can't be reported.`);
       conflicts.push({
-        stepIndex, commandType: commands[stepIndex]!.type, code: "duplicate_document", message: c.words,
+        stepIndex, commandType: placed.type, code: "duplicate_document", message: c.words,
         elementIds: [c.elementId, ...(c.duplicateOfElementId ? [c.duplicateOfElementId] : [])],
         blockingDeterminationIds: [], canResolveWithOverride: false, fieldConflicts: [],
       });

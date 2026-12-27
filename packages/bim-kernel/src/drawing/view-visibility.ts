@@ -3,7 +3,7 @@ import { DEFAULT_CUT_HEIGHT_MM, DEFAULT_RCP_CUT_HEIGHT_MM, resolveViewProps } fr
 import { modelLevels, viewFloorMm, viewLevelNames, viewModelLevel } from "../levels";
 import { levelOf } from "../fields/providers/level-room";
 import { DOCUMENT_ZONE, forEachPartitionMember, partitionMembers, partitionOf } from "../partition";
-import { displayContextOf, displayResolver, type DisplayResolver } from "../organization/model";
+import { displayContextOf, displayResolver, type DisplayContext, type DisplayResolver, type ElementDisplay } from "../organization/model";
 import { phaseStandingOf, type PhaseStanding } from "../organization/standing";
 import { elementValues, elementsOfKind, recordsOfKinds } from "../store";
 import { type BimElement, type Level, type ModelState, type ViewElement } from "../types";
@@ -13,6 +13,7 @@ import { elementKindTable } from "../registry/element-kind-point";
 import { isBuildingStoryLevel, isRoofDatumLevel } from "../routing/levels-across";
 import { classesHiddenAboveCut, elementClass, elementLook } from "../categories/element";
 import { activeCategoryRegistry } from "../categories/registry";
+import { lookTone } from "../categories/resolve";
 import { componentBaseMm, componentHeightMm, keepsOwnHeight } from "../elements/component-box";
 import { elementSolid, kindHasBody, roughPartHeights, type ElementSolid } from "./solids";
 import { columnVerticalSpan } from "../placement/top-tie";
@@ -21,6 +22,41 @@ import { viewDrawsBox } from "../layout/view-graphics-point";
 /** The view's group and phase display for each element. */
 export function organizationDisplay(model: ModelState, view: Pick<ViewElement, "viewType" | "props">): DisplayResolver {
   return displayResolver(model, displayContextOf(view));
+}
+
+/** The view discipline's default tone for an element; shared by printed and live 3D views. */
+export function disciplineTone(view: Pick<ViewElement, "props">, el: BimElement): "ink" | "halftone" {
+  const discipline = view.props?.discipline;
+  if (!discipline) return "ink";
+  // A view of a parent discipline (Fire protection) keeps its children (fire alarm and the rest) in ink.
+  return disciplineCovers(discipline, partitionOf(el).discipline) ? "ink" : "halftone";
+}
+
+const SHOWN: ElementDisplay = Object.freeze({ visible: true, halftone: false, dashed: false });
+const HALFTONE: ElementDisplay = Object.freeze({ ...SHOWN, halftone: true });
+const DASHED_HALFTONE: ElementDisplay = Object.freeze({ ...HALFTONE, dashed: true });
+const HIDDEN: ElementDisplay = Object.freeze({ ...SHOWN, visible: false });
+
+/**
+ * How a view draws an element: by its group and phase, then by the view's own
+ * Visibility/Graphics (things hidden one by one, categories, tones). The one
+ * answer the printed views, the live model and a guest's copy all give.
+ *
+ * Without `ctx`, groups and phases don't matter; without `view`, its switches
+ * don't. Whoever has to know which records decided it passes `elements` to
+ * read them through.
+ */
+export function viewElementDisplay(model: Pick<ModelState, "elements" | "connections">, ctx: DisplayContext | null, view: Pick<ViewElement, "props"> | null): (el: BimElement, elements?: ModelState["elements"]) => ElementDisplay {
+  const organized = ctx ? displayResolver(model, ctx) : null;
+  return (el, elements = model.elements) => {
+    const own = organized ? organized(el) : SHOWN;
+    if (!own.visible || !view) return own;
+    const look = elementLook({ elements }, view, el);
+    if (!look.visible) return HIDDEN;
+    // An explicit category tone wins; otherwise the view's discipline leaves the others as halftone context.
+    if (own.halftone || lookTone(look, disciplineTone(view, el)) !== "halftone") return own;
+    return own.dashed ? DASHED_HALFTONE : HALFTONE;
+  };
 }
 
 /** What stands in the view's phase, for the joins and cuts it draws. */
@@ -58,7 +94,7 @@ export function viewLevelElements(model: ModelState, view: Pick<ViewElement, "vi
 /** Elements drawn in `view` (honouring view templates, discipline, category/system visibility, view range, reached elements from adjacent levels, and phase filters). */
 export function visibleViewLevelElements(model: ModelState, rawView: Pick<ViewElement, "viewType" | "props">, onlyIds?: ReadonlySet<string>): BimElement[] {
   const view = rawView.props?.viewTemplateId ? { ...rawView, props: resolveViewProps(model.elements, rawView).props } : rawView;
-  const shownAs = organizationDisplay(model, view);
+  const drawnAs = viewElementDisplay(model, displayContextOf(view), view);
   const isPlan = view.viewType === "floor_plan" || view.viewType === "ceiling_plan";
   const outsideRange = isPlan ? planViewRangeExcludes(model, view) : null;
   const aboveCut = isPlan ? planCutLeavesOut(model, view) : null;
@@ -76,9 +112,8 @@ export function visibleViewLevelElements(model: ModelState, rawView: Pick<ViewEl
     seen.add(el.id);
     if ("deleted" in el && el.deleted) continue;
     if (isPlan && leftOutOfDisciplineView(view, el)) continue;
-    if (!elementLook(model, view, el).visible) continue;
+    if (!drawnAs(el).visible) continue;
     if (reached?.has(el.id) ? aboveCut?.(el) : outsideRange?.(el)) continue;
-    if (!shownAs(el).visible) continue;
     out.push(el);
   }
   return out;

@@ -1,7 +1,7 @@
 /** @jest-environment node */
-import { buildSheetSceneFor, evaluateFormSchedule, executeCommand, sceneToSvg, type ModelState } from "@permitzip/bim-kernel";
+import { buildSheetSceneFor, evaluateFormSchedule, executeCommand, sceneToSvg, sheetProof, type ModelState } from "@permitzip/bim-kernel";
 import { layoutBasisOf, layoutPointFromSite, readLayoutPoints } from "@permitzip/bim-kernel/formats";
-import { createShowcaseDemoModel } from "../src/seed";
+import { createShowcaseDemoModel, showcaseInUnits } from "../src/seed/showcase";
 import { LAYOUT_POINTS_SHOWCASE_SHEET, LAYOUT_POINTS_SHOWCASE_VIEW } from "../src/seed/showcase-layout-points";
 
 let model: ModelState;
@@ -56,6 +56,15 @@ describe("G-945 layout points", () => {
       const p = points[i]!;
       expect([r.name, r.code]).toEqual([p.name, p.code]);
       expect(Math.hypot(back.x - p.x, back.y - p.y, back.z - p.z)).toBeLessThan(0.1);
+    }
+  });
+
+  it("fits the complete survey table including the warehouse axes in both unit systems", () => {
+    const { points } = readLayoutPoints(model, { levelId: "L1", gridIntersections: true, sleeves: true });
+    expect(points.filter((p) => p.sourceIds.some((id) => id.startsWith("a1120-grid-")))).toHaveLength(15);
+    for (const units of ["imperial", "metric"] as const) {
+      const current = showcaseInUnits(model, units);
+      expect(sheetProof(current, LAYOUT_POINTS_SHOWCASE_SHEET, { projectName: "Showcase" }).findings).toEqual([]);
     }
   });
 

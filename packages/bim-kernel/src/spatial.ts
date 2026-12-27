@@ -911,6 +911,16 @@ export function hostTopMm(model: ModelState, host: PartHost, point?: Vec2): numb
   return slabPlaneMm(model, slab, point);
 }
 
+/** A slab's top plane at a plan point (model elevation, mm), over an opening in it too. */
+export function slabTopElevationMm(model: ModelState, slab: Slab, point: Vec2): number {
+  return slabPlaneMm(model, slab, point) ?? levelElevation(model, undefined, slab.partition?.level);
+}
+
+/** The elevation of a level an element names by id, or by its partition's level name (model elevation, mm). */
+export function storeyElevationMm(model: ModelState, levelId: string | undefined, levelName: string | undefined): number {
+  return levelElevation(model, levelId, levelName);
+}
+
 /** A slab's top plane at a plan point (model elevation, mm), openings or not; null for a sloping slab without a point. */
 function slabPlaneMm(model: ModelState, slab: Slab, point?: Vec2): number | null {
   const plane = slabTop(slab);

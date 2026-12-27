@@ -10,10 +10,10 @@ import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { buildViewScene, commandSchema, executeCommand, playCopy, sheetProof, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { MASONRY_WALL_CATEGORY, MASONRY_WALL_CLASS, masonrySolids, masonryWallOf, masonryWallValues, readMasonryWallSettings, storedMasonryLayout, type MasonryWallSettingsInput } from "@permitzip/bim-pack-structural";
-import { createShowcaseDemoModel } from "../src/seed/showcase";
-import { MASONRY_IDS, MASONRY_SHEET } from "../src/seed/showcase-masonry";
+import { GUEST_STUDY, guestStudy } from "../testing/showcase";
+import { MASONRY_GROUP, MASONRY_IDS, MASONRY_SHEET } from "../src/seed/showcase-masonry";
 
-const model = createShowcaseDemoModel("showcase-s632");
+const model = guestStudy("showcase-s632", MASONRY_GROUP);
 const ids = MASONRY_IDS;
 const [south, north, west, east, inside] = ids.masonry;
 const el = (m: ModelState, id: string): BimElement => { const e = m.elements[id]; if (!e) throw new Error(`${id} missing`); return e; };
@@ -149,7 +149,7 @@ describe("Showcase S-632", () => {
 
   it("draws the cut course in plan, and gives a guest no design", () => {
     expect(withModelStatePacks(model, () => buildViewScene(model, ids.plan).scene.primitives).length).toBeGreaterThan(80);
-    const guest = withModelStatePacks(model, () => playCopy(model)).model;
+    const guest = withModelStatePacks(model, () => playCopy(model, GUEST_STUDY)).model;
     expect(JSON.stringify(guest.elements[south] ?? null)).not.toMatch(/Synthetic|fmPsi|uniformPlf|masonry_design|wastePct/);
     // The guest still sees every unit, grouted cell and bar where it is.
     for (const id of ids.masonry) expect(masonrySolids(read(guest, id))).toEqual(masonrySolids(read(model, id)));

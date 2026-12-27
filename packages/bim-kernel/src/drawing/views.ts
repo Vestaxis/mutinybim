@@ -1,9 +1,10 @@
+import { forEachRingEdge } from "../placement/area-pieces";
 import { keepDrawnFaces } from "./section-covered";
 import { placedTagFilter } from "../annotation/keynotes";
 import { annotationWindow, inAnnotationWindow, type AnnotationWindow } from "./annotation-window";
 import { ceilingInSection, sectionFrame, slabSectionCuts } from "./section-cuts";
-import { organizationDisplay, organizationStanding, levelElements, viewFloor, ownFloor, otherLevelReach, elementHeightRange, planAutoTopLimit, leftOutOfDisciplineView, visibleViewLevelElements, planViewRangeExcludes, planHeightRangeExcludes, planCutLeavesOut, planCutHeightMm, planAutoTopLimitForLevels, planReachRange, otherLevelElementsInRange, planTagDrawn } from "./view-visibility";
-export { leftOutOfDisciplineView, viewLevelElements, visibleViewLevelElements, planHeightRange, planViewRangeExcludes, planCutLeavesOut, planAutoTopLimitForLevels, planReachRange, otherLevelElementsInRange, planTagDrawn } from "./view-visibility";
+import { disciplineTone, viewElementDisplay, organizationDisplay, organizationStanding, levelElements, viewFloor, ownFloor, otherLevelReach, elementHeightRange, STOREY_REACH_MM, planAutoTopLimit, leftOutOfDisciplineView, visibleViewLevelElements, planViewRangeExcludes, planHeightRangeExcludes, planCutLeavesOut, planCutHeightMm, planAutoTopLimitForLevels, planReachRange, otherLevelElementsInRange, planTagDrawn } from "./view-visibility";
+export { disciplineTone, viewElementDisplay, leftOutOfDisciplineView, viewLevelElements, visibleViewLevelElements, planHeightRange, planViewRangeExcludes, planCutLeavesOut, planAutoTopLimitForLevels, planReachRange, otherLevelElementsInRange, planTagDrawn } from "./view-visibility";
 import { elevationText, lengthText, paperSizeText, unitSystemOf, type UnitSystem } from "../display-units";
 import { activeCategoryRegistry, isRepetitiveDevicePartCategory, type CategoryRegistry } from "../categories/registry";
 import { activePackSet, modelInForce, withModelInForce, withModelStatePacks } from "../packs/scope";
@@ -51,7 +52,7 @@ import { chartReadsChange, chartViewPrimitives } from "../charts/view";
 import { figureFrame, figurePrimitives, type SheetImage } from "../annotation/figures";
 import { layoutMarkupLabels, markupBounds, markupToPrimitives, type MarkupLabel } from "../annotation/markups";
 import { DOCUMENT_ZONE, partitionOf } from "../partition";
-import { resolveTextStyle, type DisplayResolver } from "../organization/model";
+import { displayContextOf, resolveTextStyle, type DisplayResolver } from "../organization/model";
 import type { PhaseStanding } from "../organization/standing";
 import { clipSegment } from "../reference";
 import { applyReferenceDisplayForView, resolveReferenceDisplay } from "../reference-display";
@@ -99,7 +100,7 @@ import { defaultTagStyleFor, dimensionPoints, paperTextWidth, drawDimension, dra
 import { annotation3dState, noteIn3dView } from "../annotation/view3d-anchors";
 import { PATTERN_DASH, categoryOf, drawDetailItem, inkDrawingLines } from "../annotation/detailing";
 import type { SheetRevision } from "../documents";
-import type { RunFitting } from "../routing/types";
+import type { RunFitting, RunPoint } from "../routing/types";
 import { paddedLabelBox, PageExtent, resolvePartPlan } from "./part-outline";
 import { PartLabelIndex, drawPartClearancesBatch, drawPartSymbol, drawRunFitting, drawRunSegment, drawsCentreline, isSingleLineRun, partPlanOutline, systemLine, type BatchedClearanceZone, type PartLabelBox, type TextDrawStyle, type UnresolvedPartMark } from "./runs";
 import { boxAround, boxCorners, halfInModel, pageAxes, pageBoxInWindow, pageCornersInModel, pageIsSquare, UNTURNED, type PageAxes } from "./page-axes";
@@ -120,10 +121,10 @@ import { lineJoinsOf } from "../joins/solve";
 import { BUILDING_ROLE, drawnSolid, elementSolid, hull2, kindHasBody, planPointsOf, solidInFinishes, viewSolid3d, type ElementSolid, type SolidRole } from "./solids";
 import { slabSlopeGradient } from "../placement/slab-top";
 import { readSlabEdgeThickenings } from "../placement/slab-edge-thickening";
-import { solidInPlanBox, reachesPlanBox, type PlanBox } from "./plan-bounds";
+import { planBoxesMeet, planBoxOf, solidInPlanBox, reachesPlanBox, type PlanBox } from "./plan-bounds";
 import { cameraProjector, projectSolidInBox } from "./view3d-drawing";
 import { SurfaceInks, type FaceInk } from "./surface-ink";
-import { boxAabb, boxKeepPlanes, boxOverRect, elementFloorMm, viewCropBox3d } from "../view3d";
+import { boxAabb, boxAtEveryHeight, boxKeepPlanes, boxOverRect, defaultCamera, elementFloorMm, viewCropBox3d } from "../view3d";
 import type { LinkedSurfaceSource } from "../surfaces/surfaces-at";
 import { linkedContextSolids } from "./linked-3d";
 import { drawViewGraphics } from "../layout/view-graphics-point";
@@ -532,14 +533,6 @@ function patternDash(look: CategoryLook): readonly number[] | undefined {
 /** Dash for elements a view's phase filter draws dashed (demolished, by default), paper mm. */
 export const PHASE_DASH: readonly number[] = [2.5, 1.5];
 
-/** The view discipline's default tone for an element; shared by printed and live 3D views. */
-export function disciplineTone(view: Pick<ViewElement, "props">, el: BimElement): "ink" | "halftone" {
-  const discipline = view.props?.discipline;
-  if (!discipline) return "ink";
-  // A view of a parent discipline (Fire protection) keeps its children (fire alarm and the rest) in ink.
-  return disciplineCovers(discipline, (el.partition ?? DEFAULT_PARTITION).discipline) ? "ink" : "halftone";
-}
-
 /**
  * A plan drawn for one discipline prints another discipline's members (beams,
  * columns, walls, slabs, footings: the members auto-tag tags by mark) as
@@ -931,7 +924,7 @@ function seedPartLabelObstacles(
   const seededSpaces = new Set<string>();
   const ceilingLabels = generatedTagsShown(view);
   const viewTags = (documentIndex(model).itemsByOwner.get(view.id) ?? []).filter((i) => i.tag && !i.deleted && i.points[0]);
-  const taggedHere = new Set(viewTags.map((i) => i.tag!.elementId));
+  const taggedHere = new Set(viewTags.flatMap((i) => (i.tag ? [i.tag.elementId] : [])));
   const { page } = takenPartBoxes;
   const seedSpace = (el: Extract<BimElement, { kind: "space" }>) => {
     seededSpaces.add(el.id);
@@ -1452,12 +1445,12 @@ function drawPlan(
           if (gradient) drawSlabSlopeArrow(p, el.outline, gradient, tone, el.placement?.kind === "area" ? el.placement.holes : undefined);
           // A turned-down or thickened edge is below the slab, so it draws hidden: its inner side and ends dashed (a taper's bottom too), the outer face being the slab's own edge.
           for (const r of readSlabEdgeThickenings(el).resolved) {
-            const k = r.segments.length;
             const side = (pick: (s: (typeof r.segments)[number]) => readonly [Vec2, Vec2]) => r.segments.forEach((s) => lineIn(p, pick(s)[0], pick(s)[1], "thin", tone, HIDDEN_DASH));
             side((s) => [s.innerTopA, s.innerTopB]);
             if (r.thickening.profile === "tapered") side((s) => [s.innerBotA, s.innerBotB]);
-            const first = r.segments[0]!;
-            const last = r.segments[k - 1]!;
+            const first = r.segments[0];
+            const last = r.segments[r.segments.length - 1];
+            if (!first || !last) throw new Error(`Edge thickening ${r.thickening.id} on slab ${el.id} follows no edge, so its ends can't be drawn.`);
             lineIn(p, first.outerA, first.innerTopA, "thin", tone, HIDDEN_DASH);
             lineIn(p, last.outerB, last.innerTopB, "thin", tone, HIDDEN_DASH);
           }
@@ -1805,9 +1798,12 @@ function drawPlan(
     const r = (el.size.shape === "round" ? el.size.diameter : 200) / 2;
     let bestZ = el.end.z;
     let bestD2 = Infinity;
-    for (let i = 0; i + 1 < pts.length; i++) {
-      const p0 = pts[i]!;
-      const p1 = pts[i + 1]!;
+    let p0: RunPoint | undefined;
+    for (const p1 of pts) {
+      if (p0 === undefined) {
+        p0 = p1;
+        continue;
+      }
       const dx = p1.x - p0.x;
       const dy = p1.y - p0.y;
       const len2 = dx * dx + dy * dy;
@@ -1819,6 +1815,7 @@ function drawPlan(
         bestD2 = d2;
         bestZ = p0.z + (p1.z - p0.z) * t;
       }
+      p0 = p1;
     }
     const worldZ = elFloor + bestZ + (ceiling ? -r : r);
     return ceiling ? -worldZ : worldZ;
@@ -2017,12 +2014,12 @@ function drawPlanConnections(
       underPrims.push(...covered);
     }
     if (insertAt >= p.prims.length) {
-      for (let i = 0; i < underPrims.length; i++) p.prims.push(underPrims[i]!);
+      for (const q of underPrims) p.prims.push(q);
     } else {
       const tail = p.prims.slice(insertAt);
       p.prims.length = insertAt;
-      for (let i = 0; i < underPrims.length; i++) p.prims.push(underPrims[i]!);
-      for (let i = 0; i < tail.length; i++) p.prims.push(tail[i]!);
+      for (const q of underPrims) p.prims.push(q);
+      for (const q of tail) p.prims.push(q);
     }
   }
   drawViewGraphics({ model, view, shown: shownParts, toPaper: p.toPaper, scale: p.scale, detail: display.detail, window, prims: p.prims }, "over_parts");
@@ -2083,12 +2080,10 @@ function drawCeilingOnPlan(p: Painter, frame: ViewFrame, c: Ceiling, pen: Pen, t
           lineIn(p, toWorld(a), toWorld(b), "thin", gridTone);
         };
         for (let x = Math.ceil(minX / stepX) * stepX; x < maxX - 1e-3; x += stepX) {
-          const ysHit = polyScanIntersections(localPoly, "x", x);
-          for (let i = 0; i + 1 < ysHit.length; i += 2) drawClippedLocal({ x, y: ysHit[i]! }, { x, y: ysHit[i + 1]! });
+          for (const [from, to] of crossingPairs(polyScanIntersections(localPoly, "x", x))) drawClippedLocal({ x, y: from }, { x, y: to });
         }
         for (let y = Math.ceil(minY / stepY) * stepY; y < maxY - 1e-3; y += stepY) {
-          const xsHit = polyScanIntersections(localPoly, "y", y);
-          for (let i = 0; i + 1 < xsHit.length; i += 2) drawClippedLocal({ x: xsHit[i]!, y }, { x: xsHit[i + 1]!, y });
+          for (const [from, to] of crossingPairs(polyScanIntersections(localPoly, "y", y))) drawClippedLocal({ x: from, y }, { x: to, y });
         }
       }
     }
@@ -2212,11 +2207,11 @@ function drawWaterSurfaceHatch(p: Painter, outline: readonly Vec2[], holes: read
  * down to the line, with two short lines under it.
  */
 function drawWaterSectionCut(p: Painter, poly: readonly Vec2[], tone: Tone): void {
-  if (poly.length < 4) return;
-  polygonIn(p, poly, "thin", tone === "ink" ? "halftone" : tone);
   // segmentSpans cuts are [bottom-left, bottom-right, top-right, top-left].
-  const right = poly[2]!;
-  const left = poly[3]!;
+  const right = poly[2];
+  const left = poly[3];
+  if (!right || !left) return;
+  polygonIn(p, poly, "thin", tone === "ink" ? "halftone" : tone);
   lineIn(p, left, right, "medium", tone);
   const width = Math.abs(right.x - left.x);
   const k = p.scale;
@@ -2232,19 +2227,20 @@ function drawWaterSectionCut(p: Painter, poly: readonly Vec2[], tone: Tone): voi
 
 function pointInPoly2D(pt: Vec2, poly: readonly Vec2[]): boolean {
   let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const a = poly[i]!;
-    const b = poly[j]!;
+  let b = poly[poly.length - 1];
+  if (b === undefined) return false;
+  for (const a of poly) {
     if ((a.y > pt.y) !== (b.y > pt.y) && pt.x < ((b.x - a.x) * (pt.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+    b = a;
   }
   return inside;
 }
 
 function polyScanIntersections(poly: readonly Vec2[], axis: "x" | "y", coord: number): number[] {
   const hits: number[] = [];
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const a = poly[i]!;
-    const b = poly[j]!;
+  let b = poly[poly.length - 1];
+  if (b === undefined) return hits;
+  for (const a of poly) {
     const c0 = axis === "x" ? a.x : a.y;
     const c1 = axis === "x" ? b.x : b.y;
     if ((c0 <= coord && c1 > coord) || (c1 <= coord && c0 > coord)) {
@@ -2253,9 +2249,24 @@ function polyScanIntersections(poly: readonly Vec2[], axis: "x" | "y", coord: nu
       const v1 = axis === "x" ? b.y : b.x;
       hits.push(v0 + t * (v1 - v0));
     }
+    b = a;
   }
   hits.sort((a, b) => a - b);
   return hits;
+}
+
+/** The stretches inside an outline along a scan line: from each odd crossing to the next. */
+function crossingPairs(crossings: readonly number[]): [number, number][] {
+  const pairs: [number, number][] = [];
+  let from: number | undefined;
+  for (const at of crossings) {
+    if (from === undefined) from = at;
+    else {
+      pairs.push([from, at]);
+      from = undefined;
+    }
+  }
+  return pairs;
 }
 
 /** Drawing, label obstacles, picking and Print Proof must agree on the same
@@ -2281,20 +2292,21 @@ export function spaceLabelAnchor(model: ModelState, space: Space): Vec2 | null {
   const heights = outline.map(({ y }) => y).sort((a, b) => a - b);
   let gap = 0;
   let scanY = 0;
-  for (let i = 1; i < heights.length; i++) {
-    const delta = heights[i]! - heights[i - 1]!;
+  let below: number | undefined;
+  for (const height of heights) {
+    const delta: number = below === undefined ? 0 : height - below;
+    below = height;
     if (delta <= gap) continue;
     gap = delta;
-    scanY = heights[i]! - delta / 2;
+    scanY = height - delta / 2;
   }
-  const crossings = polyScanIntersections(outline, "y", scanY);
   let widest = 0;
   let result: Vec2 | null = null;
-  for (let i = 1; i < crossings.length; i += 2) {
-    const width = crossings[i]! - crossings[i - 1]!;
+  for (const [from, to] of crossingPairs(polyScanIntersections(outline, "y", scanY))) {
+    const width = to - from;
     if (width <= widest) continue;
     widest = width;
-    result = { x: crossings[i]! - width / 2, y: scanY };
+    result = { x: to - width / 2, y: scanY };
   }
   return result;
 }
@@ -2418,9 +2430,10 @@ function labelCoverIn(model: ModelState, view: ViewElement, listed?: PlanLists):
     if (isSingleLineRun(el.domain, el.size, look.detailLevel ?? display.detail, look.singleLineBelowMm)) return [];
     // Boxes along the run, so a diagonal one does not block its whole bounding box.
     const boxes: ModelBox[] = [];
-    for (let k = 1; k < path.length; k++) {
-      const from = path[k - 1]!;
-      const along = sub(path[k]!, from);
+    for (const [k, to] of path.entries()) {
+      const from = path[k - 1];
+      if (from === undefined) continue;
+      const along = sub(to, from);
       const pieces = Math.max(1, Math.min(200, Math.ceil(length(along) / width)));
       for (let i = 0; i <= pieces; i++) boxes.push(around(axes.to(add(from, scale(along, i / pieces))), width / 2, width / 2));
     }
@@ -2521,8 +2534,9 @@ function clearSpaceLabelAnchor(model: ModelState, view: ViewElement, space: Spac
   const paperScale = viewScale(view);
   const page = pageAxes(viewRotationDeg(siteOf(model), view));
   const lines = spaceLabelLines(model, space, center, paperScale, page.turnDeg);
-  if (lines.length === 0) return center;
-  const size = lines[0]!.sizeMm;
+  const [firstLine] = lines;
+  if (!firstLine) return center;
+  const size = firstLine.sizeMm;
   const bold = resolveTextStyle(model, "space_label")?.bold === true;
   const halfW = (Math.max(...lines.map((l) => paperTextWidth(l.text, size, bold))) / 2 + 0.8) * paperScale;
   const halfH = ((lines.length * (size + 1.2)) / 2 + 0.4) * paperScale;
@@ -2543,10 +2557,8 @@ function clearSpaceLabelAnchor(model: ModelState, view: ViewElement, space: Spac
   const step = size * paperScale;
   // Four inside corners can still straddle a narrow notch. Check that no
   // outline segment enters the label box, starting from an interior anchor.
-  const edges = ring.map((a, i) => {
-    const b = ring[(i + 1) % ring.length]!;
-    return { a, b, bounds: boundsOfPoints([a, b]) };
-  });
+  const edges: { a: Vec2; b: Vec2; bounds: ModelBox }[] = [];
+  forEachRingEdge(ring, (a, b) => edges.push({ a, b, bounds: boundsOfPoints([a, b]) }));
   const within = (q: Vec2) => q.x >= room.min.x && q.x <= room.max.x && q.y >= room.min.y && q.y <= room.max.y;
   const coveredArea = (box: ModelBox) => {
     let area = 0;
@@ -3208,10 +3220,13 @@ function drawLevelLines(model: ModelState, view: ViewElement, p: Painter, floor:
   const gap = 7.5; // 6.8 mm text mask plus daylight between heads
   const top = p.toPaper(p.max).y + gap / 2;
   const bottom = p.toPaper(p.min).y - gap / 2;
-  if (positions.some((v, i) => i > 0 && v.y - positions[i - 1]!.y < gap) && bottom - top >= (shown.length - 1) * gap) {
+  const crowded = positions.some((v, i) => {
+    const above = positions[i - 1];
+    return above !== undefined && v.y - above.y < gap;
+  });
+  if (crowded && bottom - top >= (shown.length - 1) * gap) {
     let next = bottom;
-    for (let i = positions.length - 1; i >= 0; i--) {
-      const { level, y } = positions[i]!;
+    for (const [i, { level, y }] of [...positions.entries()].reverse()) {
       const placed = Math.max(top + gap * i, Math.min(next, y));
       headY.set(level, placed);
       next = placed - gap;
@@ -3233,7 +3248,7 @@ function drawLevelLines(model: ModelState, view: ViewElement, p: Painter, floor:
       ring.push({ x: c.x + r * Math.cos(ang), y: c.y + r * Math.sin(ang) });
     }
     heads.push({ kind: "fill", points: ring, grey: 1 });
-    for (let i = 0; i < ring.length; i++) heads.push({ kind: "line", a: ring[i]!, b: ring[(i + 1) % ring.length]!, pen: "thin" });
+    forEachRingEdge(ring, (a, b) => heads.push({ kind: "line", a, b, pen: "thin" }));
     // Alternating black target quadrants (Revit level symbol)
     const quad = (a0: number, a1: number): Vec2[] => {
       const pts: Vec2[] = [c];
@@ -3266,7 +3281,7 @@ function drawLevelLines(model: ModelState, view: ViewElement, p: Painter, floor:
     heads.push({ kind: "text", at: { x: tx, y: c.y + 2.3 }, text: elevStr, size: 1.9, anchor: "start" });
   }
   if (p.unclipped) {
-    for (let i = startLen; i < p.prims.length; i++) p.unclipped.add(p.prims[i]!);
+    for (const prim of p.prims.slice(startLen)) p.unclipped.add(prim);
     for (const head of heads) p.unclipped.add(head);
   }
   return heads;
@@ -3299,7 +3314,7 @@ function drawSectionGridLines(model: ModelState, view: ViewElement, p: Painter, 
         ring.push({ x: c.x + r * Math.cos(ang), y: c.y + r * Math.sin(ang) });
       }
       p.prims.push({ kind: "fill", points: ring, grey: 1 });
-      for (let i = 0; i < ring.length; i++) p.prims.push({ kind: "line", a: ring[i]!, b: ring[(i + 1) % ring.length]!, pen: "thin" });
+      forEachRingEdge(ring, (a, b) => p.prims.push({ kind: "line", a, b, pen: "thin" }));
       p.prims.push({ kind: "text", at: { x: c.x, y: c.y + 1.0 }, text: g.label, size: 2.6, anchor: "middle", bold: true });
     }
   }
@@ -3440,13 +3455,41 @@ export function view3dShows(model: ModelState, view: ViewElement): (el: BimEleme
   const planes = boxKeepPlanes(box);
   const candidate = camera3dCandidate(model, view, boxAabb(box));
   const projector = cameraProjector(camera);
-  const shownAs = organizationDisplay(model, view);
+  const drawnAs = viewElementDisplay(model, displayContextOf(view), view);
   const standing = organizationStanding(model, view);
   const display = displayOf(model, view);
   return ({ id }) => {
     const el = model.elements[id];
-    return !!el && candidate(el) && !hidden(model, view, el) && shownAs(el).visible
+    return !!el && candidate(el) && drawnAs(el).visible
       && solidKeptIn3d(model, el, projector, planes, standing, detailFor(model, view, el, display)) !== null;
+  };
+}
+
+/**
+ * Whether the box a 3D view crops to keeps any of an element, by the solid the
+ * view prints (`solidKeptIn3d`). Null when the view doesn't crop, so it keeps
+ * all of them. A view with only a plan crop keeps every height of it. What has
+ * no solid (a room) is kept where its outline and its storey reach the box.
+ */
+export function view3dKeeps(model: ModelState, view: ViewElement): ((el: BimElement) => boolean) | null {
+  if (view.viewType !== "three_d" || view.props?.cropView === false) return null;
+  const own = view.props?.cropBox3d;
+  const box = own ?? boxAtEveryHeight({ min: view.cropMin, max: view.cropMax });
+  const planes = boxKeepPlanes(box);
+  const { min, max } = boxAabb(box);
+  const inPlan: PlanBox = { minX: min.x, minY: min.y, maxX: max.x, maxY: max.y };
+  const reach = withRejectMargin(inPlan);
+  const projector = cameraProjector(view.props?.camera3d ?? defaultCamera(box));
+  const standing = organizationStanding(model, view);
+  return (el) => {
+    if (reachesPlanBox(model, el, reach) === false) return false;
+    const at = planPointsOf(el);
+    if (!own && at.some((q) => planBoxesMeet(planBoxOf([q]), inPlan))) return true;
+    const floor = elementFloorMm(model, el);
+    if (viewSolid3d(model, el, floor, standing)) return solidKeptIn3d(model, el, projector, planes, standing) !== null;
+    if (own && (floor > max.z || floor + STOREY_REACH_MM < min.z)) return false;
+    const outline = el.kind === "space" ? spaceOutlines(model.elements, el).flat() : at;
+    return outline.length === 0 || planBoxesMeet(planBoxOf(outline), inPlan);
   };
 }
 
@@ -3619,9 +3662,8 @@ function drawItemsInModel(p: Painter, items: readonly DrawingItem[], model: Mode
 function drawViewDimension(ctx: AnnotationDrawContext, item: DrawingItem): number {
   const startIdx = ctx.prims.length;
   drawDimension(ctx, item);
-  for (let i = startIdx; i < ctx.prims.length; i++) {
-    const prim = ctx.prims[i]!;
-    ctx.prims[i] = prim.kind === "text" && prim.mask
+  for (const [i, prim] of ctx.prims.slice(startIdx).entries()) {
+    ctx.prims[startIdx + i] = prim.kind === "text" && prim.mask
       ? { ...prim, noteId: item.id, aboveNotes: true }
       : { ...prim, noteId: item.id };
   }
@@ -3856,8 +3898,8 @@ const SITE_IMAGERY_CREDIT_INSET_MM = 1.5;
 const SITE_IMAGERY_DEFAULT_OPACITY_PCT = 60;
 
 function imageMimeOf(uri: string): SheetImage["mime"] {
-  const data = /^data:(image\/[a-z+]+)[;,]/i.exec(uri);
-  if (data) return data[1]!.toLowerCase() === "image/png" ? "image/png" : "image/jpeg";
+  const mime = /^data:(image\/[a-z+]+)[;,]/i.exec(uri)?.[1];
+  if (mime !== undefined) return mime.toLowerCase() === "image/png" ? "image/png" : "image/jpeg";
   return /\.png(?:$|[?#])/i.test(uri) ? "image/png" : "image/jpeg";
 }
 
@@ -4013,27 +4055,31 @@ function drawViewBody(
     let needsClip = Boolean(clipRegion.polygon);
     if (!needsClip) {
       for (let i = refStart; i < refEnd && !needsClip; i++) {
-        if (primitiveExceedsRegion(prims[i]!, clipRegion)) needsClip = true;
+        const prim = prims[i];
+        if (prim && primitiveExceedsRegion(prim, clipRegion)) needsClip = true;
       }
       for (let i = 0; i < fills.length && !needsClip; i++) {
-        if (!unclipped.has(fills[i]!) && primitiveExceedsRegion(fills[i]!, clipRegion)) needsClip = true;
+        const fill = fills[i];
+        if (fill && !unclipped.has(fill) && primitiveExceedsRegion(fill, clipRegion)) needsClip = true;
       }
       for (let i = 0; i < modelBodyEnd && !needsClip; i++) {
-        const prim = body[i]!;
-        if (!unclipped.has(prim) && prim.kind !== "text" && primitiveExceedsRegion(prim, clipRegion)) needsClip = true;
+        const prim = body[i];
+        if (prim && !unclipped.has(prim) && prim.kind !== "text" && primitiveExceedsRegion(prim, clipRegion)) needsClip = true;
       }
     }
     if (needsClip) {
       clipRegions[clipId] = clipRegion;
       for (let i = refStart; i < refEnd; i++) {
-        prims[i] = { ...prims[i]!, clipId };
+        const prim = prims[i];
+        if (prim) prims[i] = { ...prim, clipId };
       }
       for (let i = 0; i < fills.length; i++) {
-        if (!unclipped.has(fills[i]!)) fills[i] = { ...fills[i]!, clipId };
+        const fill = fills[i];
+        if (fill && !unclipped.has(fill)) fills[i] = { ...fill, clipId };
       }
       for (let i = 0; i < modelBodyEnd; i++) {
-        const prim = body[i]!;
-        if (!unclipped.has(prim) && prim.kind !== "text") body[i] = { ...prim, clipId };
+        const prim = body[i];
+        if (prim && !unclipped.has(prim) && prim.kind !== "text") body[i] = { ...prim, clipId };
       }
     }
   }
@@ -4200,10 +4246,10 @@ export function sheetViewportOverlaps(model: ModelState, sheetId: string): Viewp
     viewport, view, printed: viewportPrintBoxes(model, viewport, view, number, frameForViewport(model, viewport, view)),
   }));
   const out: ViewportOverlap[] = [];
-  for (let i = 0; i < boxes.length; i++) {
+  for (const [i, a] of boxes.entries()) {
     for (let j = i + 1; j < boxes.length; j++) {
-      const a = boxes[i]!;
-      const b = boxes[j]!;
+      const b = boxes[j];
+      if (b === undefined) continue;
       const shared = printedIntersection(a.printed, b.printed);
       if (!shared) continue;
       const { min, max } = shared;
@@ -4465,19 +4511,18 @@ function connectionsUnchangedForSheet(
     }
     if (prefixSame) {
       for (let i = prev.length; i < next.length; i++) {
-        if (connectionTouchesSheet(next[i]!, elements, dependsOn)) return false;
+        const c = next[i];
+        if (c !== undefined && connectionTouchesSheet(c, elements, dependsOn)) return false;
       }
       return true;
     }
   }
   const prevSet = new Set(prev);
   const nextSet = new Set(next);
-  for (let i = 0; i < prev.length; i++) {
-    const c = prev[i]!;
+  for (const c of prev) {
     if (!nextSet.has(c) && connectionTouchesSheet(c, elements, dependsOn)) return false;
   }
-  for (let i = 0; i < next.length; i++) {
-    const c = next[i]!;
+  for (const c of next) {
     if (!prevSet.has(c) && connectionTouchesSheet(c, elements, dependsOn)) return false;
   }
   return true;
@@ -4489,8 +4534,7 @@ function backgroundsEqual(a: ViewBackgrounds | undefined, b: ViewBackgrounds | u
   const keysA = Object.keys(a);
   const keysB = Object.keys(b);
   if (keysA.length !== keysB.length) return false;
-  for (let i = 0; i < keysA.length; i++) {
-    const k = keysA[i]!;
+  for (const k of keysA) {
     if (a[k] !== b[k]) return false;
   }
   return true;
@@ -4505,8 +4549,7 @@ registerRevisionCarry("drawing.sheet-base-scene", (from, to, changedIds) => {
   }
   // Fast path: edits touching only non-printing review markups never invalidate any printable sheet base scene.
   let markupsOnly = true;
-  for (let i = 0; i < changedIds.length; i++) {
-    const id = changedIds[i]!;
+  for (const id of changedIds) {
     if (!isNonPrintingMarkupRecord(from[id]) || !isNonPrintingMarkupRecord(to[id])) {
       markupsOnly = false;
       break;
@@ -4517,8 +4560,7 @@ registerRevisionCarry("drawing.sheet-base-scene", (from, to, changedIds) => {
     return;
   }
   // If any global/model-wide record changed, drop cached sheet base scenes conservatively.
-  for (let i = 0; i < changedIds.length; i++) {
-    const id = changedIds[i]!;
+  for (const id of changedIds) {
     const a = from[id];
     const b = to[id];
     if ((a && GLOBAL_SHEET_REBUILD_KINDS.has(a.kind)) || (b && GLOBAL_SHEET_REBUILD_KINDS.has(b.kind))) {
@@ -4528,11 +4570,9 @@ registerRevisionCarry("drawing.sheet-base-scene", (from, to, changedIds) => {
   const carried = new Map<string, SheetBaseCacheEntry[]>();
   for (const [sheetId, entries] of prev) {
     const kept: SheetBaseCacheEntry[] = [];
-    for (let j = 0; j < entries.length; j++) {
-      const entry = entries[j]!;
+    for (const entry of entries) {
       let dirty = false;
-      for (let i = 0; i < changedIds.length; i++) {
-        const id = changedIds[i]!;
+      for (const id of changedIds) {
         const [a, b] = [from[id], to[id]];
         // Ask only about the sides that exist: a new element was nothing before, and a removed one is judged by what it was.
         if ((a && entry.dependsOn(id, a)) || (b && entry.dependsOn(id, b))) {
@@ -4732,8 +4772,7 @@ function buildSheetBaseSceneInScope(
   let perSheet = sheetBaseCache.get(model.elements);
   const existing = perSheet?.get(sheetId);
   if (existing && perSheet) {
-    for (let i = 0; i < existing.length; i++) {
-      const e = existing[i]!;
+    for (const e of existing) {
       if (
         (!e.noHiddenLines || opts[withoutHiddenLines]) &&
         e.modelId === model.modelId &&
@@ -5388,19 +5427,17 @@ function drawStackedRunCallouts(
     // Opaque white mask + crisp thin frame in paper coordinates.
     const corners = pageCornersInModel(page, chosenBox);
     p.prims.push({ kind: "fill", points: corners.map((q) => p.toPaper(q)), grey: 1 });
-    for (let i = 0; i < 4; i++) {
-      lineIn(p, corners[i]!, corners[(i + 1) % 4]!, "thin", tone);
-    }
+    forEachRingEdge(corners, (a, b) => lineIn(p, a, b, "thin", tone));
 
     // Draw lines top-to-bottom (highest elevation first; Y increases up the page).
-    for (let i = 0; i < lines.length; i++) {
+    for (const [i, line] of lines.entries()) {
       const dy = ((lines.length - 1) / 2 - i) * lineStepMm;
       const at = page.from({ x: chosen.x, y: chosen.y + dy - tagSz * 0.35 * scaleMmPerPaperMm });
       const member = group.members[i] ?? group.members[0];
       if (member) {
-        p.tags.push({ elementId: member.el.id, ref: "centerline_mid", text: lines[i]!, at: p.toPaper(at) });
+        p.tags.push({ elementId: member.el.id, ref: "centerline_mid", text: line, at: p.toPaper(at) });
       }
-      textIn(p, at, lines[i]!, tagSz, "middle", tone, { mask: false });
+      textIn(p, at, line, tagSz, "middle", tone, { mask: false });
     }
   }
 }

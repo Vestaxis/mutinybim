@@ -144,13 +144,21 @@ export class SteelCatalogue {
   find(name: string): ShapeLookup {
     // A manual label names exactly one shape, so it beats an alias another shape also answers to.
     const exact = this.manualLabels.get(normalizeDesignation(name));
-    if (exact) return { ok: true, shape: this.shapesById.get(exact)!.shape };
+    if (exact) return { ok: true, shape: this.listed(exact) };
     const candidates = this.aliasesOf(name);
-    if (candidates.length === 0) return { ok: false, reason: "not_found", candidates: [], message: `No steel shape is named "${name}".` };
+    const [only] = candidates;
+    if (only === undefined) return { ok: false, reason: "not_found", candidates: [], message: `No steel shape is named "${name}".` };
     if (candidates.length > 1) {
       return { ok: false, reason: "ambiguous", candidates, message: `"${name}" names more than one shape (${candidates.join(", ")}); use the manual label of the one you mean.` };
     }
-    return { ok: true, shape: this.shapesById.get(candidates[0] as string)!.shape };
+    return { ok: true, shape: this.listed(only) };
+  }
+
+  /** The shape a name in this catalogue leads to. Every name was added with its shape. */
+  private listed(id: string): SteelShape {
+    const entry = this.shapesById.get(id);
+    if (!entry) throw new Error(`The steel catalogue names "${id}" but has no shape for it.`);
+    return entry.shape;
   }
 
   /** The shape by exact manual label only (the form stored on a model). */

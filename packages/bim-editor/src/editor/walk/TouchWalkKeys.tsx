@@ -84,7 +84,7 @@ function KeyDock({ light, driving }: { readonly light: boolean; readonly driving
   const keys = [...WALK_KEYS, view, ...(light ? [lamp] : [])].filter(({ code }) => !parked || !STEERING.has(code))
   const named = (label: string) => driving && label === 'Use' ? 'Get off' : driving && label === 'Jump' ? 'Brake' : label
   const buttons = (
-    <div className={cn('select-none', driving ? 'grid grid-cols-3 shrink-0 gap-1' : 'absolute bottom-20 left-3 z-20 hidden grid-cols-4 gap-1.5 pointer-coarse:grid')} data-testid="walk-touch-keys">
+    <div className={cn('select-none', driving ? 'grid grid-cols-3 shrink-0 gap-1' : 'pointer-events-auto ml-3 hidden shrink-0 grid-cols-4 gap-1.5 self-start pointer-coarse:grid')} data-testid="walk-touch-keys">
       {keys.map(({ code, label, at, ...rest }) => <TouchKey key={code} code={code} label={named(label)} className={cn(driving ? 'size-11' : 'size-14', at)}>
         {'icon' in rest ? <rest.icon /> : named(label)}
       </TouchKey>)}
@@ -92,7 +92,7 @@ function KeyDock({ light, driving }: { readonly light: boolean; readonly driving
   )
   if (!driving) return buttons
   return (
-    <div className="pointer-events-none absolute bottom-3 left-3 right-3 z-40 hidden flex-col gap-1 pointer-coarse:flex" data-testid="walk-touch-machine">
+    <div className="pointer-events-none mx-3 hidden shrink-0 flex-col gap-1 pointer-coarse:flex" data-testid="walk-touch-machine">
       <div className="pointer-events-none self-center max-w-full rounded-(--mutiny-radius) bg-(--mutiny-panel)/90 text-(--mutiny-text) px-2 py-1 text-center text-xs">
         <strong className="break-words">{driving.name}</strong>
         {driving.stopped && <p role="status" className="break-words">{driving.stopped}</p>}

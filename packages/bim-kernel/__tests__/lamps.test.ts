@@ -5,7 +5,7 @@
  * The lamps in a model, for any add-on (kernel `lamps/`): asked about once,
  * and again only after something an answer read has changed.
  */
-import { asElementId, DEFAULT_SETTINGS, draftElements, EFFECT_SOURCE_POINT, effectLinksOf, freezeElements, LAMP_SOURCE_POINT, LampIndex, lampReads, lampSourceRowProblems, playCopy, updatePlayCopy, type BimElement, type EffectSourceRow, type Lamp, type LampSourceRow, type ModelState } from "@permitzip/bim-kernel";
+import { asElementId, DEFAULT_SETTINGS, draftElements, EFFECT_SOURCE_POINT, effectLinksOf, EffectRun, elementValues, freezeElements, LAMP_SOURCE_POINT, LampIndex, lampReads, lampSourceRowProblems, playCopy, updatePlayCopy, type BimElement, type EffectRead, type EffectSourceRow, type Lamp, type LampSourceRow, type ModelState } from "@permitzip/bim-kernel";
 import { bindModelPacks, contribute, definePack, PACK_CONTRACT_VERSION, PackSet, withPackSet } from "@permitzip/bim-kernel/packs";
 
 type Elements = ModelState["elements"];
@@ -89,6 +89,64 @@ describe("in a guest's copy", () => {
     const after = withPackSet(both, () => updatePlayCopy(copy, modelOf(next), ["b1"]));
     expect(withPackSet(both, () => seen(after?.copy.model.elements ?? {}))).toEqual({ lamps: [["b1", 0x00ff00], ["b2", 0xff0000], ["b3", 0x00ff00]], worked: ["b1", "b2", "b3", "b4"] });
   });
+});
+
+describe("a lamp whose fixture a guest's view hides", () => {
+  const wall = (id: string) => [id, { id, kind: "wall", version: 1, authoredRev: {}, levelId: "L1", wallType: "Partition", thicknessMm: 200, heightMm: 3000, placement: { kind: "line", start: { x: 0, y: 0 }, end: { x: 4000, y: 0 } } }] as const;
+  /** Two lamps and a switch for each wall, and one node that both walls hang from. */
+  const lit: LampSourceRow = { id: "acme.lit", label: "Lit walls", kinds: ["wall"], read: ({ id }) => ["a", "b"].map((end) => ({ id: `${id}-${end}`, elementId: id, positionMm: [id.length, 0, 3000], direction: [0, 0, -1], intensityCandela: 900, lumens: 2000, colorHex: 1, beamAngleDeg: 90, penumbra: 0.5, rangeMm: 5000, apertureMm: [200, 200], ...(end === "b" ? { shapeFromFile: true } : {}) })) };
+  const switched: EffectSourceRow = { id: "acme.lit", label: "Lit walls", kinds: ["wall"], read: ({ id }) => ({ nodes: [{ id: "acme:mains", name: "Mains" }], uses: [{ elementId: asElementId(id), node: "acme:mains", as: "supply", without: `No ${id} power` }], handles: [{ elementId: asElementId(id), node: "acme:mains", name: "Mains" }] }) };
+  /** The posts carry nothing that shines: a guest is told nothing of them. */
+  const posts: EffectSourceRow = { id: "acme.posts", label: "Posts", kinds: ["column"], read: ({ id }) => ({ uses: [{ elementId: asElementId(id), node: "acme:mains", as: "supply" }] }) };
+  const packs = PackSet.create([definePack({ id: "acme", name: "Acme (test)", version: "1.0.0", kernel: `^${PACK_CONTRACT_VERSION}` }, [contribute(LAMP_SOURCE_POINT, [lit]), contribute(EFFECT_SOURCE_POINT, [switched, posts])])]);
+  const model = (hiddenElementIds: readonly string[], modelId = "lit") => ({
+    modelId, revision: 1, connections: [], settings: DEFAULT_SETTINGS,
+    elements: freezeElements(Object.fromEntries([["L1", { id: "L1", kind: "level", version: 1, authoredRev: {}, name: "One", elevationMm: 0 }], wall("open"), wall("secret"), ["secret-post", { ...wall("secret-post")[1], kind: "column" }], ["walk", { id: "walk", kind: "view", version: 1, authoredRev: {}, name: "Walk", viewType: "three_d", props: { cropView: false, hiddenElementIds } }]]) as unknown as Elements),
+  }) as unknown as ModelState;
+  const lampsOf = ({ elements }: ModelState) => new LampIndex().read({ ...elements });
+  const says = (copy: { readonly model: ModelState }) => JSON.stringify(copy.model.elements);
+  const SECRET = ["secret", "secret-post"];
+  beforeAll(() => { for (const id of ["lit", "another"]) bindModelPacks(id, packs); });
+
+  it("shines as it does for a member, and says nothing else of what carries it", () => withPackSet(packs, () => {
+    const copy = playCopy(model(SECRET), "walk");
+    const light = (of: ModelState) => lampsOf(of).map(({ id: _, elementId: __, shapeFromFile: ___, ...rest }) => JSON.stringify(rest)).sort();
+    expect(light(copy.model)).toEqual(light(model(SECRET)));
+    expect(copy.leftOut.lamps).toBe(2);
+    expect(says(copy)).not.toContain("secret");
+    const [unseen] = lampsOf(copy.model).filter(({ elementId }) => elementId !== "open");
+    if (!unseen?.elementId) throw new Error("no light");
+    // Its place in the links goes along without a switch, a name or a word of its own. Nothing at all is said of the post.
+    const said = elementValues(copy.model.elements).map((el) => el as { effects?: EffectRead }).flatMap(({ effects }) => effects?.uses ?? []).filter(({ elementId }) => elementId !== "open");
+    expect(said).toEqual([{ elementId: unseen.elementId, node: expect.stringMatching(/^sent:/), as: "supply" }]);
+    // The same wall in another project goes by another name, so nobody can check a guess.
+    expect(lampsOf(playCopy(model(SECRET, "another"), "walk").model).map(({ elementId }) => elementId)).not.toContain(unseen.elementId);
+  }));
+
+  it("goes dark with its circuit", () => withPackSet(packs, () => {
+    for (const of of [model(SECRET), playCopy(model(SECRET), "walk").model]) {
+      const run = new EffectRun(effectLinksOf(of.elements).graph);
+      const shining = () => lampsOf(of).filter(({ elementId }) => elementId === undefined || run.isRunning(elementId) !== false).length;
+      const mains = effectLinksOf(of.elements).graph.handlesOf("open")[0]?.node ?? "";
+      expect(shining()).toBe(4);
+      run.put(mains, false);
+      expect(shining()).toBe(0);
+    }
+  }));
+
+  it("follows an edit that shows or hides it", () => withPackSet(packs, () => {
+    let copy = playCopy(model(SECRET), "walk");
+    for (const hidden of [[], SECRET, ["secret-post"], ["secret"], []]) {
+      const next = updatePlayCopy(copy, model(hidden), ["walk"]);
+      if (!next) throw new Error("another copy");
+      ({ copy } = next);
+      const fresh = playCopy(model(hidden), "walk");
+      const answers = (of: ModelState) => Object.entries(of.elements).filter(([, el]) => (el.kind as string) === "walk_answer");
+      expect(Object.fromEntries(answers(copy.model))).toEqual(Object.fromEntries(answers(fresh.model)));
+      expect(copy.leftOut.lamps).toBe(2);
+      expect(says(copy).includes('"secret"')).toBe(!hidden.includes("secret"));
+    }
+  }));
 });
 
 it("has no lamps once the add-on is off", () => {

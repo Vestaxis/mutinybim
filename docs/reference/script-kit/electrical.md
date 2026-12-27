@@ -22,6 +22,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`electrical.runEgressLightingCheck`](#electricalrunegresslightingcheck): Check modeled egress routes against the configured lighting limits at the start and after 90 minutes.
 - [`electrical.runExteriorPhotometrics`](#electricalrunexteriorphotometrics): Exterior site lighting grid, property-line spill and luminaire schedule (`electrical.photometrics_site`).
 - [`electrical.enablePhotometricOverlay`](#electricalenablephotometricoverlay): Toggles the 2D photometric footcandle grid, marching-squares iso-contour lines, and sub-threshold fail highlights on a floor or ceiling plan view (mode: "off" | "normal" | "egress").
+- [`electrical.boxFill`](#electricalboxfill): Checks one outlet, device or junction box against NEC 314.16(B) (2020 or 2023, by the project's recorded code unless you give necEdition).
 - [`electrical.supplyFromHost`](#electricalsupplyfromhost): Say that parts mounted on another part (`equipment.place({ onPart })`: heads on a powered track rail, a fixture on a busway plug) take their supply from it (`electrical.supply_from_host`).
 - [`electrical.insertDisconnect`](#electricalinsertdisconnect): Places a local NEMA 3R/1 disconnect switch beside an equipment load (NEC 440.14 / 430.102) and routes its circuit through the switch.
 - [`electrical.removeDisconnect`](#electricalremovedisconnect): Removes a dedicated inline disconnect and restores the equipment connector to the existing panel circuit.
@@ -516,6 +517,63 @@ export default defineScript({
     const walls = building.walls(ctx, { level: "L1", points: [{ x: units.ft(0), y: units.ft(0) }, { x: units.ft(30), y: units.ft(0) }, { x: units.ft(30), y: units.ft(20) }, { x: units.ft(0), y: units.ft(20) }], closed: true, thickness: units.in(8), height: units.ft(10) });
     const plan = documents.planView(ctx, { level: "L1", name: "Level 1 - Plan", scale: 48 });
     electrical.enablePhotometricOverlay(ctx, plan, { mode: "egress", showContours: true, showGridValues: true });
+  },
+});
+```
+
+</details>
+
+## electrical.boxFill
+
+Checks one outlet, device or junction box against NEC 314.16(B) (2020 or 2023, by the project's recorded code unless you give necEdition). You give the box volume and its contents; nothing is read from the model or assumed. Each device strap takes two allowances for each gang by the largest conductor connected to it, all internal clamps take one by the largest conductor in the box, studs and hickeys one for each kind, grounds one for the first four and a quarter for each more, and terminal blocks one each from 2023. On ok, run.values has the volume of each part, required_in3, available_in3, utilization_pct and result: `Within the limit`, `Over the limit` or `Not verified`. Anything left out, a conductor over 6 AWG, or a terminal block under NEC 2020 gives `Not verified` with the reason in run.issues, so say 0 or [] for none. Compared before rounding. Doesn't cover conduit bodies, pull boxes (314.28), box depth (314.24) or the canopy exception, and doesn't choose a box.
+
+```ts
+boxFill(ctx: ScriptContext, spec: BoxFillSpec): RunResult
+```
+
+Topics: box fill, junction box size, outlet box volume, device box, cubic inches, too many wires in a box, NEC 314.16, volume allowance, nec.box_fill
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Run with npm run example -- box-fill
+ * Checks three boxes under NEC 2023 314.16. The volumes and wires are example inputs: read the real volume off the box.
+ * Say so when a box has no clamps, studs or terminal blocks (0 or an empty list). Left out, the answer is "Not verified".
+ */
+import { defineScript, electrical, units, type BoxFillSpec } from "@permitzip/bim-script";
+
+const in3 = (value: number) => units.of("volume", value, "in3");
+const none = { internalClamps: 0, luminaireStuds: 0, luminaireHickeys: 0, terminalBlocks: [] };
+
+const boxes: readonly BoxFillSpec[] = [
+  // The switch has 14 AWG on it, so it counts by 14 even though 12 AWG passes through the same box.
+  {
+    ...none, box: "Switch and receptacle", boxVolume: in3(32), volumeSource: "marked on the box", internalClamps: 2,
+    conductors: [{ size: "12", count: 4 }, { size: "14", count: 2 }],
+    devices: [{ label: "Receptacle", largestConductor: "12", gangs: 1 }, { label: "Switch", largestConductor: "14", gangs: 1 }],
+    equipmentGrounds: [{ size: "12", count: 2 }, { size: "14", count: 1 }],
+  },
+  // Six grounds: one allowance for the first four, then a quarter for each of the other two.
+  { ...none, box: "Junction box", boxVolume: in3(21), volumeSource: "marked on the box", conductors: [{ size: "12", count: 9 }], devices: [], equipmentGrounds: [{ size: "12", count: 6 }] },
+  // Nobody has said whether this one has clamps or terminal blocks.
+  { box: "Unfinished survey", boxVolume: in3(30), conductors: [{ size: "12", count: 2 }], devices: [], luminaireStuds: 0, luminaireHickeys: 0, equipmentGrounds: [] },
+];
+
+export default defineScript({
+  kind: "layout",
+  reads: {},
+  parameters: {},
+  run(ctx) {
+    for (const box of boxes) {
+      const answer = electrical.boxFill(ctx, { ...box, necEdition: "2023" });
+      if (!answer.ok) throw new Error(answer.reason);
+      ctx.report(box.box ?? "Box", {
+        ...Object.fromEntries(answer.run.values.map((v) => [v.key, v.value])),
+        issues: answer.run.issues.map((i) => i.message),
+      });
+    }
   },
 });
 ```

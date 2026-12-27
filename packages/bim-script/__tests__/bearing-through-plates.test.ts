@@ -45,6 +45,8 @@ async function frame(build: (ctx: ScriptContext, l: Levels) => void) {
   const found = output.report?.find((r) => r.label === "structure")?.value as ClashReport;
   const path = structuralLoadPath(model);
   return {
+    /** The notes on a plate: ends on it that are between studs. */
+    notes: (mark: string) => (found.findings ?? []).filter((f) => f.severity === "info" && f.message.includes(mark)).map((f) => f.message),
     /** What the checks say of a mark's start, as "severity rule: message". */
     says: (mark: string) => (found.findings ?? []).filter((f) => f.message.includes(mark) && f.message.includes("start")).map((f) => `${f.severity} ${f.rule}: ${f.message}`),
     /** The mark of the column the load path gives a beam's start to. */
@@ -149,10 +151,13 @@ describe("a rafter or beam on a stud wall's plates", () => {
     expect(says("LVL-1")).toEqual([]);
   });
 
-  it.each([["above the stud", [0, 0, 6.35]], ["between the plates", [0, 6.35, 0]]])("reports a real 1/4 in. gap %s, and gives the stud no load", async (_, spaces) => {
+  it.each([
+    ["above the stud", [0, 0, 6.35], "ST-3 stops 0.25\" short of PL-1"],
+    ["between the plates", [0, 6.35, 0], "PL-1 stops 0.25\" short of PL-0"],
+  ])("reports a real 1/4 in. gap %s, and gives the stud no load", async (_, spaces, gap) => {
     const { says, carriedBy } = await stacked(spaces);
     expect(carriedBy("LVL-1")).toBeNull();
-    expect(says("LVL-1")).toEqual([expect.stringMatching(/^error struct\.bearing_length: ST-3 is .+ from LVL-1 at its start but stops too low to carry it: the load path gives it no load$/)]);
+    expect(says("LVL-1")).toEqual([`error struct.bearing_length: ${gap}, the plate under LVL-1 at its start: it doesn't carry that end`]);
   });
 
   it("still counts a beam end 1/4 in. above its plate: the checks read up to seat_gap_in (1 in.) there as a bearing pad", async () => {
@@ -183,7 +188,7 @@ describe("a rafter or beam on a stud wall's plates", () => {
       building.setPhases(ctx, ids(/^ST/), { created: "phase-new" });
     });
     expect(carriedBy("LVL-1")).toBeNull();
-    expect(says("LVL-1")).toEqual([expect.stringContaining("stops too low to carry it: the load path gives it no load")]);
+    expect(says("LVL-1")).toEqual(["warning struct.beam_end_unsupported: LVL-1's start rests on PL-0, but nothing carries PL-0 within 4'-0\" of it"]);
   });
 
   it("keeps the stud as the support of an end that sits squarely on the plate", async () => {
@@ -205,12 +210,113 @@ describe("a rafter or beam on a stud wall's plates", () => {
   });
 
   it("is still an error when nothing fills the gap down to the stud", async () => {
-    for (const [plates, studTop] of [[0, PLATE_TOP - 3], [2, PLATE_TOP - 6]] as const) {
+    for (const [plates, studTop, words] of [[0, PLATE_TOP - 3, /^error struct\.bearing_length: ST-3 is .+ from RF-1 at its start but stops too low to carry it/], [2, PLATE_TOP - 6, /^error struct\.bearing_length: ST-3 stops 3" short of PL-1, the plate under RF-1 at its start/]] as const) {
       const { says, carriedBy } = await frame((ctx, l) => { studWall(ctx, l, plates, studTop); over(ctx, l, "RF-1", -1.75, 1.75, { slope: -1 / 3 }); });
-      expect(says("RF-1")).toEqual([expect.stringMatching(/^error struct\.bearing_length: ST-3 is .+ from RF-1 at its start but stops too low to carry it/)]);
+      expect(says("RF-1")).toEqual([expect.stringMatching(words)]);
       expect(carriedBy("RF-1")).toBeNull();
     }
   });
+});
+
+/** Double 2x4 plates, unless said otherwise, on studs centred at `studs` (inches), each `[x, inches short of the plate, separation group]`. */
+function plateOn(ctx: ScriptContext, l: Levels, studs: readonly (readonly [number, number?, string?])[], plates = 2): void {
+  for (let k = 0; k < plates; k++) building.beam(ctx, { level: l.l2, from: { x: inch(-1), y: inch(1.75) }, to: { x: inch(121), y: inch(1.75) }, width: inch(3.5), depth: inch(1.5), baseOffset: inch(-1.5 * k), mark: `PL-${k}`, values: wood });
+  for (const [x, short = 0, group] of studs) building.column(ctx, { level: l.l1, at: { x: inch(x), y: inch(1.75) }, width: inch(1.5), depth: inch(3.5), height: inch(PLATE_TOP - 1.5 * plates - short), columnMaterial: "wood", mark: `ST-${x}`, values: group ? { ...wood, "struct.separation_group": group } : wood });
+}
+
+/** S-535's two ends: squarely on the plate, and past it with the slope lifting it to the plate's inner edge. */
+const ENDS = [["squarely on the plate", 0, 0, 1 / 3], ["lifted by its slope", -1.75, 1.75, -1 / 3]] as const;
+
+describe.each(ENDS)("what carries the plate under a rafter end %s", (_, y, gap, slope) => {
+  const rafter = (ctx: ScriptContext, l: Levels) => over(ctx, l, "RF-1", y, gap, { slope });
+
+  it("reports nothing between two studs of an ordinary wall, and gives neither the load", async () => {
+    const { says, notes, carriedBy } = await frame((ctx, l) => { plateOn(ctx, l, [[28], [44]]); rafter(ctx, l); });
+    expect(says("RF-1")).toEqual([]);
+    expect(notes("PL-0")).toEqual([]);
+    expect(carriedBy("RF-1")).toBeNull();
+  });
+
+  it("warns when the left stud is demolished before the right stud stands", async () => {
+    const { says, notes } = await frame((ctx, l) => {
+      plateOn(ctx, l, [[28], [44]]);
+      rafter(ctx, l);
+      building.setPhases(ctx, ctx.model.ofKind("beam").map((beam) => beam.id), { created: "phase-existing" });
+      for (const stud of ctx.model.ofKind("column")) {
+        building.setPhases(ctx, [stud.id], stud.values?.mark === "ST-28" ? { created: "phase-existing", demolished: "phase-new" } : { created: "phase-new" });
+      }
+    });
+    expect(says("RF-1")).toEqual([expect.stringContaining("warning struct.beam_end_unsupported")]);
+    expect(notes("PL-0")).toEqual([]);
+  });
+
+  it("does not use a neutral plate to pair studs in separate structures", async () => {
+    const { says } = await frame((ctx, l) => { plateOn(ctx, l, [[28, 0, "A"], [44, 0, "B"]]); rafter(ctx, l); });
+    expect(says("RF-1")).toEqual([expect.stringContaining("warning struct.beam_end_unsupported")]);
+  });
+
+  it("measures the compatible pair even with a nearer stud in another structure", async () => {
+    const { says, notes } = await frame((ctx, l) => { plateOn(ctx, l, [[20, 0, "A"], [28, 0, "B"], [44, 0, "A"]]); rafter(ctx, l); });
+    expect(says("RF-1")).toEqual([]);
+    expect(notes("PL-0")).toEqual([expect.stringContaining("between supports up to 2'-0\" apart")]);
+  });
+
+  it("names the plate and the stud when that stud is 1/4 in. short, though its neighbours carry the plate", async () => {
+    const { says, carriedBy } = await frame((ctx, l) => { plateOn(ctx, l, [[24], [36, 0.25], [48]]); rafter(ctx, l); });
+    expect(says("RF-1")).toEqual(["error struct.bearing_length: ST-36 stops 0.25\" short of PL-1, the plate under RF-1 at its start: it doesn't carry that end"]);
+    expect(carriedBy("RF-1")).toBeNull();
+  });
+
+  it("names the plate and the one stud that carries it when the other side is open", async () => {
+    const { says } = await frame((ctx, l) => { plateOn(ctx, l, [[24]]); rafter(ctx, l); });
+    expect(says("RF-1")).toEqual(["warning struct.beam_end_unsupported: RF-1's start rests on PL-0, which only ST-24 carries: nothing is under it on the other side within 4'-0\""]);
+  });
+
+  it("keeps the open-side warning when a nearby stud stands past the end of the plate", async () => {
+    // The plate starts at -1 in. A 1.5 in stud centred at -3 in leaves 1.25 in of air.
+    const { says, notes } = await frame((ctx, l) => { plateOn(ctx, l, [[-3], [48]]); rafter(ctx, l); });
+    expect(says("RF-1")).toEqual(["warning struct.beam_end_unsupported: RF-1's start rests on PL-0, which only ST-48 carries: nothing is under it on the other side within 4'-0\""]);
+    expect(notes("PL-0")).toEqual([]);
+  });
+
+  it("still counts a stud just beside the end at the end of a wall", async () => {
+    const { says, carriedBy } = await frame((ctx, l) => { plateOn(ctx, l, [[33]]); rafter(ctx, l); });
+    expect(carriedBy("RF-1")).toBe("ST-33");
+    expect(says("RF-1")).toEqual([]);
+  });
+
+  it("says so when nothing carries the plate, and doesn't take the next rafter for a support", async () => {
+    const { says } = await frame((ctx, l) => {
+      plateOn(ctx, l, []);
+      rafter(ctx, l);
+      for (const x of [24, 48]) building.beam(ctx, { level: l.l2, from: { x: inch(x), y: inch(y) }, to: { x: inch(x), y: inch(y + 120) }, width: inch(1.5), depth: inch(RAFTER), startOffset: inch(RAFTER + gap), endOffset: inch(RAFTER + gap + slope * 120), mark: `N-${x}`, values: wood });
+    });
+    expect(says("RF-1")).toEqual(["warning struct.beam_end_unsupported: RF-1's start rests on PL-0, but nothing carries PL-0 within 4'-0\" of it"]);
+  });
+
+  it("counts a wall under the plate", async () => {
+    const { says } = await frame((ctx, l) => {
+      plateOn(ctx, l, []);
+      building.walls(ctx, { level: l.l1, points: [{ x: inch(-1), y: inch(1.75) }, { x: inch(121), y: inch(1.75) }], thickness: inch(3.5), height: inch(PLATE_TOP - 3) });
+      rafter(ctx, l);
+    });
+    expect(says("RF-1")).toEqual([]);
+  });
+
+  it.each([
+    ["studs 24 in. apart", 2, [[24], [48]], "2'-0\" apart. Plate"],
+    ["a single plate", 1, [[28], [44]], "1'-4\" apart, on one plate. Plate"],
+  ] as const)("leaves one note for the engineer, and no warning, with %s", async (_name, plates, studs, words) => {
+    const { says, notes } = await frame((ctx, l) => { plateOn(ctx, l, studs, plates); rafter(ctx, l); });
+    expect(says("RF-1")).toEqual([]);
+    expect(notes("PL-0")).toEqual([`1 beam end rests on PL-0 between supports up to ${words} bending isn't checked`]);
+  });
+});
+
+it("reports a gap over the stud of a single plate, which the load path still counts", async () => {
+  const { says, carriedBy } = await frame((ctx, l) => { plateOn(ctx, l, [[24], [36, 0.25], [48]], 1); over(ctx, l, "RF-1", 0, 0); });
+  expect(carriedBy("RF-1")).toBe("ST-36");
+  expect(says("RF-1")).toEqual(["error struct.bearing_length: ST-36 stops 0.25\" short of PL-0, the plate under RF-1 at its start: the load path counts it, but nothing carries the plate there"]);
 });
 
 describe("a 2x4 brace between two trusses, over a low wall's stud", () => {

@@ -170,3 +170,29 @@ test("wearing a view draws the model once, and the same view again not at all", 
   viewer.wearView(NIGHT);
   expect(drawn).toHaveBeenCalledTimes(1);
 });
+
+test("a guest sees what only a game's view shows while they wear it, and nothing of it before or after", () => {
+  const model = build();
+  const saved = (id: string, props: object) => ({ ...view(props), id }) as unknown as ViewElement;
+  const game = { version: 1, title: "On stage", bindings: { places: { wings: { x: 0, y: 0, z: 0 } } }, roles: [{ id: "star", name: "Star", start: "wings" }] };
+  const views = { start: saved("start", { hiddenElementIds: ["stage"] }), show: saved("show", { hiddenElementIds: ["north"], walkGame: game }) };
+  const own = playCopy({ ...model, elements: { ...model.elements, ...views } } as ModelState, "start").model;
+  // Both were sent, and which of them is drawn is for the view to say.
+  expect(Object.keys(own.elements)).toEqual(expect.arrayContaining(["stage", "north"]));
+  const made = headlessViewer(ModelViewer3D);
+  ({ dispose } = made);
+  const { viewer, pass } = made;
+  viewer.setCategoryView(own.elements.start as ViewElement);
+  viewer.setAuthored(own);
+  viewer.dropIntoGameWalk({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: -1 });
+  pass(0.5);
+  const near = (x: number, z: number) => [...(viewer as unknown as { drawnNear(at: object): Set<string> }).drawnNear({ x, z, reach: 0.5 })];
+  const drawn = () => [...near(0, -2).filter((id) => id === "north"), ...near(45, -5)];
+  expect(drawn()).toEqual(["north"]);
+  viewer.wearView(own.elements.show as ViewElement);
+  pass(0.1);
+  expect(drawn()).toEqual(["stage"]);
+  viewer.wearView(null);
+  pass(0.1);
+  expect(drawn()).toEqual(["north"]);
+});

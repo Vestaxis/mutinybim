@@ -118,14 +118,26 @@ interface Open {
 
 export const xAt = (e: Edge, y: number): number => (y <= e.y0 ? e.x0 : y >= e.y1 ? e.x1 : e.x0 + ((e.x1 - e.x0) * (y - e.y0)) / (e.y1 - e.y0));
 
-export function ringEdges(ring: readonly PlanPoint[], index: number, out: Edge[], minHeight = SAME_LINE_MM): void {
-  for (let i = 0; i < ring.length; i++) {
-    const a = ring[i] as PlanPoint;
-    const b = ring[(i + 1) % ring.length] as PlanPoint;
-    // A level edge bounds no band from the side; the edges that meet it do.
-    if (Math.abs(a.y - b.y) <= minHeight) continue;
-    out.push(a.y < b.y ? { x0: a.x, y0: a.y, x1: b.x, y1: b.y, ring: index, mid: 0 } : { x0: b.x, y0: b.y, x1: a.x, y1: a.y, ring: index, mid: 0 });
+/** Visit the stored edges in order, including the last corner back to the first.
+ * Drawing and geometry share the same traversal without building a list of pairs. */
+export function forEachRingEdge<P extends PlanPoint>(ring: readonly P[], visit: (a: P, b: P) => void): void {
+  if (!ring.length) return;
+  const first = cornerAt(ring, 0);
+  let a = first;
+  for (let i = 1; i < ring.length; i++) {
+    const b = cornerAt(ring, i);
+    visit(a, b);
+    a = b;
   }
+  visit(a, first);
+}
+
+export function ringEdges(ring: readonly PlanPoint[], index: number, out: Edge[], minHeight = SAME_LINE_MM): void {
+  forEachRingEdge(ring, (a, b) => {
+    // A level edge bounds no band from the side; the edges that meet it do.
+    if (Math.abs(a.y - b.y) <= minHeight) return;
+    out.push(a.y < b.y ? { x0: a.x, y0: a.y, x1: b.x, y1: b.y, ring: index, mid: 0 } : { x0: b.x, y0: b.y, x1: a.x, y1: a.y, ring: index, mid: 0 });
+  });
 }
 
 /** True when the ring turns one way only (a rectangle, a regular polygon): it is its own hull. */

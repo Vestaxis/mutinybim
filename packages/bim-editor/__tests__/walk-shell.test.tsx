@@ -148,6 +148,12 @@ test('the game and the meeting share one column, the game first, so neither lies
   expect(second).toBe(meeting)
   // Only the column says where they go.
   for (const el of [first, second]) expect(el?.className).not.toMatch(/\b(absolute|fixed)\b/)
+  // The keys come under it in the same stack and take the height they need, so however many lines they are the column ends above them.
+  const keys = screen.getByTestId('walk-controls-hud')
+  expect(keys.parentElement).toBe(column.parentElement)
+  expect(keys.parentElement?.lastElementChild).toBe(keys)
+  expect(keys.className).not.toMatch(/\b(absolute|fixed)\b/)
+  expect(column.className).toMatch(/\bmin-h-0\b/)
   // A meeting that draws nothing (over, or put away) takes no room.
   now = null
   act(() => { for (const listen of listeners) listen() })
@@ -212,9 +218,10 @@ test.each(['none', 'off'] as const)('the view key stays within two touch rows be
   render(<Page viewer={as3d} alone />)
   act(() => set(true))
   const pad = screen.getByTestId('walk-touch-keys')
-  // The pad needs 20 + 2 × 14 + 1.5 spacing units below the game and meeting panels.
-  expect(screen.getByTestId('walk-panels')).toHaveClass('pointer-coarse:bottom-52')
-  expect(pad).toHaveClass('grid-cols-4', 'bottom-20', 'gap-1.5')
+  // The pad takes its own room under the game and meeting panels, in the same column.
+  expect(screen.getByTestId('walk-stack')).toHaveClass('flex-col')
+  expect(screen.getByTestId('walk-panels').nextElementSibling).toBe(pad)
+  expect(pad).toHaveClass('grid-cols-4', 'shrink-0', 'gap-1.5')
   expect(pad.children).toHaveLength(light === 'none' ? 7 : 8)
   for (const button of Array.from(pad.children)) expect(button.className).toMatch(/\brow-start-[12]\b/)
   const view = screen.getByRole('button', { name: 'View', hidden: true })

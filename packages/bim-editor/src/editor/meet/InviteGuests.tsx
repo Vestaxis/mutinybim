@@ -45,8 +45,8 @@ export function InviteGuests({ invite: { link, busy, copied, byHand, copy, endsS
       {byHand && <Input readOnly autoFocus aria-label="Guest link" className="h-7 text-xs" value={byHand} onFocus={(e) => e.currentTarget.select()} />}
       <p className="text-muted-foreground">
         Anyone with this link can walk, play and talk in this building {link ? `until ${clockTime(link.expires)}` : 'for two hours'}, without an account.
-        They get a copy of its 3D model and parts, hidden ones too, and the names shown on parts. No drawings, notes or files.
-        Guests can play every game in this model.
+        They get a copy of what the 3D view they start in shows, and what the view of each game shows, with the names shown on parts.
+        They can play every game in this model. No drawings, notes or files. They may keep what they&apos;ve been sent.
       </p>
       {link && endsSoon && (
         <div className="flex items-center gap-2" role="status">

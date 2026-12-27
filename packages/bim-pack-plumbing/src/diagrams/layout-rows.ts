@@ -4,7 +4,7 @@ import type { PackRefusal } from "@permitzip/bim-kernel/packs";
 import { riserBandOf, RISER_GAS_TOLERANCE_MM, RISER_PIPE_TOLERANCE_MM } from "./riser-bands";
 import { isFuelGasKind } from "./gas-riser-layout";
 import { filterRiserLevels } from "./crossing-breaks";
-import { ISOMETRIC_AZIMUTHS, layoutPipingIsometric, type IsometricAzimuth, type IsometricOptions } from "./isometric-layout";
+import { layoutPipingIsometric, type IsometricOptions } from "./isometric-layout";
 import { layoutPipingRiser, type PipingLayout } from "./piping-layout";
 
 /**
@@ -41,36 +41,37 @@ function riserOptionsOf(input: DiagramGraphLayoutInput) {
   };
 }
 
-type IsometricDiagramHints = DiagramGraphLayoutInput["hints"] & {
-  readonly azimuth?: IsometricAzimuth;
-  readonly showFloorDatums?: boolean;
-};
-
 function isometricOptionsOf(input: DiagramGraphLayoutInput): IsometricOptions {
-  const hints = input.hints as IsometricDiagramHints;
-  const az = hints.azimuth && (ISOMETRIC_AZIMUTHS as readonly string[]).includes(hints.azimuth) ? hints.azimuth : undefined;
-  const showFloorDatums = hints.showFloorDatums === true;
+  const { azimuth, showFloorDatums } = input.hints;
   return {
     ...labelsOf(input),
-    ...(az ? { azimuth: az } : {}),
+    ...(azimuth ? { azimuth } : {}),
     ...(input.units ? { units: input.units } : {}),
-    ...(showFloorDatums ? { levels: riserLevels(input.elements), showFloorDatums: true } : {}),
+    ...(showFloorDatums ? { levels: isometricLevelsOf(input), showFloorDatums: true } : {}),
     ...(input.hints.maxWidthMm !== undefined ? { maxWidthMm: input.hints.maxWidthMm } : {}),
   };
 }
 
-function filteredRiserLevelsOf(input: DiagramGraphLayoutInput): RiserLevel[] {
+/** The model's levels, less the ceilings unless the view shows them. */
+function levelsOf(input: DiagramGraphLayoutInput): RiserLevel[] {
   const all = riserLevels(input.elements);
-  const hints = input.hints as DiagramGraphLayoutInput["hints"] & { readonly showCeilingLevels?: boolean };
-  let levels = all;
-  if (!hints.showCeilingLevels) {
-    const nonStoryIds = new Set<string>();
-    for (const level of all) {
-      const el = input.elements[level.id];
-      if (el?.kind === "level" && el.buildingStory === false) nonStoryIds.add(el.id);
-    }
-    levels = filterRiserLevels(all, input.roots, nonStoryIds);
+  if (input.hints.showCeilingLevels) return all;
+  const nonStoryIds = new Set<string>();
+  for (const level of all) {
+    const el = input.elements[level.id];
+    if (el?.kind === "level" && el.buildingStory === false) nonStoryIds.add(el.id);
   }
+  return filterRiserLevels(all, input.roots, nonStoryIds);
+}
+
+/** An isometric's floors only mark its pipes, so a hidden one is left off even where a pipe passes it. */
+function isometricLevelsOf(input: DiagramGraphLayoutInput): RiserLevel[] {
+  const hidden = new Set(input.hints.hidden);
+  return levelsOf(input).filter((l) => !hidden.has(l.id));
+}
+
+function filteredRiserLevelsOf(input: DiagramGraphLayoutInput): RiserLevel[] {
+  const levels = levelsOf(input);
   const hidden = new Set(input.hints.hidden);
   if (!hidden.size || !levels.some(l => hidden.has(l.id))) return levels;
 

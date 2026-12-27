@@ -79,7 +79,10 @@ function wallFaceAreaM2(wall: Wall, lengthM: number): number | null {
   }
   // Imported plan endpoints and station distances round independently to
   // mm. A larger discrepancy means the profile no longer fits the line.
-  if (profile[0]!.atMm !== 0 || Math.abs(profile[profile.length - 1]!.atMm - lengthM * MM_PER_M) > 2) return null;
+  const first = profile[0];
+  const last = profile[profile.length - 1];
+  if (first === undefined || last === undefined) throw new Error(`Wall ${wall.id}'s profile is missing its first or last station.`);
+  if (first.atMm !== 0 || Math.abs(last.atMm - lengthM * MM_PER_M) > 2) return null;
   const areaMm2 = profileAreaMm2(profile, (s) => s.topMm - s.baseMm);
   return areaMm2 === null ? null : areaMm2 / MM2_PER_M2;
 }

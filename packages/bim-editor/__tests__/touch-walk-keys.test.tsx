@@ -11,7 +11,9 @@ test('uses actual control pairs, and only shows steering on a mobile machine', (
   expect(names('walk-touch-keys')).toEqual(['Use', 'Forward', 'Jump', 'Left', 'Back', 'Right', 'View'])
   expect(screen.queryByTestId('walk-touch-drive')).toBeNull()
   const foot = screen.getByTestId('walk-touch-keys')
-  expect(foot).toHaveClass('grid-cols-4', 'gap-1.5', 'bottom-20')
+  // `WalkShell` gives them a place under the panels, so they never lie over the meeting.
+  expect(foot).toHaveClass('grid-cols-4', 'gap-1.5', 'pointer-events-auto')
+  expect(foot.className).not.toMatch(/\b(absolute|fixed)\b/)
   rerender(<TouchWalkKeys light={true} />)
   expect(screen.getByRole('button', { name: 'Light' })).toHaveClass('col-start-4', 'row-start-2')
   rerender(<TouchWalkKeys light={true} driving={crane} />)

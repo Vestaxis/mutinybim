@@ -50,6 +50,8 @@ function textField(el: BimElement | null, key: "mark" | "name" | "label"): strin
 export function mergeElementName(el: BimElement | null, id: ElementId): string {
   if (el?.kind === "part_type") return `${el.definition.familyName} ${el.definition.typeName}`.trim() || id;
   if (el?.kind === "service_catalog" && "name" in el.entry && typeof el.entry.name === "string" && el.entry.name.trim()) return el.entry.name.trim();
+  if (el?.kind === "organization" && el.entry.type === "discipline") return `${el.entry.discipline.label} discipline`;
+  if (el?.kind === "organization" && el.entry.type === "addon") return `${el.entry.packId} add-on`;
   const named = textField(el, "mark") ?? textField(el, "name") ?? textField(el, "label");
   if (named) return named;
   return el ? `${el.kind.replace(/_/g, " ")} ${id}` : id;

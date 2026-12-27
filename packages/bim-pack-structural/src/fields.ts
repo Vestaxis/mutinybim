@@ -1,6 +1,7 @@
 import { beamSizeComponents, fineLengthText, columnVerticalSpan, lineLengthsMm, memberSectionOutline, DEFAULT_SETTINGS, type BimElement, type FieldProvider, type FieldWriter, type ModelState } from "@permitzip/bim-kernel";
 import { elementTypeValue } from "@permitzip/bim-pack/runtime";
 import { to, type Quantity } from "@permitzip/bim-units";
+import { foundationPart, laidFootingFamily } from "./foundation-layout/footing-links";
 import { readFootingButts } from "./footing-butt";
 import { outlineExtent, readFootingOutline, readFootingSteps, perimeter, polygonArea } from "./footing-outline";
 import { drawnFootingThicknessMm, pedestalHeightMm, pedestalIsRound, pileLengthMm, precastSectionOf } from "./bodies";
@@ -318,6 +319,10 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
         if (el.kind !== "component") return null;
         if (el.classId === "struct.pile_cap") return "Pile cap";
         if (el.classId === "struct.footing_pad") return "Pad";
+        if (laidFootingFamily(el) === "continuous") {
+          const part = foundationPart(el);
+          return part === "leg" ? "Step leg" : part === "infill" ? "Step infill" : "Continuous";
+        }
         return "Unspecified";
       },
     },
@@ -332,7 +337,7 @@ export const STRUCTURAL_FIELD_PROVIDER: FieldProvider = {
       read: (el) => {
         if (el.kind !== "component") return null;
         const o = readFootingOutline(el.values);
-        return o.kind === "ok" ? `Polygonal (${o.points.length} corners)` : o.kind === "invalid" ? "Outline can't be used" : "Rectangular";
+        return o.kind === "ok" ? o.curved ? "Curved" : `Polygonal (${o.points.length} corners)` : o.kind === "invalid" ? "Outline can't be used" : "Rectangular";
       },
     },
     // The pads a strip footing runs into (a link: each keeps its own row).

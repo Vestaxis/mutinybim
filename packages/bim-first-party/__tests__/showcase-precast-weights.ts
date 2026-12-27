@@ -78,6 +78,11 @@ const A204_WEIGHT_WARNINGS = [
   "BUP-1's section \"\" isn't in the catalogue, so its own weight isn't counted",
 ];
 
+/** S-629's three wood posts state a size, not a catalogue section. */
+export const S629_WEIGHT_WARNINGS: readonly string[] = ["inner", "porch", "porch-east"].map((p) => `s617-p-${p}'s section "" isn't in the catalogue, so its own weight isn't counted`);
+/** A-1120's warehouse columns, as the warehouse starter draws them: a size from the rule table, no catalogue section. */
+const A1120_WEIGHT_WARNINGS = [2, 3, 4].map((n) => `a1120-column-b${n}'s section "" isn't in the catalogue, so its own weight isn't counted`);
+
 /** Every reported problem, so missing warnings and unexpected ones both fail. */
 /** S-605's B3 sits under a deck with no use, to show "Live incomplete" in the beam schedule. */
 const S605_LIVE_WARNINGS = ["D-2 has no use, so it carries no live load"];
@@ -88,5 +93,5 @@ export const G962_WEIGHT_WARNINGS: readonly string[] = ["B-1's section \"Beam\" 
 export const SHOWCASE_LOAD_PATH_WARNINGS: readonly string[] = [
   ...S602_WEIGHT_WARNINGS, ...S601_WEIGHT_WARNINGS, ...S506_WEIGHT_WARNINGS, ...S510_WEIGHT_WARNINGS, ...S508_WEIGHT_WARNINGS, ...S535_WEIGHT_WARNINGS,
   ...S520_WEIGHT_WARNINGS, ...S522_WEIGHT_WARNINGS, ...S522_SUPPORT_WARNINGS, ...S529_WEIGHT_WARNINGS, ...S532_WEIGHT_WARNINGS,
-  ...A203_WEIGHT_WARNINGS, ...A204_WEIGHT_WARNINGS, ...S605_LIVE_WARNINGS, ...G962_WEIGHT_WARNINGS,
+  ...A203_WEIGHT_WARNINGS, ...A204_WEIGHT_WARNINGS, ...A1120_WEIGHT_WARNINGS, ...S605_LIVE_WARNINGS, ...S629_WEIGHT_WARNINGS, ...G962_WEIGHT_WARNINGS,
 ].sort();

@@ -428,8 +428,9 @@ export class SyncHub {
   /**
    * The owner opened a link on this model: make the building guests get.
    * Kept, and following the edits, until `closeToGuests`, which ends this with an error if it wasn't made yet.
+   * Answers the view they start in: the one asked for, or else the one the model has for them.
    */
-  openToGuests(link: GuestLink): Promise<void> {
+  openToGuests(link: GuestLink): Promise<string | null> {
     this.link = link;
     return this.guests.copies.open(link.startViewId);
   }
@@ -859,7 +860,8 @@ export class SyncHub {
         const readOnlyReason = principal.canWrite ? undefined : principal.lineage
           ? readOnlyWords(principal.lineage.rights, principal.lineage.lineageId)
           : "You can view this model but not edit it. Ask a project admin for model editing access.";
-        if (wrongActor || (readOnlyReason && !this.options.readSaveReceipt)) {
+        const refusal = wrongActor ? "You can only edit as yourself" : this.options.readSaveReceipt ? undefined : readOnlyReason;
+        if (refusal) {
           this.sendTo(conn, {
             type: "outcome",
             idempotencyKey: msg.request.idempotencyKey,
@@ -867,7 +869,7 @@ export class SyncHub {
               status: "rejected",
               error: {
                 code: "forbidden",
-                message: wrongActor ? "You can only edit as yourself" : readOnlyReason!,
+                message: refusal,
                 elementIds: [],
               },
             },

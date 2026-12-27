@@ -34,6 +34,8 @@ describe("OutlineGrid", () => {
   it("lists nearby outlines first, then broad ones, each in the order they were added", () => {
     const grid = new OutlineGrid<Patch>(10, within, [roof, room, paper, tag]);
     expect(names(grid.at({ x: 7, y: 7 }))).toEqual(["room", "tag", "roof", "paper"]);
+    expect(names(grid.inOrderAt({ x: 7, y: 7 }))).toEqual(["roof", "room", "paper", "tag"]);
+    expect(names(grid.inOrderAt({ x: 500, y: 500 }))).toEqual(["roof", "paper"]);
     expect(names(grid.at({ x: 500, y: 500 }))).toEqual(["roof", "paper"]);
     expect(grid.at({ x: -5, y: -5 })).toEqual([]);
   });

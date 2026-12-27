@@ -196,7 +196,7 @@ describe("the sheets", () => {
     expect(why("metric")).not.toMatch(/\d in\b(?!, 16 ga)/);
   });
   it("give a guest nothing about loads, products or codes", () => {
-    const guest = playCopy(model).model;
+    const guest = playCopy(model, HOUSE_VIEWS.threeD).model;
     const records = [ids.transfer, ids.lateral, ids.bracing, ids.connectors, ids.fireBlocking, ids.floorFraming, ids.roofFraming, ...ids.wallFraming];
     expect(JSON.stringify(records.map((id) => guest.elements[id]))).not.toMatch(/Synthetic|HU210|IRC|SDPWS/);
   });
@@ -212,12 +212,12 @@ describe("the sheets", () => {
     ];
     const sets = [ids.lateral, ids.connectors, ids.fireBlocking, ids.floorFraming, ids.roofFraming, ids.bracing, ...ids.wallFraming];
     const drawn = (m: ModelState) => Object.fromEntries(sets.map((id) => [id, JSON.stringify(m.elements[id])]));
-    let now = house, copy = playCopy(house);
+    let now = house, copy = playCopy(house, HOUSE_VIEWS.threeD);
     const moved = new Set<string>(), stale: string[] = [];
     for (const [name, edit] of edits) {
       const next = run(now, edit);
       const changed = [...new Set([...Object.keys(now.elements), ...Object.keys(next.elements)])].filter((id) => now.elements[id] !== next.elements[id]);
-      const before = drawn(copy.model), fresh = drawn(playCopy(next).model);
+      const before = drawn(copy.model), fresh = drawn(playCopy(next, HOUSE_VIEWS.threeD).model);
       copy = updatePlayCopy(copy, next, changed)!.copy;
       const after = drawn(copy.model);
       for (const id of sets) { if (before[id] !== fresh[id]) moved.add(id); if (after[id] !== fresh[id]) stale.push(`${name}: ${id}`); }

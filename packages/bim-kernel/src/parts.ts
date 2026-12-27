@@ -1087,8 +1087,8 @@ function uncertifiedReach(def: PartTypeDefinition, model: PartModel3, driver: st
   const moves = (dims: readonly Dim[]): boolean => paramsOfDims(def, dims).has(driver);
   const jointOf = new Map(model.joints.map((j) => [j.child, j]));
   const posed = new Map(first.joints.map((j) => [j.id, j]));
-  const min = [...bounds.min];
-  const max = [...bounds.max];
+  const min: [number, number, number] = [...bounds.min];
+  const max: [number, number, number] = [...bounds.max];
   let drawnMagnitude = 0;
   for (const body of first.bodies) {
     const bodyBounds = represented?.get(body.id) ?? body.drawnBounds;
@@ -1125,7 +1125,7 @@ function uncertifiedReach(def: PartTypeDefinition, model: PartModel3, driver: st
   const magnitude = Math.max(drawnMagnitude, ...min.map(Math.abs), ...max.map(Math.abs));
   if (!Number.isFinite(Math.fround(magnitude))) return null;
   const pad = 2 * float32Ulp(magnitude);
-  return { min: [min[0]! - pad, min[1]! - pad, min[2]! - pad], max: [max[0]! + pad, max[1]! + pad, max[2]! + pad] };
+  return { min: [min[0] - pad, min[1] - pad, min[2] - pad], max: [max[0] + pad, max[1] + pad, max[2] + pad] };
 }
 
 /** Certification requires bounded joint travel, fixed axes and stops, and a proof for each closure. */
@@ -1949,8 +1949,10 @@ function atMost(ring: readonly [number, number][], max: number): [number, number
     keep.add(out.reduce((a, b) => a[axis] >= b[axis] ? a : b));
   }
   const area = (i: number) => {
-    if (keep.has(out[i]!)) return Infinity;
-    const [a, b, c] = [out[(i + out.length - 1) % out.length]!, out[i]!, out[(i + 1) % out.length]!];
+    const a = out[(i + out.length - 1) % out.length];
+    const b = out[i];
+    const c = out[(i + 1) % out.length];
+    if (a === undefined || b === undefined || c === undefined || keep.has(b)) return Infinity;
     return Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]));
   };
   while (out.length > max) {
@@ -1970,7 +1972,12 @@ function planHull(points: readonly Vec2[]): [number, number][] {
   const half = (list: Vec2[]) => {
     const out: Vec2[] = [];
     for (const p of list) {
-      while (out.length >= 2 && turn(out[out.length - 2]!, out[out.length - 1]!, p) <= 0) out.pop();
+      while (out.length >= 2) {
+        const before = out[out.length - 2];
+        const last = out[out.length - 1];
+        if (before === undefined || last === undefined || !(turn(before, last, p) <= 0)) break;
+        out.pop();
+      }
       out.push(p);
     }
     return out.slice(0, -1);

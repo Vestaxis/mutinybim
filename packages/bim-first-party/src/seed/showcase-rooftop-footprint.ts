@@ -106,9 +106,6 @@ export function showcaseRooftopFootprintSheet(): readonly Command[] {
       type: "add_drawing_item", itemId: "tag-" + target, ownerId: ROOFTOP_FOOTPRINT_VIEW, shape: "tag", points: [point],
       tag: { elementId: target, template: "equipment", leader: true },
     })),
-    ...([["M212-4", 2.5, 26], ["M212-5", 80, 16]] as const).map(([text, x, y]): Command => ({
-      type: "add_drawing_item", itemId: `tag-${text.toLowerCase()}`, ownerId: ROOFTOP_FOOTPRINT_VIEW, shape: "text", points: [at(x, y)], text, textSize: 2.4,
-    })),
     { type: "create_sheet", sheetId: ROOFTOP_FOOTPRINT_SHEET, number: "M-212", name: "ROOFTOP EQUIPMENT FOOTPRINT", discipline: "mechanical", group: "Mechanical", sortOrder: 414 },
     { type: "place_viewport", viewportId: "vp-m209-rooftop-footprint", sheetId: ROOFTOP_FOOTPRINT_SHEET, viewId: ROOFTOP_FOOTPRINT_VIEW, center: { x: 400, y: 330 }, scale: 48, title: "none" },
     {

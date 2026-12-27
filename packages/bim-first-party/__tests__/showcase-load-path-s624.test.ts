@@ -6,11 +6,11 @@
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { commandSchema, executeCommand, playCopy, sheetProof, withUpgradePolicy, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { gravityTransferOf, woodDesignRecords, woodDesignState } from "@permitzip/bim-pack-structural";
-import { createShowcaseDemoModel } from "../src/seed/showcase";
+import { GUEST_STUDY, guestStudy } from "../testing/showcase";
 import { GRAVITY_TRANSFER_IDS } from "../src/seed/showcase-gravity-transfer";
-import { girderTruss, LOAD_PATH_IDS as ids, LOAD_PATH_SHEET, PACK_KEYS, trussType } from "../src/seed/showcase-load-path";
+import { girderTruss, LOAD_PATH_GROUP, LOAD_PATH_IDS as ids, LOAD_PATH_SHEET, PACK_KEYS, trussType } from "../src/seed/showcase-load-path";
 
-const model = createShowcaseDemoModel("showcase-s624");
+const model = guestStudy("showcase-s624", LOAD_PATH_GROUP);
 const run = (m: ModelState, ...cmds: Command[]): ModelState => withUpgradePolicy(() => true, () => cmds.reduce((acc, c) => {
   const r = executeCommand(acc, commandSchema.parse(c));
   if (!r.ok) throw new Error(r.error.message);
@@ -36,9 +36,10 @@ describe("Showcase S-624: truss load path", () => {
   });
   it("prints clean on its sheet, and a guest's copy holds no reaction or design value", () => {
     expect(sheetProof(model, LOAD_PATH_SHEET, { projectName: "Showcase" }).findings.map((f) => f.message)).toEqual([]);
-    expect(JSON.stringify(playCopy(model).model.elements[ids.transfer] ?? {})).not.toMatch(/Synthetic/);
-    expect(JSON.stringify(playCopy(model).model)).not.toMatch(/drawing GT1/);
+    const guest = playCopy(model, GUEST_STUDY).model;
+    expect(JSON.stringify(guest.elements[ids.transfer] ?? {})).not.toMatch(/Synthetic/);
+    expect(JSON.stringify(guest)).not.toMatch(/drawing GT1/);
     // The packs are drawn, but numbered: a name can say what a pack carries.
-    expect(JSON.stringify(playCopy(model).model.elements[ids.wallFraming[0]])).toContain('{\\"id\\":\\"P1\\"');
+    expect(JSON.stringify(guest.elements[ids.wallFraming[0]])).toContain('{\\"id\\":\\"P1\\"');
   });
 });

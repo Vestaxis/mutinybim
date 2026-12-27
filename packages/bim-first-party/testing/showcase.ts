@@ -31,13 +31,13 @@ export function cutTo(model: ModelState, ids: readonly string[]): ModelState {
 }
 
 /** Showcase groups reserved for a sheet are hidden in the default walk.
- * Exercise their real guest projection through a saved view showing just that additional group. */
+ * Exercise their real guest projection through a saved view showing the selected study groups. */
 export const GUEST_STUDY = "guest-study";
-export function guestStudy(modelId: string, groupId: string): ModelState {
+export function guestStudy(modelId: string, groupId: string, ...alsoShow: string[]): ModelState {
   const model = copyOfShowcase(modelId);
   const result = withUpgradePolicy(() => true, () => executeCommand(model, commandSchema.parse({
     type: "create_view", viewId: GUEST_STUDY, viewType: "three_d", name: "Shared study",
-    props: { cropView: false, groupDisplay: { [groupId]: "show" } },
+    props: { cropView: false, groupDisplay: Object.fromEntries([groupId, ...alsoShow].map((id) => [id, "show"])) },
   })));
   if (!result.ok) throw new Error(result.error.message);
   return result.model;

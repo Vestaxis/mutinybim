@@ -10,6 +10,7 @@
 import { ARCHITECTURE_MANIFEST, contribute, definePack, type ErasedContribution, type Pack } from "@permitzip/bim-kernel/packs";
 import { OPENING_KEEP_OUT } from "./opening-keep-out";
 import { LAYOUT_POINTS_FORM } from "./layout-points-form";
+import { STARTER_TRACE_FORM } from "./building-starters";
 import { CALC_SHEET_POINT } from "@permitzip/bim-kernel/calc-sheets";
 import { CONSTRUCTABILITY_SHEET } from "./constructability-sheet";
 import { SIMILAR_SPACES_FORM } from "./similar-spaces-form";
@@ -53,7 +54,7 @@ import { BARRIER_RULES } from "./barriers/rules";
 export const ARCHITECTURE_KIND_ROWS = [ROOF_KIND_ROW, STAIR_KIND_ROW, RAILING_KIND_ROW, RAFTER_INSULATION_ROW, SWEEP_KIND_ROW, ...BARRIER_KIND_ROWS] as const;
 
 export const ARCHITECTURE_CONTRIBUTIONS: readonly ErasedContribution[] = [
-  contribute(FORM_SCHEDULE_POINT, [LAYOUT_POINTS_FORM, SIMILAR_SPACES_FORM]),
+  contribute(FORM_SCHEDULE_POINT, [LAYOUT_POINTS_FORM, SIMILAR_SPACES_FORM, STARTER_TRACE_FORM]),
   contribute(DERIVED_ZONE_RULE_POINT, [OPENING_KEEP_OUT]),
   contribute(PART_TYPE_POINT, AVATAR_PART_TYPE_ROWS),
   contribute(LINT_RULE_POINT, [stairArrivalRule, wallRatingRule, continuousSurfaceSplitRule, ...BUILDING_CODE_RULES, doorClearanceRule, exteriorDoorLandingRule, ...BARRIER_RULES, hollowMetalWallRule]),

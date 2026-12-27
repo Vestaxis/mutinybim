@@ -19,6 +19,8 @@ function dim(hex: number, by: number): number {
 export const EYES_OPEN = 3;
 /** Opening up takes a second or two. They close at once, so lights that come on don't dazzle. */
 const EYES_OPEN_S = 0.6;
+/** Getting used to the color of the lamps takes a little longer, so a doorway shows no step. */
+const EYES_USED_S = 0.9;
 
 /**
  * How far eyes are open, 1 in full light. They go by how dark the place is set,
@@ -27,6 +29,9 @@ const EYES_OPEN_S = 0.6;
 export class Eyes {
   private aim = 1;
   private now = 1;
+  /** How they see lamps now, as a share of each of red, green and blue: 1 of each until they get used to a tint. */
+  readonly lamps = new THREE.Color(1, 1, 1);
+  private readonly lampsAim = new THREE.Color(1, 1, 1);
 
   get open(): number {
     return this.now;
@@ -36,6 +41,21 @@ export class Eyes {
   see(open: number, atOnce: boolean): void {
     this.aim = open;
     this.now = atOnce ? open : Math.min(this.now, open);
+  }
+
+  /** The lamps here come to look like this. `atOnce` as for `see`. */
+  seeLamps(as: THREE.Color, atOnce: boolean): void {
+    this.lampsAim.copy(as);
+    if (atOnce) this.lamps.copy(as);
+  }
+
+  /** One frame of getting used to the lamps. True until they are. */
+  stepLamps(dt: number): boolean {
+    const { lamps, lampsAim } = this;
+    if (lamps.equals(lampsAim)) return false;
+    lamps.lerp(lampsAim, 1 - Math.exp(-dt / EYES_USED_S));
+    if (Math.max(Math.abs(lamps.r - lampsAim.r), Math.abs(lamps.g - lampsAim.g), Math.abs(lamps.b - lampsAim.b)) < 0.005) lamps.copy(lampsAim);
+    return true;
   }
 
   /** One frame. True when they opened further. */

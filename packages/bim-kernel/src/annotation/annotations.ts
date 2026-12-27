@@ -460,11 +460,12 @@ export function hostAreaOutlinesInView(
 
 function pointInPoly(pt: Vec2, poly: readonly Vec2[]): boolean {
   let inside = false;
-  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
-    const a = poly[i]!;
-    const b = poly[j]!;
+  let b = poly[poly.length - 1];
+  if (b === undefined) return false;
+  for (const a of poly) {
     const crosses = (a.y > pt.y) !== (b.y > pt.y) && pt.x < ((b.x - a.x) * (pt.y - a.y)) / (b.y - a.y) + a.x;
     if (crosses) inside = !inside;
+    b = a;
   }
   return inside;
 }
@@ -615,8 +616,9 @@ export function anchorInView(model: Pick<ModelState, "elements">, view: ViewElem
     // Rooms and spaces anchor dead-center inside their actual visible section/elevation cut slice (null when uncut).
     if (el && (el.kind === "room" || el.kind === "space") && !("deleted" in el && el.deleted)) {
       const slices = hostAreaOutlinesInView(model, view, el);
-      if (slices.length === 0) return null;
-      let best = slices[0]!;
+      const [first] = slices;
+      if (!first) return null;
+      let best = first;
       let bestArea = -1;
       for (const s of slices) {
         const area = outlineAreaMm2(s);
@@ -1648,7 +1650,8 @@ export function tagColumns(model: Pick<ModelState, "elements"> & { readonly sett
   if (!style?.columns || style.columns.length === 0) return null;
   const rendered: string[] = [];
   for (let i = 0; i < style.columns.length; i++) {
-    const col = style.columns[i]!;
+    const col = style.columns[i];
+    if (col === undefined) throw new Error(`Column ${i + 1} of this tag style is missing. Edit the style and set it again.`);
     const lines = renderTagStyleLines(model, el, [col], {
       units: style.units,
       ...(i === 0 && style.prefix ? { prefix: style.prefix } : {}),
@@ -1798,8 +1801,7 @@ function tagColumnLayout(columns: readonly string[], textSizeMm: number): { w: n
   const centersX: number[] = [];
   const dividersX: number[] = [];
   let cursor = -w / 2;
-  for (let i = 0; i < widths.length; i++) {
-    const cw = widths[i]!;
+  for (const [i, cw] of widths.entries()) {
     centersX.push(cursor + cw / 2);
     cursor += cw;
     if (i < widths.length - 1) dividersX.push(cursor);

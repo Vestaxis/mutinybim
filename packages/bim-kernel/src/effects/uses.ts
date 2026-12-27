@@ -68,7 +68,17 @@ interface Linked {
 }
 
 const FOLLOWS = "use.follows|";
+const DRAWN = "drawn.off|";
 const fromAddOn = (piece: string) => !piece.startsWith(FOLLOWS);
+
+/** Something stated anew, for whoever passes it on to people who don't have the whole model (play/answers.ts). */
+export interface StatedAnew {
+  readonly piece: string;
+  /** Null: nothing any more. */
+  readonly read: EffectRead | null;
+  /** What the elements themselves say, whoever has all of these. Absent: an add-on said it. */
+  readonly by?: readonly string[];
+}
 
 /** An edit that isn't read to its end. */
 interface Edit {
@@ -114,6 +124,13 @@ export class EffectIndex implements Reading {
   private touched = new Set<string>();
   /** Elements whose uses differ since `takeLinked`. */
   private relinked = new Set<string>();
+  /** Pieces stated since `takeStated`, when somebody asks for them. */
+  private readonly anew: Set<string> | null;
+
+  /** `tells`: whether what it reads is passed on (`takeStated`). */
+  constructor(tells = false) {
+    this.anew = tells ? new Set() : null;
+  }
 
   /** Read all there is to read. What it did to the graph; null when nothing changed there. */
   read(elements: Elements, uses: UsableIndex): EffectEdit | null {
@@ -185,6 +202,27 @@ export class EffectIndex implements Reading {
     const { relinked } = this;
     if (relinked.size > 0) this.relinked = new Set();
     return relinked;
+  }
+
+  /** How many answers of add-ons there are to ask for again. */
+  get waiting(): number {
+    return this.sources.reduce((sum, source) => sum + source.waiting, 0);
+  }
+
+  /** What is stated anew since this was last called. */
+  takeStated(): StatedAnew[] {
+    const told = [...(this.anew ?? [])].map((piece): StatedAnew => {
+      if (piece.startsWith(DRAWN)) {
+        const id = piece.slice(DRAWN.length), off = this.graph.drawnOffAt(id);
+        return { piece, read: off.length > 0 ? { off } : null, by: [id] };
+      }
+      const read = this.graph.stated(piece) ?? null;
+      if (fromAddOn(piece)) return { piece, read };
+      const id = piece.slice(FOLLOWS.length), target = this.targets.get(id);
+      return { piece, read, by: [id, ...(target === undefined ? [] : targetIds(target))] };
+    });
+    this.anew?.clear();
+    return told;
   }
 
   private next(): boolean {
@@ -279,6 +317,7 @@ export class EffectIndex implements Reading {
       this.touched.add(elementId);
     }
     this.graph.state(piece, read);
+    this.anew?.add(piece);
     for (const { node, elementId } of read?.handles ?? []) {
       this.handledAt.add(node, elementId);
       this.touched.add(elementId);
@@ -330,7 +369,7 @@ export class EffectIndex implements Reading {
       if (!held) return;
       this.linked.delete(id);
       uses.link(id, null);
-      this.graph.draw(id, []);
+      this.draw(id, []);
       this.relinked.add(id);
       return;
     }
@@ -347,7 +386,11 @@ export class EffectIndex implements Reading {
       if (!same(before, entry.uses)) this.relinked.add(id);
     }
     const part = playable(el, elements, entry.uses);
-    this.graph.draw(id, entry.uses.flatMap((use) => (use.works && !isOnAt(part, use, startOf(part, use)) ? [use.works.node] : [])));
+    this.draw(id, entry.uses.flatMap((use) => (use.works && !isOnAt(part, use, startOf(part, use)) ? [use.works.node] : [])));
+  }
+
+  private draw(id: string, off: readonly string[]): void {
+    if (this.graph.draw(id, off)) this.anew?.add(`${DRAWN}${id}`);
   }
 }
 

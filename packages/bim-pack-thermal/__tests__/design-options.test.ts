@@ -154,6 +154,30 @@ describe("design options on the Showcase", () => {
     expect(result.rankedBy.cost).toEqual(["baseline", "rated"]);
   });
 
+  it("does not turn a missing fuel into savings when another meter covers all twelve months", () => {
+    // One kW of district water heating and half a kW of steam, reported daily.
+    const days = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+    const rows = days.flatMap((count, month) => Array.from({ length: count }, (_, day) =>
+      `${month + 1}/${day + 1},24,${month === 1 && day === 0 ? "" : 12}`,
+    ));
+    const meterCsv = ["Date/Time,DistrictHeatingWater:Facility [kWh](Daily),DistrictHeatingSteam:Facility [kWh](Daily)", ...rows].join("\n");
+    const partial = parseAnnualEnergyResults({ meterCsv }, 100);
+    const energy = {
+      annualReportsByScenarioId: { baseline: parseAnnualEnergyResults({ totalSiteKwh: 13140 }, 100), "heat-pump-b": partial },
+      scenarioCapexUsd: { "heat-pump-b": 1226.4 },
+    };
+    const report = compareScenarios(showcase, [heatPump], energy);
+    expect(report.scenarios[0]).toMatchObject({
+      annualEnergy: { totalSiteKwh: 8760, incompleteYear: true },
+      annualEnergyCostSavingsUsd: null, simplePaybackYears: null,
+    });
+    expect(report.rankedByAnnualCost).toEqual(["baseline"]);
+    expect(compareDesignOptions(showcase, { options: [heatPump], metrics: ["energy"], energy }).rankedBy.energy).toEqual(["baseline"]);
+    const measured = parseAnnualEnergyResults(meterCsv.replace("2/1,24,\n", "2/1,24,0\n"), 100);
+    expect(measured.totalSiteKwh).toBe(13128);
+    expect(measured.incompleteYear).toBeUndefined();
+  });
+
   it("keeps a demand-only report out of both comparisons without losing its measured peak", () => {
     const baseline = parseAnnualEnergyResults({ totalSiteKwh: 1200 }, 100);
     const demand = parseAnnualEnergyResults([

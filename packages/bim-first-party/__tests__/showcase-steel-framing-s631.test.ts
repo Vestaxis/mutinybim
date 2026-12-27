@@ -10,10 +10,10 @@ import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { buildViewScene, commandSchema, executeCommand, playCopy, sheetProof, withUpgradePolicy, type BimElement, type Command, type ModelState } from "@permitzip/bim-kernel";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { CFS_WALL_CATEGORY, CFS_WALL_CLASS, cfsSolids, cfsWallOf, cfsWallValues, readCfsWallSettings, wallFramingOf, type CfsWallSettingsInput } from "@permitzip/bim-pack-structural";
-import { createShowcaseDemoModel } from "../src/seed/showcase";
-import { STEEL_FRAMING_IDS, STEEL_FRAMING_SHEET } from "../src/seed/showcase-steel-framing";
+import { GUEST_STUDY, guestStudy } from "../testing/showcase";
+import { STEEL_FRAMING_GROUP, STEEL_FRAMING_IDS, STEEL_FRAMING_SHEET } from "../src/seed/showcase-steel-framing";
 
-const model = createShowcaseDemoModel("showcase-s631");
+const model = guestStudy("showcase-s631", STEEL_FRAMING_GROUP);
 const ids = STEEL_FRAMING_IDS;
 const [south, , east] = ids.steel;
 const el = (m: ModelState, id: string): BimElement => { const e = m.elements[id]; if (!e) throw new Error(`${id} missing`); return e; };
@@ -118,7 +118,7 @@ describe("Showcase S-631", () => {
 
   it("draws a guest the same steel, and gives no load, source or product", () => {
     withModelStatePacks(model, () => {
-      const guest = playCopy(model).model;
+      const guest = playCopy(model, GUEST_STUDY).model;
       expect(steel(guest, south).members.length).toBeGreaterThan(8);
       expect(steel(guest, south).members.map((m) => m.boxes)).toEqual(steel(model, south).members.map((m) => m.boxes));
       expect(JSON.stringify(guest.elements[south])).not.toMatch(/Synthetic|studAxialLb|cfs_design|cfs_products|cfs_systems|coating/);

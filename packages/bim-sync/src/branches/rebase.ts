@@ -369,7 +369,11 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
     const own = carried;
     if (ids.length === 0 || ids.some((id) => !own.has(id) || kept.includes(id))) break;
     const words = decision.error.message;
-    if (!ids.every((id) => storedProblem(branchHeadModel, id, own.get(id)!, policy, words))) break;
+    const refusedAsStored = (id: ElementId): boolean => {
+      const record = own.get(id);
+      return record !== undefined && storedProblem(branchHeadModel, id, record, policy, words);
+    };
+    if (!ids.every(refusedAsStored)) break;
     warnings.push({ elementIds: ids, words });
     kept.push(...ids);
     decision = land(kept);
