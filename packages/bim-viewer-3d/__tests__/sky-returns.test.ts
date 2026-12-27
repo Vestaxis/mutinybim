@@ -102,3 +102,25 @@ it("keeps the sky over haze that lies low, and only then", () => {
   expect(look()).toMatchObject({ shown: true, density: 0 });
   controller.dispose();
 });
+
+it.each([["at the scene's origin", 0, 0], ["900 m from it", 0, -900], ["ten kilometres from it", 8000, 6000]])("has sky all round someone %s", (_where, x, z) => {
+  const scene = new THREE.Scene();
+  const controller = new realistic.PhysicalSkyController({ pmremFactory: bakesNothing });
+  controller.sync({} as THREE.WebGLRenderer, scene, SCENE_LIGHTING_PRESETS.afternoon, { id: "test", label: "Test" } as never);
+  const sky = scene.children.find((child) => child.userData.isPhysicalSky === true) as THREE.Mesh;
+  const eye = new THREE.PerspectiveCamera();
+  eye.position.set(x, 1.7, z);
+  // Two frames, as a renderer draws them: where things are, then each thing's own word before it is drawn.
+  for (let frame = 0; frame < 2; frame++) {
+    eye.updateMatrixWorld();
+    scene.updateMatrixWorld();
+    sky.onBeforeRender({} as THREE.WebGLRenderer, scene, eye, sky.geometry, sky.material as THREE.Material, new THREE.Group());
+  }
+  const look = new THREE.Raycaster();
+  const ways = [[1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0], [1, 0.2, -1]] as const;
+  expect(ways.filter((way) => {
+    look.set(eye.position, new THREE.Vector3(...way).normalize());
+    return look.intersectObject(sky).length === 0;
+  })).toEqual([]);
+  controller.dispose();
+});

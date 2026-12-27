@@ -12,7 +12,7 @@
 import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, KINDS_ADDON_OWNED_FEATURE, PARTS_PACK_VALUES_FEATURE, playCopy, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { building, checks, defineScript, routes, runScript, sliceModel, structural, units, type ScriptContext, type ScriptOutput } from "@permitzip/bim-script";
-import { ROOF_FRAMING_BODY, ROOF_FRAMING_CLASH_RULE_ID, roofFramingOf, roofMemberId, readRoofSettings, ROOF_KEYS, savedRoofPartIds, WOOD_DESIGN_REVIEW_RULE_ID } from "../src";
+import { STRUCTURAL_MATERIAL, ROOF_FRAMING_BODY, ROOF_FRAMING_CLASH_RULE_ID, roofFramingOf, roofMemberId, readRoofSettings, ROOF_KEYS, savedRoofPartIds, WOOD_DESIGN_REVIEW_RULE_ID } from "../src";
 
 import { skylightCommand, withSkylights } from "./fixtures/roof-skylight-pack";
 
@@ -267,6 +267,10 @@ describe("roof framing from the model", () => {
 
   it("saves as parts, saves again to the same parts, goes stale when the roof moves, and unsaves", async () => {
     const m = await gable();
+    // Before it is saved: the lumber its saved parts have. Without it, it is drawn nearly black.
+    const live = ROOF_FRAMING_BODY.solids(m.elements.RFF!, { elements: m.elements } as never) ?? [];
+    expect(live.length).toBeGreaterThan(0);
+    expect(new Set(live.map((s) => s.materialId))).toEqual(new Set([STRUCTURAL_MATERIAL.framingLumber]));
     const saved = await run(m, (ctx) => { const s = structural.saveRoofFraming(ctx, "RFF"); ctx.report("saved", s); });
     const s1 = saved.model;
     const parts = savedRoofPartIds(s1.elements, "RFF");

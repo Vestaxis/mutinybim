@@ -28,6 +28,7 @@ import {
   type LocalModelServer,
 } from "@permitzip/bim-mcp/local";
 import { boundLinkedSources } from "../src/scripts/tools";
+import { UNTIMED_LANDED_CHECK } from "../testing/local-runner";
 
 const REPO_ROOT = resolve(__dirname, "../../..");
 
@@ -103,7 +104,7 @@ describe("MCP script-first linked-IFC clash detection", () => {
       },
     });
     disposeHost = () => host.dispose();
-    const server = createBimToolServer({ host, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
+    const server = createBimToolServer({ host: { ...host, landedCheckLimits: UNTIMED_LANDED_CHECK }, schemas: LOCAL_SCHEMAS, runsWhere: LOCAL_RUNS_WHERE });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await server.connect(serverTransport);
     client = new Client({ name: "script-linked-clashes-test", version: "0.1.0" });

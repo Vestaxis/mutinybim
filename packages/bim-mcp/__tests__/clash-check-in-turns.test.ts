@@ -47,6 +47,8 @@ beforeAll(async () => {
   models = startInMemoryModelServer();
   await models.seed(crossingGridModel("grid"));
   host = createLocalHost({ server: models, repoRoot: REPO_ROOT, runner, approve: "auto" });
+  // Bundle before the client's own deadline starts, even on a cold machine.
+  await expect(runner.availability()).resolves.toEqual({ ok: true });
   // The first run loads the kit and the part geometry engine.
   await preview(await connect(), NOTHING);
 }, 180_000);

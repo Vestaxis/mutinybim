@@ -46,3 +46,6 @@ export const WALK_LIGHT_KEY = { code: "Digit1", label: "1" } as const;
 
 /** Changes between seeing from their own eyes and from behind themselves. */
 export const WALK_VIEW_KEY = { code: "Digit2", label: "2" } as const;
+
+/** Held, it opens a round window in whatever is in front of the walker and shows what the model has inside it. Let go, it closes. */
+export const WALK_INSIDE_KEY = { code: "Digit3", label: "3" } as const;

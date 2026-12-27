@@ -630,8 +630,8 @@ test("the project's words about its own site, groups, levels and pictures stay b
   expect(own("painted")).toMatchObject({ entry: { id: "project.painted", name: "Material", textures: PAINT_FOR_GUESTS } });
   expect(own("painted-type")).toMatchObject({ definition: { materials: [{ id: "part.seat", name: "Material", color: "#223344", textures: PAINT_FOR_GUESTS }] } });
   expect(own("unplaced-type")).toBeUndefined();
-  // Two on the first finish, three on each of the others, and what the newt's file brings: a guest can't fetch that yet.
-  expect(copy.leftOut.pictures).toBe(12);
+  // Two on the first finish, three on each of the others. What the newt's own file brings comes along with that file.
+  expect(copy.leftOut.pictures).toBe(8);
   expect(JSON.stringify(copy.model)).not.toMatch(/pictures\.example|tiles\.example|\/api\/files|file-of-the-project|sha384:a{96}|Behind the bar|Vinyl/);
 });
 
@@ -729,14 +729,17 @@ test("only what someone can use or lift keeps its mark, and only who someone can
 
 test("the copy says what it leaves out, and has none of the project's paperwork", () => {
   expect(copy.leftOut.kinds).toEqual({});
-  // Its imported objects are drawn from mesh files, which guests can fetch. The rigged newt's file isn't given to them yet.
+  // Its imported objects and the rigged newt are drawn from stored files, which guests can fetch.
   expect(copy.meshFiles.size).toBeGreaterThan(0);
   const fromSurfaces = elementValues(model.elements).filter((el) => {
     const type = el.kind === "part" ? model.elements[el.typeId] : undefined;
     return type?.kind === "part_type" && type.definition.model?.features.some((f) => f.kind === "skin" && f.surface !== undefined);
   });
   expect(fromSurfaces).toHaveLength(1);
-  expect(copy.leftOut.fileParts).toBe(1);
+  const newt = model.elements[asElementId((fromSurfaces[0] as { typeId: string }).typeId)];
+  const file = newt?.kind === "part_type" ? newt.definition.model?.features.find((f) => f.kind === "skin")?.surface : undefined;
+  expect([...copy.meshFiles]).toContain(file?.contentHash);
+  expect(copy.leftOut.fileParts).toBe(0);
   const strange = { id: "thing", kind: "acme.thing", version: 1, authoredRev: {}, note: "x" } as unknown as ModelState["elements"][string];
   expect(playCopy({ ...model, elements: { ...model.elements, thing: strange } }, EVERYTHING).leftOut.kinds).toEqual({ "acme.thing": 1 });
   expect(elementsOfKind(copy.model.elements, "view").filter((view) => view.id !== copy.startViewId && !view.props?.walkGame)).toEqual([]);

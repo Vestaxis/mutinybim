@@ -148,6 +148,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`building.ceiling`](#buildingceiling): A ceiling on a level at a height above it (`form`: flat ACT grid, soffit with vertical fascia skirt, cloud, sloped, or open_to_structure for a dashed plan boundary with no board in 3D, sections or IFC) with optional real-scale ACT `grid` (`preset: "2x4" | "2x2"` or custom `spacingX`/`spacingY`, `origin`, `rotationDeg`), `material`, and `holes`; returns its id. `height` is its underside; `thickness` (absent: its type's, else 20 mm) grows up from there.
 - [`building.setCeilingThickness`](#buildingsetceilingthickness): Set an existing ceiling's own thickness, up from its underside: its height (the underside a room reads) stays where it is. `null` takes its own thickness away, so it is drawn 20 mm thick as before.
 - [`building.layers`](#buildinglayers): A wall's, slab's or roof's material layers, exterior (or top) layer first: each layer's material, its `color` and `opacity` (an IFC import keeps the file's), thickness, function and whether it is stud space (`studSpace`), the face a wall's first layer is on (`exteriorSide`), and `fits`: the layers add up to its thickness within 10 mm, or 2 % of a thicker element (the check an IFC import makes before keeping a file's layers, and an IFC export before saying where they lie).
+- [`building.lookInside`](#buildinglookinside): What is inside a wall, floor or ceiling at one place, the same answer a person gets holding 3 in a walk: a round window (2 ft across, or `radius`) into what a line meets. `words` says it in the project's units: what is under the middle with its size, whether it is `within` or `behind` what is opened, the layers with their thicknesses, and `notes`. `window.steps` are the layers with how deep each starts, `window.inside` everything standing in the window (framing, pipes, ducts, conduit) and `window.members` the framing among it. `crossed` lists everything a line through the middle goes through, nearest first, with the layers where the line crosses them.
 - [`building.ceilingTileCenter`](#buildingceilingtilecenter): Snaps a plan point to the exact center of the nearest real-scale ACT ceiling tile cell (full cell for 2'×4' LED troffers, or pass `{ deviceWidth: units.in(24), deviceDepth: units.in(24) }` for 2'×2' HVAC diffusers/grilles seated squarely inside half of a 2'×4' bay).
 - [`building.copyToLevels`](#buildingcopytolevels): Copies placed parts, run segments, run fittings (taps hosted on copied trunks included) and ceilings or soffits from one level to one or more others as one edit: typical floors (Revit's Paste Aligned to Selected Levels).
 - [`building.thermalShellFromLink`](#buildingthermalshellfromlink): Turns a linked IFC's walls, doors, windows and rooms on one level into a native analytical thermal shell, for a model whose architecture is only a link: `building.spaceBoundaries`, `thermal.compileEpJson` and `mechanical.designDayLoads` then have closed rooms to read.
@@ -5734,6 +5735,84 @@ export default defineScript({
     });
     ctx.report("Layers kept from IFC", rows);
     ctx.label(`${rows.length} imported wall${rows.length === 1 ? "" : "s"} and slabs with their file's layers`);
+  },
+});
+```
+
+</details>
+
+## building.lookInside
+
+What is inside a wall, floor or ceiling at one place, the same answer a person gets holding 3 in a walk: a round window (2 ft across, or `radius`) into what a line meets. `words` says it in the project's units: what is under the middle with its size, whether it is `within` or `behind` what is opened, the layers with their thicknesses, and `notes`. `window.steps` are the layers with how deep each starts, `window.inside` everything standing in the window (framing, pipes, ducts, conduit) and `window.members` the framing among it. `crossed` lists everything a line through the middle goes through, nearest first, with the layers where the line crosses them. Give a `wall` with `along`, `height` and `face`, or `from` and `toward` for anything else (straight up at a ceiling, down at a floor). It says only what the model holds: empty `members` means no framing is modeled there, and `layersMissing` says why layers can't be placed (`none` stated, no exterior `side`, they don't add up to the `thickness`, or a `shape` with no rule for them), never a guess. Needs `reads: { all: true }`.
+
+```ts
+lookInside(ctx: ScriptContext, spec: LookInsideSpec): LookInsideResult
+```
+
+Topics: look inside, see inside, inside a wall, open a wall, x-ray, cutaway, wall layers, framing, studs, pipe in a wall, above the ceiling, walk, what does a line cross, ray, thickness
+
+Search phrases: what is inside this wall here, what is behind this wall, is there a stud here, what is above this ceiling, show the components in the walls, what would I hit if I drill here, what does this point pass through
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * What is inside this wall here? Two partitions with the same layers, one with
+ * its 2x6 framing and a pipe modeled and one without, and the answer for each.
+ *
+ * building.lookInside gives what a person sees holding 3 in a walk: the layers
+ * with their thicknesses, what stands in the round window, and what is under
+ * its middle. It says only what the model holds. An empty `members` means no
+ * framing is modeled there, not that the wall has none, and the words say so.
+ *
+ * Run it: `npm run example -- see-inside`.
+ */
+import { building, defineScript, rendering, routes, structural, units } from "@permitzip/bim-script";
+
+const { ft, in: inch } = units;
+/** Far from anything else in the model. */
+const at = (x: number, y: number) => ({ x: ft(1100 + x), y: ft(-300 + y) });
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  notes: { publicNote: "Ask what is inside two walls at one place: layers, framing and pipes the model holds, and what it doesn't." },
+  run(ctx) {
+    const level = ctx.model.levels()[0]?.id ?? building.level(ctx, { name: "Level 1", elevation: ft(0) });
+    const layers = rendering.defineLayerSet(ctx, {
+      id: "project.see_inside_partition", name: "Interior partition, 2x6 studs",
+      layers: [
+        { material: "architecture.gypsum_partition", thickness: inch(0.625), function: "finish" },
+        { material: "architecture.batt_insulation", thickness: inch(5.5), function: "insulation", studSpace: true },
+        { material: "architecture.gypsum_partition", thickness: inch(0.625), function: "finish" },
+      ],
+    });
+    const [framed, bare] = [0, 8].map((y) => building.wall(ctx, { level, from: at(0, y), to: at(12, y), thickness: inch(6.75), height: ft(9) }));
+    if (!framed || !bare) return;
+    rendering.setLayerSet(ctx, [framed, bare], layers);
+    structural.frameWall(ctx, { wall: framed, studSize: "2x6", studSpacing: inch(16), topPlates: 2, bearing: "non_bearing" });
+    // In the bay beside the stud at 4 ft.
+    const beside = at(4 - 0.5, 0);
+    routes.along(ctx, {
+      level, domain: "pipe", size: routes.pipe(inch(1), "copper"), height: ft(1), system: { id: "see-inside-water", kind: "domestic_cold_water", name: "See inside cold water" },
+      points: [{ ...beside, height: ft(1) }, { ...beside, height: ft(7) }],
+    });
+
+    for (const [name, wall] of [["Framed wall", framed], ["Bare wall", bare]] as const) {
+      const { window, words } = building.lookInside(ctx, { wall, along: ft(4), height: ft(4.5) });
+      ctx.report(name, {
+        underTheMiddle: words?.name ?? null, size: words?.size ?? null,
+        // Seen right through the wall, it isn't in it.
+        inTheWall: Boolean(words?.within),
+        layers: words?.layers.map((layer) => `${layer.name}, ${layer.size}`) ?? [],
+        framingModeled: (window?.members.length ?? 0) > 0,
+        inTheWindow: window?.inside.length ?? 0,
+        notes: [...(words?.notes ?? [])],
+      });
+    }
+    ctx.label("Look inside a framed wall and a bare one");
   },
 });
 ```

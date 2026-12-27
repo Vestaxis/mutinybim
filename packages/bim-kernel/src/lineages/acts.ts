@@ -2,7 +2,8 @@ import { readAuthorRef, writeAuthorRef, type AuthorRefJson } from "../authorship
 import type { AuthorRef } from "../authorship/types";
 import type { Changeset } from "../changeset";
 import type { ExecuteResult } from "../command-core";
-import { landMergePart, threeWayMerge } from "../branches/merge";
+import { threeWayMerge } from "../branches/merge";
+import { tryLanding } from "../branches/try-landing";
 import { mergeDependencies } from "../branches/merge-deps";
 import type { ConnectionChanges, ElementAt, MergeConflict } from "../branches/merge-types";
 import { changesetTouchedIds, stateAt } from "../branches/state-at";
@@ -275,6 +276,6 @@ export function acceptBack(input: AcceptBackInput): AcceptBackResult {
       if (missing.length > 0) throw new LineageError(newRecordsNeeded(w.elementId, missing, childRecord, onChild));
     }
   }
-  const landing = landMergePart(target.head, merge.writes, { add: merge.addConnections, remove: merge.removeConnections });
+  const landing = tryLanding(target.head, merge.writes, { add: merge.addConnections, remove: merge.removeConnections });
   return { ok: true, anchor, landing, act: { kind: "accept_back", from: child.lineageId, to: target.lineageId, deltaDigest, recordIds: ids } };
 }

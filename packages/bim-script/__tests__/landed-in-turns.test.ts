@@ -74,7 +74,7 @@ describe("the check after a save", () => {
     const build = jest.spyOn(LintEngine.prototype, "buildSteps");
     const noted = edit(keynote);
     expect(landedNeedsClashCheck(noted.before, noted.after)).toBe(false);
-    const verified = await verifyLandedInTurns(noted);
+    const verified = await verifyLandedInTurns(noted, { endsAt: Infinity, clashStepMs: Infinity });
     expect(build).not.toHaveBeenCalled();
     expect(verified).toMatchObject({ verdict: "verified", landed: { changed: 1 }, findings: { introduced: [] } });
     expect(verified.findings.note).toBeUndefined();
@@ -98,7 +98,8 @@ describe("the check after a save", () => {
     const before = apply(base, { ...place("a", 0), partType }, place("b", 450)).model;
     const { model: after, changedIds } = apply(before, { type: "set_parameters", id: "a", scope: "instance", values: { keynote: 1000 } });
     expect(landedNeedsClashCheck(before, after)).toBe(true);
-    const result = await verifyLandedInTurns({ before, after, preview: { base: before, after, changedIds } });
+    const result = await verifyLandedInTurns({ before, after, preview: { base: before, after, changedIds } }, { endsAt: Infinity, clashStepMs: Infinity });
+    expect(result.findings.note).toBeUndefined();
     expect(result.verdict).toBe("verified with new findings");
     expect(result.findings.introduced.length).toBeGreaterThan(0);
   });

@@ -142,6 +142,7 @@ import { partConnectorAt, partConnectorFit, partHostingRead, partPlacement } fro
 import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import { onWorking, onWorkingIfAny, sliceOf } from "./working";
 import { figureOf } from "./skin-rig";
+import { readSkinFiles, skinFileRead } from "./skin-file-read";
 import { ScriptReadError, sliceHoldsAll } from "./slice";
 
 export type { PartParameterReview, PartParameterReviewRow, PartParameterReviewSpec, PartParameterSide } from "./kit-part-parameter-review";
@@ -1519,9 +1520,6 @@ function ownMaterial(spec: PartMaterialSpec, helper: string): PartMaterial {
   if (!read.success) throw new ScriptRunError(`${helper} ${word}: ${firstIssue(read.error)}.`);
   return read.data;
 }
-
-/** What each file read by `parts.skinFiles` is, for `PartBuilder.skinFile`. */
-const readSkinFiles = new WeakMap<SkinFileRead, SkinFileInfo>();
 
 /** A part type by id, by family and type name, or by a placed part's id or mark. */
 function partTypeAt(model: ModelState, ref: string) {
@@ -3371,15 +3369,7 @@ export const parts = {
     if (slice && !sliceHoldsAll(slice, "mesh_file")) throw new ScriptReadError('To list the files with parts.skinFiles, include "mesh_file" in reads.kinds or set reads.all to true.');
     return onWorking(ctx, "parts.skinFiles", (model) => Object.values(model.elements).flatMap((el): SkinFileRead[] => {
       const info = skinFileInfoOf(el);
-      if (!info) return [];
-      const file: SkinFileRead = {
-        fileId: el.id, digest: info.digest, source: info.source, bounds: info.bounds, vertices: info.vertices, triangles: info.triangles,
-        bones: info.bones.map(({ name, parent, at }) => ({ name, parent: info.bones[parent]?.name ?? null, at })),
-        moves: (info.moves ?? []).map(({ name, seconds, travelMm }) => ({ name, seconds, travel: travelMm })),
-        materials: info.materials.map(({ name, color, roughness, metalness, picture, normal, shine }) => ({ name, color, roughness, metalness, picture: picture !== undefined, normal: normal !== undefined, shine: shine !== undefined })),
-      };
-      readSkinFiles.set(file, info);
-      return [file];
+      return info ? [skinFileRead(el.id, info)] : [];
     }));
   },
 

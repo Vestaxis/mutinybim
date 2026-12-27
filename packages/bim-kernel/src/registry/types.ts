@@ -82,6 +82,11 @@ export interface Recognition {
 export interface ObjectClassIfc {
   /** Write this classification without claiming incoming products that lack this class's authoring inputs. */
   readonly exportOnly?: boolean;
+  /**
+   * Import, for an `exportOnly` class: a product whose file names this very class (a MutinyBIM export does) comes back
+   * as it, through `import`. No other program's product ever does.
+   */
+  readonly importsStated?: boolean;
   readonly entity: string;
   readonly predefinedType?: string;
   readonly objectType?: string;

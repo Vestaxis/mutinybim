@@ -63,6 +63,17 @@ test("a step up is built while the picture goes on, and again when the scene's s
   expect(build).toHaveBeenCalledTimes(2);
 });
 
+test("what is made for later holds no picture back, and doesn't end a wait there was", () => {
+  const ahead = new ShadersAhead(() => 0), late = shader();
+  const made = () => { ahead.expect(); return "finish"; };
+  expect([ahead.aside(made), ahead.waiting]).toEqual(["finish", false]);
+  ahead.expect();
+  ahead.aside(made);
+  expect(ahead.waiting).toBe(true);
+  ahead.holds(() => [late], () => undefined, always);
+  expect(ahead.waiting).toBe(true);
+});
+
 function fakeRenderer() {
   const screen = { name: "before" } as unknown as THREE.WebGLRenderTarget, compiled: { target: unknown; objects: THREE.Object3D[]; scene: unknown }[] = [];
   let target: unknown = screen;

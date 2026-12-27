@@ -243,8 +243,8 @@ export const libraryPicture = (contentHash: string): PictureRef => ({ fileId: `l
 /** Whether a picture is a library's copy, read from the library and not from the project. */
 export const isLibraryPicture = (fileId: string): boolean => fileId.startsWith("library:");
 
-/** The digest a library keeps its copy of this picture under, or null when it keeps none. */
-export type PictureKept = (picture: PictureRef) => string | null;
+/** The digest a library keeps its copy of this picture under, the picture itself when it comes along as it is, or null when it stays behind. */
+export type PictureKept = (picture: PictureRef) => string | PictureRef | null;
 const NONE_KEPT: PictureKept = () => null;
 
 /** The paint less its picture files but those a library keeps, for a copy that leaves the project. Undefined when nothing is left on it. */
@@ -252,8 +252,8 @@ export function paintWithoutPictures(paint: MaterialPaint, keptBy: PictureKept =
   if (paintPictures(paint).length === 0) return paint;
   const keep = <M extends PaintMark>(m: M): M[] => {
     if (m.kind !== "picture") return [m];
-    const digest = keptBy(m.picture);
-    return digest === null ? [] : [{ ...m, picture: libraryPicture(digest) }];
+    const kept = keptBy(m.picture);
+    return kept === null ? [] : [{ ...m, picture: typeof kept === "string" ? libraryPicture(kept) : kept }];
   };
   const kept = (marks: readonly PaintMark[]): PaintMark[] => marks.flatMap((m): PaintMark[] => {
     if (!("marks" in m)) return keep(m);

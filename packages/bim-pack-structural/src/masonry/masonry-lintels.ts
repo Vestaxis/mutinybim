@@ -91,7 +91,7 @@ function lintelScheduleSheets(elements: Elements): readonly { readonly number: s
   return list;
 }
 
-const OPENINGS = ["arch.door", "arch.window", "arch.cased_opening"] as const;
+const OPENINGS = ["arch.door", "arch.window", "arch.cased_opening", "arch.plain_opening"] as const;
 
 /** Tags and templates. */
 export const MASONRY_LINTEL_FIELD_RESOLVER: FieldResolverDef = {
@@ -133,7 +133,7 @@ export const MASONRY_LINTEL_SCHEDULE_DEFINITION: ScheduleDefinitionV2 = {
 export const MASONRY_LINTEL_SCHEDULE: LibraryRow = {
   section: "scheduleTemplates",
   item: {
-    id: "struct:schedule_template:masonry_lintel_schedule", revision: 1, key: "masonry_lintel_schedule", name: MASONRY_LINTEL_SCHEDULE_DEFINITION.name, discipline: "structure",
+    id: "struct:schedule_template:masonry_lintel_schedule", revision: 2, key: "masonry_lintel_schedule", name: MASONRY_LINTEL_SCHEDULE_DEFINITION.name, discipline: "structure",
     description: "One row per masonry or precast lintel in the project's masonry walls: mark, the opening it spans, size, clear opening, bearing and reinforcement, as laid.",
     definition: MASONRY_LINTEL_SCHEDULE_DEFINITION,
   },
@@ -181,14 +181,26 @@ export function sameMarkSets(elements: Elements, setId: string): string[] {
   return [...new Set([...lintelsByMark(elements).values()].filter((l) => l.some((r) => r.setId === setId)).flatMap((l) => l.map((r) => r.setId)))].filter((id) => id !== setId);
 }
 
-/** One mark on two different lintels sends the wrong one to site, and one over an opening no schedule can list is missing from it. */
+/** Lists plain openings by their class. A project's schedule placed before they had one doesn't. */
+const listsPlain = (d: ScheduleDefinitionV2): boolean => d.source.kind !== "classes" || d.source.classes.includes("arch.plain_opening");
+const plainMemo = new WeakMap<object, boolean>();
+/** Whether every lintel schedule the project has leaves plain openings out. */
+function plainUnlisted(elements: Elements): boolean {
+  const hit = plainMemo.get(elements);
+  if (hit !== undefined) return hit;
+  const all = elementsOfKind(elements, "view").flatMap((v) => (!v.deleted && v.props?.scheduleV2?.columns.some((c) => "path" in c && c.path === "masonry.lintel.mark") ? [v.props.scheduleV2] : []));
+  const out = all.length > 0 && !all.some(listsPlain);
+  plainMemo.set(elements, out);
+  return out;
+}
+
+/** One mark on two different lintels sends the wrong one to site, and one over an opening no schedule lists is missing from it. */
 export function lintelMarkFindings(elements: Elements, setId: string): FramingFinding[] {
   const out: FramingFinding[] = [];
   for (const [mark, all] of lintelsByMark(elements)) for (const mine of all) {
     if (mine.setId !== setId) continue;
     const o = elements[mine.openingId];
-    // A plain hole in a wall has no class, and schedules list classes.
-    if (o?.kind === "opening" && o.openingType === "opening" && !o.classId) out.push({ code: "lintel-unscheduled", severity: "warning", openingId: mine.openingId, message: `Lintel ${mark} is over ${mine.place.mark}, a plain wall opening, which no schedule lists. Make it a door, a window or a cased opening.` });
+    if (o?.kind === "opening" && o.openingType === "opening" && plainUnlisted(elements)) out.push({ code: "lintel-unscheduled", severity: "warning", openingId: mine.openingId, message: `Lintel ${mark} is over ${mine.place.mark}, a plain wall opening, and the lintel schedule here lists only doors, windows and cased openings. Add plain wall openings to it, or place the schedule again from its template.` });
     const other = all.find((r) => r.openingId !== mine.openingId && buildOf(r) !== buildOf(mine));
     if (other) out.push({ code: "lintel-mark-twice", severity: "warning", openingId: mine.openingId, message: `Lintel mark ${mark} is on two different lintels, over ${mine.place.mark} and ${other.place.mark}. Give each its own mark.` });
   }

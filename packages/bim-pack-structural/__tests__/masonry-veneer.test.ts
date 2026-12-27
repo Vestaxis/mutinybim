@@ -34,8 +34,9 @@ describe("veneer", () => {
     expect(r.quantities.weightLb).toBeCloseTo(8000, 4);
     // Rows at 16, 32 ... 112 in, ten in each 239 5/8 in.
     expect(r.quantities.ties).toBe(70);
-    expect(r.quantities).toMatchObject({ flashingFt: expect.closeTo(239.625 / 12, 9), weeps: 10 });
-    expect(findings).toEqual([]);
+    // Head joints every 8 in, so weeps at 24, 48 ... 216 in, each 24 in from the last.
+    expect(r.quantities).toMatchObject({ flashingFt: expect.closeTo(239.625 / 12, 9), weeps: 9, edgeTies: 0 });
+    expect(findings.map((f) => f.code)).toEqual(["veneer-end-dams"]);
     expect([Math.min(...r.units.map((u) => u.v0)), Math.max(...r.units.map((u) => u.v1))].map((x) => Math.round((x / IN) * 1e6) / 1e6)).toEqual([5.8125, 9.4375]);
     expect(Math.max(...lay({ side: "right" }).r.units.map((u) => u.v1)) / IN).toBeCloseTo(-5.8125, 6);
   });
@@ -57,6 +58,63 @@ describe("veneer", () => {
     expect(lay({}, { backingJoints: [[119.8, 120.2]] }).codes).toContain("veneer-joint-off");
     expect(lay({ flashing: undefined }).codes).toContain("veneer-flashing");
     expect(lay({}, { heightIn: 122 }).codes).toContain("veneer-top");
+  });
+  const edges = { withinIn: 12, apartIn: 36, openingsOverIn: 16, source: "test" };
+  const mid = (t: { u0: number; u1: number }) => (t.u0 + t.u1) / 2 / IN;
+  it("adds ties beside openings, ends and joints, no farther from them or apart than stated", () => {
+    const window = { id: "w", mark: "W1", span: [79.625, 128.375] as const, z: [32, 80] as const };
+    const bare = lay({}, { openings: [window] }), { r, codes: said } = lay({ ties: { ...spec.ties, edges }, jointsAt: [180] }, { openings: [window], backingJoints: [[179.8, 180.2]] });
+    expect(bare.codes).toContain("veneer-tie-edges");
+    expect(said.filter((c) => c.startsWith("veneer-tie") || c === "veneer-edge-ties")).toEqual([]);
+    expect(r.quantities.edgeTies).toBe(r.ties.filter((t) => t.edge).length);
+    expect(r.quantities.edgeTies).toBeGreaterThan(0);
+    const rowsNear = (lo: number, hi: number, z0: number, z1: number) => [...new Set(r.ties.filter((t) => mid(t) >= lo - 0.01 && mid(t) <= hi + 0.01 && t.z0 / IN > z0 && t.z1 / IN < z1).map((t) => Math.round(t.z0 / IN)))].sort((a, b) => a - b);
+    const gaps = (z: number[], z0: number, z1: number) => Math.max(...[...z, z1].map((x, i) => x - (i ? z[i - 1]! : z0)));
+    for (const [lo, hi, z0, z1] of [[0, 12, 0, 120], [227.625, 239.625, 0, 120], [67.625, 79.625, 32, 80], [128.375, 140.375, 32, 80], [167.8, 179.8, 0, 120], [180.2, 192.2, 0, 120]] as const) expect(gaps(rowsNear(lo, hi, z0, z1), z0, z1)).toBeLessThanOrEqual(36);
+    // Over the head and under the sill: within 12 in, and no more than 36 in apart across 48 3/4 in.
+    for (const [z0, z1] of [[80, 92], [20, 32]] as const) {
+      const row = r.ties.filter((t) => t.z0 / IN > z0 && t.z1 / IN < z1 + 0.4 && mid(t) > 79.6 && mid(t) < 128.4).map(mid).sort((a, b) => a - b);
+      expect(row.length).toBeGreaterThanOrEqual(2);
+      expect(Math.max(...row.slice(1).map((u, i) => u - row[i]!))).toBeLessThanOrEqual(36);
+    }
+    // A small opening asks for none.
+    const small = { ...window, span: [79.625, 95.375] as const, z: [32, 48] as const };
+    const without = lay({ ties: { ...spec.ties, edges } }), with_ = lay({ ties: { ...spec.ties, edges } }, { openings: [small] });
+    expect(with_.r.quantities.edgeTies).toBe(without.r.quantities.edgeTies);
+  });
+  it("says where no bed can take an edge's ties", () => {
+    // Courses of 8 in: over a head at 100 in the next bed that isn't the head's own is 12 in up, and 3 in is asked.
+    const x = { id: "w", mark: "W1", span: [79.625, 128.375] as const, z: [32, 80] as const };
+    const { findings } = lay({ unit: { ...spec.unit, highIn: 7.625, lengthIn: 15.625 }, ties: { ...spec.ties, edges: { ...edges, withinIn: 4 } } }, { openings: [x] });
+    expect(findings.filter((f) => f.code === "veneer-edge-ties").map((f) => f.subject)).toEqual(["opening W1, over its head", "opening W1, under its sill"]);
+  });
+  it("puts no tie in a bed joint inside a precast lintel", () => {
+    const over = { span: [71.625, 128.375] as const, z: [80, 95.6] as const };
+    const inIt = (r: ReturnType<typeof lay>["r"]) => r.ties.filter((t) => mid(t) > 71.7 && mid(t) < 128.3 && t.z0 / IN > 81 && t.z1 / IN < 95).length;
+    const eights = { ...spec.ties, upIn: 8 };
+    expect(inIt(lay({ ties: eights }, { openings: [door] }).r)).toBeGreaterThan(0);
+    expect(inIt(lay({ ties: eights }, { openings: [door], precast: [over] }).r)).toBe(0);
+    expect(inIt(lay({ ties: { ...eights, attachment: "fastened" } }, { openings: [door], precast: [over] }).r)).toBeGreaterThan(0);
+  });
+  it("breaks its flashing at a door and turns up its ends, with a weep in a head joint every so far", () => {
+    const window = { id: "w", mark: "W1", span: [159.625, 200.375] as const, z: [32, 80] as const };
+    const all = { ...spec.flashing!, at: ["base", "heads", "sills", "top"] as const, pastIn: 4, damIn: 1, upIn: 8 };
+    const { r, codes: said } = lay({ flashing: all }, { openings: [door, window] });
+    const sheets = r.flashing.filter((p) => p.part === "sheet").map((p) => [p.place, Math.round((p.u0 / IN) * 1000) / 1000, Math.round((p.u1 / IN) * 1000) / 1000, Math.round(p.z0 / IN)]);
+    expect(sheets).toEqual([["base", 0, 79.625, 0], ["base", 120.375, 239.625, 0], ["heads", 75.625, 124.375, 80], ["heads", 155.625, 204.375, 80], ["sills", 155.625, 204.375, 32], ["top", 0, 239.625, 120]]);
+    expect(r.quantities.endDams).toBe(12);
+    expect(r.quantities.flashingFt).toBeCloseTo((79.625 + 119.25 + 3 * 48.75 + 239.625) / 12, 6);
+    expect(said).not.toContain("veneer-end-dams");
+    const heads = r.flashing.filter((p) => p.part === "weep" && p.place !== "sills");
+    // Each weep is the gap between two bricks of the course on the flashing.
+    for (const w of heads) expect(r.units.filter((u) => Math.min(u.u1, w.u1) - Math.max(u.u0, w.u0) > 0.01 && Math.min(u.z1, w.z1) - Math.max(u.z0, w.z0) > 0.01)).toEqual([]);
+    for (const [, a, b, z] of sheets.filter((x) => x[0] === "base" || x[0] === "heads") as [string, number, number, number][]) {
+      const at = [a, ...heads.map(mid).filter((u, i) => u > a && u < b && Math.abs(heads[i]!.z0 / IN - z) < 1), b];
+      expect(Math.max(...at.slice(1).map((u, i) => u - at[i]!))).toBeLessThanOrEqual(24.05);
+    }
+    // Round a corner it carries on, so that end has no dam.
+    expect(lay({ flashing: all, pastStartIn: 5.625 }, { corner: { start: true, end: false } }).r.quantities.endDams).toBe(2);
+    expect(lay({}, { openings: [window] }).codes).toEqual(expect.arrayContaining(["veneer-sill-flashing", "veneer-end-dams"]));
   });
   it("lays nothing twice and nothing in an opening or a joint, in 150 random walls", () => {
     const d = dice(8);
@@ -82,8 +140,8 @@ describe("veneer", () => {
       });
       return { r: read(model, set), model, set };
     };
-    const [bare, faced] = [await build(), await build(spec as MasonryWallSpec["layout"]["veneer"])];
-    expect(faced.r.veneer?.quantities.ties).toBe(70);
+    const [bare, faced] = [await build(), await build({ ...spec, ties: { ...spec.ties, edges: { ...edges, source: "EDGE RULE" } }, flashing: { ...spec.flashing!, damIn: 1, upIn: 8 } } as MasonryWallSpec["layout"]["veneer"])];
+    expect(faced.r.veneer?.quantities.ties).toBe(70 + faced.r.veneer!.quantities.edgeTies);
     expect(bare.r.veneer).toBeNull();
     expect(faced.r.units).toEqual(bare.r.units);
     expect(faced.r.quantities).toEqual(bare.r.quantities);
@@ -92,6 +150,6 @@ describe("veneer", () => {
     // A guest sees its shape and none of its words or weight.
     const guest = JSON.stringify(masonryGuestValues(faced.model.elements[faced.set]!, faced.model.elements));
     expect(guest).toMatch(/cavityIn/);
-    expect(guest).not.toMatch(/SAMPLE|Footing ledge|Steel angle|Detail 7|weightPsf/);
+    expect(guest).not.toMatch(/SAMPLE|EDGE RULE|Footing ledge|Steel angle|Detail 7|weightPsf/);
   });
 });

@@ -7,6 +7,7 @@ export {
 export { masonryNotApplicable, type MasonryCheckedPart } from "./masonry-applicability";
 export { type JunctionStatement, type MasonryJunction } from "./masonry-junctions";
 export { horizontalSteelOf, type HorizontalSteel } from "./masonry-stack-bond";
+export { type JointAdvice } from "./masonry-joint-advice";
 export { type VeneerQuantities, type VeneerRead } from "./masonry-veneer";
 export { type MovementJointSpec } from "./masonry-movement-joints";
 export { layMasonryWall, type MasonryJoint, type MasonryPart, type MasonryBar, type MasonryGrout, type MasonryLayout, type MasonryPiece, type MasonryWallInputs, type MasonryWallResult } from "./masonry-wall-layout";

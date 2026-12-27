@@ -14,6 +14,7 @@ import { STARTER_TRACE_FORM } from "./building-starters";
 import { CALC_SHEET_POINT } from "@permitzip/bim-kernel/calc-sheets";
 import { CONSTRUCTABILITY_SHEET } from "./constructability-sheet";
 import { SIMILAR_SPACES_FORM } from "./similar-spaces-form";
+import { BCF_TOPICS_FORM } from "./bcf-topics-form";
 import { FORM_SCHEDULE_POINT, DERIVED_ZONE_RULE_POINT, CLASS_PLAN_GRAPHICS_POINT, CLASS_SOLIDS_POINT, ELEMENT_KIND_POINT, FIELD_PROVIDER_POINT, LIBRARY_ROWS_POINT, LINKED_PLAN_DISPLAY_POINT, MATERIAL_LAYER_SET_POINT, MATERIAL_POINT, MEASURE_RULE_POINT, PART_TYPE_POINT, STARTER_ELEMENT_TYPE_POINT, SURFACE_FACE_POINT, VIEW_GRAPHICS_POINT } from "@permitzip/bim-kernel";
 import { ARCHITECTURE_LINKED_PLAN_DISPLAY } from "./linked-plan-display";
 import { ARCHITECTURE_FIELD_PROVIDER } from "./fields";
@@ -54,7 +55,12 @@ import { BARRIER_RULES } from "./barriers/rules";
 export const ARCHITECTURE_KIND_ROWS = [ROOF_KIND_ROW, STAIR_KIND_ROW, RAILING_KIND_ROW, RAFTER_INSULATION_ROW, SWEEP_KIND_ROW, ...BARRIER_KIND_ROWS] as const;
 
 export const ARCHITECTURE_CONTRIBUTIONS: readonly ErasedContribution[] = [
-  contribute(FORM_SCHEDULE_POINT, [LAYOUT_POINTS_FORM, SIMILAR_SPACES_FORM, STARTER_TRACE_FORM]),
+  contribute(FORM_SCHEDULE_POINT, [
+    LAYOUT_POINTS_FORM,
+    SIMILAR_SPACES_FORM,
+    STARTER_TRACE_FORM,
+    BCF_TOPICS_FORM,
+  ]),
   contribute(DERIVED_ZONE_RULE_POINT, [OPENING_KEEP_OUT]),
   contribute(PART_TYPE_POINT, AVATAR_PART_TYPE_ROWS),
   contribute(LINT_RULE_POINT, [stairArrivalRule, wallRatingRule, continuousSurfaceSplitRule, ...BUILDING_CODE_RULES, doorClearanceRule, exteriorDoorLandingRule, ...BARRIER_RULES, hollowMetalWallRule]),

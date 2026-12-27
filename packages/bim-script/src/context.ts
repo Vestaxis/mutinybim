@@ -4,6 +4,7 @@ import {
   isReadonlyArray,
   MAX_STORYBOOK_LIMIT,
   STORYBOOK_CHANGE_NOTE_KEY,
+  bcfTopicPlans,
   acceptGhostsCommand,
   commandIssueMessage,
   commandSchema,
@@ -64,6 +65,7 @@ import {
   RECORD_EVIDENCE_SCOPE_ERROR,
   cadZipIssue,
   MAX_SCRIPT_LAYOUT_POINTS,
+  MAX_SCRIPT_BCF_TOPICS,
   pdfExportIssue,
   MAX_SCRIPT_RENDERS,
   MAX_SCRIPT_REPORT_BYTES,
@@ -84,6 +86,7 @@ import {
 import type { WorkNotes } from "./provenance";
 import { markScriptRefusal } from "./refusal";
 import { presentationRenderSchema, renderExportIssue } from "./render-job";
+import { checkBcfRead, checkBcfReferences } from "./bcf-reads";
 import { ScriptReadError, calcReadIssue, scriptCalcs, sliceAsModel, sliceHoldsAll, sliceReader, type ModelSlice, type ScriptAddOn, type SliceReader } from "./slice";
 import { ScriptBuildError, bindWorking, onCompleteWorking, reportKeys } from "./working";
 
@@ -920,6 +923,21 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
       if (request.columns !== undefined && request.columns !== "northing_easting" && request.columns !== "easting_northing") {
         throw new ScriptRunError('ctx.export columns is "northing_easting" or "easting_northing".');
       }
+      if (target === "bcf") {
+        if (scope.kind !== "model") throw new ScriptRunError("BCF exports require model scope.");
+        checkBcfRead(input.slice, "ctx.export (bcf)");
+      }
+      if (request.questions !== undefined) {
+        const qs = request.questions;
+        if (target !== "bcf") throw new ScriptRunError('ctx.export questions is for target "bcf" only.');
+        if (!isReadonlyArray(qs) || qs.length === 0 || qs.length > MAX_SCRIPT_BCF_TOPICS || qs.some((q) => typeof q !== "string" || !q.trim() || q.length > 200)) {
+          throw new ScriptRunError(`ctx.export questions is a list of 1 to ${MAX_SCRIPT_BCF_TOPICS} question ids or numbers; leave it out for every question.`);
+        }
+      }
+      if (target === "bcf" && !input.slice.complete && !input.slice.reads.all) {
+        const plans = bcfTopicPlans(working, request.questions === undefined ? {} : { questions: request.questions });
+        checkBcfReferences(input.slice, working, plans, "ctx.export (bcf)");
+      }
       const cleanLabel = (request.label ?? "").trim().slice(0, 160) || `Export ${target.toUpperCase()}`;
       let recordEvidenceIds: readonly string[] | undefined;
       if (request.recordEvidenceIds !== undefined) {
@@ -946,6 +964,7 @@ export async function runScript(definition: ScriptDefinition, input: RunScriptIn
         ...(request.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: request.indoorRelativeHumidity } : {}),
         ...(request.points !== undefined ? { points: request.points.map(({ name, code, x, y, z }) => ({ name, code, x, y, z })) } : {}),
         ...(request.columns !== undefined ? { columns: request.columns } : {}),
+        ...(request.questions !== undefined ? { questions: request.questions.map((q) => q.trim()) } : {}),
         ...(render ? { render } : {}),
       });
     },

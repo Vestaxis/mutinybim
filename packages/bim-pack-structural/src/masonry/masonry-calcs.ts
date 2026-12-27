@@ -16,7 +16,7 @@ import {
 } from "./masonry-strength";
 import { checkMasonryPlainWall, masonryPlainWallSchema, type MasonryPlainWallInput } from "./masonry-unreinforced";
 
-export const MASONRY_NOT_CHECKED = "Not checked: movement joints, veneer and its ties, a precast lintel's own strength, the plate over anchor bolts, diaphragm connections, the footing's own strength, second-order effects in plane, and construction tolerances. Each calculation covers only what its title says.";
+export const MASONRY_NOT_CHECKED = "Not checked: movement joints, veneer and its ties, a precast lintel's own strength, a connector's or plate's own strength, second-order effects in plane, and construction tolerances. Each calculation covers only what its title says.";
 
 /** Any of the checks as calc output: strength and serviceability first, detailing after. */
 function output(r: MasonryResult | { readonly refused: string }): CalcOutput<MasonryResult | null> {

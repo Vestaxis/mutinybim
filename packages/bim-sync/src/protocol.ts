@@ -114,6 +114,13 @@ const walkSpotSchema = z.object({ x: walkPointSchema.shape.x, y: walkPointSchema
 const walkClimbSchema = z.object({ hands: z.tuple([walkSpotSchema.nullable(), walkSpotSchema.nullable()]) });
 export type WalkClimb = z.infer<typeof walkClimbSchema>;
 
+/** Where someone's hand-held viewer is open: the spot in scene metres, and the way they look at it. Each page works out for itself what its own model has there. */
+const walkInsideSchema = z.object({
+  ...walkSpotSchema.shape,
+  dx: z.number().min(-1).max(1), dy: z.number().min(-1).max(1), dz: z.number().min(-1).max(1),
+}).refine(({ dx, dy, dz }) => Math.abs(Math.hypot(dx, dy, dz) - 1) < 0.01, "The way they look is one long");
+export type WalkInside = z.infer<typeof walkInsideSchema>;
+
 /** Ephemeral activity: never persisted, never a model edit. */
 export const presenceSchema = z.object({
   actor: actorSchema,
@@ -135,6 +142,8 @@ export const presenceSchema = z.object({
       round: walkRoundSchema.optional().catch(undefined),
       /** Sent as a hand takes another hold, and now and then while they hang there; null once they are off. */
       climb: walkClimbSchema.nullable().optional().catch(undefined),
+      /** Said in every pose while they hold the viewer up, so a pose without it closes theirs. An older server or page drops it and shows nothing. */
+      inside: walkInsideSchema.optional().catch(undefined),
       /** Where everything used so far stands, sent when someone joins. A driver sends the one thing they drive each time. */
       states: z.array(walkStateSchema).max(MAX_WALK_STATES).optional(),
       /** Independent, already accepted actions for a late arrival. */

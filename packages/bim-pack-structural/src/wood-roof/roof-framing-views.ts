@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ClassPlanGraphicsRow, ClassSolidPart, ClassSolidsRow, PlanGraphic } from "@permitzip/bim-kernel";
+import { STRUCTURAL_MATERIAL } from "../materials";
 import { roofFramingOf } from "./roof-framing-from-model";
 import { ROOF_FRAMING_CLASS } from "./roof-framing-settings";
 
@@ -22,10 +23,11 @@ export const ROOF_FRAMING_BODY: ClassSolidsRow = {
   solids(el, ctx) {
     const read = roofFramingOf(ctx.elements, el);
     if (!read || read.saved || read.duplicateOf) return [];
+    const materialId = STRUCTURAL_MATERIAL.framingLumber;
     return read.members.map((m): ClassSolidPart => {
-      if (m.role === "post") return { shape: { form: "prism", category: "structure", role: "architecture", outline: m.outline, z0: m.zMin, z1: m.zMax } };
+      if (m.role === "post") return { shape: { form: "prism", category: "structure", role: "architecture", outline: m.outline, z0: m.zMin, z1: m.zMax }, materialId };
       const tilt = { at: m.top.at, rise: m.top.rise };
-      return { shape: { form: "prisms", category: "structure", role: "architecture", blocks: [{ outline: m.outline, z0: m.top.z - m.dropMm, z1: m.top.z, tilt0: tilt, tilt1: tilt }] } };
+      return { shape: { form: "prisms", category: "structure", role: "architecture", blocks: [{ outline: m.outline, z0: m.top.z - m.dropMm, z1: m.top.z, tilt0: tilt, tilt1: tilt }] }, materialId };
     });
   },
 };

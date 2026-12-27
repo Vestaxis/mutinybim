@@ -186,7 +186,7 @@ export interface CfsGross {
   cwIn6: number;
 }
 
-const STEEL_LB_PER_IN3 = 490 / 1728;
+export const STEEL_LB_PER_IN3 = 490 / 1728;
 
 /** The one spelling of a designation: two that differ only in case or outer spaces are the same section. */
 export const designationKey = (designation: string): string => designation.trim().toUpperCase();

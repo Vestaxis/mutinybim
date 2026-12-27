@@ -12,6 +12,13 @@ const LEVEL_HOLD = 0.1;
 const LEAST_SIZE_M = 0.5;
 /** Further off, points nearer each other than this share of its size are one: about what a pixel or two covers there. */
 const LEVEL_GRAIN = [0, 1 / 300, 1 / 80] as const;
+/**
+ * With no more points than this, and little saved by the next level, the
+ * finest is drawn one level longer: thinned, slim ends such as fingertips
+ * turn to spikes that someone a few steps away sees.
+ */
+const LIGHT_POINTS = 8000;
+const LITTLE_SAVED = 1 / 4;
 /** Points of one skin become one only when at least this much of what they follow is the same. Those of two never do. */
 const FOLLOWS_ALIKE = 0.9;
 /** Metres to one unit of `uv`, as every surface has it. */
@@ -170,7 +177,13 @@ export class SkinShapes {
 
   /** Make what is drawn, in small steps. `worn` makes what is left at once. */
   *steps(): Steps<void> {
-    while (this.levels.length < LEVEL_AWAY.length) this.levels.push(yield* this.level(this.levels.length));
+    const triangles = (level: number) => this.skins.reduce((n, { levels }) => n + (levels[Math.min(level, levels.length - 1)]?.parts.reduce((m, { indices }) => m + indices.length / 3, 0) ?? 0), 0);
+    const littleSaved = triangles(1) > triangles(0) * (1 - LITTLE_SAVED);
+    while (this.levels.length < LEVEL_AWAY.length) {
+      const [finest] = this.levels;
+      const whole = this.levels.length === 1 && littleSaved && finest && finest.geometry.getAttribute("position").count <= LIGHT_POINTS;
+      this.levels.push(whole ? finest : yield* this.level(this.levels.length));
+    }
     this.skins = [];
   }
 

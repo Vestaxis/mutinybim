@@ -92,7 +92,7 @@ export function sectionContentHeights(model: ModelState, view: View): { lowMm: n
   const stored = view.props?.section;
   if (!stored) return null;
   const detail = view.props?.detailLevel ?? "medium";
-  const { cut, reach, projector, overlay, context, graphics, cutLen } = sectionFrame(stored, MARGIN_MM, model, view.props?.scale ?? DEFAULT_PLAN_SCALE, detail);
+  const { cut, reach, projector, classGraphics, context, graphics, cutLen } = sectionFrame(stored, MARGIN_MM, model, view.props?.scale ?? DEFAULT_PLAN_SCALE, detail);
   const floor = viewFloor(model, view);
   const shown = organizationDisplay(model, view);
   const standing = organizationStanding(model, view);
@@ -120,7 +120,7 @@ export function sectionContentHeights(model: ModelState, view: View): { lowMm: n
     const reaches = reachesPlanBox(model, el, reach);
     // Like drawSection, allow the class's graphics to cross the cut even when
     // the owning element is outside it.
-    const extra = el.kind === "slab" || el.kind === "ceiling" ? null : overlay(el);
+    const extra = el.kind === "slab" || el.kind === "ceiling" ? null : classGraphics(el)?.sectionGraphics;
     if (!reaches && !extra) continue;
     const appearance = elementLook(model, view, el);
     if (!appearance.visible || !shown(el).visible) continue;

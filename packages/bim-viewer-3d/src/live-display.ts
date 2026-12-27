@@ -34,11 +34,16 @@ export function liveStandingOf(model: ModelState, ctx: DisplayContext | null): P
  * choices). With a 4D playback date (`ctx.plannedDate`), work planned to
  * start later hides and work under way draws halftone. Follow the latest
  * linked phase only when explicitly selected for this playback session.
+ *
+ * A view drawn for one discipline fades the others, as its sheet does.
+ * `walking`: someone stands in the building, so nothing around them fades for
+ * that. A view that wants something see-through in a walk too says so with a
+ * halftone in `categoryOverrides` or `groupDisplay`, or with its phase filter.
  */
-export function liveDisplayOf(model: ModelState, ctx: DisplayContext | null, view: CategoryView | null): ((el: BimElement) => ElementDisplay) | null {
+export function liveDisplayOf(model: ModelState, ctx: DisplayContext | null, view: CategoryView | null, walking = false): ((el: BimElement) => ElementDisplay) | null {
   const plannedDate = playbackDateOf(ctx);
   const shown = shownContextOf(model, ctx);
-  const lookView = view?.props ? view : null;
+  const lookView = view?.props ? (walking ? { props: { ...view.props, discipline: undefined } } : view) : null;
   const planned = plannedDate ? plannedStateResolver(model.elements, plannedDate) : null;
   if (!shown && !lookView && !planned) return null;
   const drawnAs = viewElementDisplay(model, shown, lookView);

@@ -4,10 +4,10 @@ import type { MaterialTextureMaps } from "@permitzip/bim-pack/runtime";
 const FINISHES = "/mutinybim/finishes/";
 
 /** `hashes`: of the color, normal and roughness pictures. `width` and `height`: what one picture covers, mm, as it was scanned. */
-const scan = (name: string, hashes: readonly [string, string, string], width: number, height = width, normalScale = 1): MaterialTextureMaps => ({
+const scan = (name: string, hashes: readonly [string, string, string?], width: number, height = width, normalScale = 1): MaterialTextureMaps => ({
   albedo: `${FINISHES}${name}-color.${hashes[0]}.webp`,
   normal: `${FINISHES}${name}-normal.${hashes[1]}.webp`,
-  roughness: `${FINISHES}${name}-roughness.${hashes[2]}.webp`,
+  ...(hashes[2] ? { roughness: `${FINISHES}${name}-roughness.${hashes[2]}.webp` } : {}),
   tileWidthMm: width,
   tileHeightMm: height,
   normalScale,
@@ -22,6 +22,8 @@ export const FINISH_SCANS = {
   formedConcrete: scan("formed-concrete", ["4a9ac1c5f8", "45a2c8493b", "a66c9e0057"], 2710),
   block: scan("block", ["52f52ff1e1", "26295b08ed", "d8788ce8a4"], 2032, 2032, 0.5),
   oak: scan("oak", ["643475089a", "87f59faf9c", "24f2e48615"], 1830),
+  /** Boards about 210 mm wide, along the floor's x. */
+  planks: scan("planks", ["e5f2a7329c", "cd1c9db8e5"], 1700),
   walnut: scan("walnut", ["f9782cceb5", "34fa459178", "b13fb450f8"], 1800),
   slats: scan("slats", ["a3ad45939b", "c2d0478e5b", "d32ca8746d"], 2000),
   terrazzo: scan("terrazzo", ["0cca37344a", "bb2fc2c42a", "19fb79d3ce"], 1000, 1000, 0.2),

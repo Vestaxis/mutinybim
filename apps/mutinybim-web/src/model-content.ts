@@ -12,6 +12,13 @@ import { keyedQueue } from "./keyed-queue";
  */
 export type ContentKept = "kept" | "busy" | "full" | "denied" | "off";
 
+/** A file to keep. Its room is asked for by its size, and it is read only when it is written, so many don't fill the memory. */
+export interface ContentFile {
+  readonly digest: string;
+  readonly size: number;
+  read(): Promise<Uint8Array>;
+}
+
 /**
  * Files a model's own records name by content digest (mesh files today). A host may supply its own; the two here are
  * the hosted one (`uploads.ts`) and `storedContent` below, and both pass `__tests__/model-content.test.ts`.
@@ -21,11 +28,12 @@ export type ContentKept = "kept" | "busy" | "full" | "denied" | "off";
  */
 export interface ModelContent {
   /**
-   * Stores a file, for somebody who may edit the model. "kept" only once the stored bytes were read back and match,
-   * so a record may then name it. Any other answer, or an error, leaves nothing behind. The caller checks what is in
-   * the file, and its size.
+   * Stores files, for somebody who may edit the model: all of them or none. "kept" only once the stored bytes of each
+   * were read back and match, so records may then name them. Room for all is taken before the first is written. Any
+   * other answer, or an error, gives back what this call stored and leaves what the model had. The caller checks what
+   * is in a file, and its size.
    */
-  keep(actor: string, modelId: string, digest: string, bytes: Uint8Array): Promise<ContentKept>;
+  keep(actor: string, modelId: string, files: readonly ContentFile[]): Promise<ContentKept>;
   /**
    * The file this model keeps under this digest; null when there is none, or what is stored isn't that file. Checks
    * nobody's access: whoever calls first checks that the asker's copy of the model names the digest.
@@ -42,6 +50,18 @@ export const isContentDigest = (digest: string): boolean => DIGEST.test(digest);
 export const contentDigest = (bytes: Uint8Array): string => "sha384:" + createHash("sha384").update(bytes).digest("hex");
 export function mustMatch(digest: string, bytes: Uint8Array): void {
   if (!isContentDigest(digest) || contentDigest(bytes) !== digest) throw new Error("A stored file must be the one its digest names.");
+}
+/** Each file once. */
+export function eachOnce(files: readonly ContentFile[]): readonly ContentFile[] {
+  if (files.some(({ digest }) => !isContentDigest(digest))) throw new Error("A stored file must be the one its digest names.");
+  return [...new Map(files.map((file) => [file.digest, file])).values()];
+}
+/** A file's bytes, once they are those its digest and size say. */
+export async function bytesOf(file: ContentFile): Promise<Uint8Array> {
+  const bytes = await file.read();
+  mustMatch(file.digest, bytes);
+  if (bytes.byteLength !== file.size) throw new Error("A stored file must have the size its room was asked for.");
+  return bytes;
 }
 /** The stored bytes when they are the file the digest names, and otherwise null, with a line in the log. */
 export function matching(bytes: Uint8Array | null, modelId: string, digest: string): Uint8Array | null {
@@ -76,25 +96,32 @@ export function storedContent({ store, db, hasSpace }: {
   let writing = 0;
   return {
     read,
-    keep: (actor, modelId, digest, bytes) => inOrder(modelId, async () => {
-      mustMatch(digest, bytes);
+    keep: (actor, modelId, files) => inOrder(modelId, async () => {
+      const each = eachOnce(files);
       if (!hasFolder(modelId) || !await mayEdit(actor, modelId)) return "denied";
-      if (await read(modelId, digest)) return "kept";
-      const key = keyOf(modelId, digest);
+      const missing: ContentFile[] = [];
+      for (const file of each) if (!await read(modelId, file.digest)) missing.push(file);
+      if (missing.length === 0) return "kept";
+      const size = missing.reduce((sum, file) => sum + file.size, 0);
+      const written: string[] = [];
       let kept = false;
-      writing += bytes.byteLength;
+      writing += size;
       try {
         if (hasSpace && !await hasSpace(writing)) return "full";
-        // Replaces a damaged one. A failed write leaves nothing under the key.
-        valueOrThrow(await store.put(key, bytes, { contentType: "application/octet-stream" }));
-        if (!await read(modelId, digest)) throw new Error("The file wasn't stored whole.");
-        // Access is checked again here: it may have ended while the file was written.
+        for (const file of missing) {
+          const bytes = await bytesOf(file), key = keyOf(modelId, file.digest);
+          // Replaces a damaged one. A failed write leaves nothing under the key.
+          written.push(key);
+          valueOrThrow(await store.put(key, bytes, { contentType: "application/octet-stream" }));
+          if (!await read(modelId, file.digest)) throw new Error("The file wasn't stored whole.");
+        }
+        // Access is checked again here: it may have ended while the files were written.
         kept = await mayEdit(actor, modelId);
         return kept ? "kept" : "denied";
       } finally {
-        writing -= bytes.byteLength;
-        if (!kept) await store.delete(key).then(valueOrThrow)
-          .catch((error: unknown) => console.error("[mutinybim-web] a file that wasn't kept is still in storage", { modelId, digest, error }));
+        writing -= size;
+        if (!kept) for (const key of written) await store.delete(key).then(valueOrThrow)
+          .catch((error: unknown) => console.error("[mutinybim-web] a file that wasn't kept is still in storage", { modelId, key, error }));
       }
     }),
     hasRoom: async (_ownerId, bytes) => !hasSpace || hasSpace(writing + bytes),

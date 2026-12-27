@@ -1,6 +1,6 @@
 /**
  * A stand-in for the hosted database and its included store, for the files a model's records name. It keeps the rules
- * of `db/migrations/20261227000000_model_mesh_files.sql`; `db/tests/model-mesh-files.sql` checks the real ones.
+ * of `db/migrations/20261227000000_model_mesh_files.sql` and `20261227000001_model_files_together.sql`; `db/tests/model-mesh-files.sql` checks the real ones.
  */
 import { memoryObjectStore } from "@permitzip/bim-object-store/memory";
 import type { ObjectStore } from "@permitzip/bim-object-store";
@@ -11,13 +11,14 @@ import { createUploads } from "../src/uploads";
 
 export type Row = { id: string; user_id: string; model_id: string; content_digest: string | null; size_bytes: number; committed: boolean; storage_backend_id: string; name: string; category: string };
 /** What the app sends the database's functions. */
-type Args = { p_id: string; p_user: string; p_actor: string; p_model: string; p_backend: string; p_digest: string; p_size: number };
+type Args = { p_files: { id: string; digest: string }[]; p_id: string; p_user: string; p_actor: string; p_model: string; p_backend: string; p_digest: string; p_size: number };
 /** What a write does instead of storing the bytes it was given; null fails it. */
 export type OnWrite = (bytes: Uint8Array) => Uint8Array | null | Promise<Uint8Array | null>;
 
 export function hostedStandIn(access: { ownerOf(model: string): string | null; mayEdit(actor: string, model: string): boolean }) {
   const state = {
     rows: [] as Row[], objects: new Map<string, Uint8Array>(), quota: 10_000, onWrite: null as OnWrite | null,
+    beforeCommit: null as ((rows: Row[]) => void) | null,
     /** False: the migration hasn't been applied. */
     migrated: true,
     /** Each person's own buckets, and which one is connected. */
@@ -69,9 +70,11 @@ export function hostedStandIn(access: { ownerOf(model: string): string | null; m
       return Response.json("reserved");
     }
     if (at.endsWith("/rpc/web_commit_model_content")) {
-      const row = state.rows.find((item) => item.id === body.p_id && item.model_id === body.p_model && item.content_digest === body.p_digest);
-      if (!row || !access.mayEdit(body.p_actor!, body.p_model!)) return Response.json(false);
-      row.committed = true;
+      state.beforeCommit?.(state.rows);
+      const files = body.p_files ?? [];
+      const rows = state.rows.filter((row) => row.model_id === body.p_model && files.some(({ id, digest }) => row.id === id && row.content_digest === digest));
+      if (!files.length || rows.length !== files.length || !access.mayEdit(body.p_actor!, body.p_model!)) return Response.json(false);
+      for (const row of rows) row.committed = true;
       return Response.json(true);
     }
     if (at.endsWith("/storage_uploads")) {

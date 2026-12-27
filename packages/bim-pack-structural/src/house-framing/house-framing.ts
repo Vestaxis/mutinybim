@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 import { beamTopZ, clipPolygonToConvex, elementsOfKind, lengthText, levelOf, signedPolygonArea, slabTop, surfaceFaceRow, wallBodyProfile, type BimElement, type Command, type UnitSystem, type Vec2 } from "@permitzip/bim-kernel";
+import { cfsDeckIndex } from "../cfs/cfs-deck-settings";
+import { cfsDeckOf } from "../cfs/cfs-deck-from-model";
 import { FLOOR_ZONE_MM } from "../gravity-transfer/transfer-from-model";
-import { BEARING_TOLERANCE_MM, beamSectionBox, floorFramingOf, floorSetsByFloor, type FloorFramingRead } from "../wood-floor/floor-framing-from-model";
-import { FLOOR_FRAMING_CATEGORY, FLOOR_FRAMING_CLASS, FLOOR_KEYS, floorSettingValues, sawnStock, type FloorGirderSetting } from "../wood-floor/floor-framing-settings";
+import { BEARING_TOLERANCE_MM, beamSectionBox, floorFramingOf, type FloorFramingRead } from "../wood-floor/floor-framing-from-model";
+import { FLOOR_FRAMING_CATEGORY, FLOOR_FRAMING_CLASS, FLOOR_KEYS, floorSetsByFloor, floorSettingValues, sawnStock, type FloorGirderSetting } from "../wood-floor/floor-framing-settings";
 import { framingSetsByWall } from "../wall-material";
 import { wallFramingOf } from "../wood-framing/wall-framing-from-model";
 import { FRAMING_KEYS, WALL_FRAMING_CATEGORY, WALL_FRAMING_CLASS } from "../wood-framing/wall-framing-settings";
-import { roofFramingOf, roofSetsByRoof, type RoofFramingRead } from "../wood-roof/roof-framing-from-model";
+import { roofFramingOf, type RoofFramingRead } from "../wood-roof/roof-framing-from-model";
 import { isConvex } from "../wood-roof/roof-framing-members";
-import { ROOF_FRAMING_CATEGORY, ROOF_FRAMING_CLASS, roofSettingValues, type RoofRidgePosts } from "../wood-roof/roof-framing-settings";
+import { ROOF_FRAMING_CATEGORY, ROOF_FRAMING_CLASS, roofSetsByRoof, roofSettingValues, type RoofRidgePosts } from "../wood-roof/roof-framing-settings";
 
 /**
  * Wood framing proposed for a whole house: a pure function that changes nothing.
@@ -460,9 +462,22 @@ export function proposeHouseFraming(elements: Elements, spec: HouseFramingSpec, 
     because: [`Framed already by ${set.id}${read?.complete === false ? ", which is not complete" : ""}: left as it is.`], findings: read ? findingsOf(read) : [], supports, members: read?.members.length ?? 0, values: null,
   });
 
+  // A cold-formed deck is framing too. Use its actual bearings, never an assumed support.
+  const steel = cfsDeckIndex(elements);
+  const keepSteel = (kind: "floor" | "roof", host: BimElement): boolean => {
+    const id = steel.get(host.id)?.[0];
+    const set = id && elements[id];
+    if (!set) return false;
+    const read = cfsDeckOf(elements, set, units);
+    const supports = [...new Set(read?.members.flatMap((m) => m.supports.map((s) => s.id)) ?? [])].filter((key) => elements[key]);
+    for (const key of supports) carry(key, `the steel framing of ${nameOf(host, host.id)}`);
+    if ((kind === "floor" ? spec.floors : spec.roofs) && wanted(host)) items.push(keep(kind, [host.id], set, read, supports));
+    return true;
+  };
   const floorSets = floorSetsByFloor(elements);
   for (const slab of elementsOfKind(elements, "slab")) {
     if (slab.kind !== "slab") continue;
+    if (keepSteel("floor", slab)) continue;
     const set = floorSets.get(slab.id)?.[0];
     if (set) {
       const read = floorFramingOf(elements, set, units);
@@ -481,6 +496,7 @@ export function proposeHouseFraming(elements: Elements, spec: HouseFramingSpec, 
   const open: RoofShape[] = [];
   const kept = new Set<string>();
   for (const roof of shapes) {
+    if (keepSteel("roof", roof)) continue;
     const set = roofSets.get(roof.id)?.[0];
     if (set) {
       if (kept.has(set.id)) continue;
@@ -562,12 +578,13 @@ function wallItems(
 
 /** Commands that store the proposal: the items ready to frame, and any others named in `include`. `idFor` gives each new set its id. */
 export function houseFramingCommands(elements: Elements, items: readonly HouseFramingItem[], idFor: (key: string) => string, include: readonly string[] = []): Command[] {
+  const steel = cfsDeckIndex(elements);
   const sets = { floor: floorSetsByFloor(elements), roof: roofSetsByRoof(elements), wall: framingSetsByWall(elements) };
   const out: Command[] = [];
   for (const item of items) {
     if (!item.values || (item.action !== "frame" && !include.includes(item.key))) continue;
     // Framed since the proposal was made: the framing that is there wins.
-    if (item.elementIds.some((id) => sets[item.kind].get(id)?.length)) continue;
+    if (item.elementIds.some((id) => sets[item.kind].get(id)?.length || steel.has(id))) continue;
     const el = elements[item.elementIds[0] as string];
     const levelId = el ? levelIdOf(elements, el) : null;
     if (!el || !levelId) continue;

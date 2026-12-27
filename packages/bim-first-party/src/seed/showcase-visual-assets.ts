@@ -1167,6 +1167,7 @@ const MAT_OLIVE_BARK: GlbPbrMaterial = {
   baseColorFactor: hexToLinearRgba("#6b5948"),
   metallicFactor: 0,
   roughnessFactor: 0.82,
+  finish: "civil.tree_bark",
 };
 
 const MAT_OLIVE_FOLIAGE_DEEP: GlbPbrMaterial = {
@@ -1174,6 +1175,7 @@ const MAT_OLIVE_FOLIAGE_DEEP: GlbPbrMaterial = {
   baseColorFactor: hexToLinearRgba("#4d6241"),
   metallicFactor: 0,
   roughnessFactor: 0.82,
+  finish: "civil.foliage_olive",
 };
 
 const MAT_OLIVE_FOLIAGE_SAGE: GlbPbrMaterial = {
@@ -1181,6 +1183,7 @@ const MAT_OLIVE_FOLIAGE_SAGE: GlbPbrMaterial = {
   baseColorFactor: hexToLinearRgba("#6c805d"),
   metallicFactor: 0,
   roughnessFactor: 0.78,
+  finish: "civil.foliage_olive",
 };
 
 // =============================================================================

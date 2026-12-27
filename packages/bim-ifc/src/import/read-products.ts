@@ -1,4 +1,4 @@
-import { FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, MESH_GEOMETRY, OUTLINE_WITH_HOLES, TOP_CUTS, matchesStatedRunLength, paramUnitBinding, pipeMaterialWordKey, recordImportObjectEvidence, runSizeSchema, type ImportFeature, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type IfcKeptMeasure, type IfcKeptProperty, type IfcKeptQuantityKind, type IfcKeptScalar, type IfcKeptSet, type IfcKeptValue, type ParamValue, type ImportPoint, type ImportMesh } from "@permitzip/bim-kernel";
+import { activeClassRegistry, FOOT_CUTS, IMPORT_OBJECT_EVIDENCE_PER_OUTCOME, MATERIAL_ID_KEY, MESH_GEOMETRY, OUTLINE_WITH_HOLES, TOP_CUTS, matchesStatedRunLength, paramUnitBinding, pipeMaterialWordKey, recordImportObjectEvidence, runSizeSchema, type ImportFeature, type ImportGroup, type ImportGroupLink, type ImportGroupStated, type ImportPort, type ImportPortSize, type ImportProduct, type ImportSource, type ImportUnreadableObject, type ImportValue, type ImportValueParameter, type ImportValueSets, type IfcKeptMeasure, type IfcKeptProperty, type IfcKeptQuantityKind, type IfcKeptScalar, type IfcKeptSet, type IfcKeptValue, type ParamValue, type ImportPoint, type ImportMesh } from "@permitzip/bim-kernel";
 import { UNITS, parameterUnit, fromCanonical, fromSI, isUnitCode, kindsOfUnit, measure, toSI, unitAllowed, type Measure, type Quantity, type UnitCode } from "@permitzip/bim-units";
 import { isIfcGuid } from "../guid";
 import { boxClass, generalEntitiesOf, isPhysicalEntity, PIECED_ENTITIES } from "../mapping";
@@ -375,6 +375,9 @@ function lineFaceOf(set: Readonly<Record<string, ParamValue>> | undefined): "top
 
 /** The set the exporter writes on an element that names its class: which of the model's classes it is (`Class`). */
 const ELEMENT_SET = "MutinyBIM_Element";
+
+/** Whether a class named in the file takes back the products it was written for (`ObjectClassIfc.importsStated`). */
+const asksForItsOwn = (classId: string | null): boolean => classId !== null && activeClassRegistry().getClass(classId)?.ifc?.importsStated === true;
 
 /** The class that set names, or null when it names none (a file another tool wrote). */
 function statedClassOf(set: Readonly<Record<string, ParamValue>> | undefined): string | null {
@@ -1892,7 +1895,7 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     // A body of several separate solids, each traced on its own, for the classes that come in as their pieces.
     // A closed kinematic chain is not a set of independent rigid pieces. Retain its measured mesh.
     const closedChain = sets[ELEMENT_SET]?.MotionConstraint === "ClosedChain";
-    const pieces = !closedChain && !evidence && physical && !openings && PIECED_ENTITIES.has(entity) && local
+    const pieces = !closedChain && !evidence && physical && !openings && (PIECED_ENTITIES.has(entity) || asksForItsOwn(statedClassId)) && local
       ? pieceEvidence(geo, frame, scale, e.args[6]) : undefined;
     // A body that is one free-form mesh: its triangles in the product's own frame (`ImportGeometry.mesh`), for a rule
     // that keeps it as a mesh file when no exact simple solid fits (its faces, as box evidence, are tried first). A

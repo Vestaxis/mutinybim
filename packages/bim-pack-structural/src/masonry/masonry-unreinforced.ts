@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 import { z } from "zod";
 import { editionOf, inEdition, masonryEditionSchema } from "./masonry-edition";
+import { checkStackBond } from "./masonry-junction";
 import { done, emOf, f0, f2, non, open, pos, upTo, words, type MasonryCheck, type MasonryResult } from "./masonry-strength";
 import { masonrySection, masonryUnitSchema } from "./masonry-units";
 
 /**
- * Unreinforced (plain) concrete masonry in running bond: a foot of wall across
- * its plane, or a segment along it. Allowable stress to TMS 402 Section 8.2 or
+ * Unreinforced (plain) concrete masonry: a foot of wall across its plane, or a
+ * segment along it. In stack bond only the shear differs, since the wall spans
+ * up its height and bends across its bed joints. Allowable stress to TMS 402 Section 8.2 or
  * strength to Section 9.2, each its own path. The section stays uncracked, and
  * the tension it may take is read from the standard's table by the engineer.
  */
@@ -18,6 +20,8 @@ export const masonryPlainWallSchema = z.strictObject({
   unit: masonryUnitSchema,
   /** Every cell grouted, or none. */
   grout: z.enum(["solid", "none"]),
+  /** Stack: head joints that line up, in units with closed ends. */
+  bond: z.enum(["running", "stack"]).optional(),
   fmPsi: pos.min(1500).max(4000),
   /** Normal to the bed joints: the modulus of rupture for strength design, the allowable flexural tension for allowable stress. */
   tensionPsi: non.max(400),
@@ -48,6 +52,9 @@ export function checkMasonryPlainWall(i: z.output<typeof masonryPlainWallSchema>
   const checks: MasonryCheck[] = [];
   const values: Record<string, number> = { netAreaIn2: area, netModulusIn3: modulus, hOverR: hr };
   const root = Math.sqrt(i.fmPsi), solid = i.grout === "solid", about = `h/r ${f2(hr)} on the average section, net area ${f2(area)} in2.`;
+  // Units whose ends are closed keep the head joints ungrouted, so a stack bond wall has the least shear of any.
+  const stack = i.bond === "stack" ? checkStackBond({ edition, horizontalRatio: 1, spacingIn: 8, beamSpacingIn: null, unitLengthIn: 16, thicknessIn: i.unit.nominalThicknessIn, openEnds: false, grouted: solid }).plainShear : undefined;
+  const noShear = (clause: string) => checks.push(open("shear", "Shear", "strength", sd ? "lbf" : "psi", clause, "Stack bond that isn't grouted solid. No shear strength for it was found that reads the same in every edition. Grout it solid, or reinforce it."));
   const tension = (allowed: number, demand: number, clause: string, how: string) => {
     if (i.tensionPsi === 0 && demand > 0) checks.push({ ...open("tension", "Tension across the bed joints", "strength", "psi", clause, `${f2(demand)} psi of tension and the engineer allows none. ${how}`), status: "over", demand, capacity: 0 });
     else checks.push(upTo("tension", "Tension across the bed joints", "strength", Math.max(0, demand), allowed, "psi", clause, how));
@@ -61,8 +68,10 @@ export function checkMasonryPlainWall(i: z.output<typeof masonryPlainWallSchema>
     const press = grown.reduce((x, y) => (y.p / area + y.m / modulus > x.p / area + x.m / modulus ? y : x)), pull = grown.reduce((x, y) => (y.m / modulus - y.p / area > x.m / modulus - x.p / area ? y : x));
     checks.push(upTo("compression", "Bending with axial load: compression", "strength", press.p / area + press.m / modulus, 0.6 * 0.8 * i.fmPsi, "psi", "9.2.4.1", `${press.where}, ${f0(press.p)} lb and ${f0(press.m / 12)} lb-ft${hr > 45 && !seg ? ", with the moment grown for slenderness" : ""}.`));
     tension(0.6 * i.tensionPsi, pull.m / modulus - pull.p / area, "9.2.4.1", `${pull.where}, against 0.6 of the ${f0(i.tensionPsi)} psi modulus of rupture from ${i.tensionSource}.`);
-    const vn = Math.min(3.8 * area * root, 300 * area, (solid ? 90 : 56) * area + 0.45 * (seg ? seg.axialLb : w?.axialPlf ?? 0));
-    checks.push(upTo("shear", "Shear", "strength", v, 0.8 * vn, "lbf", "9.2.6.1", `Running bond, ${solid ? "fully grouted" : "not grouted"}.`));
+    const [psi, part] = stack ? [stack.nominalPsi, stack.axialPart] : [solid ? 90 : 56, 0.45];
+    const vn = Math.min(3.8 * area * root, 300 * area, psi * area + part * (seg ? seg.axialLb : w?.axialPlf ?? 0));
+    if (stack === null) noShear("9.2.6.1");
+    else checks.push(upTo("shear", "Shear", "strength", v, 0.8 * vn, "lbf", "9.2.6.1", `${stack ? "Stack bond" : "Running bond"}, ${solid ? "fully grouted" : "not grouted"}.`));
   } else {
     const fa = 0.25 * i.fmPsi * slender, fb = i.fmPsi / 3;
     const unity = places.map(([where, p, m]) => ({ where, n: p / area / fa + m / modulus / fb, pull: m / modulus - p / area, p, m }));
@@ -75,7 +84,8 @@ export function checkMasonryPlainWall(i: z.output<typeof masonryPlainWallSchema>
     }
     tension(i.tensionPsi, pull.pull, "8.2.4.2", `${pull.where}, against the ${f0(i.tensionPsi)} psi allowed from ${i.tensionSource}.`);
     // A solid section's greatest shear stress is 3/2 of its average. On mortared shells across the wall VQ/Ib is less, so this is not under it.
-    checks.push(upTo("shear", "Shear stress", "strength", (1.5 * v) / area, Math.min(1.5 * root, 120, (solid ? 60 : 37) + (0.45 * (seg ? seg.axialLb : w?.axialPlf ?? 0)) / area), "psi", "8.2.6", `3/2 of the average on the net area, running bond, ${solid ? "fully grouted" : "not grouted"}.`));
+    if (stack === null) noShear("8.2.6");
+    else checks.push(upTo("shear", "Shear stress", "strength", (1.5 * v) / area, Math.min(1.5 * root, 120, (stack ? stack.allowablePsi : solid ? 60 : 37) + ((stack ? stack.axialPart : 0.45) * (seg ? seg.axialLb : w?.axialPlf ?? 0)) / area), "psi", "8.2.6", `3/2 of the average on the net area, ${stack ? "stack" : "running"} bond, ${solid ? "fully grouted" : "not grouted"}.`));
   }
   const need = edition === "2022" ? 25 : 27, webs = (3 * i.unit.webIn * 144) / 16;
   checks.push(upTo("web_area", "Web area of the unit, in2 to each ft2 of face", "detailing", need, webs, "in2", sd ? "9.2.6.2" : "8.2.6.3", "Three full webs of the stated thickness to a 16 in unit. A unit with less has to have the shear between its shells and webs worked out."));

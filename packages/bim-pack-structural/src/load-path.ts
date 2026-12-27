@@ -492,7 +492,7 @@ export function beamEndColumn(model: StructureModel, beamId: string, end: "start
 export type ColumnFit = "bears" | "too_low" | "too_high";
 
 /** `beamEndColumn`'s column, how it meets the end, and the beams the end rests on when the column bears it through them. */
-export function beamEndColumnFit(model: StructureModel, beamId: string, end: "start" | "end"): { readonly column: FrameSupportColumn; readonly fit: ColumnFit; readonly through?: readonly string[] } | null {
+export function beamEndColumnFit(model: StructureModel, beamId: string, end: "start" | "end"): { readonly column: FrameSupportColumn; readonly fit: ColumnFit; readonly ambiguous?: true; readonly through?: readonly string[] } | null {
   const el = model.elements[beamId];
   if (el?.kind !== "beam") return null;
   const body = placedBody(model.elements, el);
@@ -505,11 +505,12 @@ export function beamEndColumnFit(model: StructureModel, beamId: string, end: "st
   }
   const at = end === "start" ? body.start : body.end;
   const z = end === "start" ? body.startZMm : body.endZMm;
-  const bearing = nearestColumn(buckets, at, (c) => sameStructureAs(model, beamId, c.id) ? columnBearingDistanceMm(c, body.dropMm, at, z) : null);
-  if (bearing) return { column: bearing, fit: "bears" };
+  const bearings = columnSupportCandidates(model, buckets, body, at, z);
+  const [bearing] = bearings.sort((a, b) => dist(a.position, at) - dist(b.position, at));
+  if (bearing) return { column: bearing, fit: "bears", ...(bearings.length > 1 ? { ambiguous: true } : {}) };
   const { columns, through } = columnsThrough(model, body, end, (p) => beamBodiesNear(model.elements)(p), buckets);
   const [below] = [...columns].sort((a, b) => dist(a.position, at) - dist(b.position, at));
-  if (below) return { column: below, fit: "bears", through };
+  if (below) return { column: below, fit: "bears", through, ...(columns.length > 1 ? { ambiguous: true } : {}) };
   const levelId = elementPlacementOf(model.elements, el)?.placement?.levelId;
   const missed = nearestColumn(buckets, at, (c) => (sameStructureAs(model, beamId, c.id) && (c.topLevelId === levelId || nearlyBears(c, body.dropMm, z)) ? planDistanceMm(c, at) : null));
   return missed && { column: missed, fit: startsTooHigh(missed, z) ? "too_high" : "too_low" };
@@ -784,8 +785,8 @@ class BeamBuckets<T extends Pick<FrameBeam, "start" | "end"> & { readonly id: st
   }
 }
 
-function columnSupportCandidates(columns: Buckets<FrameColumn>, beam: FrameBeam, at: Vec2, z: number): FrameColumn[] {
-  return columns.near(at).filter((c) => columnBearingDistanceMm(c, beam.dropMm, at, z) !== null);
+function columnSupportCandidates<C extends FrameSupportColumn>(model: StructureModel, columns: Buckets<C>, beam: BeamBody, at: Vec2, z: number): C[] {
+  return columns.near(at).filter((c) => columnBearingDistanceMm(c, beam.dropMm, at, z) !== null && sameStructureAs(model, beam.id, c.id));
 }
 
 /** Keep gravity's plan station. Measure the single 3D gap to its actual
@@ -812,7 +813,7 @@ function beamSupportAt(
   const at = end === "start" ? beam.start : beam.end;
   const z = end === "start" ? beam.startZMm : beam.endZMm;
   const explicitId = end === "start" ? beam.startSupportId : beam.endSupportId;
-  const contactColumns = columnSupportCandidates(columns, beam, at, z).filter((c) => sameStructureAs(model, beam.id, c.id));
+  const contactColumns = columnSupportCandidates(model, columns, beam, at, z);
   // A named girder is what carries the end, so the column under that girder is no rival to it.
   const directColumns = contactColumns.length > 0 || explicitId ? contactColumns : columnsThrough(model, beam, end, (p) => beamBuckets.near(p), columns).columns;
   const invalid = end === "start" ? beam.invalidStartSupport : beam.invalidEndSupport;

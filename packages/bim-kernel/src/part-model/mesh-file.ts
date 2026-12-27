@@ -9,7 +9,7 @@ import { parseBranchModelId } from "../branches/types";
 import { modelInForce } from "../packs/scope";
 import type { PartTypeDefinition } from "../parts";
 import { PART_MODEL_SCHEMA_2, type ImportedBodyRef, type PartModel2, type SkinSurfaceRef } from "./schema-2";
-import { isSkinFile, readSkinFile, SKIN_FILE_FORMAT, skinFileInfoSchema, type SkinFile, type SkinFileInfo } from "./skin-file";
+import { isSkinFile, readSkinFile, SKIN_FILE_FORMAT, skinFileInfoSchema, skinPictureDigests, type SkinFile, type SkinFileInfo } from "./skin-file";
 import { storedField } from "../stored-record";
 
 /**
@@ -501,10 +501,14 @@ export function meshFileBodyOf(def: PartTypeDefinition): ImportedBodyRef | null 
   return f.body;
 }
 
-/** The stored files a part type names: its imported bodies' and its skins'. */
+/** The stored files a part type names: its imported bodies' and its skins'. A merge asks this of stored types, so a damaged entry names none. */
 export function storedFilesOf({ model }: Pick<PartTypeDefinition, "model">): readonly Pick<SkinSurfaceRef, "fileId" | "contentHash">[] {
-  const features: readonly AnyFeature[] = model?.features ?? [];
-  return features.flatMap((f): readonly Pick<SkinSurfaceRef, "fileId" | "contentHash">[] => (f.kind === "imported" && f.body.format === MESH_FILE_FORMAT ? [f.body] : f.kind === "skin" && f.surface ? [f.surface] : []));
+  const stored: unknown = model?.features;
+  const features: readonly (AnyFeature | null | undefined)[] = Array.isArray(stored) ? stored : [];
+  return features.flatMap((f): readonly Pick<SkinSurfaceRef, "fileId" | "contentHash">[] => {
+    const file = f?.kind === "imported" && f.body?.format === MESH_FILE_FORMAT ? f.body : f?.kind === "skin" ? f.surface : null;
+    return typeof file?.fileId === "string" ? [file] : [];
+  });
 }
 
 /** The `mesh_file` record ids a part type names. */
@@ -574,7 +578,7 @@ export class MeshFileBodies {
     if (!modelId) return "it wasn't said which model it is for";
     const same = globalThis.crypto?.subtle ? await matchesContentDigest(bytes, digest) : sha384Digest(bytes) === digest;
     if (!same) return "the file doesn't match its digest";
-    const work = this.reading(digest, bytes);
+    const work = this.reading(digest, bytes, await skinPictureDigests(bytes));
     for (let since = performance.now(); ; ) {
       if (!wanted()) return "nobody has this model open any more";
       const step = work.next();
@@ -611,10 +615,10 @@ export class MeshFileBodies {
   }
 
   /** The digest is checked already. */
-  private *reading(digest: string, bytes: Uint8Array): Sliced<string | null> {
+  private *reading(digest: string, bytes: Uint8Array, pictures: readonly string[] | null = null): Sliced<string | null> {
     if (this.files.has(digest)) return null;
     if (isSkinFile(bytes)) {
-      const skin = readSkinFile(digest, bytes);
+      const skin = readSkinFile(digest, bytes, pictures);
       if (typeof skin === "string") return skin;
       this.files.set(digest, { skin });
       return null;
@@ -790,12 +794,9 @@ export function meshFileDigestsOf(elements: Readonly<Record<string, BimElement>>
   return [...out];
 }
 
-/** The mesh files one part type is drawn from, by digest. */
+/** The stored files one part type is drawn from, by digest: solids and surfaces that bend. */
 export function meshFileDigestsIn(def: PartTypeDefinition): readonly string[] {
-  const model = def.model;
-  if (!model || !("features" in model)) return [];
-  return (model.features as readonly { kind: string; body?: ImportedBodyRef }[]).flatMap(({ kind, body }) =>
-    kind === "imported" && body?.format === MESH_FILE_FORMAT && parseContentDigest(body.contentHash) ? [body.contentHash] : []);
+  return storedFilesOf(def).flatMap(({ contentHash }) => (parseContentDigest(contentHash) ? [contentHash] : []));
 }
 
 /** What loading a model's mesh files found: the files now loaded, and each one that couldn't be, with why. */
@@ -825,7 +826,7 @@ export async function loadMeshFiles(model: Pick<ModelState, "modelId" | "element
       missing.push({ digest, why: "the store has no file with this digest" });
       continue;
     }
-    const why = bodies.add(model.modelId, digest, bytes);
+    const why = await bodies.addInSlices(model.modelId, digest, bytes, { turn: () => new Promise((resolve) => setTimeout(resolve, 0)), wanted: () => true });
     if (why) missing.push({ digest, why });
     else loaded++;
   }

@@ -27,7 +27,7 @@ import { lineageChain, lineageModelId, lineageRole, mergeTarget, type Lineage } 
 import { FIRST_PARTY_ADDONS } from "@permitzip/bim-first-party";
 import { copyOfShowcase, prepareShowcaseCopies, SHOWCASE_OUTLINE, starterOutlineOf, type StarterOutline } from "@permitzip/bim-first-party/seed";
 import type { SavedModelFile } from "@permitzip/bim-mcp";
-import { InMemoryBranchHost, type InMemoryHostSnapshot, type PrincipalLineage, type SyncHub } from "@permitzip/bim-sync";
+import { InMemoryBranchHost, type FileBringer, type InMemoryHostSnapshot, type PrincipalLineage, type SyncHub } from "@permitzip/bim-sync";
 import { lineageRights, rightsOn, type LineageGrantRecord } from "@permitzip/bim-sync/lineages";
 
 /** A model with one level, the same start the tool server gives a new model. */
@@ -325,6 +325,12 @@ export class ModelStore {
     private readonly checks?: BranchChecks,
   ) {}
 
+  /** Where the file of somebody placed by name comes from. Without one, nobody's does. */
+  setFileBringer(bring: FileBringer): void {
+    this.bringFiles = bring;
+  }
+  private bringFiles: FileBringer = async () => new Map();
+
   private file(modelId: string): string {
     if (!/^[a-z0-9-]{8,64}$/.test(modelId)) throw new Error(`[mutinybim-web] "${modelId}" is not a model id this app made`);
     return path.join(this.dir, `${modelId}.json`);
@@ -444,6 +450,7 @@ export class ModelStore {
     // An edit is durable, and its author answered, once the write that holds it has landed (#519).
     const host = await InMemoryBranchHost.start(saved.head, { meetingVoice: this.meetingVoice }, merges?.bind ?? null, {
       pullRules: () => opened.records.protection,
+      bringFiles: (...args) => this.bringFiles(...args),
     }, saved.host ?? undefined, { save: () => saver.save() });
     const opened: Open = { host, saver, merges, records: saved.records ?? { sequence: 0, reviews: [] }, copyShares: saved.copyShares, saving: Promise.resolve(), bytes: new ModelFileBytes(), written: null };
     started.opened = opened;

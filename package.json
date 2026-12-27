@@ -29,6 +29,7 @@
     "demo:mechanical": "node --import tsx packages/bim-devserver/src/server.ts",
     "web": "node scripts/web.mjs apps/mutinybim-web/src/server.ts",
     "web:reset-password": "node scripts/web.mjs apps/mutinybim-web/src/admin.ts reset-password",
+    "web:offer-files": "node scripts/web.mjs apps/mutinybim-web/src/offer-files.ts",
     "web:confirm-email": "node scripts/web.mjs apps/mutinybim-web/src/admin.ts confirm-email",
     "test": "jest",
     "check:changed": "node scripts/check-changed.mjs",

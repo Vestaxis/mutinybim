@@ -30,7 +30,7 @@ import {
 import type { PrincipalLineage } from "../authorization";
 import type { HistoryReader } from "../branches/history";
 import type { MainLander } from "../merge/engine";
-import { peerHas, serverProtocol } from "../protocol-version";
+import { thisServerReads } from "../upgrade-policy";
 import { LINEAGES_ACCEPT_BACK_FEATURE, LINEAGES_REVIEW_FEATURE, LINEAGES_ROLES_FEATURE, type LineageClientMessage, type LineageServerMessage } from "./protocol";
 import { canAct, LINEAGE_RIGHTS_WORDS, rightsOn, type LineageEditScope, type LineageRights, type LineageRow } from "./rights";
 
@@ -235,7 +235,7 @@ export class LineageService {
         const [child, target] = await Promise.all([this.side(msg.from, pin), this.side(to, pin)]);
         const policy: UpgradePolicy = this.opts.upgradePolicy
           ? await this.opts.upgradePolicy(to)
-          : (feature) => peerHas(serverProtocol(), feature);
+          : thisServerReads;
         const result = withUpgradePolicy(policy, () =>
           acceptBack({ lookup, child, target, recordIds: msg.recordIds, deltaDigest: msg.deltaDigest }),
         );

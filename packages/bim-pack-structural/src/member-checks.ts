@@ -1,5 +1,5 @@
 import { sameStructureAs } from "./support-chain";
-import { clipPolygonToConvex, convexHullCcw, fineLengthText, isAnalyticalStandIn, lengthText, signedPolygonArea, unitSystemOf, wallSpan, type UnitSystem } from "@permitzip/bim-kernel";
+import { clipPolygonToConvex, convexHullCcw, fineLengthText, isAnalyticalStandIn, lengthText, organizationOf, phaseCoversOverlap, signedPolygonArea, unitSystemOf, wallSpan, type UnitSystem } from "@permitzip/bim-kernel";
 import type { BimElement, Wall } from "@permitzip/bim-kernel/types";
 import { infer, nearly, reaches, reachTo, type AnalyticalSupport, type Reach } from "./analytical";
 import { deepestOverlap, distance, effectiveRuleParams, elementPlacementOf, elementTypeReadIssue, elementTypeValue, engagedInterval, fitInStudSpace, frameBox, framePoint, frameStations, growAabb, memberFrame, penetration, solidInWallOpening, stationRange, studOverrunWords, type BodyRecord, type Convex, type MemberAxis, type MemberFrame, type MemberRanges, type MissedWallOpening, type RuleContext, type RuleDef, type StudOverrun } from "@permitzip/bim-pack/runtime";
@@ -698,8 +698,13 @@ function measureBeamEnds(ctx: RuleContext, el: Extract<BimElement, { kind: "beam
     const plateUnder = (support: Member): NonNullable<BeamEnd["plate"]> | null => {
       const plate = plateOf(ctx.model, ctx.model.elements[support.id], support.body);
       const under = plate && { id: plate.id, support: plateSupportAt(ctx, el.id, plate, tip, { x: (el.end.x - el.start.x) / run, y: (el.end.y - el.start.y) / run }, f.ranges[1][1] - f.ranges[1][0]) };
+      if (under?.support.kind !== "loose" && under?.support.kind !== "incompatible") return under;
       // A stud beside the end but within the load path's reach still takes it.
-      return under?.support.kind === "loose" && beamEndColumnFit(ctx.model, el.id, end)?.fit === "bears" ? null : under;
+      const beside = beamEndColumnFit(ctx.model, el.id, end);
+      const stud = beside?.fit === "bears" && !beside.ambiguous ? ctx.model.elements[beside.column.id] : undefined;
+      if (!stud) return under;
+      // One stud must carry this end for the full lifetime of the beam.
+      return phaseCoversOverlap(organizationOf(ctx.model), stud, el) ? null : under;
     };
     if (seat) {
       const { supportId } = seat;
@@ -709,7 +714,7 @@ function measureBeamEnds(ctx: RuleContext, el: Extract<BimElement, { kind: "beam
     if (supports.some((support) => framedInto(f, end, support, s.tolMm, s.endZoneMm))) return made({ kind: "framed" });
     const found = beamEndColumnFit(ctx.model, el.id, end);
     const column = found && sameStructure(ctx, el.id, found.column.id) ? found.column : null;
-    if (found?.fit !== "bears" || !column) {
+    if (found?.fit !== "bears" || found.ambiguous || !column) {
       const on = plateAtEdge(me, tip, supports, s.tolMm);
       const plate = on && plateUnder(on);
       if (on && plate && plate.support.kind !== "unknown") return made({ kind: "plate", supportId: on.id }, plate);
@@ -796,7 +801,7 @@ function runBearingLength(ctx: RuleContext, el: BimElement): void {
       const [above, below, gap] = [nameOf(ctx, plateId), nameOf(ctx, belowId), depthText(gapMm, units)];
       // One 1 1/2 in. plate is thinner than the load path's own allowance at the end, which can still count the stud.
       const counted = beamEndColumnFit(ctx.model, el.id, end);
-      const effect = counted?.fit === "bears" && counted.column.id === belowId ? "the load path counts it, but nothing carries the plate there" : "it doesn't carry that end";
+      const effect = counted?.fit === "bears" && !counted.ambiguous && counted.column.id === belowId ? "the load path counts it, but nothing carries the plate there" : "it doesn't carry that end";
       ctx.emit({
         rule: BEARING_LENGTH_RULE_ID, severity: "error", elementIds: [el.id, plateId, belowId], at, subject: `support_gap:${end}`,
         message: clip(`${below} stops ${gap} short of ${above}, the plate under ${name} at its ${end}: ${effect}`),

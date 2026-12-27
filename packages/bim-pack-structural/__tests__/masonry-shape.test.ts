@@ -8,7 +8,7 @@ import { masonrySolids } from "@permitzip/bim-pack-structural";
 import { building, structural, units, type MasonryWallSpec } from "@permitzip/bim-script";
 import type { ModelState, Wall } from "@permitzip/bim-kernel";
 import { masonryNotApplicable } from "../src/masonry/masonry-applicability";
-import { meanTop, shapeOf, topAt, topOver, type MasonryShape } from "../src/masonry/masonry-profile";
+import { heightsOver, meanTop, shapeOf, stepsIn, topAt, topOver, type MasonryShape } from "../src/masonry/masonry-profile";
 import { layMasonryWall, type MasonryLayout, type MasonryWallInputs, type MasonryWallResult } from "../src/masonry/masonry-wall-layout";
 import { at, codes, empty, LAYOUT, read, run, shared } from "./masonry-model-kit";
 import { dice, faults, IN, opening, plainWall } from "./masonry-sweep";
@@ -86,9 +86,16 @@ describe("a stepped base", () => {
     expect(codes(lay({ base, top: flat(120) }, {}, { openings: [opening("a", 127.625, 40.375, 24, 48)] }))).toContain("opening-ground");
     expect(codes(lay({ base: level([0, 0], [96, 88]), top: flat(160) }, {}, { openings: [opening("d", 47.625, 44.375, 0, 80, "door")] }))).toContain("lintel-step");
   });
-  it("is not checked for strength", () => {
+  it("is checked by the height of each length, and refused across its step", () => {
     const r = lay({ base: level([0, 0], [120, 16]), top: flat(120) });
-    for (const part of [{ kind: "wall" }, { kind: "strip", over: [0, 60] }] as const) expect(masonryNotApplicable(r, layout, part)).toMatch(/steps/);
+    expect(masonryNotApplicable(r, layout, { kind: "wall" })).toBeNull();
+    expect(masonryNotApplicable(r, layout, { kind: "strip", over: [0, 60] })).toBeNull();
+    for (const kind of ["strip", "segment"] as const) expect(masonryNotApplicable(r, layout, { kind, over: [100, 140] })).toMatch(/steps inside/);
+    expect(masonryNotApplicable(r, { ...layout, bond: "stack" }, { kind: "wall" })).toMatch(/stack bond/);
+    expect(masonryNotApplicable(r, layout, { kind: "junction" })).toMatch(/share/);
+    expect(heightsOver(r.shape!, [0, 119])).toEqual([120]);
+    expect(heightsOver(r.shape!, [121, L]).map(r3)).toEqual([104]);
+    expect(stepsIn(r.shape!, [0, L])).toEqual([120]);
   });
 });
 
@@ -104,12 +111,46 @@ describe("a top that isn't level", () => {
     expect(codes(r)).toContain("top-wedge");
     for (const b of r.bars.filter((x) => x.role !== "bond_beam")) expect(b.z1 / IN).toBeLessThan(topAt([[0, 80], [L, 80 + L / 6]], b.u0 / IN) - 1.4);
   });
-  it("runs a bond beam only where its whole course stands, and refuses one at the top, and bolts", () => {
+  it("runs a bond beam only where its whole course stands", () => {
     const top: MasonryShape["top"] = [[0, 80], [120, 80], [120, 120], [L, 120]];
     const r = lay({ base: level([0, 0]), top }, { bondBeams: [{ at: 80, bars: { size: 5, count: 1 } }, { at: 120, bars: { size: 5, count: 1 } }] });
     expect(r.complete).toBe(true);
     expect(r.bondBeams.map((b) => b.runs.map(([s]) => r3(s / IN)))).toEqual([[1.5], [121.5]]);
-    expect(codes(lay({ base: level([0, 0]), top }, { bondBeams: [{ at: "top", bars: { size: 5, count: 1 } }], anchors: { diameterIn: 0.5, spacingIn: 48, embedIn: 7, projectIn: 2.5, endIn: 10 } }))).toEqual(expect.arrayContaining(["beam-top", "anchor-top"]));
+  });
+  const beam = { bondBeams: [{ at: "top" as const, bars: { size: 5, count: 1 } }] };
+  const anchors = { diameterIn: 0.5, spacingIn: 48, embedIn: 7, projectIn: 2.5, endIn: 10 };
+  const ends = (r: MasonryWallResult) => r.bars.filter((b) => b.role === "bond_beam").map((b) => [r3(b.u0 / IN), r3(b.u1 / IN), Math.round((b.z0 + b.z1) / 2 / IN)]);
+  it("steps a beam along the top, laps its lower bars under the higher ones, and says where nothing ties them", () => {
+    const one: MasonryShape["top"] = [[0, 112], [120, 112], [120, 120], [L, 120]];
+    const tied = lay({ base: level([0, 0]), top: one }, { ...beam, lapIn: 40 });
+    // 14 courses to 112 in and 15 to 120. The lower bar runs on by six cells: 40 in and the joint, up to a whole cell.
+    expect(ends(tied)).toEqual([[1.5, 166.125, 108], [121.5, 238.125, 116]]);
+    expect(codes(tied)).toContain("beam-steps");
+    expect(tied.complete).toBe(true);
+    const loose = lay({ base: level([0, 0]), top: one }, beam);
+    expect(ends(loose)).toEqual([[1.5, 118.125, 108], [121.5, 238.125, 116]]);
+    expect([codes(loose).includes("beam-untied"), loose.complete]).toEqual([true, false]);
+    const far = lay({ base: level([0, 0]), top: [[0, 80], [120, 80], [120, 120], [L, 120]] }, { ...beam, lapIn: 40 });
+    expect(codes(far)).toContain("beam-untied");
+  });
+  it("follows a slope course by course, and grouts nothing twice", () => {
+    const r = lay({ base: level([0, 0]), top: [[0, 88], [L, 88 + L / 8]] }, { ...beam, lapIn: 40 });
+    const lines = ends(r);
+    expect(lines.length).toBeGreaterThan(3);
+    for (const [a, b, z] of lines) for (const u of [a!, b!]) expect(z! + 4).toBeLessThanOrEqual(topAt([[0, 88], [L, 88 + L / 8]], u) + 0.01);
+    // Every cell of the wall has a beam over it.
+    for (let u = 4; u < L; u += 8) expect(lines.some(([a, b]) => a! - 1.6 <= u && b! + 1.6 >= u)).toBe(true);
+    expect(shapeFaults({ lengthMm: L * IN, heightMm: (88 + L / 8) * IN, thicknessMm: 7.625 * IN, openings: [], start: { kind: "free" }, end: { kind: "free" }, tees: [], layout: { ...layout, ...beam, lapIn: 40 }, shape: { base: level([0, 0]), top: [[0, 88], [L, 88 + L / 8]] } }, r)).toEqual([]);
+  });
+  it("puts bolts in each level length of the top, in its own beam, and none in a slope", () => {
+    const top: MasonryShape["top"] = [[0, 80], [120, 80], [120, 120], [L, 120]];
+    const r = lay({ base: level([0, 0]), top }, { ...beam, anchors });
+    const bolts = r.bars.filter((b) => b.role === "anchor");
+    expect(bolts.map((b) => [b.u0 / IN < 120, b.z0 / IN]).filter(([low, z]) => z !== (low ? 73 : 113))).toEqual([]);
+    expect([bolts.filter((b) => b.u1 / IN < 120).length, bolts.filter((b) => b.u0 / IN > 120).length]).toEqual([4, 4]);
+    const slope = lay({ base: level([0, 0]), top: [[0, 80], [120, 80], [L, 120]] }, { ...beam, anchors, lapIn: 40 });
+    expect(codes(slope)).toContain("anchor-slope");
+    expect(Math.max(...slope.bars.filter((b) => b.role === "anchor").map((b) => b.u1 / IN))).toBeLessThan(120);
   });
   it("refuses a lintel the slope comes down into", () => {
     expect(codes(lay({ base: level([0, 0]), top: [[0, 120], [L, 60]] }, {}, { openings: [opening("d", 127.625, 40.375, 0, 72, "door")] }))).toContain("lintel-high");
@@ -128,7 +169,7 @@ describe("any shape", () => {
       if (d.chance(0.6)) for (const x of from) x[0] = Math.round(x[0] / 8) * 8;
       const low = Math.min(...from.map(([, z]) => z));
       const top = d.pick<MasonryShape["top"]>([[[0, high], [len, high]], [[0, high], [len, high - d.next() * 60]], [[0, high - 40], [len / 2, high], [len, high - 30 * d.next()]], [[0, high], [len / 2, high], [len / 2, high - 24], [len, high - 24]], [[0, high - 20], [len / 3, high - 20], [len / 3, high], [len, high]]]);
-      const input: MasonryWallInputs = { ...w, start: w.start.kind === "corner" ? { kind: "free" } : w.start, end: w.end.kind === "corner" ? { kind: "free" } : w.end, layout: { ...w.layout, bondBeams: [{ at: 48, bars: { size: 5, count: d.int(1, 2) } }, { at: 80, bars: { size: 5, count: 1 } }], anchors: undefined, bond: d.pick(["running", "stack"] as const) }, shape: { base: level(...from.map(([u, z]): [number, number] => [u, z - low])), top } };
+      const input: MasonryWallInputs = { ...w, start: w.start.kind === "corner" ? { kind: "free" } : w.start, end: w.end.kind === "corner" ? { kind: "free" } : w.end, layout: { ...w.layout, bondBeams: [{ at: 48, bars: { size: 5, count: d.int(1, 2) } }, ...(d.chance(0.5) ? [{ at: "top" as const, bars: { size: 5, count: 1 } }] : [{ at: 80, bars: { size: 5, count: 1 } }])], anchors: undefined, ...(d.chance(0.5) ? { lapIn: 40 } : {}), bond: d.pick(["running", "stack"] as const) }, shape: { base: level(...from.map(([u, z]): [number, number] => [u, z - low])), top } };
       const r = layMasonryWall(input);
       if (!r.units.length || codes(r).includes("opening-ground")) continue;
       laid++;

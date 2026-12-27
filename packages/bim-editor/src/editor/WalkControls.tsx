@@ -3,7 +3,7 @@
 import { useCallback, useEffect } from 'react'
 import { GAME_WALK_HELP } from '@permitzip/bim-viewer-3d/startup'
 import { Button } from '@permitzip/bim-ui'
-import { WALK_LETTERS, WALK_LIGHT_KEY, type WalkProfile } from '@permitzip/bim-kernel'
+import { WALK_INSIDE_KEY, WALK_LETTERS, WALK_LIGHT_KEY, type WalkProfile } from '@permitzip/bim-kernel'
 import { WALK_VIEW_KEY } from '@permitzip/bim-kernel/walk-keys'
 import { typingInField } from './input/typing-in-field'
 import { setWalkControlsHidden, useWalkControlsHidden } from './walk-controls-hidden'
@@ -51,6 +51,7 @@ export function WalkControls({ flying, abilities, onPoint, light = 'none', behin
           <span><strong>{WALK_LETTERS.point}</strong> Point</span>
           {light !== 'none' && <span><strong>{WALK_LIGHT_KEY.label}</strong> Flashlight {light}</span>}
           <span><strong>{WALK_VIEW_KEY.label}</strong> {behind ? 'See from your eyes' : 'See yourself'}</span>
+          <span><strong>Hold {WALK_INSIDE_KEY.label}</strong> Look inside</span>
           <span><strong>Esc</strong> Exit</span>
         </>
       )}

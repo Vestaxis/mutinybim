@@ -2692,7 +2692,7 @@ function drawLinearDimension(p: Painter, a: Vec2, b: Vec2, offset: number, tone:
 function drawSection(model: ModelState, view: ViewElement, p: Painter, display: Display): void {
   const stored = view.props?.section;
   if (!stored) return;
-  const { cut, axis, reach, projector, overlay, context, graphics, cutLen } = sectionFrame(stored, REJECT_MARGIN_MM, model, p.scale, display.detail);
+  const { cut, axis, reach, projector, classGraphics, context, graphics, cutLen } = sectionFrame(stored, REJECT_MARGIN_MM, model, p.scale, display.detail);
   const floor = viewFloor(model, view);
 
   const shownAs = organizationDisplay(model, view);
@@ -2717,6 +2717,7 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
   const waterCuts: BuildingCut[] = [];
   const insulationCuts: Array<{ poly: Vec2[]; tone: Tone }> = [];
   const customSections: Array<{ el: BimElement; items: readonly SectionGraphic[]; tone: Tone }> = [];
+  const insideCuts: typeof customSections = [];
   /** Where the cut crosses each wall's layer joints, as distances along the cut. */
   const layerCuts = new Map<string, readonly number[]>();
   const clearances: SectionClearance[] = [];
@@ -2760,7 +2761,8 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
       }
       continue;
     }
-    const added = overlay(el)?.(el, context(ownFloor(model, el, floor)));
+    const row = classGraphics(el);
+    const added = row?.sectionGraphics?.(el, context(ownFloor(model, el, floor)));
     if (added?.length) {
       customSections.push({ el, items: added, tone: shown.halftone ? "halftone" : toneFor(model, view, el) });
       display.note(el);
@@ -2788,7 +2790,11 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
     if (proj.faces.length === 0 && proj.cuts.length === 0 && proj.cutFills.length === 0 && proj.edges.length === 0 && proj.centerline.length === 0) continue;
     display.note(el);
     projected.push(proj);
-    if (solid.role === BUILDING_ROLE && (proj.cuts.length > 0 || proj.cutFills.length > 0)) cutMaterials.set(el.id, materialsOf(el));
+    if (proj.cuts.length > 0 || proj.cutFills.length > 0) {
+      if (solid.role === BUILDING_ROLE) cutMaterials.set(el.id, materialsOf(el));
+      const details = row?.cutGraphics?.(el, { ...context(floorMm), detail: detailFor(model, view, el, display) });
+      if (details?.length) insideCuts.push({ el, items: details, tone: shown.halftone ? "halftone" : toneFor(model, view, el) });
+    }
     if (el.kind === "wall" && proj.cuts.length > 0) {
       const detail = detailFor(model, view, el, display);
       layerCuts.set(el.id, layerJointsAcross(model, el, { detail, scale: p.scale, standing }, cut.start, cut.end));
@@ -2807,6 +2813,15 @@ function drawSection(model: ModelState, view: ViewElement, p: Painter, display: 
     drawSectionClearances(pa, clearances, view.props?.showClearanceLabels !== false, occluderIndex);
   }, [], cutMaterials);
   drawLayerCuts(p, projected, layerCuts, tones, dashed);
+  // Fills in the cut belong with their linework, over the body’s own fill.
+  if (insideCuts.length) {
+    const over: Painter = { ...p, fills: p.prims };
+    for (const { el, items, tone } of insideCuts) {
+      drawing(over, { elementId: el.id });
+      drawCustomSectionGraphics(over, el, items, tone, display);
+    }
+    drawing(over);
+  }
   for (const w of waterCuts) {
     drawing(p, { elementId: w.owner });
     drawWaterSectionCut(p, w.poly, w.tone);

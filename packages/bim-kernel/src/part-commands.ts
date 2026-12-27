@@ -4,7 +4,8 @@ import { discardBranchChanges, type BranchBase } from "./discard-branch-changes"
 import { packParameterByKey } from "./fields/pack-parameters";
 import { canonicalJson } from "./canonical";
 import { IFC_SET_KIND, sharedKeptSetIds } from "./import/kept-sets";
-import { MESH_FILE_KIND, meshFileIdsOf } from "./part-model/mesh-file";
+import { fileRecordsStillNamed } from "./part-model/brought-files";
+import { MESH_FILE_KIND, meshFileIdsOf, type StoredFileInfo } from "./part-model/mesh-file";
 import { unitSystemOf } from "./display-units";
 import { round, roundVec } from "./geometry";
 import { TrackedReader, openingPosition, requireKind } from "./model";
@@ -289,6 +290,8 @@ export interface CommandContext {
   readonly mergeLanding?: MergeLanding;
   /** `import_elements` only: one chunk of a linked model's converted records, from the model server's own conversion (import/apply.ts). */
   readonly importLanding?: { readonly records: readonly BimElement[] };
+  /** The files the deciding server has put beside the model for this edit, by digest (`part-model/brought-files.ts`). A client can't send them. */
+  readonly storedFiles?: ReadonlyMap<string, StoredFileInfo>;
   /** Exact determination input read by the host after its human publication approval. */
   readonly privateNotePublication?: { readonly revision: number; readonly privateNote: string; readonly publicNote: string };
   /** Explicit determination ids acknowledged/overridden for this command when `model.settings.strictProvenance` is enabled. */
@@ -1648,7 +1651,7 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
     refuse("undo_refused", message, overlap);
   }
   const working = draftElements(model.elements);
-  const removed: ElementId[] = [];
+  let removed: ElementId[] = [];
   const restored: ElementId[] = [];
   for (const [rawId, prior] of Object.entries(before)) {
     const id = asElementId(rawId);
@@ -1664,6 +1667,9 @@ function undo(model: ModelState, command: Extract<PartCommand, { type: "undo" }>
     working[id] = prior;
     restored.push(id);
   }
+  const stay = new Set(fileRecordsStillNamed(model.elements, working, removed));
+  for (const id of stay) working[id] = reader.get(id);
+  removed = removed.filter((id) => !stay.has(id));
   const placement = placementRefusal(model, { elements: working }, restored);
   if (placement) refuse("undo_refused", placement.message, placement.ids);
   // A type or level this change created may since be used by someone else's part.

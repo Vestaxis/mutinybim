@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { ClassPlanGraphicsRow, ClassSolidPart, ClassSolidsRow, PlanGraphic } from "@permitzip/bim-kernel";
+import { STRUCTURAL_MATERIAL } from "../materials";
 import { wallFramingOf } from "./wall-framing-from-model";
 import { WALL_FRAMING_CLASS } from "./wall-framing-settings";
 
@@ -26,6 +27,7 @@ export const WALL_FRAMING_BODY: ClassSolidsRow = {
     if (!read || read.saved || read.duplicateOf) return [];
     return read.members.map((m): ClassSolidPart => ({
       shape: { form: "prism", category: "structure", role: "architecture", outline: m.outline, z0: ctx.floorMm + m.zBottom, z1: ctx.floorMm + m.zTop },
+      materialId: STRUCTURAL_MATERIAL.framingLumber,
     }));
   },
 };

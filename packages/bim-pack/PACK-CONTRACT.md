@@ -801,6 +801,7 @@ own words. Every name is trade-neutral.
 
 - `kernel.class_solids` (lane A15): an add-on gives elements of its classes a 3D body (the
   `KindSolidShape` forms, plus a see-through `glazing` look and `closure` for a leaf, a garage door's section or a curtain), beside `kernel.class_plan_graphics`.
+  A class graphics row can draw interior details over a solid’s cut fill with `cutGraphics` and add overlays beyond the cut with `sectionGraphics`.
 - `connect_into` (kernel command; lane K15 builds it, `routing/connect-into.ts`): `{ from:
   { elementId, port }[] (1–200; a part's connector id, or a run's start / end, as `connect_runs`
   names one), into: <run id> | "nearest", idPrefix }`. `planConnectInto(model, request)` answers

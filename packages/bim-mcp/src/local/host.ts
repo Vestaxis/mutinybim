@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
 import { RUNNER_CONTRACT, type ScriptRunner } from "@permitzip/bim-script";
+import type { OfferedFigures } from "@permitzip/bim-script/offered-figures";
 import { autoApproval, elicitationApproval, type ApprovalGate } from "../approvals";
 import { createActiveBranchStore, sessionBranchActions, type BranchActions } from "../branches";
 import type { BimToolHost, ScriptAnalysisRunner, ScriptRunnerAvailability, ScriptRunnerHost } from "../host";
@@ -58,6 +59,8 @@ export interface LocalHostOptions {
   readonly thermalWorker?: EnergyPlusAnalysisHandlerConfig;
   /** Optional linked IFC/architectural surface provider for `bim_model_summary` and `ctx.model.linked*`. */
   readonly linkedSurfaces?: BimToolHost["linkedSurfaces"];
+  /** Figures scripts may place by name. The model server must bring their files (`InMemoryModelServerOptions.bringFiles`, or its own). */
+  readonly figures?: OfferedFigures;
   /**
    * Point clouds linked to the models served here, for `reads.pointClouds` (#2272). Default: the local demo's
    * synthetic Showcase scan (`demoPointCloudLinks`), offered to every model. Set a project and model target for each custom scan.
@@ -122,6 +125,7 @@ export function createLocalHost(options: LocalHostOptions): LocalHost {
     runner: () => runnerHost,
     scope: (_extra, projectId) => ({ conversationId: runId, projectId }),
     library: async () => library.forCaller(!options.readOnly),
+    offeredPartTypes: async (_extra, patterns, has) => options.figures ? options.figures.partTypes(patterns, has) : { partTypes: {} },
     author: (_extra, callerId) => ({ provider: "mutinybim-local", subject: `agent:${runId}`, kind: "agent", onBehalfOf: { provider: "mutinybim-local", subject: callerId, kind: "person" } }),
     async authorize() {
       return scriptsOff ? { ok: false, reason: SCRIPTS_DISABLED } : { ok: true };

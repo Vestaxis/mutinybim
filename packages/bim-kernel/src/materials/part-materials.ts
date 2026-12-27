@@ -67,6 +67,7 @@ export function materialsNeedPaint2(materials: readonly PartMaterial[] | undefin
 }
 
 export interface OwnsMaterials {
+  readonly model?: PartTypeDefinition["model"];
   readonly materials?: readonly PartMaterial[] | undefined;
 }
 
@@ -90,6 +91,15 @@ export function partOwnMaterial(definition: OwnsMaterials, ref: string | undefin
 }
 
 /**
+ * The pictures a part type's own surface files bring (`skinPicture`), as they are; what `others` says of any other. They
+ * are no picture file of the project: whoever has the surface has them, and a part without them is no use to anyone.
+ */
+export function broughtPictures({ model }: Pick<OwnsMaterials, "model">, others: PictureKept = () => null): PictureKept {
+  const files = new Set((model?.features ?? []).flatMap((f) => (f.kind === "skin" && f.surface ? [f.surface.contentHash] : [])));
+  return (picture) => (files.has(picture.fileId.split("#")[0] ?? "") ? picture : others(picture));
+}
+
+/**
  * The part type as a library may keep it, and how many pictures stayed
  * behind. A picture file is read by the people of the project that keeps it,
  * so a library's copy never names one: only the library's own copies, which
@@ -99,19 +109,21 @@ export function partOwnMaterial(definition: OwnsMaterials, ref: string | undefin
 export function partWithoutPictures<T extends OwnsMaterials>(definition: T, keptBy: PictureKept = () => null): { readonly definition: T; readonly pictures: number } {
   let pictures = 0;
   let changed = false;
+  const kept = broughtPictures(definition, keptBy);
   const materials = definition.materials?.map((m) => {
     const named = m.textures?.paint ? paintPictures(m.textures.paint) : [];
-    if (!m.textures?.paint || named.length === 0) return m;
+    if (!m.textures?.paint || named.every((picture) => kept(picture) === picture)) return m;
     changed = true;
-    pictures += named.filter((picture) => keptBy(picture) === null).length;
-    return { ...m, textures: texturesWithoutPictures(m.textures, keptBy) };
+    pictures += named.filter((picture) => kept(picture) === null).length;
+    return { ...m, textures: texturesWithoutPictures(m.textures, kept) };
   });
   return changed ? { definition: { ...definition, materials }, pictures } : { definition, pictures };
 }
 
-/** Every picture file the part type's own materials name, each file once. */
+/** Every picture file of the project the part type's own materials name, each file once. */
 export function partPictures(definition: OwnsMaterials): PictureRef[] {
-  const all = (definition.materials ?? []).flatMap((m) => (m.textures?.paint ? paintPictures(m.textures.paint) : []));
+  const brought = broughtPictures(definition);
+  const all = (definition.materials ?? []).flatMap((m) => (m.textures?.paint ? paintPictures(m.textures.paint) : [])).filter((picture) => brought(picture) === null);
   return [...new Map(all.map((picture) => [`${picture.fileId} ${picture.contentHash}`, picture])).values()];
 }
 

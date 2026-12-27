@@ -4,6 +4,7 @@ import type { CalcSheetBuildRequest, CalcSheetSpec, CalcSheetTemplateRow } from 
 import type { BlockDependencyDef, PlayValuesRow } from "@permitzip/bim-pack/runtime";
 import { measure, metricText, printableCalcText as print, stockThickness } from "../calc-words";
 import { MASONRY_NOT_CHECKED } from "./masonry-calcs";
+import { masonrySectionBars } from "./masonry-section-bars";
 import { masonrySolids, masonryWallOf } from "./masonry-wall-from-model";
 import { isMasonryWall, MASONRY_GUEST_KEYS, MASONRY_WALL_CLASS, masonryGuestValues } from "./masonry-wall-settings";
 
@@ -32,6 +33,7 @@ export const MASONRY_WALL_BODY: ClassSolidsRow = {
 /** The course a plan cuts, about 4 ft up: its units, its grouted cells and its bars. */
 export const MASONRY_WALL_PLAN_GRAPHICS: ClassPlanGraphicsRow = {
   classId: MASONRY_WALL_CLASS, label: "Masonry wall",
+  cutGraphics: (el, ctx) => masonrySectionBars(ctx, el),
   planGraphics(el, ctx) {
     const read = ctx.detail === "coarse" ? null : masonryWallOf(ctx.elements, el);
     if (!read?.units.length) return [];
@@ -129,8 +131,9 @@ export function masonryWallSheet(model: ModelState, request: CalcSheetBuildReque
         ["Units", `${[l.veneer.unit.thicknessIn, l.veneer.unit.highIn, l.veneer.unit.lengthIn].map(thickness).join(" x ")}, ${thickness(l.veneer.jointIn)} joints, on the ${l.veneer.side}: ${print(l.veneer.unit.source)}`, read.veneer ? `${read.veneer.quantities.whole} whole, ${read.veneer.quantities.half} half, ${read.veneer.quantities.cut} cut, ${read.veneer.quantities.toOrder} to order, ${metric ? metricText(measure(read.veneer.quantities.areaFt2, "ft²")) : `${tenth(read.veneer.quantities.areaFt2)} sq ft`}` : "NONE"],
         ["Cavity", `${thickness(l.veneer.cavityIn)}`, "-"], ["Mortar", "full beds and heads", read.veneer ? volume(read.veneer.quantities.mortarFt3) : "-"],
         ["Ties", `${print(l.veneer.ties.product)}, ${thickness(l.veneer.ties.acrossIn)} across, ${thickness(l.veneer.ties.upIn)} up, ${l.veneer.ties.attachment === "bed_joint" ? "in the bed joints" : "fastened to the face"}`, String(read.veneer?.quantities.ties ?? 0)],
+        ["Ties at edges", l.veneer.ties.edges ? `within ${thickness(l.veneer.ties.edges.withinIn)}, ${thickness(l.veneer.ties.edges.apartIn)} apart: ${print(l.veneer.ties.edges.source)}` : "NOT STATED", l.veneer.ties.edges ? `${read.veneer?.quantities.edgeTies ?? 0} of those` : "-"],
         ["Carried by", print(l.veneer.support), read.veneer?.quantities.weightLb == null ? "weight NOT STATED" : weight(read.veneer.quantities.weightLb)], ...(l.veneer.overOpenings || read.lintels.length ? [["Over openings", l.veneer.overOpenings ? print(l.veneer.overOpenings) : "NOT STATED", "-"]] : []),
-        ["Flashing and weeps", l.veneer.flashing ? print(l.veneer.flashing.detail) : "NOT STATED", read.veneer?.quantities.flashingFt ? `${say(read.veneer.quantities.flashingFt * 304.8)}, ${read.veneer.quantities.weeps} weeps, counted and not drawn` : "-"],
+        ["Flashing and weeps", l.veneer.flashing ? `${(l.veneer.flashing.at ?? ["base", "heads"]).join(", ")}${l.veneer.flashing.damIn ? `, ends up ${thickness(l.veneer.flashing.damIn)}` : ""}: ${print(l.veneer.flashing.detail)}` : "NOT STATED", read.veneer?.quantities.flashingFt ? `${say(read.veneer.quantities.flashingFt * 304.8)}, ${read.veneer.quantities.weeps} weeps, ${read.veneer.quantities.endDams} end dams` : "-"],
         ...(l.veneer.jointsAt?.length ? [["Movement joints", l.veneer.jointsAt.map((x) => say(x * 25.4)).join(", "), read.veneer ? say(read.veneer.quantities.jointFt * 304.8) : "-"]] : []),
       ] }] : []),
       { title: "Open items", headers: ["Severity", "Item"], rows: read.findings.length ? read.findings.slice(0, 30).map((f) => [f.severity, print(f.message)]) : [["-", "none"]] },

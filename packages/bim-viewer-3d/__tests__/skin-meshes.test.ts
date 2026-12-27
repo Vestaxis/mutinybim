@@ -189,6 +189,28 @@ describe("a worn skin", () => {
     worn.dispose();
   });
 
+  it("keeps a light figure from a file whole a few steps away, fingertips and all, and thins a heavy one", () => {
+    // A slim cone with its tip in the middle, as a file has it: the same surface at every level, or one little coarser.
+    const cone = (around: number) => {
+      const [skin] = partTypeSkins(draped(), "skins");
+      if (!skin) throw new Error("the leaves are draped");
+      const ring = Array.from({ length: around }, (_, i) => (i / around) * 2 * Math.PI);
+      const count = around + 1;
+      const positions = Float32Array.from([0, 0, 1000, ...ring.flatMap((a) => [4 * Math.cos(a), 4 * Math.sin(a), 990])]);
+      const surface = {
+        ...only(skin.levels), positions, normals: Float32Array.from({ length: count * 3 }, (_, i) => (i % 3 === 2 ? 1 : 0)), uvs: new Float32Array(count * 2), pictureUvs: new Float32Array(count * 2),
+        bodyIndex: new Uint16Array(count * 4), bodyWeight: Float32Array.from({ length: count * 4 }, (_, i) => (i % 4 === 0 ? 1 : 0)),
+        parts: [{ indices: Uint32Array.from(ring.flatMap((_, i) => [0, i + 1, ((i + 1) % around) + 1])) }],
+      };
+      const worn = new SkinShapes([{ ...skin, levels: [surface, surface, surface] }], () => material).worn();
+      return worn.root.levels.map(({ object }) => (object instanceof THREE.SkinnedMesh ? object.geometry.index?.count ?? 0 : 0) / 3);
+    };
+    const [near, middle, far] = cone(24);
+    expect([near, middle]).toEqual([24, 24]);
+    expect(far).toBeLessThan(24);
+    expect(cone(9000)[1]).toBeLessThan(9000);
+  });
+
   it("wears a painting as the surface unrolls, or on the sides it names, without squeezing it into a seam from far off", () => {
     const plainly = draped();
     const own = { id: "part.cloth", name: "Cloth", color: "#336699" } as const;

@@ -133,9 +133,9 @@ export function CopiesDialog({ open, onOpenChange, projectId, ask }: CopiesDialo
             <ul className="flex max-h-48 flex-col gap-1 overflow-y-auto sm:max-h-[60vh]" aria-label="Copies">
               {copies.list.map((l) => (
                 <li key={l.id}>
-                  <Button variant={l.id === chosen ? 'secondary' : 'ghost'} className="h-auto w-full justify-start py-2 text-left" onClick={() => setChosen(l.id)} data-testid="copies-item">
+                  <Button variant={l.id === chosen ? 'secondary' : 'ghost'} className="h-auto w-full justify-start whitespace-normal py-2 text-left" onClick={() => setChosen(l.id)} data-testid="copies-item">
                     <Copy data-icon="inline-start" />
-                    <span className="flex flex-col">
+                    <span className="flex min-w-0 flex-col [overflow-wrap:anywhere]">
                       <span>{l.name}</span>
                       <span className="text-xs text-muted-foreground">{[lineageRoleWords(l.role), l.owner?.party].filter(Boolean).join(' · ')}</span>
                     </span>

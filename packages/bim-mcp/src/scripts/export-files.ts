@@ -134,7 +134,8 @@ function toKernelScope(scope: ScriptExportRequest["scope"]): ExportScope {
 }
 
 async function ensureTargetLoaded(target: string): Promise<void> {
-  if (target === "ifc" || target.endsWith(".ifc")) {
+  // bim-ifc registers the IFC writer and the BCF writer that reads its GlobalIds.
+  if (target === "ifc" || target.endsWith(".ifc") || target === "bcf") {
     try {
       // Optional built-in IFC target registration when @permitzip/bim-ifc is installed.
       const modName = "@permitzip/bim-ifc";
@@ -284,6 +285,7 @@ export async function exportScriptRequests(
       ...(req.indoorRelativeHumidity !== undefined ? { indoorRelativeHumidity: req.indoorRelativeHumidity } : {}),
       ...(req.points !== undefined ? { points: req.points } : {}),
       ...(req.columns !== undefined ? { columns: req.columns } : {}),
+      ...(req.questions !== undefined ? { questions: req.questions } : {}),
     },
   });
   for (const req of requests) {

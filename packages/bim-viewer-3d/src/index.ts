@@ -30,6 +30,7 @@ export * from "./visual-assets";
 export * from "./ies-cookie";
 export * from "./render-backend";
 export * from "./game-walk";
+export type { InsideView } from "./walk-inside";
 export type { AvatarChoice } from "./walk-avatars";
 export type { WalkGameControls, WalkGameView } from "./walk-game";
 export type { BodyPaint, DrivePaint, DrivePainter } from "./walk-paint";

@@ -128,36 +128,93 @@ export interface BeamPoint { readonly at: number; readonly load: number }
 export interface BeamStation { readonly x: number; readonly moment: number; readonly shear: number; readonly sag: number }
 export interface BeamResult { readonly stations: readonly BeamStation[]; /** Upward at each support, in order. */ readonly reactions: readonly number[]; /** Moment and the larger shear beside each support. */ readonly atSupports: readonly { readonly moment: number; readonly shear: number }[] }
 
+export interface BeamCase { /** The load on the length between breakpoints i and i+1. */ readonly w: readonly number[]; readonly points: readonly BeamPoint[] }
+
 /**
  * A straight beam of one stiffness on simple supports, with overhangs where
  * the supports stop short of an end. Loads are downward, sagging moment is
- * positive. `w[i]` is the load on the length between breakpoints i and i+1.
+ * positive. Every case is solved on the same stations and the stiffness is
+ * reduced once, so results of cases may be added place by place. Null when
+ * the beam can move freely. `per` is how many steps each length is read in;
+ * none gives the reactions alone.
  */
-export function solveBeam(breaks: readonly number[], supports: readonly number[], w: readonly number[], points: readonly BeamPoint[], ei: number): BeamResult | null {
-  const xs = [...new Set([...breaks, ...supports, ...points.map((p) => p.at)])].sort((a, b) => a - b);
-  // A pin at the first support stops the beam sliding along itself.
-  const nodes = xs.map((x): FrameNode => ({ x, y: 0, fixed: [x === supports[0], supports.includes(x), false] }));
-  const members = xs.slice(1).map((x, i): FrameMember => {
-    const mid = (x + pick(xs, i)) / 2;
-    const seg = breaks.findIndex((b, n) => n < breaks.length - 1 && mid > b && mid < pick(breaks, n + 1));
-    return { from: i, to: i + 1, ea: ei, ei, w: -(w[seg] ?? 0) };
+export function solveBeams(breaks: readonly number[], supports: readonly number[], cases: readonly BeamCase[], ei: number, per = 40): BeamResult[] | null {
+  const xs = [...new Set([...breaks, ...supports, ...cases.flatMap((c) => c.points.map((p) => p.at))])].sort((a, b) => a - b);
+  const [n, spans] = [xs.length, xs.length - 1];
+  const held = xs.map((x) => supports.includes(x));
+  const seg = Array.from({ length: spans }, (_, i) => { const mid = (pick(xs, i) + pick(xs, i + 1)) / 2; return breaks.findIndex((b, k) => k < breaks.length - 1 && mid > b && mid < pick(breaks, k + 1)); });
+  // Two unknowns at each node, its movement and its turn. A row reaches three places past its own: row r, place d is entry (r, r + d).
+  const size = n * 2;
+  const K = new Float64Array(size * 4);
+  const F = cases.map(() => new Float64Array(size));
+  const put = (r: number, c: number, v: number): void => { if (c >= r) K[r * 4 + c - r] = pick(K, r * 4 + c - r) + v; };
+  const load = (c: number, r: number, v: number): void => { const f = pick(F, c); f[r] = pick(f, r) + v; };
+  const lengthOf = (i: number): number => pick(xs, i + 1) - pick(xs, i);
+  const loadOn = (c: BeamCase, i: number): number => -(c.w[pick(seg, i)] ?? 0);
+  for (let i = 0; i < spans; i++) {
+    const L = lengthOf(i);
+    const b = ei / L ** 3;
+    const k = [[12 * b, 6 * b * L, -12 * b, 6 * b * L], [0, 4 * b * L * L, -6 * b * L, 2 * b * L * L], [0, 0, 12 * b, -6 * b * L], [0, 0, 0, 4 * b * L * L]];
+    k.forEach((row, r) => row.forEach((v, c) => put(i * 2 + r, i * 2 + c, v)));
+    cases.forEach((one, c) => { const w = loadOn(one, i); [(w * L) / 2, (w * L * L) / 12, (w * L) / 2, (-w * L * L) / 12].forEach((v, r) => load(c, i * 2 + r, v)); });
+  }
+  cases.forEach((one, c) => one.points.forEach((p) => load(c, xs.indexOf(p.at) * 2, -p.load)));
+  // A held movement is zero: its row and column go, and the pivot left behind is one.
+  const out = (r: number): boolean => r % 2 === 0 && pick(held, r / 2);
+  for (let r = 0; r < size; r++) for (let d = 0; d < 4 && r + d < size; d++) if (out(r) || out(r + d)) K[r * 4 + d] = d === 0 ? 1 : 0;
+  for (let r = 0; r < size; r += 2) if (out(r)) F.forEach((f) => { f[r] = 0; });
+  const whole = Array.from({ length: size }, (_, r) => pick(K, r * 4));
+  for (let r = 0; r < size; r++) {
+    const top = pick(K, r * 4);
+    if (!(top > pick(whole, r) * 1e-12)) return null;
+    for (let d = 1; d < 4 && r + d < size; d++) {
+      const q = pick(K, r * 4 + d) / top;
+      if (q === 0) continue;
+      for (let j = d; j < 4 && r + j < size; j++) { const at = (r + d) * 4 + j - d; K[at] = pick(K, at) - q * pick(K, r * 4 + j); }
+      for (const f of F) f[r + d] = pick(f, r + d) - q * pick(f, r);
+    }
+  }
+  return cases.map((one, c): BeamResult => {
+    const f = pick(F, c);
+    const u = new Float64Array(size);
+    for (let r = size - 1; r >= 0; r--) { let sum = pick(f, r); for (let d = 1; d < 4 && r + d < size; d++) sum -= pick(K, r * 4 + d) * pick(u, r + d); u[r] = sum / pick(K, r * 4); }
+    const stations: BeamStation[] = [];
+    const push = new Float64Array(n);
+    for (let i = 0; i < spans; i++) {
+      const L = lengthOf(i);
+      const b = ei / L ** 3;
+      const w = loadOn(one, i);
+      const [y0, t0, y1, t1] = [pick(u, i * 2), pick(u, i * 2 + 1), pick(u, i * 2 + 2), pick(u, i * 2 + 3)];
+      const v = 12 * b * (y0 - y1) + 6 * b * L * (t0 + t1);
+      const v1 = v - (w * L) / 2;
+      const m1 = 6 * b * L * (y0 - y1) + b * L * L * (4 * t0 + 2 * t1) - (w * L * L) / 12;
+      push[i] = pick(push, i) + v1;
+      push[i + 1] = pick(push, i + 1) - v - (w * L) / 2;
+      for (let k = 0; per > 0 && k <= per; k++) {
+        const x = (k / per) * L;
+        stations.push({ x: pick(xs, i) + x, moment: -m1 + v1 * x + (w * x * x) / 2, shear: v1 + w * x, sag: -(y0 + t0 * x + (-m1 * x * x / 2 + (v1 * x ** 3) / 6 + (w * x ** 4) / 24) / ei) });
+      }
+    }
+    for (const p of one.points) { const at = xs.indexOf(p.at); push[at] = pick(push, at) + p.load; }
+    return { stations, reactions: supports.map((x) => pick(push, xs.indexOf(x))), atSupports: besideSupports(stations, supports) };
   });
-  const r = solveFrame(nodes, members, points.map((p) => ({ node: xs.indexOf(p.at), fy: -p.load })));
-  if (!r) return null;
-  const stations = members.flatMap((m, i): BeamStation[] => {
-    const [x0, L] = [pick(xs, i), pick(xs, i + 1) - pick(xs, i)];
-    const e = pick(r.ends, i);
-    const load = m.w ?? 0;
-    const [, y0, t0] = pick(r.moves, i);
-    return Array.from({ length: 41 }, (_, n) => {
-      const x = (n / 40) * L;
-      const moment = -e.m1 + e.v1 * x + (load * x * x) / 2;
-      return { x: x0 + x, moment, shear: e.v1 + load * x, sag: -(y0 + t0 * x + (-e.m1 * x * x / 2 + (e.v1 * x ** 3) / 6 + (load * x ** 4) / 24) / ei) };
-    });
+}
+
+const besideSupports = (stations: readonly BeamStation[], supports: readonly number[]): BeamResult["atSupports"] =>
+  supports.map((x) => { const near = stations.filter((s) => Math.abs(s.x - x) < 1e-9); return { moment: near[0]?.moment ?? 0, shear: Math.max(0, ...near.map((s) => Math.abs(s.shear))) }; });
+
+/** One case of {@link solveBeams}. */
+export const solveBeam = (breaks: readonly number[], supports: readonly number[], w: readonly number[], points: readonly BeamPoint[], ei: number): BeamResult | null => solveBeams(breaks, supports, [{ w, points }], ei)?.[0] ?? null;
+
+/** Several cases acting at once. They must come from one {@link solveBeams} call, whose stations are the same places. */
+export function addBeams(parts: readonly BeamResult[], supports: readonly number[]): BeamResult {
+  const first = pick(parts, 0);
+  if (parts.length === 1) return first;
+  const total = (of: (r: BeamResult) => number): number => { let sum = 0; for (const p of parts) sum += of(p); return sum; };
+  const stations = first.stations.map((s, i): BeamStation => {
+    let [moment, shear, sag] = [0, 0, 0];
+    for (const p of parts) { const at = pick(p.stations, i); moment += at.moment; shear += at.shear; sag += at.sag; }
+    return { x: s.x, moment, shear, sag };
   });
-  return {
-    stations,
-    reactions: supports.map((x) => pick(r.reactions, xs.indexOf(x))[1]),
-    atSupports: supports.map((x) => { const near = stations.filter((s) => Math.abs(s.x - x) < 1e-9); return { moment: near[0]?.moment ?? 0, shear: Math.max(0, ...near.map((s) => Math.abs(s.shear))) }; }),
-  };
+  return { stations, reactions: supports.map((_, n) => total((r) => pick(r.reactions, n))), atSupports: besideSupports(stations, supports) };
 }

@@ -18,6 +18,12 @@ const EDGE_PX = 4;
 const UV_UNIT_MM = 1500;
 /** Below this a painting is no longer worth looking at. */
 const SMALLEST_SCALE = 1 / 8;
+/**
+ * The most of the machine's room one painting of a figure may take, by what it
+ * says, so several figures fit. Bumps and shine drawn half as fine are hardly
+ * seen where colors are, nor is the color of what a cut-out gives the outline.
+ */
+const FIGURE_SHARE: Partial<Record<MapLayer | "inside", number>> = { color: 1 / 11, normal: 1 / 22, shine: 1 / 22, inside: 1 / 60 };
 /** Paintings that wait for their pictures at once, so also the files being read and, but for a mark that repeats several, the pictures unpacked. */
 const DRAWING_AT_ONCE = 4;
 /** How long a picture may take to come. One that never does then gives its place to the next painting. */
@@ -177,8 +183,10 @@ export class PaintTextures {
     const tile = typeof laid === "string" ? null : laid;
     // Marks are shapes, not pixels: when the scene holds a lot, the next ones are drawn smaller.
     const budget = getDeviceBudgets().viewer3dPaintPixelsMax;
+    const most = budget * ((laid === "wrap" ? FIGURE_SHARE[base === null ? "inside" : layer] : undefined) ?? 1);
     let scale = 1;
-    while (scale > SMALLEST_SCALE && this.held + painting.width * painting.height * scale * scale > budget) scale /= 2;
+    const pixels = () => painting.width * painting.height * scale * scale;
+    while (scale > SMALLEST_SCALE && (pixels() > most || this.held + pixels() > budget)) scale /= 2;
     const edge = laid === "once" ? EDGE_PX : 0;
     const width = Math.max(1, Math.round(painting.width * scale)), height = Math.max(1, Math.round(painting.height * scale));
     /** A clear canvas to draw the marks on. Null where there is none to be had. */

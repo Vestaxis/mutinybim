@@ -34,11 +34,9 @@ import {
 } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { netConnectionChanges } from "@permitzip/bim-kernel/lineages";
-import { peerHas, serverProtocol } from "../protocol-version";
+import { thisServerReads } from "../upgrade-policy";
 import { targetSinceFork, type HistoryReader, type MergeFork } from "./history";
 import { BranchRefusal } from "./registry";
-
-const defaultServerUpgradePolicy: UpgradePolicy = (feature) => peerHas(serverProtocol(), feature);
 
 /**
  * Host-independent branch rebase engine: pulls the parent's (Main's) latest
@@ -326,7 +324,7 @@ export async function computeBranchRebase(input: ComputeBranchRebaseInput): Prom
     };
   }
 
-  const policy = input.upgradePolicy ?? defaultServerUpgradePolicy;
+  const policy = input.upgradePolicy ?? thisServerReads;
   const land = (asStored: readonly ElementId[]) => withUpgradePolicy(policy, () =>
     planCommit(
       baseBranch,

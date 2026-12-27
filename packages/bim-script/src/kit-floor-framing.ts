@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import type { BimElement, UnitSystem } from "@permitzip/bim-kernel";
-import {
+import { otherHostMaterial,
   designFloorMember, FLOOR_FRAMING_CATEGORY, FLOOR_FRAMING_CLASS, FLOOR_GEOMETRY_KEYS, floorCutList, floorFramingOf, floorMemberGeometryOf, floorMemberPasses, floorSchedule, floorSetsByFloor,
   floorSettingValues, isFloorFraming, isRefused, memberStock, ndsBasisOf, ndsCodeOfRecord, planFloorFramingSave, planFloorFramingUnsave, readFloorSettings, sawnStock, savedFloorPartIds,
   type FloorGirderSetting, type FloorMemberEnd, type FloorRole,
@@ -198,6 +198,8 @@ export const floorFraming = {
     const elements = elementsOf(ctx);
     const slab = elements[spec.floor];
     if (slab?.kind !== "slab") return fail(call, `there is no floor (slab) ${spec.floor}. Read slabs in the script's reads.`);
+    const other = otherHostMaterial(elements, slab.id, "wood");
+    if (other) fail(call, `${other.words}.`);
     if ((spec.joistSize === undefined) === (spec.joistProduct === undefined)) fail(call, "give joistSize (sawn, 2x10) or joistProduct (an engineered joist), one of them.");
     if (spec.joistSize !== undefined && !memberStock(spec.joistSize)) fail(call, `joist size "${spec.joistSize}" is not a sawn size (2x6 to 2x12) or steel C-section (1000S162-54) this framing reads.`);
     if (spec.rimSize !== undefined && !memberStock(spec.rimSize, ["stud", "track"])) fail(call, `rim size "${spec.rimSize}" is not a sawn size or steel section this framing reads.`);

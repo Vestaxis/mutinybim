@@ -429,15 +429,22 @@ export class GeometryWriter {
       const blocks: readonly Block[] = shape.form === "prism" ? [shape] : shape.blocks;
       if (!blocks.length) return null;
       for (const block of blocks) {
-        const depth = block.z1 - block.z0;
-        if (block.tilt0 || block.tilt1 || !(depth > EPS)) return null;
+        const rise0 = block.tilt0?.rise ?? { x: 0, y: 0 };
+        const rise1 = block.tilt1?.rise ?? { x: 0, y: 0 };
+        // Two faces that slope apart are not one swept prism.
+        if (Math.abs(rise0.x - rise1.x) > EPS || Math.abs(rise0.y - rise1.y) > EPS) return null;
         const ring = this.ring(block.outline.map(({ x, y }) => ({
           x: (x - origin.x) * c + (y - origin.y) * s,
           y: (y - origin.y) * c - (x - origin.x) * s,
         })));
         const first = ring?.[0];
         if (!ring || !first) return null;
-        const item = this.uprightPrism(ring, first, block.z0 - origin.z, depth, { x: 0, y: 0 });
+        // The ring may start at another corner than the outline does, so its height is read where it starts.
+        const start = { x: origin.x + first.x * c - first.y * s, y: origin.y + first.x * s + first.y * c };
+        const base = tiltedZ(block.z0, block.tilt0, start);
+        const depth = tiltedZ(block.z1, block.tilt1, start) - base;
+        if (!(depth > EPS)) return null;
+        const item = this.uprightPrism(ring, first, base - origin.z, depth, { x: rise0.x * c + rise0.y * s, y: rise0.y * c - rise0.x * s });
         if (!item) return null;
         solids.push(item);
       }

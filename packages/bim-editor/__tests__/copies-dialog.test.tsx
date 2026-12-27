@@ -55,3 +55,10 @@ it('scrolls a long list of copies inside the dialog, so New copy stays in reach'
   expect(screen.getByTestId('copies-dialog').className).toMatch(/max-h-\[90vh\].*overflow-y-auto/)
   expect(screen.getByTestId('copies-new')).toBeTruthy()
 })
+
+it('wraps a long copy name instead of cutting it off at the edge of the list', async () => {
+  open(undefined)
+  const [item] = await screen.findAllByTestId('copies-item')
+  expect(item?.className).toMatch(/whitespace-normal/)
+  expect(item?.className).not.toMatch(/whitespace-nowrap/)
+})

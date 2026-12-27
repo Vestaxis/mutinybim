@@ -7,6 +7,7 @@ import {
   planBranchMergeInto,
   settingsAt,
   stateAt,
+  withUpgradePolicy,
   type Actor,
   type BimElement,
   type BranchMergeIntoPlan,
@@ -17,9 +18,11 @@ import {
   type MergeIntoResolutionInput,
   type ModelSettings,
   type ModelState,
+  type UpgradePolicy,
 } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import { netConnectionChanges } from "@permitzip/bim-kernel/lineages";
+import { thisServerReads } from "../upgrade-policy";
 import type { LineageRow } from "../lineages/rights";
 import type { HistoryReader } from "./history";
 
@@ -40,6 +43,8 @@ export interface BranchLine {
 export interface BranchMergeIntoHost {
   /** The line of a branch, by id. */
   line(branchId: string): Promise<BranchLine>;
+  /** What everyone on a branch can store, as its own landings are checked. Absent or undefined (not open here): what this server reads. */
+  upgradePolicy?(branchId: string): Promise<UpgradePolicy | undefined>;
   /** Wait for any rebase already running on a branch, so its record and its line agree. */
   decided(branchId: string): Promise<void>;
   /** After landing, close only the previewed source, in its own queue. Null leaves the target merge intact. */
@@ -68,6 +73,8 @@ export interface ComputeBranchMergeIntoInput {
   readonly targetLine: BranchLine;
   readonly resolutions?: readonly MergeIntoResolutionInput[];
   readonly includeIds?: readonly ElementId[];
+  /** What the target's peers can store: a selection tries its landing under it. Absent: what this server reads. */
+  readonly upgradePolicy?: UpgradePolicy | undefined;
 }
 
 export interface ComputedBranchMergeInto {
@@ -123,7 +130,7 @@ export async function computeBranchMergeInto(input: ComputeBranchMergeIntoInput)
   const baseSettings = await settingsOn(sourceModel, input.sourceLine.history, base.sourceRevision, sourceChanges);
   const reviewReverts = last !== null && base.kind === "fork";
   // The model's own add-ons say what its catalog records are named by.
-  const plan = withModelStatePacks(targetModel, () => planBranchMergeInto({
+  const plan = withUpgradePolicy(input.upgradePolicy ?? thisServerReads, () => withModelStatePacks(targetModel, () => planBranchMergeInto({
     base: (id) => atBase[id] ?? null,
     target: (id) => targetModel.elements[id] ?? null,
     source: (id) => sourceModel.elements[id] ?? null,
@@ -145,6 +152,6 @@ export async function computeBranchMergeInto(input: ComputeBranchMergeIntoInput)
     targetModel,
     // Conflict words name both branches, never Main (a branch-to-branch merge never touches Main).
     sides: { receiving: `"${input.target.name}"`, incoming: `"${input.source.name}"` },
-  }));
+  })));
   return { base, sourceHead, targetHead, plan };
 }

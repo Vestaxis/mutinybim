@@ -18,6 +18,8 @@ your browser. The hosted app is at [app.mutinybim.com](https://app.mutinybim.com
 
 - [Architecture](ARCHITECTURE.md): the layers and how an edit travels
 - [Repository map](REPOSITORY-MAP.md): what works today, package by package
+- [Offer figures by name](OFFERED-FIGURES.md): people a script places by name,
+  how a server gets their files, and lists of your own.
 - [The gaming room](GAMING-ROOM.md): what Walk, meetings, avatars, characters and
   games are for, and the rules they share
 - [Scripting](SCRIPTING.md) and the [script reference](reference/README.md)

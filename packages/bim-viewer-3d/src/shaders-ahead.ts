@@ -98,6 +98,17 @@ export class ShadersAhead {
     this.next = null;
   }
 
+  /** Make something that isn't drawn until `has` says its shaders are built. No picture waits for it. */
+  aside<T>(make: () => T): T {
+    const { due, next } = this;
+    try {
+      return make();
+    } finally {
+      this.due = due;
+      this.next = next;
+    }
+  }
+
   get waiting(): boolean {
     return this.due || this.building.length > 0;
   }

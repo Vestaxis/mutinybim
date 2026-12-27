@@ -11,7 +11,7 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { DEFAULT_SETTINGS, ELEMENTS_CORE_FEATURE, ELEMENTS_CREATE_FEATURE, executeCommand, GEOMETRY_SOLID_PROGRAM_2_FEATURE, PARTS_PACK_VALUES_FEATURE, KINDS_ADDON_OWNED_FEATURE, playCopy, withUpgradePolicy, type Command, type ModelState, type Revision } from "@permitzip/bim-kernel";
 import { building, checks, defineScript, routes, runScript, sliceModel, structural, units, type ClashReport, type ScriptContext, type ScriptOutput } from "@permitzip/bim-script";
 import { shaftCommand, withShafts } from "./fixtures/floor-shaft-pack";
-import { FLOOR_FRAMING_BODY, FLOOR_FRAMING_PLAN_GRAPHICS, FLOOR_KEYS, floorFramingOf, floorMemberId, memberConvex, readFloorSettings, floorFramingSheetSpec, savedFloorPartIds, runFloorMember, SAMPLE_SAWN_VALUES, saveWoodDesignCommand } from "../src";
+import { STRUCTURAL_MATERIAL, FLOOR_FRAMING_BODY, FLOOR_FRAMING_PLAN_GRAPHICS, FLOOR_KEYS, floorFramingOf, floorMemberId, memberConvex, readFloorSettings, floorFramingSheetSpec, savedFloorPartIds, runFloorMember, SAMPLE_SAWN_VALUES, saveWoodDesignCommand } from "../src";
 
 installFirstPartyAddOns();
 
@@ -289,6 +289,8 @@ describe("drawing floor framing", () => {
     expect(plan("medium").every((g) => g.form === "polyline" && g.closed && g.pen === "thin")).toBe(true);
     const solids = FLOOR_FRAMING_BODY.solids(el, { elements: m.elements, floorMm: 3048 } as never) ?? [];
     expect(solids).toHaveLength(n);
+    // The lumber its saved parts have. Without it they are drawn nearly black.
+    expect(new Set(solids.map((s) => s.materialId))).toEqual(new Set([STRUCTURAL_MATERIAL.framingLumber]));
     // Every member is under the deck: the joists' top is 3/4 in. below the level.
     for (const s of solids) expect(s.shape.form === "prism" && s.shape.z1 <= 3048 - 19.05 + 1e-6).toBe(true);
   });

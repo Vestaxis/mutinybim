@@ -22,6 +22,7 @@
     "@permitzip/bim-first-party": "*",
     "@permitzip/bim-geometry": "*",
     "@permitzip/bim-kernel": "*",
+    "@permitzip/bim-library": "*",
     "@permitzip/bim-mcp": "*",
     "@permitzip/bim-mcp-packs": "*",
     "@permitzip/bim-pack-mechanical": "*",
