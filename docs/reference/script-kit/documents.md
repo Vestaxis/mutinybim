@@ -117,6 +117,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.reloadCad`](#documentsreloadcad): Reload a linked CAD drawing from model files in place.
 - [`documents.editUnderlay`](#documentseditunderlay): Updates a linked CAD or vector PDF underlay's 3D host plane, view-only binding, display order (`background`/`foreground`), color mode (`preserve`/`halftone`/`monochrome`), hidden layers, visibility, opacity, lock, offset, or rotation.
 - [`documents.checkUnderlayAlignment`](#documentscheckunderlayalignment): Verifies whether native 3D modeled elements (walls, columns, beams, slabs, equipment, duct/pipe runs) align with a linked CAD or vector PDF underlay in its 3D plane (floor plan, reference plane, or section/elevation).
+- [`documents.readPlan`](#documentsreadplan): Reads wall candidates, doors and room labels from a window on a level-hosted vector PDF or CAD underlay, checked on three grid points.
 - [`documents.compareUnderlayLinework`](#documentscompareunderlaylinework): Compares stored segments from two placed vector underlays on the same plane.
 - [`documents.reviewUnderlayOpeningImpacts`](#documentsreviewunderlayopeningimpacts): Check named saved wall openings on the level shared by two saved CAD or vector PDF underlays.
 - [`documents.reviewUnderlayControls`](#documentsreviewunderlaycontrols): Check stored endpoints on a level-hosted CAD or vector PDF underlay against saved site benchmarks.
@@ -136,6 +137,7 @@ Every example below is a complete script that passes the kit's checks; the kit's
 - [`documents.extractProjectTemplate`](#documentsextractprojecttemplate): Read a workspace's retained template only, rechecking its receipt.
 - [`documents.reviewAudienceIssue`](#documentsreviewaudienceissue): Preview stated issue-audience checks on supplied observations.
 - [`documents.reviewExternalPlot`](#documentsreviewexternalplot): Check supplied paper dimensions, title-block observations and the measured interval between labelled scale controls.
+- [`documents.placeOptionComparison`](#documentsplaceoptioncomparison): Puts design options side by side on a sheet as a live calculation block: up to four `ScenarioOverlay` options are stored on the block (each at most 400 characters as JSON, so use selectors such as `where: { classId }`), and each time the sheet is drawn the comparison runs on the model as it stands.
 - [`documents.planVisibility`](#documentsplanvisibility): Why a plan draws what it draws, read-only: each element the script reads on the plan's level (and those reaching in from other levels) with `drawn`, `tone` (`ink`, or `halftone` for another discipline's reference) and, when not drawn, the reason (outside the view crop or view range, a roof, trim or framing above the cut plane, hidden category, another discipline's run, group or phase); each placed tag with whether its element is drawn (tags on beams, columns and components follow host range filters, but annotation can extend beyond the model crop); and `findings` that say whether a setting is the cause (`view_range_unset`, `discipline_unset`, `other_discipline_drawn`, `other_level_reaches_in`, `overhead_framing_left_out`, `overhead_parts_drawn`) with the view property or class that changes it.
 - [`documents.scheduleRows`](#documentsschedulerows): A schedule's rows as numbers and formatted display strings, on the model as the script has it so far: `rows[i].cells` (quantities in canonical SI by default, or converted into each column's resolved display unit when `{ units: "display" }` is passed), `rows[i].display` (formatted display-unit strings), `columns[i].unit` (resolved display unit), grand `totals` and formatted `displayTotals`, and `totalRows`.
 - [`documents.editScheduleCells`](#documentseditschedulecells): Edits cells on a list schedule through each column's field writer — including type-scoped `part_type` `typeParams` columns and grouped (`itemize: false`) rows.
@@ -1794,13 +1796,13 @@ export default defineScript({
 
 ## documents.view3d
 
-A saved 3D view with its 3D crop box, live projection (`perspective` or `orthographic`), and camera (`lookFrom` corner/side preset or explicit `eye`/`target`, vertical lens angle `fovDeg` in 5–120°, and `orthoHeight`). `fitElements` (or `fitRegion`) fits the crop box to those elements, grown to the levels and grid lines around them, and the camera aims at that box; give an explicit `cropBox` instead to set it exactly. With neither, the box is the whole model: its plan extent, from a foot under its deepest body (a basin, pit, sump or footing set below the lowest level; otherwise a foot under the lowest level) up to a storey above its top level (or a foot past anything higher). Printed and rendered, it clips to the box, draws floor slabs (with their holes and slopes), roofs and ceilings as solids whose edges print and which hide what is behind them, hides a part's far side behind its own near faces, prints each wall face as one (an opening's outline and real corners only), and shows linked models as halftone context. To include a linked ceiling above the crop midpoint, set `references` by link or model ID, e.g. `{ arch: { visible: true, halftone: true, categories: { IFCCOVERING: { visible: true } } } }`. The same override works for IFCSLAB, IFCROOF and IFCPLATE. The printed context uses approximate outlines. Returns the view's id. Worked examples: `pipe-iso-in-context`, `printed-3d-floors`. Lock it (`documents.setView(ctx, v, { locked: true })`) to annotate it: `drafting.note`, `documents.tag` / `documents.autoTag` and `documents.dimension` then take its id, and the annotation prints with the view wherever it is placed (annotated-3d-detail example).
+A saved 3D view with its 3D crop box, live projection (`perspective` or `orthographic`), and camera (`lookFrom` corner/side preset or explicit `eye`/`target`, vertical lens angle `fovDeg` in 5–120°, and `orthoHeight`). `fitElements` (or `fitRegion`) fits the crop box to those elements, grown to the levels and grid lines around them, and the camera aims at that box; give an explicit `cropBox` instead to set it exactly. With neither, the box is the whole model: its plan extent, from a foot under its deepest body (a basin, pit, sump or footing set below the lowest level; otherwise a foot under the lowest level) up to a storey above its top level (or a foot past anything higher). Printed and rendered, it clips to the box, draws floor slabs (with their holes and slopes), roofs and ceilings as solids whose edges print and which hide what is behind them, hides a part's far side behind its own near faces, prints each wall face as one (an opening's outline and real corners only), and shows linked models as halftone context. In a filled style (`documents.setView(ctx, v, { visualStyle: "shaded_edges" })`) what is nearer always covers what is farther, whatever the sizes of the faces, and two that pass through each other each show on their own side; faces in one plane print the smaller over the larger. To include a linked ceiling above the crop midpoint, set `references` by link or model ID, e.g. `{ arch: { visible: true, halftone: true, categories: { IFCCOVERING: { visible: true } } } }`. The same override works for IFCSLAB, IFCROOF and IFCPLATE. The printed context uses approximate outlines. Returns the view's id. Worked examples: `pipe-iso-in-context`, `printed-3d-floors`, `shaded-3d-order`. Lock it (`documents.setView(ctx, v, { locked: true })`) to annotate it: `drafting.note`, `documents.tag` / `documents.autoTag` and `documents.dimension` then take its id, and the annotation prints with the view wherever it is placed (annotated-3d-detail example).
 
 ```ts
 view3d(ctx: ScriptContext, spec: View3dSpec): string
 ```
 
-Topics: view, 3d view, camera, perspective, orthographic, field of view, fov, isometric, 3d crop box, fit elements, pipe iso, coordination iso, linked model context, zoom to selection, printed 3d view, hidden line, floor in 3d, roof in 3d, ceiling in 3d, wall in 3d, line above door in 3d, wall seam, see-through part in 3d, linked ceiling, overhead ceiling, print linked ceilings, linked category visibility, IFCCOVERING, overhead slab, linked roof in 3d, annotate 3d view, annotated isometric, equipment detail, lock view, note on 3d view, tag in 3d view, dimension in 3d view
+Topics: view, 3d view, camera, perspective, orthographic, field of view, fov, isometric, 3d crop box, fit elements, pipe iso, coordination iso, linked model context, zoom to selection, printed 3d view, hidden line, floor in 3d, roof in 3d, ceiling in 3d, wall in 3d, line above door in 3d, wall seam, see-through part in 3d, shaded 3d view, shaded with edges, part covered by floor in 3d, face order in 3d, linked ceiling, overhead ceiling, print linked ceilings, linked category visibility, IFCCOVERING, overhead slab, linked roof in 3d, annotate 3d view, annotated isometric, equipment detail, lock view, note on 3d view, tag in 3d view, dimension in 3d view
 
 <details><summary>Example script</summary>
 
@@ -3902,6 +3904,48 @@ export default defineScript({
 
 </details>
 
+## documents.readPlan
+
+Reads wall candidates, doors and room labels from a window on a level-hosted vector PDF or CAD underlay, checked on three grid points. Read-only. Each wall gives a confidence reason (paired, gap_closed, single_face, layer_only) and its source segment ids; a hatch or anything else unclear goes in notes with its ids. Place accepted walls with building.wall and trace rooms at the labels with building.spaceInWalls.
+
+```ts
+readPlan(ctx: ScriptContext, id: string, frame: PlanFrame): RegisteredPlan
+```
+
+Topics: vector PDF, PDF plan, read walls, wall candidates, confidence, paired, single_face, gap_closed, layer_only, hatch, source segments, room labels, plan window, grid controls, swing doors, linked sheet, read plan, takeoff from drawing
+
+<details><summary>Example script</summary>
+
+```ts
+import { defineScript, units, routes, parts, building, equipment, documents, markups, drafting, checks, electrical, plumbing, mechanical, civil, rendering, branches } from "@permitzip/bim-script";
+export default defineScript({
+  kind: "layout",
+  reads: { levels: true, kinds: ["drawing_underlay", "wall"] },
+  parameters: {},
+  run(ctx) {
+    const level = building.level(ctx, { name: "Level 1", elevation: units.ft(0) });
+    // One PDF point is 4 in. at 1/2" = 1'-0". Two faces 2 pt apart: an 8 in. wall, 24 ft long.
+    const id = documents.linkCad(ctx, { name: "Plan.pdf", format: "pdf", host: { kind: "level", level }, paperScale: '1/2" = 1\'-0"',
+      vectors: { layers: [{ name: "PDF" }], segments: [
+        { x1: 10, y1: 9, x2: 82, y2: 9 }, { x1: 10, y1: 11, x2: 82, y2: 11 },
+      ] } });
+    const plan = documents.readPlan(ctx, id, {
+      crop: { minX: 0, minY: 0, maxX: 100, maxY: 60 }, toleranceMm: 2,
+      controls: [
+        { sheet: { x: 10, y: 10 }, modelMm: { x: 0, y: 0 } },
+        { sheet: { x: 82, y: 10 }, modelMm: { x: 7315.2, y: 0 } },
+        { sheet: { x: 10, y: 46 }, modelMm: { x: 0, y: 3657.6 } },
+      ],
+    });
+    for (const w of plan.walls.filter((w) => w.confidence === "paired"))
+      building.wall(ctx, { level, from: { x: units.mm(w.start.x), y: units.mm(w.start.y) }, to: { x: units.mm(w.end.x), y: units.mm(w.end.y) }, thickness: units.mm(w.thicknessMm), height: units.ft(9) });
+    ctx.report("Plan read", { walls: plan.walls.map((w) => [w.id, w.confidence, w.segmentIds.join(" ")]), notes: plan.notes });
+  },
+});
+```
+
+</details>
+
 ## documents.compareUnderlayLinework
 
 Compares stored segments from two placed vector underlays on the same plane. Grouping uses a millimetre grid. A moved segment is one removal and one addition. Not a source-file, entity, annotation, or external reference check.
@@ -4519,13 +4563,13 @@ export default defineScript({
 
 ## documents.proofSheet
 
-Print Proof: check one sheet against the model that printed it. Needs reads: { all: true } (bim_check_output warns before the run when the reads are partial). `printHash` is a sha384 of the native drawing as it prints. It leaves out reference-model backgrounds, stored picture bytes and the finished PDF. Reports review notes that cover printed text when no clear spot was found, labels that collide (estimated text boxes), omitted automatic marks (part_mark_omitted, at the part), space labels printed outside their outline, printed values that disagree with the model (each schedule value is read in its own row and column, so two rows printing each other's values are both reported, with the row and its elements), lengths a metric model prints in feet and inches, title block values too long for their slot even wrapped and shrunk to 1.8 mm text (title_block_overflow; a value that wrapped or shrank to fit is fine), sheet notes that print across a border or into the title block (note_overhang), viewports that run past the drawing area (viewport_overhang, the same rule as the warning an edit gets), and viewports whose printed frames overlap (viewport_overlap; a schedule's frame includes its totals and footer notes). Use kinds to select details before maxFindings limits the list. Counts and totalFindings stay complete. Read-only.
+Print Proof: check one sheet against the model that printed it. Needs reads: { all: true } (bim_check_output warns before the run when the reads are partial). `printHash` is a sha384 of the native drawing as it prints. It leaves out reference-model backgrounds, stored picture bytes and the finished PDF. Reports review notes that cover printed text when no clear spot was found, labels that collide (estimated text boxes), omitted automatic marks (part_mark_omitted, at the part), space labels printed outside their outline, printed values that disagree with the model (each schedule value is read in its own row and column, so two rows printing each other's values are both reported, with the row and its elements), lengths a metric model prints in feet and inches, title block values too long for their slot even wrapped and shrunk to 1.8 mm text (title_block_overflow; a value that wrapped or shrank to fit is fine), sheet notes that print across a border or into the title block (note_overhang), viewports that run past the drawing area (viewport_overhang, the same rule as the warning an edit gets), viewports whose printed frames overlap (viewport_overlap; a schedule's frame includes its totals and footer notes), and shaded 3D views with too many surfaces passing through each other to put in order (faces_unordered: some may print over nearer ones). Use kinds to select details before maxFindings limits the list. Counts and totalFindings stay complete. Read-only.
 
 ```ts
 proofSheet(ctx: ScriptContext, sheet: string, spec?: { projectName?: string; labelsOnly?: boolean; kinds?: readonly SheetProofKind[]; maxFindings?: number }): ProofSheetReport
 ```
 
-Topics: sheets, print proof, labels, collisions, missing part marks, review label overlap, markup covers text, hidden schedule values, swapped schedule values, schedule row mismatch, units, checks, title block overflow, long project name, text fit, sheet note margin, note overhang, viewport overhang, viewport overlap, schedule footer notes, drawing area, issuable, print hash, reissue
+Topics: sheets, print proof, labels, collisions, missing part marks, review label overlap, markup covers text, hidden schedule values, swapped schedule values, schedule row mismatch, units, checks, title block overflow, long project name, text fit, sheet note margin, note overhang, viewport overhang, viewport overlap, schedule footer notes, drawing area, issuable, print hash, reissue, shaded 3d order
 
 <details><summary>Example script</summary>
 
@@ -4898,6 +4942,119 @@ export default defineScript({
       ],
     });
     ctx.report("Review supplied measurements only", { correct, shrink });
+  },
+});
+```
+
+</details>
+
+## documents.placeOptionComparison
+
+Puts design options side by side on a sheet as a live calculation block: up to four `ScenarioOverlay` options are stored on the block (each at most 400 characters as JSON, so use selectors such as `where: { classId }`), and each time the sheet is drawn the comparison runs on the model as it stands. An edit reprints it; an undo prints it as before. The table has energy, elements and quantities changed, a "not compared, and why" list and the per-metric ranking. First cost reads "not compared" on a sheet, since prices are private and a shared sheet has no reader: price with `checks.compareOptions` and your own book. Returns the block id.
+
+```ts
+placeOptionComparison(ctx: ScriptContext, sheetRef: string, spec: PlaceOptionComparisonSpec): string
+```
+
+Topics: design options sheet, options side by side, live comparison table, calc block, alternatives sheet, compare options on a sheet
+
+<details><summary>Example script</summary>
+
+```ts
+// SPDX-License-Identifier: Apache-2.0
+/**
+ * Design options side by side: one small office unit as it stands (double
+ * glazing) against triple glazing, and against a window type the price book
+ * has no rate for.
+ *
+ * `checks.compareOptions` reads every column from the same model revision:
+ * energy is `thermal.compareScenarios` (the analytical annual estimate), the
+ * quantity changes come from the model, and first cost prices the baseline
+ * and each option's forked model with this script's own book. The book is
+ * made up and stays in the script; it is never stored. An option the book
+ * can't price reads "not compared" with the reason, never $0. Carbon and
+ * maintenance read "not compared" until there is data for them. Ranking is
+ * per metric; there is no blended score.
+ *
+ * `documents.placeOptionComparison` puts the same comparison on a sheet as a
+ * live block: it is drawn from the model each time, so an edit to a window
+ * reprints it. First cost reads "not compared" there, since a shared sheet
+ * has no reader for a private book.
+ *
+ * Run it: `npm run example -- design-options-side-by-side`.
+ */
+import { building, checks, defineScript, documents, units, type CostSourceDef, type ScenarioOverlay } from "@permitzip/bim-script";
+
+const { mm } = units;
+// Clear of the building in the Showcase demo.
+const at = (x: number, y: number) => ({ x: mm(250000 + x), y: mm(240000 + y) });
+
+const DOUBLE = "dso-window-double";
+const TRIPLE = "dso-window-triple";
+const SPECIAL = "dso-window-special";
+
+/** A made-up price book: a rate per window type, by count. It has no rate for the special window. */
+const book: CostSourceDef = {
+  id: "dso-estimate",
+  party: { kind: "owner", id: "owner-1", label: "Owner" },
+  basis: "estimate",
+  currency: "USD",
+  effectiveDate: "2026-12-01",
+  visibility: { kind: "party_only" },
+  rates: () =>
+    ([[DOUBLE, 85_000], [TRIPLE, 125_000]] as const).map(([typeId, minor]) => ({
+      typeId,
+      unitRate: { minor, currency: "USD" },
+      measure: "qto.count",
+      per: "ea",
+      provenance: { ownedBy: { party: "owner-1" }, source: "dso-estimate", date: "2026-12-01" },
+    })),
+};
+
+const options: ScenarioOverlay[] = [
+  { scenario: { id: "triple", label: "Triple glazing", kind: "alternative" }, selectors: [{ where: { typeId: DOUBLE }, typeId: TRIPLE }] },
+  { scenario: { id: "special", label: "Special window", kind: "alternative" }, selectors: [{ where: { typeId: DOUBLE }, typeId: SPECIAL }] },
+];
+
+export default defineScript({
+  kind: "layout",
+  reads: { all: true },
+  parameters: {},
+  run(ctx) {
+    ctx.note({ publicNote: "Compare a synthetic office unit's double glazing with two window options on energy, quantities and first cost." });
+    // Only seed an unlocated model. Station references and coordinates may
+    // already determine the climate even without a typed climate zone.
+    const site = building.siteLocation(ctx);
+    if (!site.climate && !site.location) building.setSiteLocation(ctx, { climate: { climateZone: "4A" } });
+    for (const [typeId, name, u, shgc] of [[DOUBLE, "Double glazed window", 2.8, 0.4], [TRIPLE, "Triple glazed window", 1.0, 0.25], [SPECIAL, "Special glazed window", 0.8, 0.2]] as const) {
+      ctx.edit({ type: "create_element_type", typeId, name, forKinds: ["opening"], values: { "architecture.thermal_transmittance": u, "architecture.shgc": shgc } });
+    }
+    const level = building.level(ctx, { name: "Options level", elevation: mm(0) });
+    const outline = [at(0, 0), at(9000, 0), at(9000, 7000), at(0, 7000)];
+    const walls = building.walls(ctx, { level, points: outline, closed: true, thickness: mm(278), height: mm(3000), values: { "material.layer_set": "architecture.ext_wall_stucco_r20", "architecture.is_external": true } });
+    building.roof(ctx, { level, form: "flat", baseOffset: mm(3000), points: outline, values: { "material.layer_set": "architecture.roof_standing_seam_r30" } });
+    for (const along of [1500, 4500, 7500]) building.window(ctx, { wall: walls.element(1), along: mm(along), width: mm(1800), height: mm(1500), sill: mm(900), typeId: DOUBLE });
+    building.spaceInWalls(ctx, { level, inside: at(4500, 3500), number: "101", name: "Office" });
+
+    const table = checks.compareOptions(ctx, { options, cost: { source: book } });
+    const usd = (minor: number) => `$${(minor / 100).toLocaleString("en-US")}`;
+    ctx.report("Design options side by side", {
+      basis: table.basis,
+      rows: [table.baseline, ...table.rows].map((r) => ({
+        option: r.label,
+        euiKbtuFt2: r.energy ? Number(r.energy.siteEuiKbtuPerFt2Yr.toFixed(2)) : "not compared",
+        annualEnergyCost: r.energy ? `$${Math.round(r.energy.annualEnergyCostUsd)}` : "not compared",
+        firstCost: r.cost ? usd(r.cost.totalMinor) : "not compared",
+        costDelta: r.cost ? usd(r.cost.deltaMinor) : "not compared",
+        changed: r.changedIds.length,
+        notCompared: r.notCompared.map((n) => `${n.metric}: ${n.reason}`),
+      })),
+      rankedBy: table.rankedBy,
+    });
+    const sheet = documents.sheet(ctx, { number: "M-262", name: "Design options side by side" });
+    documents.placeOptionComparison(ctx, sheet, { options, at: { x: mm(40), y: mm(30) } });
+    const triple = table.rows.find((r) => r.option === "triple");
+    ctx.label(`Triple glazing: ${triple?.cost ? usd(triple.cost.deltaMinor) : "cost not compared"} first cost; special window: cost ${table.rows.find((r) => r.option === "special")?.cost ? "compared" : "not compared"}`);
   },
 });
 ```

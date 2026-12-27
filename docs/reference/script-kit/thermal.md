@@ -255,15 +255,15 @@ export default defineScript({
 
 ## thermal.runEnergyPlus
 
-Pass infiltrationAch (0–50) to replace space rates for this run, with zero for interior zones. Ventilation stays separate. Use `designDayOnly: true` for sizing even with an EPW. For a weather-file run supply EPW data or use `annual: true` for the site’s reference weather. The worker must confirm the requested mode when weather is involved. Queue a host-executed native EnergyPlus 26.1 simulation (`engine: "energyplus_native"`) with optional `hvacMode` (`"ideal_loads" | "auto" | "detailed"`), `annual: true`, design-day or weather-file run periods, and approval-gated per-space load writeback (`calculationMethod: "energyplus_native"`). The result's summary says what each space's loads cover: `loadBasis: "coil_with_ventilation"` (a design-day run in `ideal_loads` mode: sensible, latent and `outdoorAirM3PerS` read from EnergyPlus at the cooling peak, outdoor-air load included) or `"zone"` (the room's sensible load only). A value EnergyPlus did not report is `null` with the reason in `unavailable`, never estimated. Writeback writes coil-side loads only; other spaces are listed in `writebackSkipped` with the reason. Run the energyplus-coil-loads example. With real HVAC (`hvacMode: "auto"`) a design-day run also returns `hvacSystems`, one per air loop: total, sensible and latent coil load at the peak against the published capacity at the same entering air, stage and runtime, air states at each node, outdoor air delivered, hours in each reheat mode, and unmet hours per zone. Example rtu-real-performance. With `ventilation` it simulates CO2, one other contaminant and each unit's outdoor airflow control.
+Pass infiltrationAch (0–50) to replace space rates for this run, with zero for interior zones. Ventilation stays separate. Use `designDayOnly: true` for sizing even with an EPW. For a weather-file run supply EPW data or use `annual: true` for the site’s reference weather. The worker must confirm the requested mode when weather is involved. Queue a host-executed native EnergyPlus 26.1 simulation (`engine: "energyplus_native"`) with optional `hvacMode` (`"ideal_loads" | "auto" | "detailed"`), `annual: true`, design-day or weather-file run periods, and approval-gated per-space load writeback (`calculationMethod: "energyplus_native"`). The result's summary says what each space's loads cover: `loadBasis: "coil_with_ventilation"` (a design-day run in `ideal_loads` mode: sensible, latent and `outdoorAirM3PerS` read from EnergyPlus at the cooling peak, outdoor-air load included) or `"zone"` (the room's sensible load only). A value EnergyPlus did not report is `null` with the reason in `unavailable`, never estimated. Writeback writes coil-side loads only; other spaces are listed in `writebackSkipped` with the reason. Run the energyplus-coil-loads example. With real HVAC (`hvacMode: "auto"`) a design-day run also returns `hvacSystems`, one per air loop: total, sensible and latent coil load at the peak against the published capacity at the same entering air, stage and runtime, air states at each node, outdoor air delivered, hours in each reheat mode, and unmet hours per zone. Example rtu-real-performance. With `ventilation` it simulates CO2, one other contaminant and each unit's outdoor airflow control. `roomCapacitance: { heat, moisture, source, rooms }` says how much heat and moisture rooms hold, as multiples of what their air alone holds (furniture, books and finishes store both); `summary.roomCapacitance` repeats what was used and where it is from.
 
 ```ts
 runEnergyPlus(ctx: ScriptContext, spec?: RunEnergyPlusSpec): ScriptAnalysisRequest
 ```
 
-Topics: thermal, energyplus, run, simulate, hvac, hvacMode, annual, loads, cooling, heating, writeback, design day, epw, weather, latent, outdoor air, loadBasis, coil load, unavailable
+Topics: thermal, energyplus, run, simulate, hvac, hvacMode, annual, loads, cooling, heating, writeback, design day, epw, weather, latent, outdoor air, loadBasis, coil load, unavailable, roomCapacitance, furniture, thermal mass
 
-Search phrases: infiltration, air changes per hour, ACH, run energyplus, energyplus worker, energyplus simulation, energyplus infiltration, envelope infiltration, latent load from energyplus, native loads zone or coil, outdoor air in energyplus loads, writeback skipped
+Search phrases: infiltration, air changes per hour, ACH, run energyplus, energyplus worker, energyplus simulation, energyplus infiltration, envelope infiltration, latent load from energyplus, native loads zone or coil, outdoor air in energyplus loads, writeback skipped, zone capacitance multiplier, room heat capacity, furniture thermal mass
 
 <details><summary>Example script</summary>
 
@@ -723,15 +723,15 @@ export default defineScript({
 
 ## thermal.stagedRunResult
 
-Read how a packaged unit ran in whole stages, from an EnergyPlus run with `hvacMode: "auto"`, `stagedUnits: [mark or id]` and `writeback: true`. The run follows the unit's operating model (`thermal.unitOperatingModel`): each compressor stage is on or off at its own airflow, with minimum run and off times and the stage-up delay; free cooling comes before compressors; a humid room gets subcooling on a cooling call and hot gas reheat without one; outdoor air stays at its stated minimum. Capacity is read from the published tables, so sensible can be below zero. Each design day has `values` (hours in each mode as `hours_<mode>`, starts per hour, the shortest run and off time, supply air, outdoor air against the need, hours held at a table's edge), `rooms` (least and most temperature and humidity, unmet hours) and `hours` (minutes in each mode). A missing differential, minimum time, stage delay, humidity release or economizer limit refuses the run and is named; other gaps and what the simulation leaves out are in `notes`. Takes a unit with published tables and electric or gas heat, on design days. In one-minute steps a small building takes under a second a day, a large one a few seconds, and the results grow about 0.4 MB a day, so a longer run is refused. Not with `ventilation`. A screening check: compare it with the manufacturer's selection or the unit's trend data.
+Read how a packaged unit ran in whole stages, from an EnergyPlus run with `hvacMode: "auto"`, `stagedUnits: [mark or id]` and `writeback: true`. The run follows the unit's operating model (`thermal.unitOperatingModel`): each compressor stage is on or off at its own airflow, with minimum run and off times and the stage-up delay; free cooling comes before compressors; a humid room gets subcooling on a cooling call and hot gas reheat without one; outdoor air stays at its stated minimum. Capacity is read from the published tables, so sensible can be below zero. Each design day has `values` (hours in each mode as `hours_<mode>`, starts per hour, the shortest run and off time, supply air, outdoor air against the need, hours held at a table's edge), `rooms` (least and most temperature and humidity, unmet hours) and `hours` (minutes in each mode). A missing differential, minimum time, stage delay, humidity release or economizer limit refuses the run and is named; other gaps and what the simulation leaves out are in `notes`. A room's furniture and finishes slow its swings, and compressor starts depend on them most: `roomCapacitance` states how much heat and moisture a room holds, as multiples of its air's. Left out, a staged run assumes 3 for heat and 10 for moisture, the least published for furnished rooms, and `notes` say so with the source. Compare two values before relying on starts. Takes a unit with published tables and electric or gas heat, on design days. In one-minute steps a small building takes under a second a day, a large one a few seconds, and the results grow about 0.4 MB a day, so a longer run is refused. Not with `ventilation`. A screening check: compare it with the manufacturer's selection or the unit's trend data.
 
 ```ts
 stagedRunResult(ctx: ScriptContext, unit: string | { id: string }): SavedStagedRun
 ```
 
-Topics: thermal, energyplus, staged run, compressor stages, minimum run time, minimum off time, short cycling, starts per hour, hot gas reheat, subcooling, dehumidification, economizer, part load, unmet hours, stagedUnits, runEnergyPlus
+Topics: thermal, energyplus, staged run, compressor stages, minimum run time, minimum off time, short cycling, starts per hour, hot gas reheat, subcooling, dehumidification, economizer, part load, unmet hours, stagedUnits, roomCapacitance, zone capacitance multiplier, runEnergyPlus
 
-Search phrases: run a rooftop unit in whole stages, does the compressor short cycle, hours in reheat, simulate the unit's controls, part load humidity with a two stage unit
+Search phrases: run a rooftop unit in whole stages, does the compressor short cycle, hours in reheat, simulate the unit's controls, part load humidity with a two stage unit, room heat and moisture capacity, furniture in the energy model
 
 <details><summary>Example script</summary>
 
@@ -754,6 +754,12 @@ Search phrases: run a rooftop unit in whole stages, does the compressor short cy
  * Everything comes from `thermal.unitOperatingModel`: the unit's data, its
  * published tables and its sequence of operation. A setting nobody states stops
  * the run, and the message names it. Nothing is filled in.
+ *
+ * A room holds more heat and moisture than its air: furniture, books and
+ * finishes store both, and slow its swings. `roomCapacitance` states how much,
+ * as multiples of what the air alone holds. Left out, a staged run assumes the
+ * least published for furnished rooms and says so. Compressor starts depend on
+ * it most, so this script asks for a second run with more in the rooms.
  *
  * With `writeback: true`, `thermal.stagedRunResult` reads the run back: hours
  * in each mode, starts per hour, room temperature and humidity, unmet hours,
@@ -792,9 +798,11 @@ export default defineScript({
   parameters: {
     humidity_setpoint: { type: "number", label: "Room humidity that starts reheat, %", default: 55 },
     minimum_on: { type: "number", label: "Least time a compressor runs, s", default: 240 },
+    room_heat: { type: "number", label: "Heat a room holds, times its air's", default: 3 },
+    room_moisture: { type: "number", label: "Moisture a room holds, times its air's", default: 10 },
     minimum_off: { type: "number", label: "Least time a compressor stays off, s", default: 300 },
   },
-  run(ctx, { humidity_setpoint, minimum_on, minimum_off }) {
+  run(ctx, { humidity_setpoint, minimum_on, minimum_off, room_heat, room_moisture }) {
     // A model with no weather yet gets a made-up site; one with its own keeps it.
     if (thermal.compileEpJson(ctx, { includeEpJson: false }).summary.defaultDesignDays) {
       building.setSiteLocation(ctx, {
@@ -848,15 +856,23 @@ export default defineScript({
 
     // 4. The energy model in whole stages. It throws, and says what is missing, if a setting isn't stated.
     const stagedUnits = ["RTU-S1"];
-    const { summary } = thermal.compileEpJson(ctx, { hvacMode: "auto", stagedUnits, includeEpJson: false });
+    // The meeting room has chairs and a table, the office also has files. Say where your own numbers are from.
+    const roomCapacitance = {
+      heat: room_heat, moisture: room_moisture, source: "example values, the least published for furnished rooms",
+      rooms: { S102: { heat: room_heat + 2, source: "example value for an office with files" } },
+    };
+    const { summary } = thermal.compileEpJson(ctx, { hvacMode: "auto", stagedUnits, roomCapacitance, includeEpJson: false });
     const [staged] = summary.stagedUnits?.units ?? [];
     if (!summary.valid || !staged) throw new Error(`RTU-S1 isn't staged in the energy model: ${JSON.stringify(summary.validationErrors)}`);
     ctx.report("Settings used", staged.controls.map((c) => ({ setting: c.label, value: c.text, from: c.from })));
+    const held = summary.roomCapacitance;
+    if (held) ctx.report("Heat and moisture rooms hold, times their air's", [{ room: "Every other room", heat: held.heat.multiple, moisture: held.moisture.multiple, from: held.heat.from }, ...held.rooms.map((r) => ({ room: r.label, heat: r.heat.multiple, moisture: r.moisture.multiple, from: r.heat.from }))]);
     ctx.report("Not stated, and what the run did", staged.gaps);
     ctx.report("What the simulation leaves out", staged.limits);
 
-    // 5. Runs on a host with an EnergyPlus worker: in whole stages, and the ordinary way to compare.
-    thermal.runEnergyPlus(ctx, { label: "RTU-S1 in whole stages", hvacMode: "auto", stagedUnits, writeback: false });
+    // 5. Runs on a host with an EnergyPlus worker: in whole stages, again with twice the heat in the rooms, and the ordinary way to compare.
+    thermal.runEnergyPlus(ctx, { label: "RTU-S1 in whole stages", hvacMode: "auto", stagedUnits, roomCapacitance, writeback: false });
+    thermal.runEnergyPlus(ctx, { label: "RTU-S1 in whole stages, fuller rooms", hvacMode: "auto", stagedUnits, roomCapacitance: { heat: room_heat * 2, moisture: room_moisture, source: "trial: twice the heat" }, writeback: false });
     thermal.runEnergyPlus(ctx, { label: "RTU-S1, load met exactly", hvacMode: "auto", writeback: false });
 
     // 6. Charts that fill in when a run is saved, and say so until then.
@@ -904,6 +920,12 @@ Search phrases: chart hours in each mode, draw how the unit ran over the day
  * published tables and its sequence of operation. A setting nobody states stops
  * the run, and the message names it. Nothing is filled in.
  *
+ * A room holds more heat and moisture than its air: furniture, books and
+ * finishes store both, and slow its swings. `roomCapacitance` states how much,
+ * as multiples of what the air alone holds. Left out, a staged run assumes the
+ * least published for furnished rooms and says so. Compressor starts depend on
+ * it most, so this script asks for a second run with more in the rooms.
+ *
  * With `writeback: true`, `thermal.stagedRunResult` reads the run back: hours
  * in each mode, starts per hour, room temperature and humidity, unmet hours,
  * and outdoor air against the need. `thermal.placeStagedRunChart` draws it.
@@ -941,9 +963,11 @@ export default defineScript({
   parameters: {
     humidity_setpoint: { type: "number", label: "Room humidity that starts reheat, %", default: 55 },
     minimum_on: { type: "number", label: "Least time a compressor runs, s", default: 240 },
+    room_heat: { type: "number", label: "Heat a room holds, times its air's", default: 3 },
+    room_moisture: { type: "number", label: "Moisture a room holds, times its air's", default: 10 },
     minimum_off: { type: "number", label: "Least time a compressor stays off, s", default: 300 },
   },
-  run(ctx, { humidity_setpoint, minimum_on, minimum_off }) {
+  run(ctx, { humidity_setpoint, minimum_on, minimum_off, room_heat, room_moisture }) {
     // A model with no weather yet gets a made-up site; one with its own keeps it.
     if (thermal.compileEpJson(ctx, { includeEpJson: false }).summary.defaultDesignDays) {
       building.setSiteLocation(ctx, {
@@ -997,15 +1021,23 @@ export default defineScript({
 
     // 4. The energy model in whole stages. It throws, and says what is missing, if a setting isn't stated.
     const stagedUnits = ["RTU-S1"];
-    const { summary } = thermal.compileEpJson(ctx, { hvacMode: "auto", stagedUnits, includeEpJson: false });
+    // The meeting room has chairs and a table, the office also has files. Say where your own numbers are from.
+    const roomCapacitance = {
+      heat: room_heat, moisture: room_moisture, source: "example values, the least published for furnished rooms",
+      rooms: { S102: { heat: room_heat + 2, source: "example value for an office with files" } },
+    };
+    const { summary } = thermal.compileEpJson(ctx, { hvacMode: "auto", stagedUnits, roomCapacitance, includeEpJson: false });
     const [staged] = summary.stagedUnits?.units ?? [];
     if (!summary.valid || !staged) throw new Error(`RTU-S1 isn't staged in the energy model: ${JSON.stringify(summary.validationErrors)}`);
     ctx.report("Settings used", staged.controls.map((c) => ({ setting: c.label, value: c.text, from: c.from })));
+    const held = summary.roomCapacitance;
+    if (held) ctx.report("Heat and moisture rooms hold, times their air's", [{ room: "Every other room", heat: held.heat.multiple, moisture: held.moisture.multiple, from: held.heat.from }, ...held.rooms.map((r) => ({ room: r.label, heat: r.heat.multiple, moisture: r.moisture.multiple, from: r.heat.from }))]);
     ctx.report("Not stated, and what the run did", staged.gaps);
     ctx.report("What the simulation leaves out", staged.limits);
 
-    // 5. Runs on a host with an EnergyPlus worker: in whole stages, and the ordinary way to compare.
-    thermal.runEnergyPlus(ctx, { label: "RTU-S1 in whole stages", hvacMode: "auto", stagedUnits, writeback: false });
+    // 5. Runs on a host with an EnergyPlus worker: in whole stages, again with twice the heat in the rooms, and the ordinary way to compare.
+    thermal.runEnergyPlus(ctx, { label: "RTU-S1 in whole stages", hvacMode: "auto", stagedUnits, roomCapacitance, writeback: false });
+    thermal.runEnergyPlus(ctx, { label: "RTU-S1 in whole stages, fuller rooms", hvacMode: "auto", stagedUnits, roomCapacitance: { heat: room_heat * 2, moisture: room_moisture, source: "trial: twice the heat" }, writeback: false });
     thermal.runEnergyPlus(ctx, { label: "RTU-S1, load met exactly", hvacMode: "auto", writeback: false });
 
     // 6. Charts that fill in when a run is saved, and say so until then.

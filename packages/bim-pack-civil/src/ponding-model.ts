@@ -4,7 +4,7 @@ import { surfacePointsMm } from "./contours";
 import { CIVIL_CLASS } from "./ids";
 import { readCivilSite } from "./model";
 import { analyzePonding, PONDING_EXCLUDED, proposedSurfacesOverlap, type PondingBasin, type PondingResult, type PondingInput } from "./ponding";
-import { decodeGradingRecord, GRADING_SURFACE_KIND } from "./surfaces";
+import { decodeGradingRecord, GRADING_SURFACE_KIND, remainsAtCompletion } from "./surfaces";
 
 type Elements = Readonly<Record<string, BimElement>>;
 type Immutable<T> = { readonly [K in keyof T]: Immutable<T[K]> };
@@ -97,7 +97,8 @@ function drainageStructures(elements: Elements): readonly BimElement[] {
 }
 
 export function readSurfacePonding(elements: Elements, thresholdMm = DEFAULT_PONDING_DEPTH_MM, unavailable?: string): readonly SurfacePonding[] {
-  const proposals = recordsOfKinds(elements, [GRADING_SURFACE_KIND]).filter(isProposal).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  const remains = (el: BimElement) => remainsAtCompletion(elements, el);
+  const proposals = recordsOfKinds(elements, [GRADING_SURFACE_KIND]).filter(el => isProposal(el) && remains(el)).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const first = proposals[0];
   if (!first) return [];
   // A partial script read must neither use nor populate the full-model cache.
@@ -105,7 +106,7 @@ export function readSurfacePonding(elements: Elements, thresholdMm = DEFAULT_PON
     surfaceId: record.id, surfaceName: readSurface(record).name, relatedSurfaceIds: [],
     atMm: null, result: refused(unavailable, thresholdMm),
   }));
-  const dependencies = proposals.concat(drainageStructures(elements))
+  const dependencies = proposals.concat(drainageStructures(elements).filter(remains))
     .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const hit = cachedModel.get(first);
   if (hit && Object.is(hit.thresholdMm, thresholdMm) && hit.dependencies.length === dependencies.length &&

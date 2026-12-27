@@ -50,6 +50,14 @@ describe("native model ponding integration", () => {
     expect(out.result.pockets[0]).toMatchObject({ depthMm: 300, areaMm2: 4000000, volumeMm3: 400000000, classification: "ponding" });
     expect(runPackLint(m, pack)).toEqual(expect.arrayContaining([expect.objectContaining({ rule: WATER_TRAPPED_RULE, severity: "warning", elementIds: ["yard"] })]));
   });
+  it("excludes demolished terrain, inlets and basin intent from the finished surface", () => {
+    const temporary = (el: BimElement): BimElement => ({ ...el, phaseDemolished: "phase-new" });
+    expect(readSurfacePonding({ yard: temporary(yard) })).toEqual([]);
+    const complete = readSurfacePonding({ yard, cut: temporary(dish("cut")), drain: temporary(inlet(0)), basin: temporary(basin()) });
+    expect(complete).toHaveLength(1);
+    expect(complete[0]?.result.pockets[0]).toMatchObject({ depthMm: 300, classification: "ponding" });
+    expect(readSurfacePonding({ yard, drain: inlet(0) })[0]?.result.pockets).toEqual([]);
+  });
   it("keeps shared ponding results immutable across pack reads and lint", () => {
     const m = model(record(yard));
     const read = CIVIL_GRADING_DIAGNOSTICS_READ.run(m, {}, WHOLE_MODEL_READ_SCOPE) as { ponding: ReturnType<typeof readSurfacePonding> };

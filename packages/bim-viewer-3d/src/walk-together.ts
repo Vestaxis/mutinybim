@@ -103,6 +103,13 @@ const spotOf = (hold: HandHold | null) => {
   return { x, y, z };
 };
 
+/** Suppress tiny changes on the wire, but draw every distinct pose that arrived. */
+function changedPose(p: WalkPose, last: WalkPose, tolerance = 0): boolean {
+  return p.avatar !== last.avatar || p.stance !== last.stance ||
+    Math.hypot(p.x - last.x, p.y - last.y, p.z - last.z, p.eyeHeight - last.eyeHeight) > tolerance ||
+    Math.abs(p.yaw - last.yaw) + Math.abs(p.pitch - last.pitch) > tolerance;
+}
+
 /** A ledge can move under the same hands. Use the same 2 mm tolerance as for the body. */
 function moved(a: WalkClimb["hands"][number], b: WalkClimb["hands"][number]): boolean {
   return a && b ? Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) > 0.002 : a !== b;
@@ -162,6 +169,8 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
   root.rotation.y = person.pose.yaw;
   let pitch = person.pose.pitch;
   let eye = person.pose.eyeHeight;
+  let previous = person.pose;
+  let settling = person.pose.stance === "air" ? SETTLE_SECONDS : 0;
   let elapsed = Infinity;
   let hold = 0;
   let aboard = false;
@@ -219,7 +228,15 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
     },
     step(dt: number, camera: THREE.Camera, driver: ReturnType<SharedDriving["seatOf"]> = null) {
       const p = this.target;
+      const before = figure;
       dressed(dt, p.avatar);
+      // Keep the clock running for breathing, but don't repaint a whole building for it.
+      // A custom figure, a seat or a grip can animate independently of the pose stream.
+      const moving = (p !== previous && changedPose(p, previous)) || wears || before !== figure || driver || climbed;
+      previous = p;
+      const release = hold + .33;
+      const redraw = !!moving || settling > 0 || elapsed < release;
+      settling = moving ? SETTLE_SECONDS : Math.max(0, settling - dt);
       const alpha = 1 - Math.exp(-16 * dt);
       let stride = 0;
       const wasAt = root.position.y;
@@ -260,8 +277,8 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
       // The pose stream carries aim, not a hand target. Blend the reach into
       // the stride without sending extra samples or moving the walker.
       elapsed += dt;
-      const reach = elapsed >= hold + .33 ? 0 : THREE.MathUtils.smoothstep(elapsed, 0, .26)
-        * (1 - THREE.MathUtils.smoothstep(elapsed, hold, hold + .33));
+      const reach = elapsed >= release ? 0 : THREE.MathUtils.smoothstep(elapsed, 0, .26)
+        * (1 - THREE.MathUtils.smoothstep(elapsed, hold, release));
       const distance = root.position.distanceTo(camera.position);
       unseen.seconds += dt;
       unseen.movedM += stride;
@@ -295,6 +312,7 @@ export function avatar(person: Walker, now: number, wardrobe?: Wardrobe) {
         tag.sprite.position.y = Math.max(figure.topM, driver ? driver.topM - root.position.y : 0) + .2 + h * .6;
         tag.sprite.scale.set(h * tag.aspect, h, 1);
       }
+      return redraw;
     },
     /** Nobody sees them until they step again. */
     hide() {
@@ -319,11 +337,13 @@ export const listenerOf = (pose: WalkPose): SoundListener => ({ at: headOf(pose)
 /** Session-only objects live outside all authored/pick/collision roots. */
 export class WalkTogether {
   private readonly peers = new Map<string, ReturnType<typeof avatar>>();
+  private redraw = false;
   private last: WalkPose | null = null;
   private lastSentSeq = -1;
   private readonly lastReceivedSeq = new Map<string, number>();
   private sent = -Infinity;
   private sampled = -Infinity;
+  private stepped?: number;
   /** Someone joined since the last pose: the next one says where everything used so far stands. */
   private greet = false;
   /** The spot to send with the next pose. */
@@ -364,6 +384,7 @@ export class WalkTogether {
       if (!peer) return;
       peer.dispose();
       this.peers.delete(connection);
+      this.redraw = true;
       this.driving?.left(connection);
       this.rounds?.left(connection);
       this.guests.delete(connection);
@@ -381,13 +402,16 @@ export class WalkTogether {
       const next = avatar({ ...person, pose }, now, this.wardrobe);
       this.group.add(next.root);
       this.peers.set(connection, next);
+      this.redraw = true;
       if (person.guest) this.guests.add(connection);
       this.count(this.peers.size);
       this.greet = true;
     }
     if (climb !== undefined) this.peers.get(connection)?.climbs(climb);
+    if (states?.length || round) this.redraw = true;
     if (states) this.receiveStates?.(states, { connection, name: person.name });
     if (point && point.seq > (this.lastPointed.get(connection) ?? -1)) {
+      this.redraw = true;
       this.lastPointed.set(connection, point.seq);
       this.receivePoint?.(connection, person, point);
     }
@@ -432,6 +456,7 @@ export class WalkTogether {
     return heardFrom(listenerOf(you), headOf(them), range);
   }
 
+  /** Maintain presence every tick. True when the shared walk needs a new frame. */
   step(controller: GameWalkController, camera: THREE.Camera, dt: number, now = performance.now()) {
     // At most 12 updates/s while moving. A stationary person still greets new arrivals.
     if (now - this.sampled >= 1000 / 12) {
@@ -471,8 +496,7 @@ export class WalkTogether {
         }
       }
       const { point } = this;
-      if (p && (action || drove || climbs || point || greeting.length > 0 || !l || p.avatar !== l.avatar || p.stance !== l.stance || now - this.sent >= 1000 || Math.hypot(p.x-l.x, p.y-l.y, p.z-l.z, p.eyeHeight-l.eyeHeight) > .002 ||
-          Math.abs(p.yaw-l.yaw) + Math.abs(p.pitch-l.pitch) > .002)) {
+      if (p && (action || drove || climbs || point || greeting.length > 0 || !l || now - this.sent >= 1000 || changedPose(p, l, .002))) {
         this.sent = now;
         this.last = p;
         if (action) this.lastSentSeq = action.seq;
@@ -481,12 +505,18 @@ export class WalkTogether {
         for (const round of this.unsaid.splice(0)) this.say(round);
       }
     }
-    const hadPeers = this.peers.size > 0;
+    // Local collision steps are capped. Remote interpolation can catch up after a
+    // slow frame, with at most one settling interval to make up, no replay loop.
+    const elapsed = (now - (this.stepped ?? now)) / 1000;
+    this.stepped = now;
+    const peerDelta = Math.max(dt, Math.min(SETTLE_SECONDS, elapsed));
     for (const [id, peer] of this.peers) {
       if (now - peer.seen > WALKER_GONE_MS) this.receive(id, null);
-      else peer.step(dt, camera, this.driving?.seatOf(id));
+      else if (peer.step(peerDelta, camera, this.driving?.seatOf(id))) this.redraw = true;
     }
-    return hadPeers;
+    const redraw = this.redraw;
+    this.redraw = false;
+    return redraw;
   }
 
   /** The others, where they are drawn. */

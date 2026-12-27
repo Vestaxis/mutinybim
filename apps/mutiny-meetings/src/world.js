@@ -175,10 +175,7 @@ export function enter(place, slotNo, events) {
       canvas.focus({ preventScroll: true });
       return true;
     },
-    receive: (id, other) => {
-      roster.receive(id, other);
-      dirty = true;
-    },
+    receive: (id, other) => roster.receive(id, other),
     reset() {
       spawn();
       walk.setSpeedScale(1);
@@ -201,8 +198,8 @@ function animate(now) {
   const dt = Math.min(0.1, (now - prior) / 1000);
   prior = now;
   const changed = started && walk.step(dt);
-  const peers = roster?.step(walk, cam, dt, now);
-  if (changed || peers || dirty) {
+  const peersChanged = roster?.step(walk, cam, dt, now);
+  if (changed || peersChanged || dirty) {
     ren.render(scene, cam);
     dirty = false;
   }

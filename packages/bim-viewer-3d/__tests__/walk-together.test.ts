@@ -37,6 +37,87 @@ it("moves from the floor between updates, wraps turns, snaps teleports, and reti
   expect(scene.children).toHaveLength(0);
 });
 
+it("keeps a full room alive without drawing heartbeat frames, then clears departures once", () => {
+  const camera = new THREE.PerspectiveCamera();
+  camera.position.set(0, 1.65, 0);
+  const controller = new GameWalkController();
+  controller.start(camera, null, () => []);
+  const send = jest.fn();
+  const share = new WalkTogether(new THREE.Scene(), send, jest.fn());
+  const step = (ms: number) => share.step(controller, camera, .02, ms);
+  const greet = (ms: number) => {
+    for (let i = 0; i < 7; i++) {
+      const id = String(i);
+      share.receive(id, { id, name: id, pose: { x: i - 3, y: 0, z: -6, yaw: 0, pitch: 0, eyeHeight: 1.65 } }, ms);
+    }
+  };
+  greet(0);
+  expect(step(0)).toBe(true);
+  let draws = 0;
+  for (let ms = 20; ms <= 8000; ms += 20) {
+    if (ms % 1000 === 0) greet(ms);
+    if (step(ms) && ms > 1000) draws++;
+  }
+  expect(draws).toBe(0);
+  expect(share.people()).toHaveLength(7);
+  expect(send).toHaveBeenCalledTimes(9);
+  share.receive("1", null);
+  expect(step(8020)).toBe(true);
+  expect(step(8040)).toBe(false);
+  expect(share.people()).toHaveLength(6);
+  expect(step(13000)).toBe(true);
+  expect(share.people()).toHaveLength(0);
+  expect(step(13020)).toBe(false);
+  share.dispose();
+  controller.stop();
+});
+
+it("wakes a settled room through interpolation and a reach, ignoring replayed actions", () => {
+  const camera = new THREE.PerspectiveCamera();
+  const controller = new GameWalkController();
+  const share = new WalkTogether(new THREE.Scene(), jest.fn(), jest.fn());
+  const pose = { x: 0, y: 0, z: -4, yaw: 0, pitch: 0, eyeHeight: 1.65 };
+  const person = { id: "a", name: "Avery", pose };
+  let now = 0;
+  const step = () => share.step(controller, camera, .05, now += 50);
+  share.receive("a", person, now);
+  for (let i = 0; i < 20; i++) step();
+  expect(step()).toBe(false);
+  const moved = { ...pose, x: 1 };
+  share.receive("a", { ...person, pose: moved }, now);
+  expect(step()).toBe(true);
+  expect(share.people()[0]!.feet.x).toBeLessThan(1);
+  expect(step()).toBe(true);
+  for (let i = 0; i < 20; i++) step();
+  expect(share.people()[0]!.feet.x).toBeCloseTo(1);
+  expect(step()).toBe(false);
+  const press = { ...person, pose: { ...moved, action: { id: "entry", kind: "door" as const, value: 1, seq: 1 } } };
+  share.receive("a", press, now);
+  for (let i = 0; i < 19; i++) expect(step()).toBe(true);
+  for (let i = 0; i < 20; i++) step();
+  share.receive("a", press, now);
+  expect(step()).toBe(false);
+  share.receive("a", { ...person, pose: { ...moved, pitch: .2 } }, now);
+  expect(step()).toBe(true);
+  share.dispose();
+});
+
+it("settles a remote walker in elapsed time even when local physics caps a slow frame", () => {
+  const camera = new THREE.PerspectiveCamera();
+  const controller = new GameWalkController();
+  const share = new WalkTogether(new THREE.Scene(), jest.fn(), jest.fn());
+  const pose = { x: 0, y: 0, z: -4, yaw: 0, pitch: 0, eyeHeight: 1.65 };
+  const person = { id: "a", name: "Avery", pose };
+  share.receive("a", person, 0);
+  share.step(controller, camera, .1, 0);
+  share.receive("a", { ...person, pose: { ...pose, x: 2 } }, 50);
+  expect(share.step(controller, camera, .1, 100)).toBe(true);
+  expect(share.step(controller, camera, .1, 1100)).toBe(true);
+  expect(share.people()[0]!.feet.x).toBeCloseTo(2, 3);
+  expect(share.step(controller, camera, .1, 2100)).toBe(false);
+  share.dispose();
+});
+
 it("sends a bounded stream and a stationary heartbeat, then releases presence", () => {
   const controller = new GameWalkController();
   const camera = new THREE.PerspectiveCamera();

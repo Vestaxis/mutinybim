@@ -884,7 +884,7 @@ export const sweptPathInput = z
 
 export const SWEPT_PATH_CALC = defineCalc({
   id: "civil.swept_path",
-  version: "1.3.0",
+  version: "1.4.0",
   domain: "civil",
   title: "Vehicle swept-path turning envelope & obstacle clearance (AASHTO / NFPA 1901)",
   summary:
@@ -932,6 +932,15 @@ export const SWEPT_PATH_CALC = defineCalc({
     const pass = res.pass && (!terrain || terrain.pass);
     const issues: CalcIssue[] = [];
     if (terrain) {
+      const mismatch = terrain.peakWheelMismatch;
+      if (mismatch) {
+        const units = unitSystemOf(ctx.model);
+        issues.push({
+          severity: "warning",
+          message: `At ${civilStationText(mismatch.stationMm, units)}, the tractor wheel heights differ from a rigid plane by ${fineLengthText(mismatch.gapMm, units)} at the fourth corner. Check suspension travel and wheel support separately.`,
+          elementIds: [terrain.surfaceId], cite: [TERRAIN_CRITERIA],
+        });
+      }
       for (const c of terrainSummary(terrain.conflicts)) {
         issues.push({ severity: "error", message: terrainMessage(c, unitSystemOf(ctx.model)), elementIds: [c.surfaceId], cite: [TERRAIN_CRITERIA] });
       }

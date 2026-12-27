@@ -26,6 +26,7 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 | [`auto_connect_runs`](#auto_connect_runs) | kernel |
 | [`calibrate_underlay`](#calibrate_underlay) | kernel |
 | [`change_elevation`](#change_elevation) | kernel |
+| [`civil.bucket_cut`](#civilbucket_cut) | add-on |
 | [`civil.build_grading_surface`](#civilbuild_grading_surface) | add-on |
 | [`civil.create_feature_line`](#civilcreate_feature_line) | add-on |
 | [`civil.create_spot_elevation`](#civilcreate_spot_elevation) | add-on |
@@ -440,6 +441,19 @@ Every single edit a script may send with `ctx.edit`, read from the kernel's own 
 - toMm?: number
 - elevationMm: number
 - style: "45"|"90"
+
+## civil.bucket_cut
+
+- surfaceId: string (a proposed grading surface)
+- expectedVersion: number (the surface's version when you read it; a bite aimed at older ground is refused)
+- label: string (your name for this work; the haul totals are grouped by it)
+- phaseId?: string (the model phase of the cut; leave it out only while New construction is the active phase)
+- eastMm: number (centre of the bite, model x)
+- northMm: number (centre of the bite, model y)
+- widthMm: number (along model x)
+- lengthMm: number (along model y)
+- depthMm: number (at the centre, tapering to zero at the rim: volume is width × length × depth / 3)
+- haul: { swellLow: number; swellHigh: number; bankKgPerM3: number; payloadKg: number; bodyM3: number } (your site's figures, none are assumed: loose volume per in-place volume, in-place density, and one truck's payload and body volume)
 
 ## civil.build_grading_surface
 

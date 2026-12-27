@@ -5,6 +5,7 @@ import { RULESETS, type Ruleset } from "@permitzip/bim-lint/rulesets";
 import type { CoreToolRun } from "@permitzip/bim-mcp/examples";
 import type { LocalPacksFactory } from "@permitzip/bim-mcp/local";
 import { parseFlags, PlainError, positiveInt, queryOptions, targetsServer, UsageError, type Parsed } from "./options";
+import { moduleLoadFailure, remoteFailure } from "./remote-failure";
 import { SourceIntakeError } from "./source-intake-probe";
 
 // Import only types and small modules here. A command loads the kernel, the
@@ -488,7 +489,7 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
   if (!remote) checkLocalExport(p, ["schema", "name", "time"]);
   const target = p.named.get("out");
   if (!target) throw new UsageError("Give --out <file.ifc>.");
-  const { exportIfc, exportIfc4Architecture, IFC4_ARCHITECTURE_SCHEMA, IFC_SCHEMA } = await import("@permitzip/bim-ifc");
+  const { exportIfc, exportIfc4Architecture, Ifc4ArchitectureRefusal, IFC4_ARCHITECTURE_SCHEMA, IFC_SCHEMA } = await import("@permitzip/bim-ifc");
   const schema = p.named.get("schema")?.toUpperCase() ?? IFC_SCHEMA;
   if (schema !== IFC_SCHEMA && schema !== IFC4_ARCHITECTURE_SCHEMA) throw new UsageError("--schema takes IFC4X3_ADD2 or IFC4 (bounded walls and hosted openings).");
   const model = remote ?? await readModel(io, file);
@@ -497,7 +498,14 @@ async function cmdExport(io: MutinyIo, p: Parsed, out: Out, remote?: ModelState)
   }
   const fileName = target.split(/[\\/]/).pop() ?? target;
   const writeIfc = schema === IFC4_ARCHITECTURE_SCHEMA ? exportIfc4Architecture : exportIfc;
-  const result = writeIfc({ model, project: { id: model.modelId, name: p.named.get("name") ?? model.modelId }, timeStamp: p.named.get("time") ?? (io.now ? io.now() : new Date().toISOString()), fileName });
+  // Use the exporter we already loaded. An import failure must never retry it in the error path.
+  let result: ReturnType<typeof writeIfc>;
+  try {
+    result = writeIfc({ model, project: { id: model.modelId, name: p.named.get("name") ?? model.modelId }, timeStamp: p.named.get("time") ?? (io.now ? io.now() : new Date().toISOString()), fileName });
+  } catch (error) {
+    if (!(error instanceof Ifc4ArchitectureRefusal)) throw error;
+    throw new Refusal(remote ? "The snapshot does not fit the bounded IFC4 profile. No file was written. Use IFC4X3_ADD2 for the full model." : error.message);
+  }
   await io.writeFile(target, result.bytes);
   const c = result.report.counts;
   const warnings = result.report.warnings;
@@ -599,10 +607,6 @@ async function prepareModel(): Promise<void> {
   (await import("@permitzip/bim-first-party")).installFirstPartyAddOns();
 }
 
-async function isIfc4Refusal(err: unknown): Promise<boolean> {
-  return err instanceof (await import("@permitzip/bim-ifc")).Ifc4ArchitectureRefusal;
-}
-
 /** Runs one `mutiny` command; resolves with the exit code (0 done, 1 failed or found problems, 2 not understood). */
 export async function runModelCommand(argv: readonly string[], io: MutinyIo): Promise<number> {
   const [command, ...rest] = argv;
@@ -650,11 +654,10 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
         // Never print raw network or validation errors. They may include credentials.
         const { name, code } = (error ?? {}) as NodeJS.ErrnoException;
         if (name === "TimeoutError") io.stderr("The server request timed out. Check the connection and try again.");
-        else if (command === "export" && await isIfc4Refusal(error)) io.stderr("The snapshot does not fit the bounded IFC4 profile. No file was written. Use IFC4X3_ADD2 for the full model.");
+        else if (moduleLoadFailure(error)) io.stderr(remoteFailure(error));
         else if (error instanceof (await import("zod")).z.ZodError) io.stderr("Unexpected response. Check that the server and CLI versions are compatible.");
-        else if (name === "SyntaxError") io.stderr("Could not parse the input or server response.");
         else if (code && ["ENOSPC", "EACCES", "ENOENT", "EROFS", "EISDIR"].includes(code)) io.stderr(`File operation failed (${code}). Check the path, permissions and free space.`);
-        else io.stderr((await import("./remote-failure")).remoteFailure(error));
+        else io.stderr(remoteFailure(error));
         return 1;
       }
     }
@@ -725,7 +728,12 @@ export async function runModelCommand(argv: readonly string[], io: MutinyIo): Pr
       io.stderr("The private source intake store could not be read or written. Check the local directory and preview again.");
       return 1;
     }
-    if (!(err instanceof PlainError) && !(command === "export" && await isIfc4Refusal(err))) console.error("[mutiny] command failed", { command, err });
+    const loadFailure = moduleLoadFailure(err);
+    if (loadFailure) {
+      io.stderr(`Command failed: ${loadFailure}`);
+      return 1;
+    }
+    if (!(err instanceof PlainError)) console.error("[mutiny] command failed", { command, err });
     io.stderr(err instanceof Error ? err.message : String(err));
     return 1;
   }

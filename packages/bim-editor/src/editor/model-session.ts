@@ -3436,7 +3436,7 @@ export class ModelSession {
     }
     const linkedCandidates = this.linkedNear(target.levelId, target.raw)
     const wallHit =
-      !this.shiftHeld && !target.planeId && this.view && kernel.isWallFaceMountable(spec.definition)
+      !this.shiftHeld && !target.planeId && this.view && kernel.snapsToWall(spec.typeId, spec.definition)
         ? placementFaceAt(this.view, target.levelId, target.raw, linkedCandidates, undefined, undefined, target.offsetMm)
         : null
     if (typeof wallHit === 'string') {

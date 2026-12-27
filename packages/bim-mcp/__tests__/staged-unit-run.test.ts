@@ -10,8 +10,8 @@ import { installFirstPartyAddOns } from "@permitzip/bim-first-party";
 import { asElementId, elementsOfKind, evaluateFigure, executeCommand, withUpgradePolicy, type ModelState } from "@permitzip/bim-kernel";
 import { withModelStatePacks } from "@permitzip/bim-kernel/packs";
 import {
-  AnalyticalDesignDaySolver, compileModelToEpJson, readStagedState, readStagedUnitsResult, savedStagedRun, STAGED_NODE_VARIABLES, STAGED_ROOM_VARIABLES, STAGED_UNIT_CHART_ID, StagedUnitRefusal, stagedUnitCommands, standardAirDensity, validateEpJsonDocument,
-  type EpJsonCompileOptions, type EsoSeries, type UnitControlId,
+  AnalyticalDesignDaySolver, compileModelToEpJson, readStagedState, readStagedUnitsResult, RoomCapacitanceRefusal, savedStagedRun, STAGED_NODE_VARIABLES, STAGED_ROOM_VARIABLES, STAGED_UNIT_CHART_ID, StagedUnitRefusal, stagedUnitCommands, standardAirDensity, unitAirStatesCommands, validateEpJsonDocument, ventilationCommands,
+  type EpJsonCompileOptions, type EsoSeries, type ThermalSolveResult, type UnitControlId,
 } from "@permitzip/bim-pack-thermal";
 import { KIT_EXAMPLE_SOURCES, RUNNER_CONTRACT } from "@permitzip/bim-script";
 import { LocalScriptRunner } from "@permitzip/bim-script-runner/local";
@@ -93,6 +93,91 @@ describe("A unit run in whole stages", () => {
     const uneven = staged(withSettings(model, { "cooling.minimum_on": "100" }));
     expect(uneven.minimumOnMinutes).toBe(2);
     expect(uneven.limits).toContainEqual("The run keeps times in whole minutes, so compressor minimum run (100 s) is rounded up.");
+  });
+
+  const held = (out: ReturnType<typeof compile>): readonly (readonly [string, unknown, unknown])[] =>
+    Object.values((out.epJson as unknown as Doc)["ZoneCapacitanceMultiplier:ResearchSpecial"] ?? {}).map((o) => [String(o.zone_or_zonelist_name).slice(0, 9), o.temperature_capacity_multiplier, o.humidity_capacity_multiplier]);
+
+  it("never runs on bare air without saying so: it assumes a published room capacity and names its source", () => {
+    const out = compile();
+    expect(held(out)).toEqual([["Zone_S101", 3, 10], ["Zone_S102", 3, 10]]);
+    // Furniture holds no CO2.
+    expect(Object.values((out.epJson as unknown as Doc)["ZoneCapacitanceMultiplier:ResearchSpecial"] ?? {})[0]).toMatchObject({ carbon_dioxide_capacity_multiplier: 1, generic_contaminant_capacity_multiplier: 1 });
+    expect(validateEpJsonDocument(out.epJson).errors).toEqual([]);
+    expect(out.roomCapacitance).toMatchObject({ heat: { multiple: 3, source: "assumed", from: expect.stringMatching(/Lee and Hong 2017/) }, moisture: { multiple: 10, source: "assumed", from: expect.stringMatching(/NREL\/TP-5500-57441/) }, rooms: [] });
+    expect(out.stagedUnits?.units[0]?.roomCapacitance).toEqual(out.roomCapacitance);
+    expect(out.warnings[0]).toMatch(/^Each room holds 3 times the heat of its air \(assumed: .*LBNL.*\) and 10 times the moisture of its air \(assumed: .*EPA.*\)\.$/);
+    expect(staged().limits[0]).toMatch(/Starts depend on this value most/);
+  });
+
+  it("uses the room capacity a run states, by room where it differs, and warns when it is bare air", () => {
+    const [control] = [staged().controlRoom];
+    const out = compile(model, { roomCapacitance: { heat: 6, moisture: 12, source: "furniture list", rooms: { S101: { heat: 4 } } } });
+    expect(held(out)).toEqual([["Zone_S101", 4, 12], ["Zone_S102", 6, 12]]);
+    expect(out.warnings.slice(0, 2)).toEqual([
+      "Each room holds 6 times the heat of its air and 12 times the moisture of its air (stated: furniture list).",
+      "S101 Meeting room holds 4 times the heat of its air (stated: no source given) and 12 times the moisture of its air (stated: furniture list).",
+    ]);
+    // Only the heat is stated, so the moisture is still assumed.
+    expect(compile(model, { roomCapacitance: { heat: 6 } }).roomCapacitance).toMatchObject({ heat: { source: "stated" }, moisture: { multiple: 10, source: "assumed" } });
+    const bare = compile(model, { roomCapacitance: { heat: 1, moisture: 1 } });
+    expect(held(bare)).toEqual([]);
+    expect(bare.stagedUnits?.units[0]?.limits[0]).toBe(`${control} holds the heat of its air alone, so its temperature moves degrees in minutes. Its swings, compressor starts and unmet hours are overstated. Give roomCapacitance.`);
+  });
+
+  it("leaves an ordinary run on bare air unless it states a room capacity, and then reports it", () => {
+    const plain = compileModelToEpJson(model, { hvacMode: "auto" });
+    expect([held(plain), plain.roomCapacitance, plain.warnings.some((w) => /its air/.test(w))]).toEqual([[], undefined, false]);
+    const asked = compileModelToEpJson(model, { hvacMode: "auto", roomCapacitance: { heat: 5, source: "trial" } });
+    expect(held(asked)).toEqual([["Zone_S101", 5, 1], ["Zone_S102", 5, 1]]);
+    expect(asked.warnings[0]).toBe("Each room holds 5 times the heat of its air (stated: trial) and the moisture of its air alone (nobody stated it).");
+    // Nothing else in the document moves.
+    const { "ZoneCapacitanceMultiplier:ResearchSpecial": _added, ...rest } = asked.epJson;
+    expect(rest).toEqual(plain.epJson);
+    // One room only.
+    const [room] = elementsOfKind(model.elements, "space").filter((e) => e.number === "S102");
+    expect(held(compileModelToEpJson(model, { roomCapacitance: { rooms: { [room!.id]: { moisture: 8 } } } }))).toEqual([["Zone_S102", 1, 8]]);
+  });
+
+  it("saves a stated room capacity with an ordinary run's air states and CO2", () => {
+    const { roomCapacitance, watchedElementIds } = compileModelToEpJson(model, { hvacMode: "auto", roomCapacitance: { heat: 5, moisture: 9, source: "trial" } });
+    const [unit] = elementsOfKind(model.elements, "part").filter((p) => p.mark === STAGED_UNIT);
+    const [room] = elementsOfKind(model.elements, "space");
+    const run = { status: "succeeded" as const, engineVersion: "26.1.0", watchedElementIds };
+    const unitAirStates = [{ equipmentId: unit!.id, equipmentMark: STAGED_UNIT, modes: [], values: [], parts: [], mismatches: [], notSimulated: [] }] as unknown as NonNullable<ThermalSolveResult["unitAirStates"]>;
+    const ventilation = { outdoorCo2Ppm: 420, co2LimitPpm: null, peopleCo2M3PerSPerW: 3.82e-8, contaminant: null, timestepsPerHour: 6, units: [], notes: [], rooms: [{ spaceId: room!.id, designDay: "SUMMER", hours: [] }] } as unknown as NonNullable<ThermalSolveResult["ventilation"]>;
+    const notes = (given: Partial<Pick<ThermalSolveResult, "roomCapacitance">>): readonly (readonly string[])[] =>
+      [...unitAirStatesCommands(model, { ...run, unitAirStates, ...given }, { ranAt: "2026-01-01T00:00:00.000Z" }), ...ventilationCommands(model, { ...run, ventilation, ...given }, { ranAt: "2026-01-01T00:00:00.000Z" })]
+        .map((c) => (c.type === "save_analysis_result" ? c.notes ?? [] : []).filter((n) => /its air/.test(n)));
+    const said = "Each room holds 5 times the heat of its air and 9 times the moisture of its air (stated: trial).";
+    expect(notes(roomCapacitance ? { roomCapacitance } : {})).toEqual([[said], [said]]);
+    expect(notes({})).toEqual([[], []]);
+  });
+
+  it("refuses a room capacity it can't use, and says why", async () => {
+    const problems = (roomCapacitance: unknown): readonly string[] => {
+      try {
+        compileModelToEpJson(model, { roomCapacitance } as EpJsonCompileOptions);
+      } catch (error) {
+        if (error instanceof RoomCapacitanceRefusal) return error.problems;
+        throw error;
+      }
+      throw new Error("the run was not refused");
+    };
+    expect(problems(null)).toEqual([expect.stringMatching(/is an object such as/)]);
+    expect(problems({})).toEqual([expect.stringMatching(/states no heat or moisture/)]);
+    expect(problems({ heat: 0.5, moisture: Number.NaN })).toEqual(["heat", "moisture"].map((q) => `roomCapacitance.${q} is a number from 1, the room's air alone, to 100.`));
+    expect(problems({ temperature: 6 })[0]).toBe("roomCapacitance takes heat, moisture, source, rooms. It has no temperature.");
+    expect(problems({ heat: 3, source: "" })).toEqual([expect.stringMatching(/where the numbers are from/)]);
+    expect(problems({ heat: 3, rooms: { 999: { heat: 5 } } })).toEqual([expect.stringMatching(/rooms\["999"\]: no room in this run has that id or number/)]);
+    expect(problems({ heat: 3, rooms: { S101: {} } })).toEqual([expect.stringMatching(/rooms\["S101"\] states no heat or moisture/)]);
+    const [space] = elementsOfKind(model.elements, "space").filter((e) => e.number === "S101");
+    expect(problems({ rooms: { S101: { heat: 5 }, [space!.id]: { heat: 6 } } })).toEqual([expect.stringMatching(/S101 Meeting room is listed twice/)]);
+    // The host returns it as a failed run, and the quick estimate says it has no such input.
+    const handler = createEnergyPlusAnalysisHandler({ workerUrl: "http://worker.invalid", fetchImpl: () => Promise.reject(new Error("not reached")) });
+    const asked = await handler.execute({ extra: undefined, projectId: "p", model, dryRun: false, request: { engine: "energyplus_native", options: { roomCapacitance: { heat: 200 } }, writeback: false } });
+    expect(asked).toMatchObject({ status: "failed", error: expect.stringMatching(/roomCapacitance\.heat is a number from 1/), summary: { diagnostics: [{ code: "room_capacitance_input" }] } });
+    expect((await new AnalyticalDesignDaySolver().solve({ model, compileOptions: { roomCapacitance: { heat: 6 } } })).warnings.join(" ")).toMatch(/quick estimate does not use roomCapacitance/);
   });
 
   it("names every setting nobody states, and fills in none", () => {
@@ -277,6 +362,8 @@ describe("A unit run in whole stages", () => {
     expect(read.days[0]!.hours[0]).toMatchObject({ hour: 1, minutes_cooling_stage_1: 16, minutes_cooling_stage_2: 4, minutes_fan_only: 40 });
     expect(read.reasons).toEqual([expect.stringMatching(/made no whole run/)]);
     expect(read.notes[1]).toContain("compressor minimum run 240 s");
+    expect(read.notes[2]).toMatch(/^Each room holds 3 times the heat of its air \(assumed: .*\) and 10 times the moisture of its air \(assumed: /);
+    for (const room of Object.values(read.days[0]!.rooms)) expect(room).toMatchObject({ heat_capacitance: 3, moisture_capacitance: 10 });
     for (const [show, ids] of [["modes", ["minutes_cooling", "minutes_fan_only"]], ["temperature", ["temperature"]], ["humidity", ["relative_humidity"]]] as const) {
       expect(withModelStatePacks(saved, () => evaluateFigure(saved, { kind: "chart", chart: STAGED_UNIT_CHART_ID, params: { unit: unit!.id, show } }))).toMatchObject({ series: ids.map((id) => ({ id })) });
     }

@@ -20,7 +20,7 @@ export * from "../construction/gantt-cpm";
 export * from "../construction/planned-progress";
 export * from "../cost/sources";
 export { phasesWithWork } from "../cost/phase-work";
-export { priceTakeoff, pricingCoverage } from "../cost/price";
+export { priceTakeoff, priceTakeoffWithScope, pricingCoverage } from "../cost/price";
 export type { DerivedTotalProvenance, ExistingLine, NoRateLine, PricedBreakdownTotals, PricedLine, PricedTakeoff, PricedTwice, PriceTakeoffOptions, PricingCoverage, PricingCoverageStatus, TemporaryWork, UnpricedLine } from "../cost/price";
 export * from "../cost/reconciliation";
 export * from "../cost/integrity";

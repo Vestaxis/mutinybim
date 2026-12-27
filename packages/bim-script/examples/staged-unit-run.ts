@@ -17,6 +17,12 @@
  * published tables and its sequence of operation. A setting nobody states stops
  * the run, and the message names it. Nothing is filled in.
  *
+ * A room holds more heat and moisture than its air: furniture, books and
+ * finishes store both, and slow its swings. `roomCapacitance` states how much,
+ * as multiples of what the air alone holds. Left out, a staged run assumes the
+ * least published for furnished rooms and says so. Compressor starts depend on
+ * it most, so this script asks for a second run with more in the rooms.
+ *
  * With `writeback: true`, `thermal.stagedRunResult` reads the run back: hours
  * in each mode, starts per hour, room temperature and humidity, unmet hours,
  * and outdoor air against the need. `thermal.placeStagedRunChart` draws it.
@@ -54,9 +60,11 @@ export default defineScript({
   parameters: {
     humidity_setpoint: { type: "number", label: "Room humidity that starts reheat, %", default: 55 },
     minimum_on: { type: "number", label: "Least time a compressor runs, s", default: 240 },
+    room_heat: { type: "number", label: "Heat a room holds, times its air's", default: 3 },
+    room_moisture: { type: "number", label: "Moisture a room holds, times its air's", default: 10 },
     minimum_off: { type: "number", label: "Least time a compressor stays off, s", default: 300 },
   },
-  run(ctx, { humidity_setpoint, minimum_on, minimum_off }) {
+  run(ctx, { humidity_setpoint, minimum_on, minimum_off, room_heat, room_moisture }) {
     // A model with no weather yet gets a made-up site; one with its own keeps it.
     if (thermal.compileEpJson(ctx, { includeEpJson: false }).summary.defaultDesignDays) {
       building.setSiteLocation(ctx, {
@@ -110,15 +118,23 @@ export default defineScript({
 
     // 4. The energy model in whole stages. It throws, and says what is missing, if a setting isn't stated.
     const stagedUnits = ["RTU-S1"];
-    const { summary } = thermal.compileEpJson(ctx, { hvacMode: "auto", stagedUnits, includeEpJson: false });
+    // The meeting room has chairs and a table, the office also has files. Say where your own numbers are from.
+    const roomCapacitance = {
+      heat: room_heat, moisture: room_moisture, source: "example values, the least published for furnished rooms",
+      rooms: { S102: { heat: room_heat + 2, source: "example value for an office with files" } },
+    };
+    const { summary } = thermal.compileEpJson(ctx, { hvacMode: "auto", stagedUnits, roomCapacitance, includeEpJson: false });
     const [staged] = summary.stagedUnits?.units ?? [];
     if (!summary.valid || !staged) throw new Error(`RTU-S1 isn't staged in the energy model: ${JSON.stringify(summary.validationErrors)}`);
     ctx.report("Settings used", staged.controls.map((c) => ({ setting: c.label, value: c.text, from: c.from })));
+    const held = summary.roomCapacitance;
+    if (held) ctx.report("Heat and moisture rooms hold, times their air's", [{ room: "Every other room", heat: held.heat.multiple, moisture: held.moisture.multiple, from: held.heat.from }, ...held.rooms.map((r) => ({ room: r.label, heat: r.heat.multiple, moisture: r.moisture.multiple, from: r.heat.from }))]);
     ctx.report("Not stated, and what the run did", staged.gaps);
     ctx.report("What the simulation leaves out", staged.limits);
 
-    // 5. Runs on a host with an EnergyPlus worker: in whole stages, and the ordinary way to compare.
-    thermal.runEnergyPlus(ctx, { label: "RTU-S1 in whole stages", hvacMode: "auto", stagedUnits, writeback: false });
+    // 5. Runs on a host with an EnergyPlus worker: in whole stages, again with twice the heat in the rooms, and the ordinary way to compare.
+    thermal.runEnergyPlus(ctx, { label: "RTU-S1 in whole stages", hvacMode: "auto", stagedUnits, roomCapacitance, writeback: false });
+    thermal.runEnergyPlus(ctx, { label: "RTU-S1 in whole stages, fuller rooms", hvacMode: "auto", stagedUnits, roomCapacitance: { heat: room_heat * 2, moisture: room_moisture, source: "trial: twice the heat" }, writeback: false });
     thermal.runEnergyPlus(ctx, { label: "RTU-S1, load met exactly", hvacMode: "auto", writeback: false });
 
     // 6. Charts that fill in when a run is saved, and say so until then.

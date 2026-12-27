@@ -542,6 +542,11 @@ export function wallRecessOf(def: PartTypeDefinition) {
 export const PART_HOSTING_MODES = ["free", "wall_face", "ceiling", "floor"] as const;
 export type PartHostingMode = (typeof PART_HOSTING_MODES)[number];
 
+/** A stored mounting this version knows. One a newer version wrote reads as blank; it stays saved as it is. */
+export function knownHostingMode(raw: unknown): PartHostingMode | undefined {
+  return PART_HOSTING_MODES.find((mode) => mode === raw);
+}
+
 export const PARTS_DATUM_FRAMES_FEATURE = "parts:datum_frames";
 
 /** A part-owned datum: authored local point plus an upright orientation, never a face index. */
@@ -614,11 +619,17 @@ export const partTypeDefinitionSchema = z.object({
 });
 export type PartTypeDefinition = z.infer<typeof partTypeDefinitionSchema>;
 
-/** For reading a stored definition (a firm part, a model's pinned type): the writer schema with any registry-shaped category kept (`readPartCategory`). */
+/** For reading a stored definition (a firm part, a model's pinned type): the writer schema with any registry-shaped category kept (`readPartCategory`), and any mounting (`knownHostingMode`). */
 export const storedPartTypeDefinitionSchema = partTypeDefinitionSchema.extend({
+  hosting: z.string().optional(),
   category: z.custom<string>(isRegistryIdShape, { message: "a part category is a lower-case registry id (generic, plumbing_fixture, struct.connection_plate, …)" }),
 });
 export type StoredPartTypeDefinition = z.infer<typeof storedPartTypeDefinitionSchema>;
+
+/** For listing a library's parts: the writer schema, except that a part whose mounting a newer version wrote is still read, with that mounting as saved. Ask `knownHostingMode` or `partHosting` what it means. */
+export const readablePartTypeDefinitionSchema = partTypeDefinitionSchema.extend({
+  hosting: z.custom<PartHostingMode>((v) => typeof v === "string").optional(),
+});
 
 export { paramValueSchema };
 

@@ -4571,9 +4571,7 @@ export class ModelViewer3D {
   }
 
   updateWalker(connection: string, person: Walker | null) {
-    if (!this.together) return;
-    this.together.receive(connection, person);
-    this.renderDirty = true;
+    this.together?.receive(connection, person);
   }
 
   /** See what another walker sees, until the returned `stop`, a movement key, or they stop walking (`ended`). Null when nobody is walking here. */

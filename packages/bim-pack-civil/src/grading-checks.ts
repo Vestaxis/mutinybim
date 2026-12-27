@@ -17,7 +17,7 @@ import {
   type ResolvedFeatureLinePoint,
 } from "./feature-lines";
 import { CIVIL_PACK_ID } from "./ids";
-import { GRADING_SURFACE_KIND, gradingSurfaceQuery, readGradingSurfaces, type GradingSurface } from "./surfaces";
+import { finishedGradingSurfaces, GRADING_SURFACE_KIND, gradingSurfaceQuery, type GradingSurface } from "./surfaces";
 import { pointInPolygon2d } from "./tin-builder";
 import { DEFAULT_PONDING_DEPTH_MM, readSurfacePonding, type SurfacePonding } from "./ponding-model";
 
@@ -400,8 +400,7 @@ export function steepSlopeFindings(elements: Elements, options?: GradingCheckOpt
   }
 
   // Check proposed grading TIN faces not adjacent to retaining walls or curb faces.
-  const { surfaces } = readGradingSurfaces(elements);
-  for (const surface of surfaces) {
+  for (const surface of finishedGradingSurfaces(elements)) {
     if (surface.role !== "proposed") continue;
     const ptsMm = surface.points.map((p) => ({
       x: to(p.easting, "mm"),
@@ -463,7 +462,7 @@ export function adaSlopeFindings(elements: Elements, options?: GradingCheckOptio
   const maxCrossPct = options?.maxAdaCrossSlopePct ?? 2.0;
 
   const { featureLines } = readFeatureLines(elements);
-  const proposedSurfaces = readGradingSurfaces(elements).surfaces.filter((s) => s.role === "proposed");
+  const proposedSurfaces = finishedGradingSurfaces(elements).filter((s) => s.role === "proposed");
   const proposedEvaluators = proposedSurfaces
     .map((s) => {
       const el = elements[s.id];
@@ -586,7 +585,7 @@ export function padDrainageFindings(elements: Elements, options?: GradingCheckOp
   const pads = featureLines.filter((fl) => fl.role === "building_pad" && fl.vertices.length >= 3);
   if (pads.length === 0) return [];
 
-  const proposedSurfaces = readGradingSurfaces(elements).surfaces.filter((s) => s.role === "proposed");
+  const proposedSurfaces = finishedGradingSurfaces(elements).filter((s) => s.role === "proposed");
   if (proposedSurfaces.length === 0) return [];
 
   const surfaceEvaluators = proposedSurfaces

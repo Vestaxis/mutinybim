@@ -7,7 +7,8 @@
  * check only measures zones a type declares and this one declared a single
  * service zone on another side.
  */
-import { DEFAULT_SETTINGS, planCommit, withUpgradePolicy, type ClearanceZone, type Command, type ModelState, type PartConnector, type PartInstance, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { DEFAULT_SETTINGS, PART_TYPE_POINT, planCommit, withUpgradePolicy, type ClearanceZone, type Command, type ModelState, type PartConnector, type PartInstance, type PartTypeDefinition } from "@permitzip/bim-kernel";
+import { PackSet, contribute, definePack, withPackSet } from "@permitzip/bim-kernel/packs";
 import { DEFAULT_LINT_CONFIG, LintEngine } from "@permitzip/bim-lint";
 import { unitAirPath } from "@permitzip/bim-pack-thermal";
 import { mechanicalStarterTypes } from "../src/library/mechanical";
@@ -181,6 +182,18 @@ describe(RULE, () => {
       expect(check(m)).toEqual([]);
       expect(notChecked(m)).toMatchObject({ count: 5, elementIds: expect.arrayContaining(["cu-wall", "erv-ceiling", "vrf-1", "rtu-2", "hp-1"]) });
       expect(notChecked(m)?.message).toMatch(/^not checked for air clearance: 5 pieces of equipment/);
+    });
+
+    it("counts a saved copy as hung once the library says its type hangs from the ceiling", () => {
+      const saved = rooftopUnit([]);
+      const id = "zz:hung-unit@1";
+      const library = PackSet.create([definePack({ id: "zz", name: "Test pack", version: "1.0.0", kernel: "^1.0.0" }, [
+        contribute(PART_TYPE_POINT, [{ entry: { id, definition: { ...saved, hosting: "ceiling" } } }]),
+      ])]);
+      const m = run(roof(), { ...place("erv-1", saved, 0), typeId: id } as Command);
+      expect(check(m)).toHaveLength(1);
+      expect(withPackSet(library, () => check(m))).toEqual([]);
+      expect(withPackSet(library, () => notChecked(m))).toMatchObject({ count: 1, elementIds: ["erv-1"] });
     });
   });
 });

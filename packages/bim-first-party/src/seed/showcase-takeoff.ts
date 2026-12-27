@@ -19,6 +19,7 @@ import { EXCLUDE_AVATARS } from "./showcase-avatars";
 import { EXCLUDE_DRIVABLE_PARTS } from "./showcase-drivable-parts";
 import { MOVES_GROUP } from "./showcase-moves";
 import { CARRY_GROUP } from "./showcase-carry";
+import { SERVICE_GROUP } from "./showcase-service";
 import { YARD_GROUP } from "./showcase-yard";
 import { DIGGER_GROUP } from "./showcase-digger";
 import { EXCLUDE_PLAYABLE_PARTS } from "./showcase-playable-parts";
@@ -46,6 +47,7 @@ import { OWN_SECTION_GROUP } from "./showcase-own-sections";
 import { SHOWCASE_STEEL_GROUP } from "./showcase-steel-connectivity";
 import { EXCLUDE_SECONDARY_GIRDER } from "./showcase-secondary-girder";
 import { EXCLUDE_GENERIC_IMPORT_STUDY } from "./showcase-generic-import-category";
+import { PLAN_READ_GROUP } from "./showcase-plan-read";
 
 export const WALL_DEVICE_TRIAL_GROUP = "group-g058-trial";
 
@@ -82,6 +84,7 @@ export const EXCLUDE_SHOWCASE_STUDIES = {
     EXCLUDE_GENERIC_IMPORT_STUDY.value,
     EXCLUDE_RENOVATION_PHASES.value,
     EXCLUDE_STOREFRONT.value,
+    PLAN_READ_GROUP,
     WALL_TYPE_THICKNESS_GROUP,
     EXCLUDE_PLAYABLE_PARTS.value,
     EXCLUDE_AVATARS.value,
@@ -92,6 +95,7 @@ export const EXCLUDE_SHOWCASE_STUDIES = {
     YARD_GROUP,
     CARRY_GROUP,
     DIGGER_GROUP,
+    SERVICE_GROUP,
   ],
 } as const;
 

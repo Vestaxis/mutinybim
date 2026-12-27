@@ -2,6 +2,7 @@ import { z } from "zod";
 import { lengthText, unitSystemOf } from "./display-units";
 import { round, roundVec, tiltedZ } from "./geometry";
 import { supportsPlacement } from "./materials/registry";
+import { partHosting } from "./library/part-hosting";
 import { carryHostedIndex } from "./qto/hosted";
 import { planGapsOf, planHostHoles } from "./hosting/voids";
 import { viewFloorMm } from "./levels";
@@ -658,7 +659,7 @@ export function resolveMovedWallFacePart(
   }
   if (opts.wallFaceAllowed && prev.host === undefined) {
     const typeEl = model.elements[prev.typeId];
-    if (typeEl?.kind !== "part_type" || !isWallFaceMountable(typeEl.definition)) {
+    if (typeEl?.kind !== "part_type" || !canAcquireWallHost(typeEl.id, typeEl.definition)) {
       return { position: candidatePos, rotationDeg: prev.rotationDeg, host: prev.host, changed: false };
     }
     const snap = nearestWallFace(model, prev.levelId, candidatePos, search);
@@ -678,9 +679,26 @@ export function resolveMovedWallFacePart(
   return { position: candidatePos, rotationDeg: prev.rotationDeg, host: prev.host, changed: false };
 }
 
+/** Whether someone placing or dragging a part of this type should have it snap to a wall. A category's usual mounting doesn't settle it; the part's shape does. */
+export function snapsToWall(typeId: string, definition: PartTypeDefinition): boolean {
+  if (definition.hosting !== undefined) return isWallFaceMountable(definition);
+  const hosting = partHosting(typeId, definition);
+  return hosting && hosting.from !== "category" ? hosting.mode === "wall_face" : isWallFaceMountable(definition);
+}
+
+/** A move can acquire a host only if the saved copy already permits it. The library may rule out
+ * a misleading one-sided symbol, but never turn a typed move into a new snap. */
+function canAcquireWallHost(typeId: string, definition: PartTypeDefinition): boolean {
+  if (!isWallFaceMountable(definition)) return false;
+  if (definition.hosting !== undefined) return true;
+  const hosting = partHosting(typeId, definition);
+  return hosting?.from !== "library" || hosting.mode === "wall_face";
+}
+
 /**
  * Discipline-neutral check for whether a part type mounts flush onto a wall
- * finish face (local +Y pointing into the room):
+ * finish face (local +Y pointing into the room), by its saved copy alone. Placing and
+ * dragging ask `snapsToWall`, which also reads what the library says today:
  * 1. Explicit `definition.hosting` (`"wall_face"` vs `"ceiling"`/`"floor"`/`"free"`).
  * 2. Explicit `typeValues.mounting` hint (`wall`/`counter` vs `ceiling`/`floor`).
  * 3. Geometric self-description: plan symbol anchored on `y = 0` extending strictly

@@ -47,6 +47,12 @@ A surface named like "Existing" or "EG" is marked existing; "Proposed", "FG", "f
 "design" is marked proposed. Pass `roles` to say so yourself. Anything else stays unassigned
 until you do.
 
+**Temporary ground.** Save an open cut or a stockpile as a proposed surface, then set the phase
+it is dug in and the phase it is filled in (`building.setPhases` in a script, or the
+`set_element_phases` command). Plans of its own phase draw it. Checks of the finished design
+(pipe cover, storm rims, slopes, accessible stalls, pad drainage and ponding) leave it out.
+A demolished inlet or basin cannot drain or explain away a pocket in the finished ground.
+
 **Volume.** `civil.surface_cut_fill` (and `cutFillBetween`) reports cut, fill and net in cubic
 yards and cubic metres, plus the overlap area. Net is fill minus cut: positive is material to
 haul in, negative is material to haul off.
@@ -96,6 +102,32 @@ per-triangle AABB prefilter prune non-overlapping triangle pairs, and each surfa
 faces (`i="1"`) are skipped with a note. That pass is on demand; it is not an edit of the
 building model and it does not scan the other elements. Overlapping triangles inside one surface
 are counted twice — a TIN shouldn't do that, and this slice doesn't check.
+
+## Bucket cuts
+
+`civil.bucket_cut` takes one bucket bite out of a proposed surface. In a script, use
+`civil.bucketCut`. The bite is a rectangle square to the model axes. It tapers from nothing at its
+rim to full depth at its centre, so it holds width × length × depth / 3. The surface is cut and
+joined back up: no gaps, no overlaps, and the same outer edge.
+
+**Haul.** You give the swell range, the density in place, and one truck's payload and body volume.
+Nothing is assumed. The surface keeps each bite. The `civil.grading_surfaces` read totals them by
+label, phase and truck, in `haul`. Loads are rounded up after the bites are added together.
+Building the surface again under the same id starts from uncut ground, with no bites on it.
+
+**What stops a bite.**
+
+- Any part of it has no ground under it.
+- It passes over a pipe, a pipe fitting, or a part that takes a pipe (a manhole, inlet or valve).
+  Depth is not compared, so a deep pipe stops it too. If a pipe has no outer diameter
+  (`geometry.outer_diameter_mm`), it counts as twice as wide, because concrete pipe is named by its
+  inside size.
+- The surface changed since you read it, or doesn't exist in the chosen phase.
+- The surface would pass 8,000 triangles. Passes a few centimetres apart get there in about ten
+  bites, because each one splits the edges of the last. Passes on a grid don't.
+
+**Not checked.** Cables, ducts, foundations and linked models. A pipe added after the bite. Soil
+strength, slope stability, shoring and what a machine can lift or reach.
 
 ### Kernel gaps this slice did not paper over by editing the kernel
 

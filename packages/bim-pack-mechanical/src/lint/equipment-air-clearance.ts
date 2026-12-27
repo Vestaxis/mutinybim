@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-import { clearanceBounds, intakeOf, mountBox, mountedConnectors, partBaseMm, partClearances, resolveConnectors, resolveGeometry, type BimElement, type ClearanceFace, type ModelState, type PartInstance, type PartTypeDefinition, type PartTypeElement, type PlacedClearance, type ResolvedConnector } from "@permitzip/bim-kernel";
+import { clearanceBounds, intakeOf, mountBox, mountedConnectors, partBaseMm, partClearances, partHosting, resolveConnectors, resolveGeometry, type BimElement, type ClearanceFace, type ModelState, type PartInstance, type PartTypeDefinition, type PartTypeElement, type PlacedClearance, type ResolvedConnector } from "@permitzip/bim-kernel";
 import { clip, elementTypeReadIssue, feet, mountingOf, type RuleDef } from "@permitzip/bim-lint";
 import { isHydronicSystemKind } from "../connections/couplings";
 
@@ -108,19 +108,20 @@ function airNeeds(model: ModelState, el: BimElement): AirNeeds | null {
   const rejects = rejectsHeat(def, connectors, open.length > 0);
   const box = mountBox(el.mount, clearanceBounds(resolveGeometry(def, el.values)));
   const wall = el.host?.kind === "wall_face" || el.host?.kind === "linked_wall_face";
+  const mode = partHosting(type.id, def, el.mount)?.mode;
   return {
     part: el,
     type,
     intakes: open.map(({ connector }) => ({ connector, face: faceOf(connector, box) })),
     rejects: rejects === "yes",
     undecided: rejects === "unknown" || openings.some((o) => o.open === "unknown"),
-    hung: wall || def.hosting === "wall_face" || def.hosting === "ceiling" || mountingOf(el, type) === "hung",
+    hung: wall || mode === "wall_face" || mode === "ceiling" || mountingOf(el, type) === "hung",
   };
 }
 
 export const equipmentAirClearanceRule: RuleDef = {
   id: EQUIPMENT_AIR_CLEARANCE_RULE_ID,
-  version: 1,
+  version: 2,
   pack: "clearance",
   severity: "warning",
   title: "Standing equipment that takes in outdoor air or rejects heat, with no clearance declared where that air enters or leaves",
