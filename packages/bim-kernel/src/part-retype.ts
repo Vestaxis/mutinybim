@@ -9,7 +9,7 @@
  */
 import { canonicalJson } from "./canonical";
 import { refuse } from "./command-core";
-import { sourceTradeOf } from "./connections/model";
+import { serviceHasMember, sourceTradeOf, usesLogicalPorts } from "./connections/model";
 import { unitSystemOf } from "./display-units";
 import { onlyAddsLibraryHosting } from "./library/part-hosting";
 import { TrackedReader, requireKind } from "./model";
@@ -50,6 +50,19 @@ function valuesForType(def: PartTypeElement["definition"], values: Readonly<Reco
     next[name] = value;
   }
   return next;
+}
+
+/** Service adapters own their logical port names independently of physical
+ * connectors. A routed end, even at the same key, is checked separately. */
+function logicalMember(reader: TrackedReader, part: PartInstance, port: string): boolean {
+  const linkId = part.served?.[port];
+  if (!linkId) return false;
+  const link = reader.find(linkId);
+  if (link?.kind !== "service_link" || link.adapter === undefined || !serviceHasMember(link, part.id, port)) return false;
+  const source = reader.find(link.source.elementId);
+  if (source?.kind !== "part") return false;
+  reader.get(source.typeId);
+  return usesLogicalPorts(link.adapter, sourceTradeOf(reader.model.elements, source));
 }
 
 /**
@@ -144,14 +157,23 @@ export function retypeParts(reader: TrackedReader, working: Record<string, BimEl
     if (missing) refuse("invalid_value", `${part.mark || part.id}: ${missing.message}`, [part.id]);
     const before = resolveConnectors(current.definition, part.values);
     const after = resolveConnectors(type.definition, values);
-    const used = [...Object.keys(part.links ?? {}), ...Object.keys(part.served ?? {})];
-    const remap = portRemap(before, after, used, part, type.definition.typeName);
+    const served = Object.keys(part.served ?? {});
+    const logical = new Set(served.filter((key) => logicalMember(reader, part, key)));
+    const used = new Set([...Object.keys(part.links ?? {}), ...served.filter((key) => !logical.has(key))]);
+    const remap = portRemap(before, after, [...used], part, type.definition.typeName);
+    const servedRemap = new Map<string, string>();
+    for (const key of served) {
+      if (logical.has(key)) continue;
+      const target = remap.get(key) ?? key;
+      if (logical.has(target)) refuse("has_dependents", `${part.mark || part.id} already has a logical connection at ${target}. Disconnect it before moving ${key} there.`, [part.id]);
+      servedRemap.set(key, target);
+    }
     const afterIds = new Set(after.map((c) => c.id));
     const intakes = part.intakes ? Object.fromEntries(Object.entries(part.intakes).filter(([id]) => afterIds.has(id))) : undefined;
     const connectorDispositions = part.connectorDispositions ? Object.fromEntries(Object.entries(part.connectorDispositions).filter(([id]) => afterIds.has(id))) : undefined;
     const { links: _links, served: _served, intakes: _intakes, connectorDispositions: _connectorDispositions, clearances: _clearances, supportedRunId: _support, positionId: _positionId, values: _values, typeId: _typeId, ...rest } = part;
     const nextLinks = remapRecord(part.links, remap);
-    const nextServed = remapRecord(part.served, remap);
+    const nextServed = remapRecord(part.served, servedRemap);
     const next: PartInstance = {
       ...rest,
       typeId: type.id,
@@ -172,7 +194,8 @@ export function retypeParts(reader: TrackedReader, working: Record<string, BimEl
       }
     }
     for (const [oldPort, linkId] of Object.entries(part.served ?? {})) {
-      const newPort = remap.get(oldPort) ?? oldPort;
+      const newPort = servedRemap.get(oldPort) ?? oldPort;
+      if (newPort === oldPort) continue;
       const link = working[linkId];
       if (link?.kind !== "service_link") continue;
       const members = link.members.map((m) => (m.elementId === part.id && m.connector === oldPort ? { ...m, connector: newPort } : m));
@@ -183,11 +206,12 @@ export function retypeParts(reader: TrackedReader, working: Record<string, BimEl
     }
     working[part.id] = next;
     touch(part.id);
-    const info = sourceTradeOf(working, next)?.info;
-    if (!info) continue;
+    const source = sourceTradeOf(working, next);
+    if (!source) continue;
+    const { info } = source;
     for (const linkId of part.feeds ?? []) {
       const link = working[linkId];
-      if (link?.kind !== "service_link" || link.source.elementId !== part.id) continue;
+      if (link?.kind !== "service_link" || link.source.elementId !== part.id || usesLogicalPorts(link.adapter, source)) continue;
       const positions = info.spaces === "none" ? [] : link.source.positions;
       if (typeof info.spaces === "number") {
         const spaces = info.spaces;
