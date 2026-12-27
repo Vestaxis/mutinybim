@@ -677,18 +677,23 @@ function planInScope(source: ImportSource, opts: PlanImportOptions): IfcImportPl
     const made = layered === named.records[named.records.length - 1] || !layered ? named : { ...named, records: [...named.records.slice(0, -1), layered] };
     for (const part of result.madeOf ?? []) cameWith.set(part, product.sourceId);
     const own = made.records[made.records.length - 1];
-    // Keep the rule's exact part identities on a single converted whole. When a rule
-    // splits the product into separate records each retains just its own source.
-    if (result.madeOf?.length && made.records.length === 1 && own && "provenance" in own && own.provenance?.ifcGlobalId === product.sourceId) {
-      push({ ...own, provenance: { ...own.provenance, ifcPartGlobalIds: result.madeOf } });
-    } else {
-      for (const r of made.records) push(r);
+    // Keep source metadata on the converted occurrence alone, never on a helper or split piece.
+    const landed = made.landsAs === cls.id ? cls : (registry.getClass(made.landsAs) ?? cls);
+    const predefinedType = product.predefinedType;
+    const subtype = predefinedType && predefinedType !== "NOTDEFINED" && predefinedType !== "USERDEFINED" &&
+      landed.ifc?.entity === product.entity && !landed.ifc.predefinedType
+      ? { entity: product.entity, predefinedType, classId: landed.id }
+      : undefined;
+    const parts = result.madeOf?.length && made.records.length === 1 ? result.madeOf : undefined;
+    for (const r of made.records) {
+      if ((parts || subtype) && r === own && "provenance" in r && r.provenance?.ifcGlobalId === product.sourceId) {
+        push({ ...r, provenance: { ...r.provenance, ...(parts ? { ifcPartGlobalIds: parts } : {}), ...(subtype ? { ifcSubtype: subtype } : {}) } });
+      } else push(r);
     }
     // Right after their host, so they land with it or after it.
     for (const r of result.hosted ?? []) push(r);
     if (own) converted.set(product.sourceId, own.id);
     // Counted as the class it lands as: a plain column whose file type a subclass shares is a column, not that subclass.
-    const landed = made.landsAs === cls.id ? cls : (registry.getClass(made.landsAs) ?? cls);
     if (own && convertedRows && convertedRows.length < IMPORT_OBJECT_EVIDENCE_PER_OUTCOME) {
       recordImportObjectEvidence(convertedRows, product, { outcome: "converted", elementId: own.id, classLabel: evidenceText(landed.label, 120) });
       if (fieldProbes && convertedRows[convertedRows.length - 1]?.elementId === own.id) {

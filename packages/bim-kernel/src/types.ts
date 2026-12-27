@@ -202,6 +202,8 @@ export interface LinkedCopyStamp {
 /** Source identity shared by imported records in every discipline. */
 export interface ImportProvenance {
   readonly ifcGlobalId?: string;
+  /** Standard IFC subtype of a converted occurrence, when its native class has no more specific mapping. */
+  readonly ifcSubtype?: { readonly entity: string; readonly predefinedType: string; readonly classId: string };
   /** Stable linked model id, even if the host omits the version history. */
   readonly ifcReferenceId?: string;
   /** Source parts folded into this one record by the import rule. Older imports only identify the whole. */
