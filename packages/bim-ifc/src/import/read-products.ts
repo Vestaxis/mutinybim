@@ -1812,7 +1812,9 @@ export function readIfcSource(text: string, opts: IfcReadOptions): ImportSource 
     const evidence = physical && !openings && local
       ? boxEvidence(geo, frame, scale, e.args[6], type?.args[6]) : undefined;
     // A body of several separate solids, each traced on its own, for the classes that come in as their pieces.
-    const pieces = !evidence && physical && !openings && PIECED_ENTITIES.has(entity) && local
+    // A closed kinematic chain is not a set of independent rigid pieces. Retain its measured mesh.
+    const closedChain = sets[ELEMENT_SET]?.MotionConstraint === "ClosedChain";
+    const pieces = !closedChain && !evidence && physical && !openings && PIECED_ENTITIES.has(entity) && local
       ? pieceEvidence(geo, frame, scale, e.args[6]) : undefined;
     // A body that is one free-form mesh: its triangles in the product's own frame (`ImportGeometry.mesh`), for a rule
     // that keeps it as a mesh file when no exact simple solid fits (its faces, as box evidence, are tried first). A

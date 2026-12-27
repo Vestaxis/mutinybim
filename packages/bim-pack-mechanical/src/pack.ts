@@ -139,6 +139,7 @@ import { occupancyBelowTableRule } from "./lint/occupancy";
 import { tapRimRule } from "./lint/tap-rim";
 import { opposedTakeoffRules } from "./lint/opposed-takeoffs";
 import { equipmentAirClearanceRule } from "./lint/equipment-air-clearance";
+import { serviceSpaceRule } from "./lint/service-space";
 import { withLintRank } from "@permitzip/bim-lint";
 
 /** Where the balance rules ran when they were built in: after plumbing, before questions. */
@@ -257,7 +258,7 @@ export const MECHANICAL_CONTRIBUTIONS: readonly ErasedContribution[] = [
   contribute(CHART_KIND_POINT, [UNIT_VENTILATION_CHART, STAGED_UNIT_CHART]),
   contribute(CHART_SPACE_POINT, [PSYCHROMETRIC_CHART_SPACE]),
   contribute(CHART_SOURCE_POINT, [UNIT_AIR_STATES_SOURCE]),
-  contribute(LINT_RULE_POINT, withLintRank([...balanceRules, ...routeCrossingRules, ...opposedTakeoffRules, tapRimRule, energyCodeOptionRule, occupancyBelowTableRule, equipmentAirClearanceRule, ...controlPointRules, ...sequenceRules], BALANCE_LINT_RANK)),
+  contribute(LINT_RULE_POINT, withLintRank([...balanceRules, ...routeCrossingRules, ...opposedTakeoffRules, tapRimRule, energyCodeOptionRule, occupancyBelowTableRule, equipmentAirClearanceRule, serviceSpaceRule, ...controlPointRules, ...sequenceRules], BALANCE_LINT_RANK)),
   contribute(AGENT_TOOL_POINT, MECHANICAL_AGENT_TOOLS),
   contribute(PACK_READ_POINT, [...MECHANICAL_PACK_READS, RTU_READ, RTU_SIMULATION, RTU_DRAWINGS]),
   contribute(MEASURE_RULE_POINT, [MECHANICAL_MEASURE_RULE]),

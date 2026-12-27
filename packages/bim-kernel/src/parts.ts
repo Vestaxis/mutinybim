@@ -7,12 +7,12 @@ import { dimSchema, PARAM_NAME, type Dim } from "./part-dim";
 import { evaluateFormula, FormulaError, formulaNames, parseFormula, PARTS_FORMULA_INVERSE_TRIG_FEATURE, usesInverseTrig } from "./part-model/formula";
 import { featureMaterials, modelDims, resolvePartModel, supportFeatures } from "./part-model/resolve";
 import { apply, boxCorners, modelDims2 } from "./part-model/resolve-2";
-import { GEOMETRY_PART_SKIN_1_FEATURE } from "./part-model/schema-2";
+import { GEOMETRY_PART_SKIN_1_FEATURE, GEOMETRY_PART_SKIN_2_FEATURE } from "./part-model/schema-2";
 import { posePreparedPartModel3, preparePartModel3, resolvePartModel3 } from "./part-model/resolve-3";
 import type { DetailLevel } from "./part-model/schema";
 import { sizeNameCollision } from "./part-model/types-table";
 import { anyPartModelSchema, GROUND_BODY, isPartModel2, isPartModel3, isSolidProgramModel } from "./part-model/schema-3";
-import { importedBodyGeometryKey } from "./part-model/bodies";
+import { fileShapeKeys, shapesFromFiles } from "./part-model/bodies";
 import { encloseSweptMeshes, escapingRestBounds, foot, largestTurnDeg, MAX_TURN_PER_STEP_DEG, sweepStates, sweptBounds, type RestBounds, type SweepRefusal, type SweepState, type SweptBounds } from "./part-model/motion";
 import { bodiesMeshKey, partMeshProvider, partMeshProviderGeneration } from "./part-model/mesh-provider";
 import { dimAffine } from "./part-model/affine";
@@ -30,7 +30,7 @@ import { signedPolygonArea } from "./placement/area-pieces";
 import { MIN_AREA_MM2, outlineProblem, unionRegion } from "./placement/outline-union";
 import { BUILTIN_CONNECTOR_IDS, BUILTIN_SYSTEM_KIND_IDS } from "./services/builtin";
 import { isRegistryIdShape, REGISTRY_ID_MAX_LENGTH, REGISTRY_ID_PATTERN } from "./ids";
-import { GEOMETRY_PART_MECHANISM_1_FEATURE, partModelHasSkins, partModelSchemaVersion } from "./part-model/schema-3";
+import { GEOMETRY_PART_MECHANISM_1_FEATURE, partModelHasFileSkins, partModelHasSkins, partModelSchemaVersion } from "./part-model/schema-3";
 import { PARTS_POSITION_VALUES_FEATURE } from "./part-model/clearance";
 import { PARTS_INTERACTION_GRIPS_FEATURE } from "./part-model/grips";
 import { partBehaviorIssues, partBehaviorsSchema } from "./part-model/behavior-point";
@@ -1273,9 +1273,10 @@ export function partSweep(def: PartTypeDefinition, values: Readonly<Record<strin
     }
   }
   // A model with no detail-level features and no imported bodies poses the same at every detail level: one run serves all.
-  const detailBlind = !model.features.some((f) => f.kind === "imported" || ("visibility" in f && f.visibility !== undefined));
+  const files = shapesFromFiles(model.features);
+  const detailBlind = files.length === 0 && !model.features.some((f) => "visibility" in f && f.visibility !== undefined);
   // Keep only results for the effective geometry, including a fine mesh used as a fallback.
-  const loaded = model.features.flatMap((f) => (f.kind === "imported" ? [importedBodyGeometryKey(f.body, detail)] : []));
+  const loaded = fileShapeKeys(files, detail);
   const base = { param: sweep.param, from: sweep.from, to: sweep.to, steps: sweep.steps ?? null, detail: detailBlind ? null : detail, resolved, ...(loaded.length > 0 ? { loaded } : {}), ...(partMeshProvider ? { mesh: partMeshProviderGeneration } : {}) };
   // The units only say a refusal: a sweep that goes through is the same for every caller (the write check, clearance, lint).
   const shared = canonicalJson(base);
@@ -2116,6 +2117,7 @@ export function partTypeProtocolFeatures(def: PartTypeDefinition): string[] {
   if (storedFormulas(def).some(usesInverseTrig)) out.push(PARTS_FORMULA_INVERSE_TRIG_FEATURE);
   if (def.model && partModelSchemaVersion(def.model) === 3) out.push(GEOMETRY_PART_MECHANISM_1_FEATURE);
   if (partModelHasSkins(def.model)) out.push(GEOMETRY_PART_SKIN_1_FEATURE);
+  if (partModelHasFileSkins(def.model)) out.push(GEOMETRY_PART_SKIN_2_FEATURE);
   if (def.positions?.some((p) => p.values !== undefined || p.sweep !== undefined)) out.push(PARTS_POSITION_VALUES_FEATURE);
   if (def.interactions) out.push(PARTS_INTERACTIONS_FEATURE);
   if (def.interactions?.some((i) => i.grip)) out.push(PARTS_INTERACTION_GRIPS_FEATURE);

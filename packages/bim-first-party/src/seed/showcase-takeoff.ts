@@ -17,6 +17,7 @@ import { STUD_SPACE_GROUP } from "./showcase-stud-space";
 import { INDOOR_DECKS_GROUP } from "./showcase-indoor-decks";
 import { EXCLUDE_AVATARS } from "./showcase-avatars";
 import { EXCLUDE_DRIVABLE_PARTS } from "./showcase-drivable-parts";
+import { BIG_MOVERS_GROUP } from "./showcase-big-movers";
 import { MOVES_GROUP } from "./showcase-moves";
 import { CARRY_GROUP } from "./showcase-carry";
 import { SERVICE_GROUP } from "./showcase-service";
@@ -91,6 +92,7 @@ export const EXCLUDE_SHOWCASE_STUDIES = {
     EXCLUDE_WALK_GAME.value,
     EXCLUDE_CHASE_GAME.value,
     EXCLUDE_DRIVABLE_PARTS.value,
+    BIG_MOVERS_GROUP,
     MOVES_GROUP,
     YARD_GROUP,
     CARRY_GROUP,

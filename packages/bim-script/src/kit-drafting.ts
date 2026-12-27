@@ -470,7 +470,33 @@ export interface DraftDetailTitleSpec {
   readonly id?: string;
 }
 
-export interface DraftDimensionSpec {
+/** How far a dimension's text is moved from where it prints by itself, on paper. */
+export interface DimensionTextMove {
+  /** Along the dimension line: right, or up for a vertical one. */
+  readonly along?: Measure;
+  /** Away from the dimension line, on the side the text already sits; negative crosses the line. */
+  readonly off?: Measure;
+}
+
+/** What a dimension's printed text can take, whatever kind it is and whichever view it is in. */
+export interface DimensionTextSpec {
+  /** Moves the text by hand: one move, or for a chain one per printed measurement in the order they read (null leaves that one where it prints by itself). */
+  readonly textMove?: DimensionTextMove | readonly (DimensionTextMove | null)[];
+  /** An opaque background under the text, so a grid line or other linework behind it doesn't cross the words. */
+  readonly mask?: boolean;
+}
+
+/** A dimension's stored text move and background, from a script's own measures. */
+export function dimensionTextFields(spec: DimensionTextSpec, where: string): Pick<DimOf, "textMoves" | "mask"> {
+  const move = spec.textMove;
+  const one = (m: DimensionTextMove | null) => m && { ...(m.along ? { along: mm(m.along, `${where}.textMove.along`) } : {}), ...(m.off ? { off: mm(m.off, `${where}.textMove.off`) } : {}) };
+  return {
+    ...(move ? { textMoves: isReadonlyArray(move) ? move.map(one) : [one(move)] } : {}),
+    ...(spec.mask !== undefined ? { mask: spec.mask } : {}),
+  };
+}
+
+export interface DraftDimensionSpec extends DimensionTextSpec {
   readonly view: string;
   /** Start point (for a 2-point dimension). Provide either `from`/`to` or `points` (>= 2 points for a chain). */
   readonly from?: DraftPoint;
@@ -1451,6 +1477,7 @@ export const drafting = {
       ...(spec.suffix ? { suffix: spec.suffix } : {}),
       ...(spec.textOverride ? { textOverride: spec.textOverride } : {}),
       ...(spec.style ? { style: spec.style } : {}),
+      ...dimensionTextFields(spec, "dimension"),
     };
     ctx.edit({ type: "add_drawing_item", itemId, ownerId: owner.id, shape: "dimension", points: pts, dim });
     return itemId;

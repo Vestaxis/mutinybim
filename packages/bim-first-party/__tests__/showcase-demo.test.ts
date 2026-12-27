@@ -1405,9 +1405,11 @@ describe("createShowcaseDemoModel", () => {
       "G-451",
       "G-452",
       "G-453",
+      "G-454",
       "G-456",
       "G-457",
       "G-459",
+      "G-463",
       "G-700",
       "G-704",
       "G-705",
@@ -1488,6 +1490,7 @@ describe("createShowcaseDemoModel", () => {
       "M-318",
       "M-319",
       "M-320",
+      "M-321",
       "M-401",
       "M-402",
       "M-403",
@@ -1548,6 +1551,7 @@ describe("createShowcaseDemoModel", () => {
       "S-531",
       "S-532",
       "S-533",
+      "S-534",
       "S-601",
       "S-602",
       "S-603",
@@ -1787,10 +1791,20 @@ describe("createShowcaseDemoModel", () => {
         for (const said of ["DIGGER-1", "BARRIER-1", "I, K", "-135 to -40", "4,313 mm", "6,358 mm", "4,004"]) expect(svg).toContain(said);
         // The arm's own test works these out by hand: the boom and the stick far out, and the lift rams' push.
         for (const said of ["NOT A RATING", "Not a rating.", "355 MPa", "76", "79", "678", "-244"]) expect(svg.replace(/\u00a0/g, " ")).toContain(said);
+      } else if (sh.number === "G-454") {
+        // Four machines to work in a walk, each with one number read off it. showcase-big-movers.test.ts works those out by hand.
+        const svg = sceneToSvg(scene);
+        for (const mark of ["HANGAR DOOR-1", "BRIDGE-1", "GANTRY-1", "JIB CRANE-1", "12,602", "6,828", "6,180"]) expect(svg).toContain(mark);
       } else if (sh.number === "G-459") {
         // Two of one unit behind a screen. bim-script's showcase-service test asks for each line on it.
         const svg = sceneToSvg(scene);
         for (const mark of ["RTU-21", "RTU-22", "SCREEN-1", "There is room.", "There is 14 in. to SCREEN-1."]) expect(svg).toContain(mark);
+      } else if (sh.number === "G-463") {
+        const walk = model.elements["view-g463-winter-walk"];
+        expect(walk).toMatchObject({ kind: "view", props: { atmosphere: { fog: { visibilityMm: 270_000, sky: true } } } });
+        const labels = sceneToSvg(scene).replace(/\u00a0/g, " ");
+        expect(labels).toContain("WINTER AFTERNOON");
+        expect(labels).toContain("Winter site, walk");
       } else if (sh.number === "A-1076") {
         const voids = hostVoidsOf(model.elements, "showcase-sill-wall");
         const verticalExtents = (id: string) => {

@@ -83,7 +83,7 @@ import { floorFinishCoverage } from "./floor-finish-coverage";
 import { orphanRuns, type OrphanRunsOptions, type OrphanRunsReport } from "./kit-reachability";
 import { whichChanged, type WhichChangedReport, type WhichChangedSpec } from "./which-changed";
 import { evaluateBuildingCode, type BuildingCodeReport, type BuildingCodeSpec } from "./kit-building-code";
-import { readFallHazards, type FallHazardsSpec } from "./kit-fall-hazards";
+import { assertFallHazardsSpec, readFallHazards, type FallHazardsSpec } from "./kit-fall-hazards";
 import type { FallHazardReport } from "@permitzip/bim-pack-architecture";
 import { evaluateGroupedLint, type GroupedLintOptions, type GroupedLintReport } from "./grouped-lint";
 import { RISK_BUCKETS, RISK_SOURCES, evaluateRiskReport, openQuestionsOf, type RiskFindingInput, type RiskReport, type RiskReportOptions, type RiskSource } from "./risk-report";
@@ -211,8 +211,8 @@ const RULES_FOR_TYPE: Readonly<Record<ClashType, readonly string[]>> = {
   hard: ["clash-hard"],
   self: ["clash-self"],
   soft: ["clash-soft"],
-  // The second one, from the Mechanical add-on, reports the zones the first has nothing to measure for.
-  clearance: ["clearance-intrusion", "equipment-air-clearance-missing"],
+  // Mechanical also checks for missing air clearances and usable service space.
+  clearance: ["clearance-intrusion", "equipment-air-clearance-missing", "equipment-service-space"],
   dedicated_space: ["dedicated-space-intrusion"],
   ceiling: ["duct-ceiling-clearance"],
   placement: ["outside-building", "floating-equipment", "buried-equipment", "no-host"],
@@ -1430,11 +1430,13 @@ const RISK_OPTIONS = knownOptionKeys<RiskReportSpec>({ sources: true, clashes: t
 
 const REGISTER_OPTIONS = knownOptionKeys<CompareRegistersSpec>({ a: true, b: true, key: true, fields: true });
 const REGISTER_SIDE_OPTIONS = knownOptionKeys<RegisterSide>({ name: true, rows: true });
+const OPEN_SPACE_BOUNDARY_OPTIONS = knownOptionKeys<OpenSpaceBoundariesSpec>({ slabId: true, spaceIds: true });
 
 export const checks = {
   move,
   /** Ask about an unmarked split only when all saved dividers and floor cuts are visible. */
   openSpaceBoundaries(ctx: ScriptContext, spec: OpenSpaceBoundariesSpec): OpenSpaceBoundariesResult {
+    assertKnownOptions(spec, OPEN_SPACE_BOUNDARY_OPTIONS, "checks.openSpaceBoundaries");
     return onUneditedInput(ctx, "checks.openSpaceBoundaries", (model, slice) => {
       if (!model || !slice?.complete || slice.reads.all !== true || slice.linkedSources?.length) {
         return { status: "not_verified", reason: "Use reads.all on a complete native model without linked references before staging edits." };
@@ -1545,6 +1547,7 @@ export const checks = {
    * code compliance check or a safety certification.
    */
   fallHazards(ctx: ScriptContext, spec: FallHazardsSpec): FallHazardReport {
+    assertFallHazardsSpec(spec);
     return onCompleteWorking(ctx, "checks.fallHazards", (model) => readFallHazards(model, spec));
   },
   /**

@@ -1,6 +1,8 @@
 import { formatSlopeRatio, qty, to } from "@permitzip/bim-units";
 import {
   lengthText,
+  surfaceProfileAlong,
+  type SurfaceProfilePiece,
   unitSystemOf,
   type BimElement,
   type ModelState,
@@ -577,6 +579,35 @@ export function adaSlopeFindings(elements: Elements, options?: GradingCheckOptio
   return out;
 }
 
+/** How far out from the wall still counts as beside it, so a slab edge or curb doesn't hide the ground at its foot. */
+const WALLSIDE_MM = 300;
+const PROFILE_TOLERANCE_MM = 1e-6;
+
+interface GradePoint {
+  readonly distanceMm: number;
+  readonly elevationMm: number;
+}
+
+/** The lowest ground beside the wall, or null when lower ground farther out (a swale, or a plain fall) carries water off. */
+function wallsideLow(profile: readonly SurfaceProfilePiece[] | null, distMm: number): GradePoint | null {
+  // The minimum of each linear stretch is at an endpoint. Reuse the indexed
+  // terrain section so a narrow swale between fixed samples is still seen.
+  let beside: GradePoint | null = null;
+  let beyond = Infinity;
+  let coveredTo = 0;
+  for (const segment of profile ?? []) {
+    if (segment.conflicting || segment.fromMm > coveredTo + PROFILE_TOLERANCE_MM) return null;
+    coveredTo = segment.toMm;
+    for (const [distance, z] of [[segment.fromMm, segment.fromElevationMm], [segment.toMm, segment.toElevationMm]] as const) {
+      if (distance <= WALLSIDE_MM + PROFILE_TOLERANCE_MM) {
+        // Endpoints are ordered. Keep the nearest point on a level stretch.
+        if (!beside || z < beside.elevationMm - PROFILE_TOLERANCE_MM) beside = { distanceMm: distance, elevationMm: z };
+      } else beyond = Math.min(beyond, z);
+    }
+  }
+  return coveredTo >= distMm - PROFILE_TOLERANCE_MM && beside && beyond >= beside.elevationMm - 1 ? beside : null;
+}
+
 /** 5. Positive drainage check around every `building_pad` feature line against proposed grading TINs. */
 export function padDrainageFindings(elements: Elements, options?: GradingCheckOptions): GradingFinding[] {
   const units: UnitSystem = options?.units ?? "imperial";
@@ -637,10 +668,14 @@ export function padDrainageFindings(elements: Elements, options?: GradingCheckOp
             zOut = evaluator.elevationAt(ex + nx * dist, ey + ny * dist);
           }
           if (zOut === null) continue;
-          const riseTowardPadMm = zOut - zPad;
-          if (riseTowardPadMm > 1 && riseTowardPadMm > worstRiseMm) {
+          const low = wallsideLow(surfaceProfileAlong([evaluator], { x: ex, y: ey }, { x: ex + nx * dist, y: ey + ny * dist }), dist);
+          // Rise and run must start at the same point. A tie keeps the pad as the origin.
+          const start = low && low.elevationMm < zPad - PROFILE_TOLERANCE_MM ? low : { elevationMm: zPad, distanceMm: 0 };
+          const riseTowardPadMm = zOut - start.elevationMm;
+          const runMm = dist - start.distanceMm;
+          if (runMm > PROFILE_TOLERANCE_MM && riseTowardPadMm > 1 && riseTowardPadMm > worstRiseMm) {
             worstRiseMm = riseTowardPadMm;
-            worstDistMm = dist;
+            worstDistMm = runMm;
             worstAt = { x: ex, y: ey, z: zPad };
           }
         }
@@ -654,7 +689,7 @@ export function padDrainageFindings(elements: Elements, options?: GradingCheckOp
           elementIds: [pad.id, surface.id],
           atMm: worstAt,
           message: clipMessage(
-            `${surface.name} rises ${lengthText(worstRiseMm, units)} (${slopePct.toFixed(1)}%) outside ${pad.name}, draining runoff toward the building`,
+            `${surface.name} rises ${lengthText(worstRiseMm, units)} over ${lengthText(worstDistMm, units)} (${slopePct.toFixed(1)}%) outside ${pad.name}, draining runoff toward the building`,
           ),
           fix: `Lower proposed grade outside ${pad.name} or add a perimeter swale to achieve positive drainage away from the pad`,
           citations: [BUILDING_POSITIVE_DRAINAGE_CITATION],
@@ -967,7 +1002,7 @@ export const ADA_SLOPE_VIOLATION: RuleDef = {
 
 export const PAD_DRAINAGE_TOWARD_BUILDING: RuleDef = {
   id: PAD_DRAINAGE_TOWARD_BUILDING_RULE,
-  version: 1,
+  version: 2,
   pack: CIVIL_PACK_ID,
   severity: "error",
   title: "Proposed grade slopes toward building pad instead of away",

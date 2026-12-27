@@ -13,7 +13,7 @@ import type { MaterialDef } from "../materials/contract";
 import { partOwnMaterial } from "../materials/part-materials";
 import { partMaterialMeshes, partMesh, partModelReady } from "../part-model/engine";
 import type { PhaseStanding } from "../organization/standing";
-import { meshFileBodyOf, meshFileLoaded } from "../part-model/mesh-file";
+import { fileShapesLoaded } from "../part-model/bodies";
 import { withModelPacks } from "../packs/scope";
 import type { DetailLevel } from "../part-model/schema";
 import { mountedPositions } from "../part-mount";
@@ -736,9 +736,9 @@ function appendPartInstance(
     appendPrism(builder, outline, [], z + b.min[2] - el.curbMm, z + b.min[2]);
   }
 
-  // A part shaped by a mesh file this host hasn't loaded is left out, never written as a box in its place.
-  if (meshFileBodyOf(type.definition) && !meshFileLoaded(type.definition)) {
-    warn(`${el.id}: its mesh file isn't loaded here, so it is left out`);
+  // A part that takes a shape from a file this host hasn't loaded is left out, never written as a box in its place.
+  if (partModelReady(type.definition) && !fileShapesLoaded(type.definition.model?.features)) {
+    warn(`${el.id}: the file of its shape isn't loaded here, so it is left out`);
     return;
   }
   const hasModeled = type.definition.model !== undefined;
@@ -776,8 +776,8 @@ function appendPartTypeDefinition(
   warn: (msg: string) => void,
 ): void {
   const toLocal = (lx: number, ly: number, lz: number): RunPoint => p3(lx, ly, lz);
-  if (meshFileBodyOf(el.definition) && !meshFileLoaded(el.definition)) {
-    warn(`${el.id}: its mesh file isn't loaded here, so it is left out`);
+  if (partModelReady(el.definition) && !fileShapesLoaded(el.definition.model?.features)) {
+    warn(`${el.id}: the file of its shape isn't loaded here, so it is left out`);
     return;
   }
   if (el.definition.model !== undefined && partModelReady(el.definition)) {

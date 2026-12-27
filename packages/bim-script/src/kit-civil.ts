@@ -202,10 +202,18 @@ export interface CivilGroundcoverSpec {
 }
 
 const SITE_PLACEMENT_KEYS = { level: true, at: true, rotationDeg: true, onSlab: true, mark: true, id: true } as const;
+const STORM_DEPTH_OPTIONS = knownOptionKeys<NonNullable<CivilDesignStormSpec["depths"]>[number]>({ durationMin: true, depth: true });
+const DESIGN_STORM_OPTIONS = knownOptionKeys<CivilDesignStormSpec>({ durationMin: true, stepMin: true, returnPeriodYr: true, depths: true });
 const PLANT_OPTIONS = knownOptionKeys<CivilPlantSpec>({ ...SITE_PLACEMENT_KEYS, species: true, trunkHeight: true, frondLength: true, plantHeight: true, length: true, width: true });
 const AMENITY_OPTIONS = knownOptionKeys<CivilAmenitySpec>({ ...SITE_PLACEMENT_KEYS, item: true, open: true });
 const FIGURE_OPTIONS = knownOptionKeys<CivilScaleFigureSpec>({ ...SITE_PLACEMENT_KEYS, pose: true });
 const LIGHT_OPTIONS = knownOptionKeys<CivilSiteLightSpec>({ ...SITE_PLACEMENT_KEYS, item: true, onWall: true, height: true, span: true, hangHeight: true, sag: true });
+const BUCKET_CUT_OPTIONS = knownOptionKeys<CivilBucketCutSpec>({ surfaceId: true, at: true, width: true, length: true, depth: true, label: true, phaseId: true, haul: true });
+const BUCKET_HAUL_OPTIONS = knownOptionKeys<CivilBucketCutSpec["haul"]>({ swellLow: true, swellHigh: true, bankKgPerM3: true, payloadKg: true, bodyM3: true });
+const BUCKET_POINT_OPTIONS = knownOptionKeys<PlanPoint>({ x: true, y: true });
+const STORM_LAYOUT_OPTIONS = knownOptionKeys<CivilStormLayoutSpec>({ name: true, level: true, idPrefix: true, structures: true, pipes: true });
+const STORM_STRUCTURE_OPTIONS = knownOptionKeys<CivilStormLayoutSpec["structures"][number]>({ name: true, kind: true, x: true, y: true, rim: true, width: true, length: true, sump: true, orificeDiameter: true });
+const STORM_PIPE_OPTIONS = knownOptionKeys<CivilStormLayoutSpec["pipes"][number]>({ name: true, from: true, to: true, diameter: true, startInvert: true, endInvert: true });
 const GROUNDCOVER_OPTIONS = knownOptionKeys<CivilGroundcoverSpec>({ level: true, points: true, holes: true, depth: true, top: true, species: true, mark: true, id: true });
 
 /** The Civil add-on's landscape library ids (`landscape-library.ts`). Stored in models: never renamed. */
@@ -841,6 +849,9 @@ interface SiteYieldReadResult extends Omit<CivilYieldStudy, "parcelArea" | "buil
   readonly netAreaMm2: number | null;
 }
 
+const YIELD_BLOCK_OPTIONS = knownOptionKeys<NonNullable<Parameters<typeof civil.placeYieldStudy>[5]>>({ id: true, title: true, textSize: true });
+const YIELD_CONTROLS = knownOptionKeys<NonNullable<CivilYieldStudySpec["controls"]>>({ maxHeight: true, maxFar: true, maxCoveragePct: true });
+const YIELD_FLOORS = knownOptionKeys<NonNullable<CivilYieldStudySpec["floorToFloor"]>>({ ground: true, typical: true });
 const YIELD_OPTIONS = knownOptionKeys<CivilYieldStudySpec>({ display: true, controls: true, floorToFloor: true, efficiency: true, unitSize: true, parkingPerUnit: true, buildableZone: true, basis: true });
 
 function yieldLength(value: Measure, what: string, fn = "civil.yieldStudy"): number {
@@ -872,6 +883,8 @@ interface YieldReadInput {
 function yieldReadInput(parcelId: string, spec: CivilYieldStudySpec, fn: string): YieldReadInput {
   assertKnownOptions(spec, YIELD_OPTIONS, fn);
   const c = spec.controls;
+  if (c) assertKnownOptions(c, YIELD_CONTROLS, `${fn} controls`);
+  if (spec.floorToFloor) assertKnownOptions(spec.floorToFloor, YIELD_FLOORS, `${fn} floorToFloor`);
   const height = c?.maxHeight;
   const length = (value: Measure, what: string) => yieldLength(value, what, fn);
   const unitSize = spec.unitSize;
@@ -952,6 +965,9 @@ function siteConstraintIn(rule: CivilSiteConstraint) {
 export const civil = {
   /** Lay out straight RCP reaches at surveyed coordinates. Elevations use the model datum, bare lengths are mm. */
   layoutStorm(ctx: ScriptContext, spec: CivilStormLayoutSpec): void {
+    assertKnownOptions(spec, STORM_LAYOUT_OPTIONS, "civil.layoutStorm");
+    for (const s of spec.structures) assertKnownOptions(s, STORM_STRUCTURE_OPTIONS, "civil.layoutStorm structure");
+    for (const p of spec.pipes) assertKnownOptions(p, STORM_PIPE_OPTIONS, "civil.layoutStorm pipe");
     ctx.edit({
       type: "civil.layout_storm",
       name: spec.name,
@@ -1034,6 +1050,9 @@ export const civil = {
 
   /** Cuts one bucket bite out of a proposed grading surface (`civil.bucket_cut`). Refused over missing ground, a pipe, a pipe fitting or a part that takes a pipe. */
   bucketCut(ctx: ScriptContext, spec: CivilBucketCutSpec): void {
+    assertKnownOptions(spec, BUCKET_CUT_OPTIONS, "civil.bucketCut");
+    if (spec.at) assertKnownOptions(spec.at, BUCKET_POINT_OPTIONS, "civil.bucketCut at");
+    if (spec.haul) assertKnownOptions(spec.haul, BUCKET_HAUL_OPTIONS, "civil.bucketCut haul");
     const slice = sliceOf(ctx);
     if (slice?.areaOnly) throw new ScriptReadError("civil.bucketCut stops at pipes, and only one level or zone was read. Run the script again without a level or zone.");
     const unread = slice ? ["run_segment", "run_fitting", "part"].filter((kind) => !sliceHoldsAll(slice, kind)) : [];
@@ -1229,6 +1248,8 @@ export const civil = {
    * shorter duration inside it holds its published depth. `total_depth_in` is the rainfall for `civil.detentionRouting`.
    */
   designStorm(ctx: ScriptContext, spec: CivilDesignStormSpec): RunResult {
+    assertKnownOptions(spec, DESIGN_STORM_OPTIONS, "civil.designStorm");
+    for (const d of spec.depths ?? []) assertKnownOptions(d, STORM_DEPTH_OPTIONS, "civil.designStorm rainfall depth");
     return ctx.calc({
       calc: "civil.design_storm",
       inputs: {
@@ -1310,6 +1331,7 @@ export const civil = {
     spec: CivilYieldStudySpec,
     options: { readonly id?: string; readonly title?: string; readonly textSize?: Measure } = {},
   ): string {
+    assertKnownOptions(options, YIELD_BLOCK_OPTIONS, "civil.placeYieldStudy");
     const input = yieldReadInput(parcelId, spec, "civil.placeYieldStudy");
     return documents.placeCalcBlock(ctx, sheet, "civil.site_yield_study", at, {
       subjectId: parcelId,

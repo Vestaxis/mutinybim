@@ -23,7 +23,7 @@ import { sizeHeight, sizeWidth } from "../routing/rules";
 import type { RunPoint, RunSize } from "../routing/types";
 import type { BimElement, ModelState, Vec2 } from "../types";
 import { partMesh, partModelReady, singleDrawingPrism } from "../part-model/engine";
-import { meshFileBodyOf, meshFileLoaded } from "../part-model/mesh-file";
+import { fileShapesLoaded } from "../part-model/bodies";
 import { meshEdges, type WorldMesh } from "./mesh-projection";
 import { areaConvexPieces, isConvexRing } from "../placement/area-pieces";
 import { wholePlates, type UprightBlock } from "../placement/join-pieces";
@@ -301,8 +301,8 @@ export function elementSolid(model: ModelState, el: BimElement, floorMm: number,
       }
       const joints = pieces.length > 1 && elementDrawsJoints(model.elements, el) ? { joints: true } : {};
       if (mesh) return { owner: el.id, category, role, pieces, ...joints, mesh: { ...mesh, edges: meshEdges(mesh.positions, mesh.indices) } };
-      // A part shaped by a mesh file this host hasn't loaded draws nothing, never a box in its place.
-      if (modeled && !prismRings && meshFileBodyOf(type.definition) && !meshFileLoaded(type.definition)) return { owner: el.id, category, role, pieces };
+      // A part that takes a shape from a file this host hasn't loaded draws nothing, never a box in its place.
+      if (ready && !fileShapesLoaded(type.definition.model?.features)) return { owner: el.id, category, role, pieces };
       if (modeled) {
         const local = prismRings ? convexPrismMesh(prismRings) : partMesh(type.definition, el.values, detail);
         const mounted = mountedPositions(local.positions, el.mount);

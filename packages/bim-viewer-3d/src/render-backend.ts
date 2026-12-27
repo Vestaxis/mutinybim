@@ -30,6 +30,8 @@ export interface RenderBackendFrame {
   readonly quality: "draft" | "standard" | "high";
   /** True when the camera moved or scene geometry/lighting changed since the prior frame. */
   readonly dirty: boolean;
+  /** Someone walks here: the picture must keep up with them, and thin things must hold still as they pass. */
+  readonly walking?: boolean;
 }
 
 export interface RenderBackend {

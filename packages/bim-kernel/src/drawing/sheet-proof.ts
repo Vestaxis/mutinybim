@@ -12,7 +12,9 @@
  *   or one is at least half covered. `tight`: they
  *   cross by 0.3 to 1 mm, touching rather than illegible. Text boxes are
  *   estimated from the kernel's glyph widths, not measured from a font, so a
- *   near miss can read as a hit and the other way round. A view where so
+ *   near miss can read as a hit and the other way round. A dimension whose
+ *   number is covered by a filled area drawn after it is a collision too: it
+ *   prints as a line with no number. A view where so
  *   many labels collide that its scale can't hold them is `dense`.
  * - `part_mark_omitted`: every candidate for an automatic part mark fell
  *   outside the annotation crop. Deliberately hidden marks are excluded.
@@ -64,7 +66,7 @@ import { spacesOnLevel } from "../spaces/space-index";
 import type { BimElement, ModelState, Vec2, ViewElement } from "../types";
 import { pointInPolygon } from "./polygon-clip";
 import { proofViewports, ProofViewports, withoutHiddenLines, type ProofViewport } from "./proof-viewports";
-import type { Primitive } from "./sheet";
+import { sheetPaintOrder, type Primitive, type SheetScene } from "./sheet";
 import { estimatedTextBox } from "./printed-text";
 export { estimatedTextBox } from "./printed-text";
 import { buildSheetSceneFor, drawView, sheetViewportOverhangs, sheetViewportOverlaps, frameForViewport, modelToPaper, paperToModel, planAutoPartMarks, sheetViewports, spaceLabelAnchorInView, spaceLabelLines, type SheetDrawOptions, type ViewFrame } from "./views";
@@ -411,6 +413,7 @@ export function sheetProof(model: ModelState, sheetId: string, opts: SheetProofO
       message: "A review label covers printed text. Move the markup before printing the check set.",
     });
   }
+  coveredDimensions(model, scene, findings);
   for (const p of scene.primitives) {
     if (p.kind !== "text" || viewTextKeys.has(key(p.text, p.at))) continue;
     allTexts.push(printed(p, null, "view", null, -1));
@@ -575,6 +578,42 @@ function attribute(
     if (grid && t.bold) return { owner: grid, kind: "grid" as const };
     return { owner: null, kind: "view" as const };
   });
+}
+
+/** Dimensions whose number prints under a filled area drawn after it (a loose white patch, a hatch's backing). */
+function coveredDimensions(model: ModelState, scene: SheetScene, findings: SheetProofFinding[]): void {
+  const numbers: Array<{ readonly id: string; readonly text: string; readonly at: Vec2; readonly spots: readonly Vec2[]; readonly box: PrintedText["box"]; covered: boolean }> = [];
+  for (const p of sheetPaintOrder(scene).primitives) {
+    if (p.kind === "text") {
+      if (!p.noteId || !p.text.trim()) continue;
+      const item = elementOf(model, p.noteId);
+      if (item?.kind !== "drawing_item" || item.shape !== "dimension") continue;
+      const poly = estimatedTextBox(p);
+      const at = centerOf(poly);
+      numbers.push({ id: p.noteId, text: p.text, at, spots: [at, ...poly.map((c) => ({ x: (c.x + at.x) / 2, y: (c.y + at.y) / 2 }))], box: bboxOf(poly), covered: false });
+      continue;
+    }
+    if (p.kind !== "fill" || numbers.length === 0) continue;
+    const box = bboxOf(p.points);
+    const clip = p.clipId ? scene.clipRegions?.[p.clipId] : undefined;
+    // A detail can crop the patch while leaving the dimension in the margin.
+    const covers = (s: Vec2) => {
+      if (!pointInPolygon(s, p.points)) return false;
+      if (!clip) return true;
+      if (clip.polygon && clip.polygon.length >= 3) return pointInPolygon(s, clip.polygon);
+      return s.x >= clip.min.x && s.x <= clip.max.x && s.y >= clip.min.y && s.y <= clip.max.y;
+    };
+    for (const n of numbers) {
+      if (n.covered || n.box.minX > box.maxX || n.box.maxX < box.minX || n.box.minY > box.maxY || n.box.maxY < box.minY) continue;
+      // The middle and most of the points round it: a patch over one end leaves a number that can still be read.
+      if (!covers(n.at) || n.spots.filter(covers).length < 4) continue;
+      findings.push({
+        kind: "collision", ids: [n.id], at: round(n.at),
+        message: `A filled area drawn after dimension ${n.id} covers its number "${n.text}", so it prints as a line with no number. Delete the filled area and give the dimension its own opaque background, which always sits under its number.`,
+      });
+      n.covered = true;
+    }
+  }
 }
 
 function safeMarks(model: ModelState, view: ViewElement, frame: ViewFrame) {

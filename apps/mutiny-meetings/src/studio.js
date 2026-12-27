@@ -1,5 +1,5 @@
 import * as T from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { staticMeshes } from "@permitzip/bim-viewer-3d/game-runtime";
 const { sin, cos, PI } = Math,
   tau = PI * 2;
 let seed = 718;
@@ -380,9 +380,10 @@ for (let group of [shell, out, ceiling, services]) {
   });
   group.clear();
   for (let [m, gs] of batches) {
-    let obj = new T.Mesh(mergeGeometries(gs), m);
-    obj.castShadow = !m.transparent && group !== out;
-    obj.receiveShadow = group !== out;
-    group.add(obj);
+    for (const obj of staticMeshes(gs, m)) {
+      obj.castShadow = !m.transparent && group !== out;
+      obj.receiveShadow = group !== out;
+      group.add(obj);
+    }
   }
 }

@@ -2129,6 +2129,14 @@ function writeIfc<Schema extends typeof IFC_SCHEMA | typeof IFC4_ARCHITECTURE_SC
       writeType(`etype:${elementType.id}|${cls.entity}${other ? `|${JSON.stringify(own)}` : ""}`, cls.typeEntity ?? "IfcBuildingElementProxyType", cls.predefinedType, elementType.name, null, tb, extraEnums, cls.objectType).members.push(product.ref);
     }
     organizationSets(bag, el);
+    // Several solids in one pose cannot convey the closure tying their joints together.
+    // Keep the linked representation on readback until we can rebuild that constraint.
+    if (el.kind === "part") {
+      const mechanism = partTypeOf(el)?.definition.model;
+      if (mechanism?.schema === 3 && mechanism.closures.length) {
+        bag.set("MutinyBIM_Element", { kind: "text", name: "MotionConstraint", value: "ClosedChain" });
+      }
+    }
     // The subclass it is, so a reader can tell it from its parent where they share an IFC entity and predefined type
     // (a steel column and a plain column are both IfcColumn COLUMN in other tools' files). A class it names that this
     // model doesn't have is named too, as the proxy it is written as can't say.

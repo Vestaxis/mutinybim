@@ -109,6 +109,9 @@
   "packages/bim-lint/__tests__/part-sweep-clearance.test.ts": [
     "dedicated-space-intrusion"
   ],
+  "packages/bim-lint/__tests__/part-solids-on-demand.test.ts": [
+    "clash-outline"
+  ],
   "packages/bim-lint/__tests__/penetrations-847.test.ts": [
     "penetration"
   ],
@@ -291,6 +294,9 @@
     "sequence-exhaust-over-outdoor",
     "sequence-step-no-value",
     "sequence-step-reference-gone"
+  ],
+  "packages/bim-pack-mechanical/__tests__/service-space.test.ts": [
+    "equipment-service-space"
   ],
   "packages/bim-pack-mechanical/__tests__/tap-rim.test.ts": [
     "duct-tap-overhang"

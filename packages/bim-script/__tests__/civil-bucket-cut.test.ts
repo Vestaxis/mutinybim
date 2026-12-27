@@ -15,7 +15,7 @@ const haul = { swellLow: 1.1, swellHigh: 1.35, bankKgPerM3: 1600, payloadKg: 900
 const wholeSite = ["civil.grading_surface", "run_segment", "run_fitting", "part"];
 
 /** Three bites along y = 510 m, in a model with one buried pipe at x = `pipeX` metres. */
-async function dig(modelId: string, reads: { levels: boolean; kinds: string[] }, { pipeX = 400, areaOnly = false, surfaceId = "gs-pad" } = {}) {
+async function dig(modelId: string, reads: { levels: boolean; kinds: string[] }, { pipeX = 400, areaOnly = false, surfaceId = "gs-pad", extra = {} } = {}) {
   const set = PackSet.create([CIVIL_PACK]);
   const log = twoLevels(modelId);
   bindModelPacks(log.head.modelId, set);
@@ -29,7 +29,7 @@ async function dig(modelId: string, reads: { levels: boolean; kinds: string[] },
     run(ctx) {
       civil.importLandXml(ctx, { landXml, roles: { Pad: "proposed" } });
       for (const x of [506, 507.5, 509]) {
-        civil.bucketCut(ctx, { surfaceId, at: { x: units.m(x), y: units.m(510) }, width: units.m(2), length: units.m(3), depth: units.m(0.5), label: "North pad", haul });
+        civil.bucketCut(ctx, { surfaceId, at: { x: units.m(x), y: units.m(510) }, width: units.m(2), length: units.m(3), depth: units.m(0.5), label: "North pad", haul, ...extra });
       }
       ctx.report("Haul", ctx.read("civil.grading_surfaces"));
       ctx.label("Cut three bites");
@@ -65,4 +65,12 @@ test.each(["excavate", "bucket cut", "truck loads haul", "dig a trench"])("the s
 
 test.each(["excavate a pad", "cut dirt", "trips of soil"])("finds the bucket operation in the first three results for '%s'", (query) => {
   expect(searchReference(query, 3).map((hit) => hit.name)).toContain("civil.bucketCut");
+});
+
+test.each([
+  [{ phaseID: "phase-old" }, /phaseID.*phaseId/],
+  [{ haul: { ...haul, paylodKg: 100 } }, /paylodKg.*payloadKg/],
+  [{ at: { x: units.m(506), y: units.m(510), z: units.m(1) } }, /civil.bucketCut at.*z/],
+] as const)("refuses an ignored cut option before digging (%o)", async (extra, message) => {
+  await expect(dig("script-bucket-options", { levels: true, kinds: wholeSite }, { extra })).rejects.toThrow(message);
 });

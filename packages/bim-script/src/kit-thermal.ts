@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { assertKnownOptions, knownOptionKeys } from "./option-keys";
 import {
   SPACE_ROLE_KEY,
   spaceRoleOf,
@@ -439,6 +440,8 @@ export interface VentilationChartSpec {
 }
 
 /** What `placeStagedRunChart` draws. */
+const STAGED_CHART_OPTIONS = knownOptionKeys<StagedRunChartSpec>({ unit: true, show: true, designDay: true, id: true, title: true });
+
 export interface StagedRunChartSpec {
   readonly unit: string | { readonly id: string };
   /** `modes`: the minutes of each hour in each mode. `temperature` or `humidity`: its control room's. */
@@ -1017,6 +1020,7 @@ export const thermal = {
 
   /** Places a live chart of a unit's saved staged run over a design day. It says so when the model changed after the run. */
   placeStagedRunChart(ctx: ScriptContext, sheet: string, box: { readonly x: Measure; readonly y: Measure; readonly width: Measure; readonly height: Measure }, spec: StagedRunChartSpec): string {
+    if (spec) assertKnownOptions(spec, STAGED_CHART_OPTIONS, "thermal.placeStagedRunChart");
     return documents.placeChart(ctx, sheet, STAGED_UNIT_CHART_ID, box, {
       ...(spec.id !== undefined ? { id: spec.id } : {}),
       ...(spec.title !== undefined ? { title: spec.title } : {}),

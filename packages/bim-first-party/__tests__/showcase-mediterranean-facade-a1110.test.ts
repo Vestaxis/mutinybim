@@ -149,7 +149,7 @@ it("schedules each sweep's length and section, in both unit systems", () => {
   const result = evaluateScheduleV2(buildRowSet(model, MEDITERRANEAN_TRIM_SCHEDULE, ctx), MEDITERRANEAN_TRIM_SCHEDULE);
   expect(result.elementIds.flat().sort()).toEqual([MEDITERRANEAN_IDS.basin, MEDITERRANEAN_IDS.basinBead, MEDITERRANEAN_IDS.cornice, MEDITERRANEAN_IDS.ridgeCap, MEDITERRANEAN_IDS.sillCourse].sort());
   for (const m of [model, showcaseInUnits(model, "metric")]) {
-    expect(sheetProof(m, MEDITERRANEAN_SHEET, { projectName: "Showcase" }).counts.unit_leak).toBe(0);
+    expect(sheetProof(m, MEDITERRANEAN_SHEET, { projectName: "Showcase" }).counts).toMatchObject({ unit_leak: 0, viewport_overlap: 0, viewport_overhang: 0 });
     const page = sceneToSvg(buildSheetSceneFor(m, MEDITERRANEAN_SHEET, { projectName: "Showcase" })).replace(/\u00a0/g, " ");
     for (const text of ["A-1110 FACADE TRIM", "CR-1", "SC-1", "RC-1", "BF-1", "BF-2"]) expect(page).toContain(text);
     for (const length of m === model ? ["82'-8", "24'-8", "27'-0", "9'-5"] : ["25 197 mm", "8 230 mm", "2 870 mm"]) expect(page).toContain(length);

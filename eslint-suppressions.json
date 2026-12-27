@@ -1193,11 +1193,6 @@
       "count": 8
     }
   },
-  "packages/bim-kernel/src/drawing/svg.ts": {
-    "@typescript-eslint/no-non-null-assertion": {
-      "count": 1
-    }
-  },
   "packages/bim-kernel/src/drawing/table-blocks.ts": {
     "@typescript-eslint/no-non-null-assertion": {
       "count": 32
@@ -2784,7 +2779,7 @@
   },
   "packages/bim-sheets/src/pdf-core.ts": {
     "@typescript-eslint/no-non-null-assertion": {
-      "count": 9
+      "count": 8
     }
   },
   "packages/bim-sheets/src/pdf-primitives.ts": {
