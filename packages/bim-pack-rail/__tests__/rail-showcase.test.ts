@@ -8,7 +8,7 @@
  * - `packages/bim-script/examples/opt-in/showcase-check.ts` runs end-to-end with both packs pinned and zero unintended cross-pack clashes
  */
 import { createShowcaseDemoModel } from "@permitzip/bim-first-party/seed";
-import { modelSetupOf, type ModelState } from "@permitzip/bim-kernel";
+import { modelSetupOf } from "@permitzip/bim-kernel";
 import { PackSet } from "@permitzip/bim-kernel/packs";
 import { runPackLint, withPackSet } from "@permitzip/bim-pack";
 import { addOnPack as BRIDGE_PACK, BRIDGE_LINT } from "@permitzip/bim-pack-bridge";
@@ -31,7 +31,12 @@ const ALL_BRIDGE_RULES = new Set<string>(Object.values(BRIDGE_LINT));
 describe("@permitzip/bim-pack-rail Showcase integration", () => {
   const model = createShowcaseDemoModel("rail-showcase", { optIn: [BRIDGE_PACK, addOnPack] });
   const packSet = PackSet.create([BRIDGE_PACK, addOnPack]);
-  const findings = runPackLint(model, packSet);
+  // Run every add-on subject against the complete campus, including nearby
+  // elements in other trades. Avoid separately auditing unrelated buildings.
+  const ids = Object.values(model.elements)
+    .filter(el => el.kind.startsWith("bridge.") || el.kind.startsWith("rail."))
+    .map(el => el.id);
+  const findings = runPackLint(model, packSet, { ids });
 
   it.each(["overhead line equipment schedule", "OLE mast schedule"])("finds the rail schedule for %s", (query) => {
     const names = withPackSet(packSet, () => searchReference(query, 5).map(hit => hit.name));
@@ -107,9 +112,8 @@ describe("@permitzip/bim-pack-rail Showcase integration", () => {
     const { default: script } = (await import("../../bim-script/examples/opt-in/showcase-check")) as {
       default: ScriptDefinition;
     };
-    const seeded: ModelState = createShowcaseDemoModel("rail-showcase-script", { optIn: [BRIDGE_PACK, addOnPack] });
     const out = (await runScript(script, {
-      slice: sliceModel(seeded, script.manifest.reads, [], SERVER_FEATURES),
+      slice: sliceModel(model, script.manifest.reads, [], SERVER_FEATURES),
       values: {},
       scriptHash: "sha256:rail-showcase-script",
       packs: packSet,
